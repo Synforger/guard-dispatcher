@@ -12,7 +12,6 @@ counts as this machine's, which closes only the port and path a line blocks.
 from __future__ import annotations
 
 import functools
-import ipaddress
 import posixpath
 import re
 import socket
@@ -22,11 +21,10 @@ from urllib.parse import unquote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import guard_places  # noqa: E402
+import host_numbers  # noqa: E402
 
 PORTS = range(1, 65536)
 HOSTS = Path("/etc/hosts")
-# What inet_aton is handed: it stops reading at a space, so nothing but the characters of a number.
-NUMERIC = re.compile(r"[0-9a-fx.]+")
 SLASHES_AFTER_SCHEME = re.compile(r"(?i)^(https?|wss?):/*(?=[^/])")
 # An address in code: as far as the string or the word it stands in runs, whatever it is written with.
 IN_CODE = re.compile(r"(?i)\b(?:https?|wss?):[\\/]*[^\s'\"`<>]+")
@@ -88,7 +86,7 @@ def _same_host(host: str, named: str) -> bool:
     """Whether two spellings name one host: an address by its number. A host outside ASCII may be any name."""
     if not host.isascii() or host == named:
         return True
-    return bool(set(_numbers(host)) & set(_numbers(named)))
+    return bool(set(host_numbers.numbers(host)) & set(host_numbers.numbers(named)))
 
 
 def _paths(path: str) -> list[str]:
@@ -106,28 +104,7 @@ def _squashed(path: str) -> str:
 def _is_this_machine(host: str) -> bool:
     if not host.isascii() or host == "localhost" or host.endswith(".localhost") or host in _own_names():
         return True
-    return any(address.is_loopback or address.is_unspecified for address in _numbers(host))
-
-
-def _numbers(host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
-    """The addresses a host written as a number can be read as."""
-    readings = [host]
-    if NUMERIC.fullmatch(host):
-        parts = ["0" if part == "0x" else part for part in host.split(".")]     # `0x` alone reads as nought
-        # a leading zero is octal to one resolver and nothing to another
-        readings += [".".join(parts), ".".join((p.lstrip("0") or "0") if p.isdigit() else p for p in parts)]
-    return [getattr(address, "ipv4_mapped", None) or address for address in filter(None, map(_address, readings))]
-
-
-def _address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
-    try:
-        if ":" in host:
-            return ipaddress.IPv6Address(host.split("%", 1)[0])
-        if NUMERIC.fullmatch(host):
-            return ipaddress.IPv4Address(socket.inet_aton(host))
-    except (OSError, ValueError):
-        pass
-    return None
+    return any(address.is_loopback or address.is_unspecified for address in host_numbers.numbers(host))
 
 
 @functools.cache
@@ -140,6 +117,6 @@ def _own_names() -> frozenset[str]:
         lines = []
     for line in lines:
         number, *listed = line.split("#", 1)[0].lower().split() or [""]
-        if listed and (address := _address(number)) is not None and (address.is_loopback or address.is_unspecified):
+        if listed and (address := host_numbers.address(number)) is not None and (address.is_loopback or address.is_unspecified):
             found.update(listed)
     return frozenset(found)
