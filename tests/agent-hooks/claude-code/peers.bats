@@ -464,6 +464,26 @@ AREAS
     done
 }
 
+@test "local: a blocked endpoint is blocked through a name and port the operator declared for it" {
+    declare_also 'local:8766/pty/* block'
+    printf '%s\n' '# host port local-port' 'box.example.ts.net 443 8766' '100.64.0.7 443 8766' 'fd7a:115c:a1e0::7 443 8766' \
+        > "${GUARD_CONFIG_DIR}/local-names.txt"
+    local url
+    for url in https://box.example.ts.net/pty/s/send https://BOX.example.ts.net.:443/pty/s/send \
+               https://1681915911/pty/s/send 'https://[fd7a:115c:a1e0:0:0:0:0:7]/pty/s/send'; do
+        bash_call "curl -s '${url}'"
+        denied || { echo "not refused: ${url}"; return 1; }
+    done
+    for url in https://box.example.ts.net/sessions https://box.example.ts.net:8443/pty/s/send http://box.example.ts.net/pty/s/send \
+               https://other.example.ts.net/pty/s/send; do
+        bash_call "curl -s '${url}'"
+        passed || { echo "refused: ${url}"; echo "${output}"; return 1; }
+    done
+    printf '%s\n' 'box.example.ts.net https 8766' > "${GUARD_CONFIG_DIR}/local-names.txt"
+    bash_call "curl -s https://box.example.ts.net/sessions"
+    denied
+}
+
 @test "local: an address no line blocks keeps the name it is written with" {
     declare_also 'local:8766/pty/* block'
     local url

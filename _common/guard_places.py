@@ -42,6 +42,7 @@ SETTINGS = {
     "work-folders.txt": "entry/work-folders.txt",
     "allow.txt": "exit/allow.txt",
     "destinations.txt": "exit/destinations.txt",
+    "local-names.txt": "exit/local-names.txt",
     "orders.txt": "exit/orders.txt",
     "openings.txt": "exit/openings.txt",
 }

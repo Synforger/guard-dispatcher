@@ -1640,6 +1640,11 @@ local:8766/stream/unified*      block      # the stream the operator's screen re
 tmux:agents-*                   block      # typing into the sessions the client runs
 ```
 
+A proxy in front of the machine's services gives an endpoint another name
+(`tailscale serve`). `local-names.txt`, beside `destinations.txt`, says which:
+one `<host> <port> <local port>` a line, and a line that cannot be read sends
+nothing. Taking a line away loosens the guard.
+
 A blocked `local:` name holds for the endpoint, however its address is
 written: the host and the path are both read as what they reach, with no
 lookup on the network. An address no line blocks is judged as it is written.
