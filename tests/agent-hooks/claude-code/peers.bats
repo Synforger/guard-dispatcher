@@ -484,6 +484,42 @@ AREAS
     denied
 }
 
+@test "local: a blocked endpoint is blocked when a call is told to connect to it" {
+    declare_also 'local:8766/pty/* block'
+    bash_call "curl -s --resolve a.example:8766:127.0.0.1 http://a.example:8766/pty/s/send"
+    denied
+    # the other forms are judged in one process: a hook for each would be most of the suite's time
+    python3 - "${GUARD_ROOT}" <<'PY'
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root / "agent-hooks/claude-code"))
+import outgoing
+scan = root / "scanners/destinations/send-scan.py"
+judged = outgoing.send_scan_module(scan)
+def closed(command):
+    sent = outgoing.sends("Bash", {"command": command}, str(root), scan)
+    return any(judged.where(send.dest) == judged.BLOCK for send in sent)
+held = """curl -s --resolve=a.example:8766:::1 http://a.example:8766/pty/s/send
+curl -s --connect-to a.example:80:127.0.0.1:8766 http://a.example/pty/s/send
+curl -s --connect-to ::127.0.0.1: http://a.example:8766/pty/s/send
+curl -s -x 127.0.0.1:8766 http://a.example/pty/s/send
+curl -sxlocalhost:8766 http://a.example/pty/s/send
+curl -s --socks5 localhost:8766 http://a.example/pty/s/send
+curl -s --request-target /pty/s/send http://127.0.0.1:8766/sessions
+http_proxy=http://127.0.0.1:8766 curl -s http://a.example/pty/s/send
+export ALL_PROXY=127.1:8766; curl -s http://a.example/pty/s/send
+wget -q -e use_proxy=yes -e http_proxy=127.0.0.1:8766 http://a.example/pty/s/send
+http --proxy=http:http://127.0.0.1:8766 GET http://a.example/pty/s/send"""
+free = """curl -s --resolve a.example:8766:127.0.0.1 http://a.example:8766/sessions
+curl -s --resolve a.example:9999:127.0.0.1 http://a.example:9999/pty/s/send
+curl -s -x 127.0.0.1:3128 http://a.example/pty/s/send
+http_proxy=http://proxy.example:8766 curl -s http://a.example/pty/s/send"""
+wrong = [c for c in held.splitlines() if not closed(c)] + [c for c in free.splitlines() if closed(c)]
+assert not wrong, wrong
+PY
+}
+
 @test "local: an address no line blocks keeps the name it is written with" {
     declare_also 'local:8766/pty/* block'
     local url
