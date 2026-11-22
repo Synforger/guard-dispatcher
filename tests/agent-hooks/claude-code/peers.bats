@@ -520,6 +520,49 @@ assert not wrong, wrong
 PY
 }
 
+@test "host: a line written as an address blocks that address and no other" {
+    declare_also 'host:198.51.100.9 company' 'host:192.0.2.7 block' 'host:[2001:db8::7] block' \
+        'host:2001:db8::5 block' 'host:198.51.100.* block'
+    bash_call "curl -s -X POST -d hi http://[2001:db8::5]/x"
+    denied
+    python3 - "${GUARD_ROOT}" <<'PY'
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root / "agent-hooks/claude-code"))
+import outgoing
+scan = root / "scanners/destinations/send-scan.py"
+judged = outgoing.send_scan_module(scan)
+def closed(tool, args):
+    sent = outgoing.sends(tool, args, str(root), scan)
+    return any(judged.where(send.dest) == judged.BLOCK for send in sent)
+held = """curl -s http://3221225991/x
+curl -s 'http://[::ffff:192.0.2.7]/x'
+curl -s 'http://[2001:db8:0:0:0:0:0:7%25en0]/x'
+curl -s 'http://[::ffff:198.51.100.4]/x'
+ssh 2001:db8::7 uptime
+ssh me@2001:db8::5 uptime
+scp notes 'me@[2001:db8::7]:/srv/x'
+socat - 'TCP6:[2001:db8::5]:22'
+sftp 'me@[2001:db8::7]:x'
+echo hi > /dev/tcp/2001:db8::5/22"""
+free = """curl -s http://3221225992/x
+curl -s 'http://[2001:db8::8]/x'
+curl -s http://198.51.100.9/x
+curl -s http://3325256713/x
+curl -s http://build.example/x
+curl -s http://127.1:8766/sessions
+curl -s 'http://[::1]:8766/sessions'
+ssh 2001 uptime
+scp notes 'me@[2001:db8::8]:/srv/x'"""
+wrong = [c for c in held.splitlines() if not closed("Bash", {"command": c})]
+wrong += [c for c in free.splitlines() if closed("Bash", {"command": c})]
+fetch = {"url": "http://[2001:db8::5]/x", "prompt": "read"}
+wrong += [] if closed("WebFetch", fetch) else ["WebFetch"]
+assert not wrong, wrong
+PY
+}
+
 @test "local: an address no line blocks keeps the name it is written with" {
     declare_also 'local:8766/pty/* block'
     local url

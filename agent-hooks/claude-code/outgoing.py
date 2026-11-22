@@ -715,7 +715,9 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list[
 # curl body: the text it carries, the files it uploads (a folder counts as a file that cannot be
 # scanned), and its standard input.
 
-SOCKET_ADDRESS = re.compile(r"(?i)^(tcp|tcp4|tcp6|udp|udp4|udp6|ssl|openssl|sctp)[\w-]*:([^:,]+)")
+SOCKET_ADDRESS = re.compile(r"(?i)^(tcp|tcp4|tcp6|udp|udp4|udp6|ssl|openssl|sctp)[\w-]*:(\[[^\]/]*:[^\]/]*\]|[^:,]+)")
+# An IPv6 host as scp, rsync and sftp take it, its colons in brackets (the brackets kept: see copy_sends).
+BRACKETED_ADDRESS = re.compile(r"^(?:[^@/\[]*@)?(\[[^\]/]*:[^\]/]*\])")
 
 
 def valued_letters(tool: str) -> frozenset[str]:
@@ -912,6 +914,9 @@ def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Pa
         return [Send(UNREAD, "\n".join(texts), unreadable, unknown or MACHINE_UNKNOWN)]
     # The path it lands at decides where it sits when a root on that machine holds it (send-scan)
     landing = remote_path(paths[-1])
+    if bracketed := BRACKETED_ADDRESS.match(paths[-1]):
+        # its colons are not the one before a path: the whole address is the machine, and no root is named so
+        host, landing = bracketed.group(1), None
     return [Send(f"host:{host}:{landing}" if landing else f"host:{host}", "\n".join(texts), unreadable, unknown)]
 
 
@@ -1337,7 +1342,8 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list
         elif tool == "tmux":
             out += tmux_sends(args)
         elif tool == "sftp":
-            hosts = [p.rsplit("@", 1)[-1].split(":", 1)[0] for p in split_options(args, valued_letters("scp"))[1]]
+            hosts = [m.group(1) if (m := BRACKETED_ADDRESS.match(p)) else p.rsplit("@", 1)[-1].split(":", 1)[0]
+                     for p in split_options(args, valued_letters("scp"))[1]]
             out += [Send(f"host:{h}", "", [], "sftp takes its commands as it runs") for h in hosts[:1]]
         elif tool == "osascript":
             out += osascript_sends(args, stdin, command, folder, send_scan)

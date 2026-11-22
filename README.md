@@ -1490,6 +1490,12 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   command line before it runs (see below), and the pre-push hook, which sees what
   the command line did not show.
 
+  A host written as a number is also read as the address it is, and so is a
+  `host:` line written as one (an IPv6 address may stand in brackets). This
+  reading only blocks: an address whose first line is `block` is blocked
+  however it is spelled, and nothing is placed in an area by it. A root on
+  another machine is still matched as it is written.
+
   **A destination no line names is undeclared and passes, unscanned**: the
   guard stops what it knows leaves an area, and a build machine or an internal
   service is not stopped for being unlisted. What publishes to the internet or
