@@ -159,6 +159,13 @@ CHANGES=(
     $'# eval "$(cat <<E\nit\'s a note\nE\n)"\ngh auth login'
     $'echo $\'don\\\'t\'; sudo -u root gh auth login'
     $'echo $\'don\\\'t\'\nssh other-mac gh auth login'
+    # A line shlex cannot split and the shell's reader can (`$'…\'…'`), read as the shell reads it.
+    $'echo $\'don\\\'t\'; bash -c \'gh auth login\''
+    $'echo $\'don\\\'t\'; x=$(gh auth login)'
+    $'echo $\'don\\\'t\'; (gh auth login)'
+    $'echo $\'don\\\'t\'; echo "$(gh auth login)"'
+    $'echo $\'don\\\'t\'; sudo -u root bash <<E\ngh auth login\nE'
+    $'echo $\'don\\\'t\'; source /dev/stdin <<E\ngh auth login\nE'
 )
 
 # Each line: a command that only looks, beside the ones above.
@@ -245,6 +252,11 @@ LOOKS=(
     $'echo $\'don\\\'t run gh auth login\''
     $'grep -rn $\'can\\\'t\' docs; echo "run gh auth login'
     $'echo $\'it\\\'s\' && gh auth status'
+    # The change is only text inside quotes, or in a heredoc written as data.
+    $'echo $\'don\\\'t; gh auth login\''
+    $'for c in $\'a\\\'b\' $\'echo $\\\'x\\\'; gh auth login\'; do echo "$c"; done'
+    $'git commit -m "$(cat <<\'EOF\'\nsay "it\'s"\nrun it; gh auth login\nEOF\n)"'
+    $'echo $\'don\\\'t\'; cat > f <<\'EOF\'\ngh auth login\nEOF'
 )
 
 # judged <command>... — the hook's credential_change on each command, in one process: `held` or
