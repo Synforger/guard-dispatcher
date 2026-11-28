@@ -146,6 +146,19 @@ CHANGES=(
     $'cat > f <<\'A\'\nit\'s (data\nA\nbatch <<\'EOF\'\ngh auth login\nEOF'
     $'docker exec -i box sh <<\'EOF\'\ngh auth login\nEOF'
     $'kubectl -n ns exec -i p -- bash -s <<\'EOF\'\ngh auth login\nEOF'
+    # A shell fed past the options and the words of what runs it.
+    $'sudo -u root bash <<E\ngh auth login\nE'
+    $'env -i bash <<E\ngh auth login\nE'
+    $'env -u X bash <<E\ngh auth login\nE'
+    $'timeout 5 bash <<E\ngh auth login\nE'
+    $'timeout -s KILL 5 bash <<E\ngh auth login\nE'
+    $'nice -n 5 bash <<E\ngh auth login\nE'
+    $'if true; then /usr/bin/env bash <<E\ngh auth login\nE\nfi'
+    # A line that cannot be split into words (an unclosed quote), read roughly.
+    $'echo \'eval "$(cat <<\'E\' …\'; gh auth login\nit\'s\nE'
+    $'# eval "$(cat <<E\nit\'s a note\nE\n)"\ngh auth login'
+    $'echo $\'don\\\'t\'; sudo -u root gh auth login'
+    $'echo $\'don\\\'t\'\nssh other-mac gh auth login'
 )
 
 # Each line: a command that only looks, beside the ones above.
@@ -225,6 +238,13 @@ LOOKS=(
     "direnv allow"
     "rm ~/.claude.json.bak"
     "gh auth --hostname github.com status"
+    $'sudo -u root tee f <<E\ngh auth login\nE'
+    $'timeout 5 cat <<E\ngh auth login\nE'
+    # A line that cannot be split into words, where the change is only text in it.
+    'echo "gh auth login'
+    $'echo $\'don\\\'t run gh auth login\''
+    $'grep -rn $\'can\\\'t\' docs; echo "run gh auth login'
+    $'echo $\'it\\\'s\' && gh auth status'
 )
 
 # judged <command>... — the hook's credential_change on each command, in one process: `held` or

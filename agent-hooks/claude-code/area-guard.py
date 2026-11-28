@@ -276,14 +276,33 @@ def crontab_reads_stdin(args: list[str]) -> bool:
     return files in ([], ["-"])
 
 
+def xargs_place(words: list[str]) -> int | None:
+    """Where `xargs` stands as the program of a command, past what runs it, or None."""
+    return next((at for at, word in enumerate(words)
+                 if os.path.basename(word) == "xargs" and not program_of(words[:at + 1])[0]), None)
+
+
+def fed_program(words: list[str], ahead: str) -> str:
+    """The program a heredoc feeds: the one of the command that holds its opening (`words`), past
+    what runs it (`sudo -u root`, `timeout 5`: program_of). `xargs` is that program itself: what it
+    is fed are the words of the command it runs. Where the words tell no program (none could be
+    split off, or `eval` hands them on), it is the first word after the last break in `ahead` (the
+    line up to the opening) that is no assignment and passes nothing on."""
+    if (at := xargs_place(words)) is not None:
+        return words[at]
+    if program := program_of(words)[0]:
+        return program[0]
+    segment = re.split(r"[;&|(\n]", ahead)[-1].split()
+    return next((word for word in segment if "=" not in word and word not in PASSES_ON), "")
+
+
 def stdin_runner(words: list[str]) -> str:
     """The program of a command that runs what it is fed as shell though it is not named a shell
     (`source /dev/stdin`, `at`, `crontab -`, `xargs sh -c`, `docker exec ... sh`), or ""."""
     names = [os.path.basename(word) for word in words]
-    for at, name in enumerate(names):
-        if name == "xargs" and not program_of(words[:at + 1])[0]:   # xargs where a program stands
-            shell = next((i for i in range(at + 1, len(names)) if SHELL_CODE.fullmatch(names[i])), len(names))
-            return name if any(re.fullmatch(r"-[A-Za-z]*c", word) for word in words[shell + 1:]) else ""
+    if (at := xargs_place(words)) is not None:
+        shell = next((i for i in range(at + 1, len(names)) if SHELL_CODE.fullmatch(names[i])), len(names))
+        return names[at] if any(re.fullmatch(r"-[A-Za-z]*c", word) for word in words[shell + 1:]) else ""
     program = program_of(words)[0]
     if not program:
         return ""
@@ -328,17 +347,17 @@ def read_heredocs(command: str) -> Iterator[Heredoc]:
         tabs = r"\t*" if m.group(1) else ""
         end = re.compile(rf"^{tabs}{re.escape(m.group(3))}[ \t]*$", re.M).search(command, line_end + 1)
         body_end = end.start() if end else len(command)
-        segment = re.split(r"[;&|(\n]", command[:m.start()])[-1].split()
-        program = next((w for w in segment if "=" not in w and w not in PASSES_ON), "")
         before = "".join(outside)
         word_at = substitution_runner(command[pos:m.start()])
         # code is written ahead of that word only where a word of the line can stand
         if word_at is not None and marked_command(f"{before}{command[pos:pos + word_at]} {OPENING_MARK}") is not None:
-            runner, runs_at = "cat", pos + word_at
+            program, runner, runs_at = "sh", "cat", pos + word_at
         else:
             line = f"{before}{command[pos:m.start()]} {OPENING_MARK} {command[m.end():line_end]}"
-            runner, runs_at = stdin_runner(marked_command(line) or []), m.start()
-        yield Heredoc(m.start(), m.end(), line_end, body_end, "sh" if runner else program, runner, runs_at)
+            words = marked_command(line) or []
+            runner, runs_at = stdin_runner(words), m.start()
+            program = "sh" if runner else fed_program(words, command[:m.start()])
+        yield Heredoc(m.start(), m.end(), line_end, body_end, program, runner, runs_at)
         outside.append(command[pos:line_end + 1])
         pos = body_end
 
@@ -3365,6 +3384,18 @@ def bypass(command: str, cwd: str, areas, depth: int = 0) -> str | None:
     return None
 
 
+# Where the rough reading of a line that cannot be split breaks it into commands.
+ROUGH_BREAK = re.compile(r"[\n;&|]")
+
+
+def rough_commands(line: str) -> list[tuple[list[str], list[tuple[str, str]], str | None]]:
+    """The commands of a line that cannot be split into words (an unclosed quote), shaped as
+    simple_commands gives them and read with no regard to quotes: the line broken at each line break,
+    `;`, `&` and `|`, each part cut at blanks. It can take text inside quotes for a command, so it is
+    for a judgement that must not pass a line it cannot read."""
+    return [(part.split(), [], None) for part in ROUGH_BREAK.split(line)]
+
+
 def credential_change(command: str, cwd: str, depth: int = 0) -> str | None:
     """What a Bash command changes of how the operator signs in (credentials.change: a password,
     a key, a token, a login), or None. Every simple command is read past what runs it, inside
@@ -3372,7 +3403,8 @@ def credential_change(command: str, cwd: str, depth: int = 0) -> str | None:
     the command lines Python code runs are held to the same lines, as `bypass` holds them, and so are
     the command lines a command hands on as text (`su -c`, `ssh <host> …`, `tmux send-keys`, `expect`,
     `do shell script`: credentials.handed_lines). A file it writes, takes away, moves away or opens up
-    that keeps a password, a key or a token changes one too, and so does a folder that holds one."""
+    that keeps a password, a key or a token changes one too, and so does a folder that holds one.
+    A line that cannot be split into words is read roughly instead of not at all (rough_commands)."""
     for program, code, here in ran_scripts(command, cwd) if depth < NESTED else []:
         lines = "\n".join(line for line in code.splitlines() if not line.lstrip().startswith("#"))
         if SHELL_CODE.fullmatch(program) and (reason := credential_change(lines, here, depth + 1)):
@@ -3385,7 +3417,7 @@ def credential_change(command: str, cwd: str, depth: int = 0) -> str | None:
     try:
         commands = list(simple_commands(in_run_order(shell_heredocs_as_code(command))))
     except ValueError:
-        commands = []
+        commands = rough_commands(command)
     for words, _, _ in commands:
         rest, lines, nested = program_words(words)
         for found in (credentials.change(rest), *(credentials.change(program_words(inner)[0]) for inner in nested)):
