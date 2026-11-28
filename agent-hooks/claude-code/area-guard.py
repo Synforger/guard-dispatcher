@@ -401,11 +401,11 @@ def shell_words(command: str, *, shell_only: bool = False) -> list[str]:
 def split_words(command: str, shell_only: bool = False) -> tuple[str, ...]:
     """shell_words, split once a call of the hook for each command line. A line shlex cannot split
     is read as read_steps reads it, each control operator a word of its own."""
-    command = strip_heredocs(command, shell_only=shell_only)
+    stripped = strip_heredocs(command, shell_only=shell_only)
     try:
-        return tuple(outgoing_module().shell_words(command))
+        return tuple(outgoing_module().shell_words(stripped))
     except ValueError:
-        return tuple(word for words, _, _, ended_by in read_steps(command)
+        return tuple(word for words, _, _, ended_by in read_steps(stripped, written=command)
                      for word in [*words, *([ended_by] if ended_by else [])])
 
 
@@ -900,14 +900,18 @@ def split_steps(line: str) -> list[Step]:
         return list(steps_of(reread_tokens(line)))
 
 
-def read_steps(line: str, *, rough_line: str | None = None) -> list[Step]:
-    """split_steps, for a judgement that must not pass a line it cannot read: where split_steps
-    cannot read it either, the line is read roughly (rough_commands; `rough_line` is read then,
-    where the line given was rewritten from it)."""
-    try:
-        return split_steps(line)
-    except ValueError:
-        return rough_commands(line if rough_line is None else rough_line)
+def read_steps(line: str, *, written: str, rough_line: str | None = None) -> list[Step]:
+    """split_steps, for a judgement that must not pass a line it cannot read. `line` was made from
+    `written` (its heredoc bodies taken out, a shell's body written as its code). Where `line`
+    cannot be split, `written` is: a `<<` inside quotes, taken for a heredoc, takes the closing
+    quote out with its body. Where neither can (a quote really left open), `line` is read roughly
+    (rough_commands; `rough_line` when given)."""
+    for candidate in (line, written):
+        try:
+            return split_steps(candidate)
+        except ValueError:
+            pass
+    return rough_commands(line if rough_line is None else rough_line)
 
 
 def split_heredocs(text: str) -> tuple[str, list[tuple[str, str]]]:
@@ -1499,8 +1503,9 @@ def named_with_folders(command: str, cwd: str,
     a value from a substitution), the name is judged as it was written, from where the command stood.
 
     A call of the hook reads each command line from each folder once, and names each path once."""
-    line, fed = split_heredocs(spell_home(in_run_order(command)))
-    commands = read_steps(line)
+    written_line = spell_home(in_run_order(command))
+    line, fed = split_heredocs(written_line)
+    commands = read_steps(line, written=written_line)
     written: list[tuple[str, str]] = []     # (the name as written, the folder the command stood in)
     removed: list[tuple[str, str]] = []
     folder_orders: list[tuple[str, str, str]] = []     # (the name as written, the folder the command stood in, reach)
@@ -1721,8 +1726,9 @@ def ran_scripts_with_arguments(command: str, cwd: str, depth: int = 0, *,
                                fed_only: bool = False) -> tuple[tuple[str, str, str, list[str]], ...]:
     """ran_scripts, and the words the command hands each file as its arguments. A call of the hook
     reads each command line from each folder once, and names each file run the same way once."""
-    line, _ = split_heredocs(spell_home(in_run_order(command)))
-    steps = read_steps(line)
+    written = spell_home(in_run_order(command))
+    line, _ = split_heredocs(written)
+    steps = read_steps(line, written=written)
     found: list[tuple[str, str, str, list[str]]] = []
     standing = Standing(cwd)
     for index, (words, redirects, _, ended_by) in enumerate(steps):
@@ -1760,8 +1766,9 @@ def read_or_run_paths(command: str, cwd: str, depth: int = 0) -> tuple[str, ...]
     `cat`, `cp` and `mv` copy. The folder of a `cd` is not one: whatever the command runs there can
     print where it stands (`pwd`, `env`, `ls ..`). A program or a script that prints its own path or
     the names of the files it is handed is not told apart from one that does not."""
-    line, _ = split_heredocs(spell_home(in_run_order(command)))
-    steps = read_steps(line)
+    written = spell_home(in_run_order(command))
+    line, _ = split_heredocs(written)
+    steps = read_steps(line, written=written)
     found: list[str] = []
     standing = Standing(cwd)
     for index, (words, redirects, _, ended_by) in enumerate(steps):
@@ -2078,8 +2085,9 @@ def operator_file_handed(command: str, cwd: str, depth: int = 0) -> Path | None:
     guard reads, which is read again with the words in place (script_argument_orders) -- wherever it
     runs: a command line handed on, a shell's `-c` string, a heredoc fed to a shell. None when there is
     none. A file fed on the standard input (`< orders.txt`) is read, not handed."""
-    line, fed = split_heredocs(spell_home(in_run_order(command)))
-    steps = read_steps(line)
+    written = spell_home(in_run_order(command))
+    line, fed = split_heredocs(written)
+    steps = read_steps(line, written=written)
     standing = Standing(cwd)
     inner: list[tuple[str, str]] = [(body, standing.here) for program, body in fed if SHELL_CODE.fullmatch(program)]
     for words, _, _, ended_by in steps:
@@ -2184,8 +2192,9 @@ def recursive_reads(command: str, cwd: str, depth: int = 0) -> list[tuple[Path, 
     A shell's `-c` string, and a shell script the command runs from a file (script_files), is
     followed the same way. A relative folder is the one the command stands
     in when it reaches it (= `cd /b && grep -r x .` reads /b; see Standing)."""
-    line, _ = split_heredocs(spell_home(command))
-    steps = read_steps(line)
+    written = spell_home(command)
+    line, _ = split_heredocs(written)
+    steps = read_steps(line, written=written)
     found: list[tuple[Path, list[str]]] = []
     standing = Standing(cwd)
     for index, (words, _, _, ended_by) in enumerate(steps):
@@ -3345,7 +3354,7 @@ def handed_code(command: str, cwd: str) -> list[tuple[str, str, str]]:
              if not SHELL_CODE.fullmatch(program)]
     line, fed = split_heredocs(command)
     found += [(program, body, cwd) for program, body in fed if script_files.kind_of(program) not in (None, "shell")]
-    for words, _, here_string, _ in read_steps(line):
+    for words, _, here_string, _ in read_steps(line, written=command):
         rest, lines, nested = program_words(words)
         for code in [*lines, *map(shlex.join, nested)]:
             found += [handed for handed in handed_code(code, cwd) if handed not in found]
@@ -3481,7 +3490,7 @@ def credential_change(command: str, cwd: str, depth: int = 0) -> str | None:
                 if reason := credential_change(line, here, depth + 1):
                     return f"{reason}, in a command the Python code runs"
     line = in_run_order(shell_heredocs_as_code(command))
-    for words, _, _, _ in read_steps(line, rough_line=command):
+    for words, _, _, _ in read_steps(line, written=command, rough_line=command):
         rest, lines, nested = program_words(words)
         for found in (credentials.change(rest), *(credentials.change(program_words(inner)[0]) for inner in nested)):
             if found:

@@ -2115,4 +2115,12 @@ ODD=$'echo $\'don\\\'t\'; '
     passed || { echo "${output}"; return 1; }
     bash_in "${PERSONAL}" "${ODD}F=(git push --no-verify); echo \"\${#F[@]}\""
     passed || { echo "${output}"; return 1; }
+    bash_in "${PERSONAL}" $'echo "x\ngit push --no-verify\nbodies written with <<EOF\nare text"'
+    passed || { echo "${output}"; return 1; }
+}
+
+# A `<<` inside quotes is taken for a heredoc, and the body taken out holds the closing quote.
+@test "area-guard: a send after a heredoc opening written inside quotes is judged" {
+    bash_in "${PERSONAL}" $'echo "bodies written with <<EOF\nare text" && git push --no-verify'
+    denied
 }
