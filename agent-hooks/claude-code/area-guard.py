@@ -1396,6 +1396,8 @@ class Branches:
             self._frames[-1]["told"] = None
         return words
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+#: `V="${V/#\~/$HOME}"`: V with a leading `~` written out, and the rest as it was.
+HOME_WRITTEN_OUT = re.compile(r"(?P<name>[A-Za-z_]\w*)=\$\{(?P=name)/#\\?~/\$(?:HOME|\{HOME\})\}")
 UNKNOWN = re.compile(r"[$`]")
 # A string of inline code that may be a relative path: one word, with no quote inside.
 CODE_WORD = re.compile(r"""[^'"`\s]+""")
@@ -2608,12 +2610,18 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         argv = branches.step(argv)
         if not branches.live():
             return
+        as_written = argv
         argv = [filled(w) for w in argv]
         assigned = argv[argv[0] in DECLARES:] if argv else []
         if assigned and all(ASSIGNMENT.fullmatch(w) for w in assigned):
             # `W=/a/b` alone on its command (or after export / local): later words may spell it $W.
-            for word in assigned:
+            for word, raw in zip(assigned, as_written[len(argv) - len(assigned):]):
                 name, _, value = word.partition("=")
+                rewrite = HOME_WRITTEN_OUT.fullmatch(raw)
+                if rewrite and rewrite["name"] == name and name in values and "HOME" not in once_unknown:
+                    if values[name] == "~" or values[name].startswith("~/"):
+                        values[name] = values.get("HOME", os.environ.get("HOME", "~")) + values[name][1:]
+                    continue
                 folder = fresh_folder(value)
                 if folder is not None and name not in once_unknown and name not in values:
                     values[name] = folder
@@ -2692,9 +2700,10 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             inner(code)
         if not argv:
             return
-        for program, code in script_files.ran(argv, str(here)):
+        for program, code, handed in script_files.ran_with_arguments(argv, str(here)):
             if SHELL_CODE.fullmatch(program):
-                inner(code)
+                filled_in = script_arguments.for_sends(code, handed)
+                inner(code if filled_in is None else filled_in)
         script = script_files.ran_from_disk(argv, str(here))
         if script is not None and SHELL_CODE.fullmatch(script[0]):
             pass                        # the words run that file: they are not read as a command of their own

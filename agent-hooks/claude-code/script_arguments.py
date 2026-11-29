@@ -1,5 +1,6 @@
-"""Which words handed to a file of code may name a file the code writes: the judgement of a script that
-writes where its arguments say (area-guard.py's script_argument_orders). Pure: it reads no file.
+"""A script read with the words a command hands it in place: for the files it writes where its
+arguments say (area-guard.py's script_argument_orders) and for the folders it sends from
+(area-guard.py's send_places, `for_sends`). Pure: it reads no file.
 
 The guard reads a script as the code written into the command, and a word handed to it is no path
 that code names. A script given what the agent may not write (the guard's settings, a session's
@@ -31,6 +32,21 @@ UNREADABLE = re.compile(r"\bgetopts?\b|\bset\s+--|\$\{!|\beval\b")
 #: Words that open and close a block of shell: a `shift` inside one runs a number of times the text does not say.
 BLOCK_OPENS = re.compile(r"\b(?:do|then|case)\b|\{|\(\)")
 BLOCK_CLOSES = re.compile(r"\b(?:done|fi|esac)\b|\}")
+#: `$#`, how many words there are.
+COUNT = re.compile(r"\$#|\$\{#\}")
+#: An `if` on one line whose condition is a test: `if [ … ]; then`, `if [[ … ]]; then`, `if test …; then`.
+IF_TEST = re.compile(r"\s*if\s+(?:\[\[\s+(.*?)\s+\]\]|\[\s+(.*?)\s+\]|test\s+(.*?))\s*;\s*then\s*")
+#: What keeps the body of such an `if` from being read as the commands it runs one after another.
+NOT_STRAIGHT = re.compile(r"\b(?:if|then|elif|else|fi|do|done|case|esac)\b|\(\)")
+#: A word the shell has yet to write out: a variable, a substitution, a pattern or a brace list.
+UNWRITTEN = re.compile(r"[$`*?\[]|\{[^{}]*(?:,|\.\.)[^{}]*\}")
+#: A function's definition: the `$1` of its body is its own.
+DEFINES_FUNCTION = re.compile(r"(?m)(?:^|[;&|{(]|\b(?:then|do|else)\b)[ \t]*"
+                              r"(?:function[ \t]+[\w:.-]+|[A-Za-z_][\w:.-]*[ \t]*\([ \t]*\))")
+#: A `set` where a command starts, and the words it is given.
+SET_COMMAND = re.compile(r"(?m)(?:^|[;&|{(]|\b(?:then|do|else)\b)[ \t]*set\b([^\n;&|)]*)")
+#: The start of a heredoc, and whether its delimiter is quoted (its body is then expanded by no one here).
+HEREDOC = re.compile(r"<<-?[ \t]*(?P<quote>['\"\\]?)(?P<word>[\w.-]+)['\"]?")
 
 #: Per interpreter the guard has no reading of: how its code takes its arguments, and the spellings of a
 #: call that writes a file or runs a program (which may write any).
@@ -79,6 +95,43 @@ def shell_variants(code: str, words: list[str]) -> tuple[list[str], bool]:
     return texts, unreadable
 
 
+def for_sends(code: str, words: list[str]) -> str | None:
+    """The script with the words a command writes for it in place, as the reading of its sends takes
+    it, or None where the text does not say what its parameters are: no word, a word the shell has yet
+    to write out or one that would need quoting (inside the script's own quotes it would name another
+    folder), a function defined, a form of UNREADABLE or a `set` that gives new words, a `shift` the
+    words do not decide, or quoting that cannot be followed. What this shell expands nothing in (a
+    single-quoted string, a comment, the body of a heredoc with a quoted delimiter) stays as it is. A
+    `shift` in the body of an `if` is decided where the condition compares one positional parameter
+    with a written text."""
+    if not words or any(UNWRITTEN.search(word) or (word and not PLAIN_WORD.fullmatch(word)) for word in words) \
+            or UNREADABLE.search(code):
+        return None
+    aside = _without_literals(code)
+    if aside is None or DEFINES_FUNCTION.search(aside[0]) \
+            or any(_gives_words(found[1].split()) for found in SET_COMMAND.finditer(aside[0])):
+        return None
+    filled, undecided = _without_shifts(aside[0], words, sends=True)
+    if undecided:
+        return None
+    return re.sub("\x00(\\d+)\x00", lambda found: aside[1][int(found[1])], filled)
+
+
+def _gives_words(words: list[str]) -> bool:
+    """Whether the words of a `set` hold more than options, so that it gives new positional parameters."""
+    takes_name = False
+    for word in words:
+        if takes_name:
+            takes_name = False
+        elif word.startswith(("<", ">")):
+            break
+        elif word in ("-", "--") or not word.startswith(("-", "+")):
+            return True
+        else:
+            takes_name = word.endswith("o")         # `-o pipefail`, `-euo pipefail`
+    return False
+
+
 def uses_arguments(program: str, code: str) -> bool:
     """Whether code of an interpreter the guard has no reading of takes its arguments."""
     pattern = _USES_ARGUMENTS.get(program)
@@ -116,20 +169,121 @@ def _filled(text: str, words: list[str]) -> str:
     return POSITIONAL.sub(fill, QUOTED_EACH.sub(lambda _: " ".join(_spelled(word) for word in words), text))
 
 
-def _without_shifts(code: str, words: list[str]) -> tuple[str, bool]:
+def _without_shifts(code: str, words: list[str], *, sends: bool = False) -> tuple[str, bool]:
     """(the script with each `shift` at its top level applied to what follows it, and whether one sits
-    inside a block). The words of each stretch are written out here; the rest of the text is not touched."""
+    inside a block). The words of each stretch are written out here; the rest of the text is not
+    touched. With `sends`, `$#` is written out too, and a `shift` in the body of an `if` the words
+    decide (_decided_body) is applied or left out as that says."""
     depth, left, out, inside = 0, list(words), [], False
-    for line in code.splitlines():
+    decided: dict[int, bool] = {}       # the lines of a decided body, and whether it runs
+    lines = code.splitlines()
+    for at, line in enumerate(lines):
+        if sends and depth == 0:
+            decided.update(_decided_body(lines, at, left))
         shift = SHIFT_LINE.fullmatch(line)
-        if shift and depth == 0:
-            left = left[int(shift.group(1) or 1):]
+        if shift and (depth == 0 or at in decided):
+            if decided.get(at, True):
+                left = left[int(shift.group(1) or 1):]
             continue
         inside = inside or bool(re.search(r"\bshift\b", line))
-        out.append(_filled(line, left))
+        out.append(_filled(COUNT.sub(str(len(left)), line) if sends else line, left))
         depth += len(BLOCK_OPENS.findall(line)) - len(BLOCK_CLOSES.findall(line))
         depth = max(depth, 0)
     return "\n".join(out), inside
+
+
+def _decided_body(lines: list[str], at: int, words: list[str]) -> dict[int, bool]:
+    """The lines of the body of the `if` that opens at line `at`, each with whether the body runs, where
+    the words decide it: the condition compares one positional parameter with a written text (`=`,
+    `==`, `!=`), and the body is commands one after another up to its `fi`, with no `else`. Else none."""
+    found = IF_TEST.fullmatch(lines[at])
+    if not found:
+        return {}
+    try:
+        parts = shlex.split(next(group for group in found.groups() if group is not None))
+    except ValueError:
+        return {}
+    if len(parts) != 3 or parts[1] not in ("=", "==", "!="):
+        return {}
+    sides = [(POSITIONAL.fullmatch(side), side) for side in (parts[0], parts[2])]
+    taken = [match for match, _ in sides if match and (match["digit"] or match["braced"]) and not match["default"]]
+    written = [side for match, side in sides if not match and not UNWRITTEN.search(side) and "\x00" not in side]
+    if len(taken) != 1 or len(written) != 1:
+        return {}
+    number = int(taken[0]["digit"] or taken[0]["braced"])
+    given = words[number - 1] if number <= len(words) else ""
+    runs = (given == written[0]) != (parts[1] == "!=")
+    for end in range(at + 1, len(lines)):
+        if re.fullmatch(r"\s*fi\s*;?\s*", lines[end]):
+            return dict.fromkeys(range(at + 1, end), runs)
+        if NOT_STRAIGHT.search(lines[end]):
+            break
+    return {}
+
+
+def _without_literals(code: str) -> tuple[str, list[str]] | None:
+    """(the script with each stretch this shell expands nothing in, comments among them, put aside as
+    `\\0<n>\\0`, the stretches), or None where the quoting cannot be followed to the end."""
+    stack, spans, waiting = [""], [], []
+    at = 0
+    while at < len(code):
+        char = code[at]
+        if char == "\\":
+            at += 2
+            continue
+        if code.startswith("$(", at):
+            stack.append("(")
+            at += 2
+            continue
+        if stack[-1] == '"':
+            if char == '"':
+                stack.pop()
+        elif char == '"':
+            stack.append('"')
+        elif char == "'" or code.startswith("$'", at):
+            start = at + (2 if char == "$" else 1)
+            closing = re.compile(r"(?:[^'\\]|\\.)*'" if char == "$" else r"[^']*'", re.S).match(code, start)
+            if not closing:
+                return None
+            spans.append((start, closing.end() - 1))
+            at = closing.end()
+            continue
+        elif char == "#" and (at == 0 or code[at - 1] in " \t\n;&|()"):
+            end = code.find("\n", at)
+            end = len(code) if end < 0 else end
+            spans.append((at, end))
+            at = end
+            continue
+        elif char == "(":
+            stack.append("(")
+        elif char == ")" and stack[-1] == "(":
+            stack.pop()
+        elif code.startswith("<<<", at):
+            at += 3
+            continue
+        elif char == "<" and (opening := HEREDOC.match(code, at)):
+            waiting.append((opening["word"], bool(opening["quote"])))
+            at = opening.end()
+            continue
+        elif char == "\n" and waiting:
+            at += 1
+            for word, literal in waiting:
+                end_line = re.compile(rf"^\t*{re.escape(word)}$", re.M).search(code, at)
+                if not end_line:
+                    return None
+                if literal:
+                    spans.append((at, end_line.start()))
+                at = end_line.end()
+            waiting = []
+            continue
+        at += 1
+    if len(stack) > 1 or waiting:
+        return None
+    pieces, last = [], 0
+    for number, (start, end) in enumerate(spans):
+        pieces += [code[last:start], f"\x00{number}\x00"]
+        last = end
+    return "".join([*pieces, code[last:]]), [code[start:end] for start, end in spans]
 
 
 def _loops_over_words(listed: str, words: list[str]) -> bool:
