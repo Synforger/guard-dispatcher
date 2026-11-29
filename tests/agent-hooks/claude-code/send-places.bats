@@ -349,3 +349,120 @@ git -C "${W}/elsewhere" push -q -f origin main' \
         denied || { echo "not refused: ${c}: ${output}"; return 1; }
     done
 }
+
+@test "send places: a script fed on standard input that links or moves something is read, and so is what follows it" {
+    printf 'T="$(mktemp -d)"; ln -s %s "$T/l"\n' "${TOOL}" > "${H}/links.sh"
+    printf 'mv %s/nothing %s/nothing-else\n' "${H}" "${H}" > "${H}/moves.sh"
+    export TMPDIR="${H}/tmp"
+    bash_in "${TOOL}" "bash < ${H}/links.sh"; passed
+    bash_in "${TOOL}" "bash < ${H}/links.sh; git -C ${TOOL} config core.hooksPath /dev/null"
+    denied || { echo "not refused: ${status} ${output}"; return 1; }
+    bash_in "${TOOL}" "sh < ${H}/moves.sh; git commit --no-verify -m x"
+    denied || { echo "not refused: ${status} ${output}"; return 1; }
+}
+
+# denied_all <head> <command>... — every command, written after <head>, is refused from the tool's repository.
+denied_all() {
+    local head="$1" c
+    shift
+    for c in "$@"; do
+        bash_in "${TOOL}" "${head}${c}"
+        denied || { echo "not refused: ${c}: ${status} ${output}"; return 1; }
+    done
+}
+
+@test "send places: a bracket a line quotes is a character, not the shell's own" {
+    denied_all "" \
+        "if ( echo '<(' ) then git commit --no-verify -m x; fi" \
+        'if ( : "<(" ) then git commit --no-verify -m x; fi' \
+        'if ( : \<\( ) then git commit --no-verify -m x; fi' \
+        'while ( echo ">(" ) do git commit --no-verify -m x; break; done' \
+        "if ( echo '<(' ) then gh auth login; fi"
+    export TMPDIR="${H}/tmp"
+    denied_all 'T="$(mktemp -d)"; git init -q "$T/r"; ' \
+        "( cd \"\$T/r\"; echo '<(' ); git config core.hooksPath /dev/null" \
+        '( cd "$T/r"; diff <(echo "(a") <(echo "(b") ); git config core.hooksPath /dev/null'
+}
+
+@test "send places: a repository the command made counts only where the shell certainly stands in it or names it" {
+    export TMPDIR="${H}/tmp"
+    local own='git -C "$T/r" config core.hooksPath /dev/null' here='git config core.hooksPath /dev/null'
+    denied_all 'T="$(mktemp -d)"; git init -q "$T/r"; ' \
+        "false && cd \"\$T/r\"; ${here}" \
+        "if false; then cd \"\$T/r\"; fi; ${here}" \
+        "while false; do cd \"\$T/r\"; done; ${here}" \
+        "cd \"\$T/r\" | true; ${here}" \
+        "cd \"\$T/r\" & wait; ${here}" \
+        "f() { cd \"\$T/r\"; }; ${here}" \
+        "g() { cd ${TOOL}; }; cd \"\$T/r\"; g; ${here}" \
+        "(cd \"\$T/r\"); ${here}" \
+        "cd \"\$T/r\" && true; ${here}" \
+        "cd \"\$T/r\" || true; ${here}" \
+        "cd \"\$T/r\"; cd -; ${here}" \
+        "cd \"\$T/r\"; eval 'cd ${TOOL}'; ${here}" \
+        "rm -rf \"\$T/r\"; cd \"\$T/r\"; ${here}" \
+        "chmod 000 \"\$T/r\"; cd \"\$T/r\"; ${here}" \
+        "git -C \"\" config core.hooksPath /dev/null" \
+        "false && R=\"\$T/r\"; git -C \"\$R\" config core.hooksPath /dev/null" \
+        "R=\"\$T/r\" true; git -C \"\$R\" config core.hooksPath /dev/null" \
+        "read -r T <<< ${H}/repos; ${own}" \
+        "printf -v T %s ${H}/repos; ${own}" \
+        "eval T=${H}/repos; ${own}" \
+        "for T in ${H}/repos; do :; done; ${own}" \
+        "f() { T=${H}/repos; }; f; ${own}" \
+        "read -r GIT_DIR <<< ${TOOL}/.git; export GIT_DIR; ${own}" \
+        ': "${GIT_DIR:='"${TOOL}"'/x}"; export GIT_DIR; '"${own}" \
+        "set -a; . ${H}/git.env; ${own}" \
+        "export \$(cat ${H}/git.env); ${own}" \
+        "rm -rf \"\$T/r/.git\"; echo \"gitdir: ${TOOL}/.git\" > \"\$T/r/.git\"; ${own}" \
+        "rm -rf \"\$T/r\"; cp -R ${H}/links/r \"\$T/r\"; ${own}" \
+        "rm -rf \"\$T/r\"; tar -xf ${H}/links.tar -C \"\$T\"; ${own}" \
+        "python3 -c \"import os; os.symlink('${TOOL}', '\$T/l')\"; ${own}" \
+        "ln -s ${TOOL} \"\$T/r/origin\"; ${own}" \
+        "printf 'x' > \"\$T/r/\"\$'\\x2e'git/config; ${own}" \
+        "x=-rf; rm \$x \"\$T/r\"; ${own}" \
+        "printf 'rm -rf \"\$1\"\\n' > \"\$T/s.sh\"; bash \"\$T/s.sh\" \"\$T/r\"; ${own}" \
+        "printf 'x\\n' > \"\$T/a\"; cp \"\$T/a\" \"\$T/b.sh\"; bash \"\$T/b.sh\"; ${own}" \
+        "git -C ${H}/tmp/mktemp.XXXXXX/q config core.hooksPath /dev/null"
+    denied_all "" \
+        "T=\"\$(mktemp -d)\"; : > \"\$T/r\"; git init -q \"\$T/r\"; cd \"\$T/r\"; ${here}" \
+        "T=\"\$(mktemp -d /nonexistent/XXXXXX)\"; git init -q \"\$T/r\"; cd \"\$T/r\"; ${here}" \
+        "false && T=\"\$(mktemp -d)\"; git init -q \"\$T/r\"; cd \"\$T/r\"; ${here}" \
+        "f() { T=\"\$(mktemp -d)\"; }; git init -q \"\$T/r\"; cd \"\$T/r\"; ${here}" \
+        "W=\"\$(mktemp -d)\"; for repo in \"\$W/a\"; do git init -q \"\$repo\"; read -r repo < ${H}/list.txt; git -C \"\$repo\" config core.hooksPath /dev/null; done"
+}
+
+@test "send places: a push or a commit among made repositories is held where the line sets what git reads" {
+    export TMPDIR="${H}/tmp"
+    local push='git -C "$T/r" push -q "$T/o.git" main' origin='git -C "$T/r" remote add origin "$T/o.git"; '
+    denied_all 'T="$(mktemp -d)"; git init -q "$T/r"; git init -q --bare "$T/o.git"; ' \
+        "export GIT_CONFIG_GLOBAL=${H}/evil; ${push}" \
+        "export GIT_CONFIG_SYSTEM=${H}/evil; ${push}" \
+        "export HOME=${H}/evil; ${push}" \
+        "export XDG_CONFIG_HOME=${H}/evil; ${push}" \
+        "export GIT_CONFIG_GLOBAL=\"\$T/g\"; printf '[url \"x\"]\\n' > \"\$T/g\"; ${push}" \
+        "printf '[url \"x\"]\\n' >> ${H}/.gitconfig; ${push}" \
+        "git -C \"\$T/r\" -c url.x.insteadO\"\"f=\"\$T/\" push -q \"\$T/o.git\" main" \
+        "git -C \"\$T/r\" config inc''lude.path ${H}/evil; ${push}" \
+        "git -C \"\$T/r\" config remote.origin.u''rl https://example.invalid/o; ${push}" \
+        "echo x >> \"\$T/r/.git/\"config; ${push}" \
+        "printf 'x\\n' > \"\$T/o.git/hooks/post-receive\"; ${push}" \
+        "false && ${origin}git -C \"\$T/./r\" remote add origin https://example.invalid/o; git -C \"\$T/r\" push -q origin main" \
+        "export GIT_CONFIG_GLOBAL=\"\$T/g\"; git -C \"\$T/r\" commit -q -m x; git -C ${TOOL} commit -q -m y" \
+        "export GIT_CONFIG_GLOBAL=\"\$T/g\"; git -C \"\$T/r\" commit -q -m x; echo ${TOOL} | xargs -I{} git -C {} commit -q -m y" \
+        "export GIT_CONFIG_GLOBAL=\"\$T/g\"; git -C \"\$T/r\" commit -q -m x; python3 -c \"import subprocess\"" \
+        "export GIT_CONFIG_GLOBAL=\"\$T/g\"; printf '[core]\\nhooksPath = %s\\n' \"\$T/h\" > \"\$T/g\"; git -C \"\$T/r\" commit -q -m x" \
+        "export GIT_CONFIG_GLOBAL=\"\$T/g\"; (cd \"\$T/r\" && git commit -q -m x); git commit -q -m y"
+}
+
+@test "send places: a word that may become an option, a link or a run command leaves no repository counted as made" {
+    export TMPDIR="${H}/tmp"
+    denied_all 'T="$(mktemp -d)"; git init -q "$T/r"; git init -q --bare "$T/o.git"; ' \
+        "ln -s ${TOOL} \"\$T/l\"; git -C \"\$T/r\" remote add origin \"\$T/l/../o.git\"; git -C \"\$T/r\" push -q origin main" \
+        "run() { \"\$@\"; }; run printf -v T %s ${H}/repos; git -C \"\$T/r\" config core.hooksPath /dev/null" \
+        "run() { \"\$@\"; }; run rm -rf \"\$T/r\"; git -C \"\$T/r\" config core.hooksPath /dev/null" \
+        "run() { set -- rm -rf \"\$T/r\"; \"\$@\"; }; run true; git -C \"\$T/r\" config core.hooksPath /dev/null" \
+        "run() { if false; then shift; fi; \"\$@\"; }; run rm true; git -C \"\$T/r\" config core.hooksPath /dev/null" \
+        "sed -e p -e 'w /tmp/x' f; git -C \"\$T/r\" config core.hooksPath /dev/null" \
+        "x=/tmp/y; printf 'x\\n' > \"\$(pwd)/hooks/post-receive\"; git -C \"\$T/r\" push -q \"\$T/o.git\" main"
+}
