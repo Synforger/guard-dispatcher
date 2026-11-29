@@ -72,8 +72,10 @@ bash scripts/bootstrap-machine.sh --claude-settings ~/.claude/settings.json
 
 The hook is registered through `$HOME/.git-hooks/agent-hooks/claude-code/area-guard.py`,
 so it keeps working whatever was installed last. Re-running leaves one
-entry. If that file is missing the entry passes silently rather than refusing
-every tool call, and `doctor.sh` reports it missing.
+entry. The entry runs the hook inside a copy of `fail_closed.py` that the
+installer puts in `~/.git-hooks/fail-closed/`, so a hook that cannot judge a
+call refuses it unless the call only reads (*A guard that cannot judge*).
+`doctor.sh` reports a missing hook.
 
 The repository is also a Claude Code plugin marketplace. Its `guard-settings`
 skill tells an agent who may write the guard's settings, what goes into which
@@ -976,6 +978,32 @@ step earlier, before each tool call, from the same `areas.txt`:
   writes it too. The session that gathers the company keeps the company's own
   settings that way, and what it writes there works inside the company only
   (*Settings an area keeps for itself*).
+- **A guard that cannot judge** refuses what changes anything. Claude Code
+  lets a call run when its hook fails, runs out of time or is not there, so
+  the hook is run inside `fail_closed.py`. When the guard raises, ends half
+  way, takes longer than 540 s (Claude Code gives a hook 600 s), cannot be
+  loaded (a file half written), or its file is gone (waited for 2 s, as a
+  clone being updated takes a file away for a moment), the call passes only if
+  it only reads: a `Read`, `Glob`, `Grep`, `LS` or `NotebookRead`, or a
+  `Bash` line whose every simple command is `cat`, `cd`, `date`, `echo`,
+  `grep`, `head`, `ls`, `pwd`, `rg`, `tail`, `wc`, or `git` with `status`,
+  `log`, `diff`, `show`, `rev-parse` or `branch --show-current`
+  (`read_only.py`; a substitution, a subshell, a brace, an input redirect, a
+  redirect into a file, or an option that writes a file or runs a program
+  makes the line one that does not only read). The refusal names the kind of
+  failure and the file and line it happened at. The installer copies those two
+  files out of the clone (`~/.git-hooks/fail-closed/`), so they judge even
+  with the clone gone; a copy follows the clone at the next install. A machine
+  with no copy runs the hook as it is, and passes calls when the hook is not
+  there. `doctor.sh` tells in a line when a copy differs from the clone, or a
+  settings entry does not run the hook inside it. The operator's switch (below)
+  passes every call all the same.
+- **An `areas.txt` that cannot be read**, the machine's or one an area keeps
+  (`areas/<area>/areas.txt`), is such a failure: where the boundaries are is
+  not known, so only reading calls pass. An `Edit` or a `Write` of an
+  `areas.txt` is still judged, as any change of the guard's settings is (the
+  operator's grant, or the operator's yes), so it can be mended. A machine with
+  no `areas.txt` has no areas.
 - **The operator's switch** is one file: while `$GUARD_CONFIG_DIR/agent-off`
   exists, the entry guard passes every call. Installing or updating the guard
   leaves it alone, so a guard switched off stays off until the file is
@@ -1840,6 +1868,10 @@ What the guard is for is in *What it watches*; these lie outside it.
   name, so an endpoint reachable under it needs its own line.
 - The agent entry guard sees tool calls only: a program that runs git for
   the agent (a script in another language) is left to the git hooks.
+- While the guard cannot judge, the calls that only read pass unjudged: they
+  mark nothing, and the folder a session works in does not hold them back.
+- A hook whose process is killed from outside, or a machine with no `python3`
+  on `PATH`, ends the hook without an answer, and the call runs.
 
 ## Escape hatches
 
@@ -1868,6 +1900,9 @@ git-hooks/          entry points git calls: pre-commit / commit-msg / pre-push
                     force_push.py, the grant of a forced push
 gh-shim/            entry point PATH resolves as `gh`: gh-guard.sh
 agent-hooks/        entry points an AI agent calls before each tool:
+                    claude-code/fail_closed.py, which runs area-guard.py and
+                    refuses what changes anything when it cannot judge
+                    (read_only.py says what only reads);
                     claude-code/area-guard.py (with outgoing.py, the send guard,
                     order.py, the operator's order for a send, push_options.py,
                     how a `git push` is read for a force, peers.py,

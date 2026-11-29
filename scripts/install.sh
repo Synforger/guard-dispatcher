@@ -15,9 +15,10 @@
 #   scripts/install.sh [--claude-settings <settings.json>]...
 #
 # --claude-settings registers the agent-side entry guard
-# (agent-hooks/claude-code/area-guard.py) as a PreToolUse hook in that Claude
-# Code settings file, and the after-call check of the files left for the
-# operator (agent-hooks/claude-code/handed.py) as a PostToolUse and a
+# (agent-hooks/claude-code/area-guard.py, run inside the copy of
+# fail_closed.py) as a PreToolUse hook in that Claude Code settings file, and
+# the after-call check of the files left for the operator
+# (agent-hooks/claude-code/handed.py) as a PostToolUse and a
 # PostToolUseFailure hook, creating the file if needed. Repeat it for every
 # config dir. Re-running leaves exactly one entry of each, and an entry pointing
 # at another copy is replaced.
@@ -115,6 +116,20 @@ for _ in $(seq 1 20); do
 done
 hooks_path_is_set || git config --global core.hooksPath "${TARGET_DIR}"
 
+# What the entry guard runs inside, copied (not linked) out of the clone: it still stands, and refuses
+# what changes anything, while the clone is being updated or after it is gone. A copy that already
+# reads as the clone's is left as it is; another is written beside its place and renamed over it, so no
+# session reads it half written. read_only.py goes first: fail_closed.py imports it.
+FALLBACK_DIR="${TARGET_DIR}/fail-closed"
+mkdir -p "${FALLBACK_DIR}"
+for part in read_only.py fail_closed.py; do
+    src="${GUARD_ROOT}/agent-hooks/claude-code/${part}"
+    dst="${FALLBACK_DIR}/${part}"
+    [ ! -L "${dst}" ] && cmp -s "${src}" "${dst}" && continue
+    cp "${src}" "${FALLBACK_DIR}/.${part}.new-$$"
+    mv -f "${FALLBACK_DIR}/.${part}.new-$$" "${dst}"
+done
+
 cat <<MSG
 [global-hooks] installed
   source : ${HOOKS_SRC}
@@ -130,11 +145,14 @@ in guard.hookOwners, or a repository with guard.localHooks = true.
 MSG
 
 # The agent hook is called through ~/.git-hooks, so the settings entry stays
-# valid whichever clone was installed last. When the hook is missing (the
-# checkout was removed, or predates agent-hooks/) the entry passes silently:
-# Claude Code reads a failing hook's exit 2 as a refusal, which would stop
-# every tool call. doctor.sh reports the missing hook instead.
-AGENT_HOOK_COMMAND='f="$HOME/.git-hooks/agent-hooks/claude-code/area-guard.py"; [ -f "$f" ] || exit 0; exec python3 "$f"'
+# valid whichever clone was installed last. It runs inside the copy of
+# fail_closed.py, which refuses what changes anything when the hook cannot judge
+# a call, is half written, or is missing (the checkout was removed, or predates
+# agent-hooks/). With no copy (a machine this installer has not run on) the entry
+# runs the hook as it is, and passes silently when that is missing too: Claude
+# Code reads a failing hook's exit 2 as a refusal, which would stop every tool
+# call. doctor.sh reports the missing hook.
+AGENT_HOOK_COMMAND='f="$HOME/.git-hooks/agent-hooks/claude-code/area-guard.py"; s="$HOME/.git-hooks/fail-closed/fail_closed.py"; [ -f "$s" ] && exec python3 "$s" "$f"; [ -f "$f" ] || exit 0; exec python3 "$f"'
 # The files a call leaves for the operator to hand to people are judged after it, whether it
 # succeeded or failed (agent-hooks/claude-code/handed.py).
 AFTER_CALL_COMMAND='f="$HOME/.git-hooks/agent-hooks/claude-code/handed.py"; [ -f "$f" ] || exit 0; exec python3 "$f"'
