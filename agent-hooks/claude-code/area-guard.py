@@ -2640,20 +2640,20 @@ OWN_CONFIG_FLAGS = frozenset(("--local", "--add", "--unset", "--unset-all", "--r
 class Vouched(NamedTuple):
     """How far the repositories a line makes may be counted as its own (OwnRepositories)."""
 
-    keys: bool      # a guard key written into one of them
-    sends: bool     # also a commit there, and a folder a `for` names among them
+    holds: bool     # a guard key written into one of them, a commit there, a folder a `for` names among them
     pushes: bool    # also a push between them: nothing on the line sets where git reads its settings
 
     def both(self, other: Vouched) -> Vouched:
         return Vouched(*(mine and theirs for mine, theirs in zip(self, other)))
 
 
-VOUCHED = Vouched(True, True, True)
-UNVOUCHED = Vouched(False, False, False)
+VOUCHED = Vouched(True, True)
+UNVOUCHED = Vouched(False, False)
 
 # What follows is the whole of what such a line may hold. Anything else, and none of the repositories
-# it makes counts as its own: a command not named here can put something of the outside where a
-# repository stands, take the repository away, or point git elsewhere.
+# it makes counts as its own, for a guard key as for a commit or a push: a command not named here can
+# put something of the outside where a repository stands, take the repository away, point git
+# elsewhere or change what lies outside the fresh folders.
 
 #: Programs that write no file by their words and set no variable.
 PLAIN_COMMANDS = frozenset((":", "true", "false", "echo", "printf", "cat", "grep", "head", "tail", "cut", "tr",
@@ -2662,7 +2662,7 @@ PLAIN_COMMANDS = frozenset((":", "true", "false", "echo", "printf", "cat", "grep
 #: What a function's `"$@"` may be handed to run: tests and a search, which write nothing whatever they get.
 RUNNABLE_COMMANDS = frozenset((":", "true", "false", "grep", "test", "[", "[["))
 #: The words `set` may take: options, never the words that become `"$@"`.
-SET_WORDS = re.compile(r"[-+](?!-)[A-Za-z]+|pipefail|errexit|nounset|xtrace")
+SET_WORDS = re.compile(r"[-+][euxo]+|pipefail|errexit|nounset|xtrace")
 #: Programs and builtins read word by word (MadeLine); no function of the line may take one of their names.
 READ_COMMANDS = frozenset(("cd", "git", "bash", "sh", "python", "python3", "env", "export", "local", "readonly",
                            "unset", "set", "shift", "trap", "mktemp", "mkdir", "chmod", "touch", "rm", "cp", "ln"))
@@ -2679,7 +2679,8 @@ OWN_CLONE_OPTIONS = frozenset(("-q", "--quiet", "--bare", "-b", "--branch"))
 OWN_PUSH_OPTIONS = frozenset(("-q", "--quiet", "-f", "--force"))
 #: Variables that change what a program, a folder name or git itself stands for.
 BARRED_NAMES = re.compile(r"GIT_(?!(?:CONFIG_GLOBAL|CONFIG_NOSYSTEM|CEILING_DIRECTORIES)$)\w*"
-                          r"|PATH|CDPATH|TMPDIR|IFS|BASH_ENV|ENV|SHELLOPTS|BASHOPTS")
+                          r"|PATH|CDPATH|TMPDIR|IFS|BASH_ENV|ENV|SHELLOPTS|BASHOPTS|PS\d|PROMPT_COMMAND|BASH_XTRACEFD"
+                          r"|EDITOR|VISUAL|PAGER|(?:LD|DYLD|PYTHON)_?\w*")
 #: Variables that move the settings of the machine git reads for a push.
 SETTINGS_NAMES = ("HOME", "XDG_CONFIG_HOME")
 #: Files that hold a repository's settings or say where its data is.
@@ -2688,11 +2689,29 @@ SETTINGS_FILES = frozenset(("config", "config.worktree", "commondir", "gitdir", 
 GIT_DATA = re.compile(r"(?<![\w.-])\.git(?![\w.-])", re.I)
 DEFAULT_ASSIGNED = re.compile(r"\$\{[A-Za-z_]\w*:?=")
 NAMES_IN = re.compile(r"\$\{?[#!]?([A-Za-z_]\w*)")
-TRAP_REMOVES = re.compile(r"rm -rf \"?\$\{?[A-Za-z_]\w*\}?\"?")
+TRAP_REMOVES = re.compile(r"rm -rf \"?\$\{?([A-Za-z_]\w*)\}?\"?")
 #: The sed scripts such a line may run: a substitution with no flag but `g`, or an address that prints or
 #: deletes. Another script may write a file or run a command.
 SED_PLAIN = re.compile(r"s([#|/,])(?:(?!\1).)*\1(?:(?!\1).)*\1g?"
-                       r"|(?:(?:\d+|\$|/[^/]*/)(?:,(?:\d+|\$|/[^/]*/))?)[pd]")
+                       r"|(?:(?:\d+|\$|/[^/\n]*/)(?:,(?:\d+|\$|/[^/\n]*/))?)[pd]")
+#: The options of `sort` such a line may give: none of them names a file or a program.
+SORT_OPTIONS = re.compile(r"-[unr]+")
+#: What an expansion may not hold: each of these has the shell evaluate a value as arithmetic or as a
+#: prompt, which runs a command written inside it (`${!x}`, `${x@P}`, `$[x]`, `${x:n}`, `${a[n]}`).
+EVALUATES = re.compile(r"\$\[|\$\{![^}]|\$\{[A-Za-z_]\w*@"
+                       r"|\$\{#?(?:[A-Za-z_]\w*|\d+|[@*])(?::(?![-+?=]|\d+(?::\d+)?\})|\[(?!(?:\d+|@|\*)\]))")
+#: `$((...))` of names, numbers and the four operations, which the reading takes where each name only
+#: ever holds a number.
+ARITHMETIC = re.compile(r"\$\(\(([\sA-Za-z_0-9+\-*/%]*)\)\)")
+A_NUMBER = re.compile(r"\d+|\$\(\(.*\)\)")
+#: The tests of `[[` that evaluate their operands as arithmetic.
+ARITHMETIC_TESTS = frozenset(("-eq", "-ne", "-lt", "-le", "-gt", "-ge", "-v", "-t"))
+#: Where a line may write that is no file of the machine.
+SINKS = ("/dev/null", "/dev/stdout", "/dev/stderr")
+#: The options of `git config` that only read.
+CONFIG_ONLY_READS = frozenset(("--get", "--get-all", "--get-regexp", "--list", "-l", "--local", "--global"))
+#: A positional parameter as a part of a path.
+ONE_POSITIONAL = re.compile(r"\$(?:[1-9](?!\d)|\{[1-9]\})")
 #: A word that is one variable, or one substitution, and nothing else.
 ONE_VARIABLE = re.compile(r"\$\{?([A-Za-z_]\w*|[0-9@*#])\}?")
 ONE_SUBSTITUTION = re.compile(r"\$\(.*\)|`.*`", re.S)
@@ -2702,8 +2721,6 @@ IDENTITY_TEXT = re.compile(r"\[user\](?:\\[nt]|(?:name|email) = [A-Za-z0-9._@-]+
 SPELLED_BY_CODE = re.compile(r"\$'[^']*\\(?![nt])")
 #: The options with which `git init` cannot fail on a folder `mktemp -d` just made.
 SURE_INIT_OPTIONS = frozenset(("-q", "--quiet", "--bare"))
-#: An expansion that evaluates a part of it as arithmetic, which can set a variable: `${x:n}`, `${x[n]}`.
-ARITHMETIC_INSIDE = re.compile(r"\$\{[A-Za-z_]\w*(?::(?![-+?=])|\[)")
 #: The mark a path starts with where it lies in a folder `mktemp -d` makes.
 IN_FRESH = "\0"
 #: The shell's own words that stand before a command, or open or close a compound one.
@@ -2727,34 +2744,38 @@ class Level:
         self.chained = False        # it holds only to the end of this `&&` list
         self.guarded: str | None = None     # the folder of a `cd X ||` waiting for its `exit`
         self.frames: list[str] = []         # open `if`, `for`, `{`, function body
+        self.opened: list[int] = []         # when each of them opened
 
 
 class MadeLine:
     """One shell line or script, read for whether the repositories it makes stay what it made them:
-    only the commands above, each in a form that cannot reach one of those repositories from outside,
-    and every commit, push, guard key and remote either named with `-C` or run where a `cd`
-    certainly stands. Raises Unvouched at the first thing it does not vouch for."""
+    only the commands above, each in a form that cannot reach one of those repositories from outside;
+    every file written, removed or linked and every git call that writes, in a fresh folder; and each
+    such git call named with `-C` or run where a `cd` certainly stands. Raises Unvouched at the first
+    thing it does not vouch for."""
 
     def __init__(self, code: str) -> None:
-        self.inline = False                             # code handed to Python on the line
-        self.settings_moved = False                     # a file written outside a fresh folder
-        self.settings_filled = False                    # text of its own put into settings git reads
-        self.made_names: set[str] = set()               # the names of the folders repositories are made at
-        self.written_names: set[str] = set()            # the names of the files written to a folder not known
+        self.settings_moved = False                     # text put into the settings git reads
         self._assigned: dict[str, list[list[str]]] = {}
         self._paths: list[str] = []                     # words that name a repository or a folder to stand in
         self._made: list[tuple[str, str]] = []          # (init or clone, the folder as written)
         self._made_certainly: set[str] = set()
-        self._written: list[tuple[str, bool, bool]] = []    # (the word, only emptied, only who commits)
+        # (the word, only emptied, only who commits, the function it stands in) of each file written
+        self._written: list[tuple[str, bool, bool, str | None]] = []
+        self._changed: list[tuple[str, str | None]] = []    # what `rm`, `mkdir` and `chmod` are given
+        self._sure_sites: dict[str, list[tuple]] = {}   # where each variable is set for certain
+        self._context: tuple = ()                       # the shells and compounds the command being read is in
+        self._firm = False                              # an assignment of that command is set wherever it goes on
+        self._counted: set[str] = set()                 # variables an arithmetic expansion reads
+        self._positional: dict[str, str | None] = {}    # variable set from `$1` -> the function it is set in
+        self._positional_functions: set[str] = set()    # functions whose arguments are part of a path
         self._copies: list[tuple[str, str]] = []        # what `cp` and `ln` take, and where they put it
         self._filled: list[str] = []                    # words of the files the line puts text of its own in
         self._ran: list[str] = []                       # words of the files of code the line runs
         self._uncertain: set[str] = set()               # variables set where the line may not set them
         self._stood_bare = False                        # a `cd` was trusted for the repository made before it
-        self._links: list[str] = []
+        self._links: list[tuple[str, str | None]] = []  # (where `ln` puts a link, the function it stands in)
         self._remotes: list[tuple[str, str]] = []       # (the repository as written, the name of a remote)
-        self._arithmetic: list[str] = []
-        self._inline_words: list[str] = []
         self._functions: set[str] = set()
         self._called: list[tuple[str, list[str]]] = []
         self._runs_arguments: dict[str, int] = {}       # function -> the shifts before its `"$@"`
@@ -2772,7 +2793,7 @@ class MadeLine:
         self._read(shell_tokens(plain_mktemp(code)), Level(), own_shell=True)
         self._close()
 
-    def _read(self, tokens: list[tuple], first: Level, *, own_shell: bool) -> None:
+    def _read(self, tokens: list[tuple], first: Level, *, own_shell: bool, outer: tuple = ()) -> None:
         levels = [first]
         words: list[str] = []
         redirects: list[tuple[str, str]] = []
@@ -2786,10 +2807,13 @@ class MadeLine:
                 inner.append(token[1])
             elif token[0] == "redirect" and at + 1 < len(tokens):
                 at += 1
+                if tokens[at][0] == "heredoc" and getattr(tokens[at][1][0], "expands", False):
+                    self._expansion(tokens[at][1][0])
                 redirects.append((token[1], tokens[at][1] if tokens[at][0] == "word" else ""))
             elif token[0] != "break" or words or redirects:
                 operator = token[1] if token[0] == "control" else ";"
-                if operator in ("&", ";;"):
+                # `((` has the shell evaluate what follows as arithmetic
+                if operator in ("&", ";;") or (operator == "(" and tokens[at - 1:at] == [("control", "(")]):
                     raise Unvouched
                 if operator == "(" and len(words) == 1 and not redirects \
                         and tokens[at + 1:at + 2] == [("control", ")")]:
@@ -2803,53 +2827,60 @@ class MadeLine:
                     # a function's body is read as one only where braces hold it
                     if (self._opening and not words) or redirects or any(word not in LEADING_WORDS for word in words):
                         raise Unvouched
-                    self._command((words, [], inner), before, operator, levels[-1], own_shell and len(levels) == 1)
+                    self._command((words, [], inner), before, operator, levels, own_shell and len(levels) == 1, outer)
                     words, inner = [], []
                     levels.append(Level(levels[-1].stand, levels[-1].stood))
                     before = operator
                 else:
-                    self._command((words, redirects, inner), before, operator, levels[-1],
-                                  own_shell and len(levels) == 1)
+                    self._command((words, redirects, inner), before, operator, levels,
+                                  own_shell and len(levels) == 1, outer)
                     if operator == ")":
                         if len(levels) == 1 or levels.pop().frames:
                             raise Unvouched
                     before = operator
                     words, redirects, inner = [], [], []
             at += 1
-        self._command((words, redirects, inner), before, "", levels[-1], own_shell and len(levels) == 1)
+        self._command((words, redirects, inner), before, "", levels, own_shell and len(levels) == 1, outer)
         if len(levels) != 1 or levels[0].frames:
             raise Unvouched
 
     def _command(self, command: tuple[list[str], list[tuple[str, str]], list[str]], before: str, after: str,
-                 level: Level, top: bool) -> None:
+                 levels: list[Level], top: bool, outer: tuple) -> None:
         words, redirects, inner = command
+        level = levels[-1]
         only_empties = words == [":"]
         names_who = len(words) == 2 and words[0] == "printf" and bool(IDENTITY_TEXT.fullmatch(words[1]))
         self._now += 1
         if any(GIT_DATA.search(word) for word in [*words, *(target for _, target in redirects)]):
             raise Unvouched
-        self._arithmetic += [word for word in words if "$((" in word or ARITHMETIC_INSIDE.search(word)
-                             or "[[" in words]
+        for word in [*words, *(target for _, target in redirects)]:
+            if getattr(word, "expands", False):
+                self._expansion(word)
         words, negated = list(words), False
         while words and words[0] in LEADING_WORDS:
             keyword = words.pop(0)
             if keyword == "if":
                 level.frames.append("if")
+                level.opened.append(self._now)
             elif keyword == "{":
                 if self._opening:
                     self._function = (self._opening, self._now)
                 level.frames.append("function" if self._opening else "group")
+                level.opened.append(self._now)
                 self._opening = None
             elif keyword in ("}", "fi", "done"):
                 if not level.frames:
                     raise Unvouched
+                level.opened.pop()
                 if level.frames.pop() == "function":
                     self._function = None
             negated = negated or keyword == "!"
         if self._opening and words:
             raise Unvouched
+        self._context = outer + tuple(part for one in levels for part in (id(one), *one.opened))
         for code in inner:
-            self._read(shell_tokens(code), Level(level.stand, level.stood), own_shell=False)
+            self._read(shell_tokens(code), Level(level.stand, level.stood), own_shell=False, outer=self._context)
+        self._context = outer + tuple(part for one in levels for part in (id(one), *one.opened))
         guarded, level.guarded = level.guarded, None
         if guarded is not None and before == "||" and words[:1] == ["exit"] and after in (";", ""):
             level.stand, level.stood, level.chained = guarded, self._now, False
@@ -2858,18 +2889,22 @@ class MadeLine:
                 raise Unvouched
             self._sure = top and not level.frames and before in STATEMENT_STARTS
             level.frames.append("for")
+            level.opened.append(self._now)
+            self._context += (self._now,)
+            self._firm = True
             self._assign(str(words[1]), [str(word) for word in words[3:]])
             words = []
         for operator, target in redirects:
             if operator in (">", ">>", ">|", "&>", "&>>", "<>") or (operator == ">&" and not target.isdigit()):
                 emptied = only_empties and operator == ">"
-                self._written.append((target, emptied, names_who))
+                self._write(target, emptied, names_who)
                 if not emptied:
                     self._filled.append(target)
         runs_always = top and not level.frames and before in STATEMENT_STARTS and after not in ("|", "|&")
         # words that are all assignments, or an export of them, stay set: an assignment ahead of a command does not
         stays = all(ASSIGNMENT.fullmatch(word) for word in words[words[:1] == ["export"]:])
         self._sure = runs_always and stays
+        self._firm = stays and before in STATEMENT_STARTS and after not in ("|", "|&")
         while words and ASSIGNMENT.fullmatch(words[0]):
             self._set(words.pop(0))
         if self._removed is not None and words:
@@ -2909,15 +2944,10 @@ class MadeLine:
             else:
                 raise Unvouched
         elif name in ("python", "python3"):
-            if fed and fed != ["<"]:
+            # code written on the line is not read: only a file of code is run
+            if (fed and fed != ["<"]) or not args or self._may_be_option(args[0]):
                 raise Unvouched
-            if args[:1] == ["-c"] and len(args) > 1:
-                self.inline = True
-                self._inline_words += args[1:]
-            elif not args or self._may_be_option(args[0]):
-                raise Unvouched
-            else:
-                self._ran.append(args[0])
+            self._ran.append(args[0])
         elif name == "env":
             while args[:1] == ["-u"] and len(args) > 1:
                 args = args[2:]
@@ -2970,11 +3000,17 @@ class MadeLine:
         elif name == "sed":
             refused = not set(options) <= {"-n", "-E", "-r"} or not operands or not SED_PLAIN.fullmatch(operands[0])
         elif name == "sort":
-            refused = any(word.startswith(("-o", "--")) for word in options)
+            refused = not all(SORT_OPTIONS.fullmatch(word) for word in options)
         elif name == "set":
-            refused = any(not SET_WORDS.fullmatch(word) or (word.startswith("-") and "a" in word) for word in args)
+            refused = not all(SET_WORDS.fullmatch(word) for word in args)
+        elif name in ("[[", "[", "test"):
+            refused = self._evaluates(name, args)
         elif name == "trap":
-            refused = len(args) != 2 or args[1] != "EXIT" or not TRAP_REMOVES.fullmatch(args[0])
+            removed = TRAP_REMOVES.fullmatch(args[0]) if len(args) == 2 and args[1] == "EXIT" else None
+            refused = removed is None
+            if removed:
+                self._change(f"${removed[1]}")
+                self._paths.append(f"${removed[1]}")
         elif name == "shift":
             # the words `"$@"` stands for are told only where every shift of a function is certain and takes one
             refused = bool(args) or bool(self._function) and self._where != ("function",)
@@ -2984,13 +3020,20 @@ class MadeLine:
             refused = any("/" in word for word in args) or not set(options) <= {"-d", "-q", "-t", "--directory"}
         elif name == "mkdir":
             refused = not set(options) <= {"-p"}
+            for word in operands:
+                self._change(word)
         elif name == "chmod":
             refused = args[:1] not in (["+x"], ["u+x"], ["a+x"])
+            for word in [] if refused else args[1:]:
+                self._change(word)
         elif name == "touch":
             refused = bool(options)
-            self._written += [(word, False, False) for word in operands]
+            for word in operands:
+                self._write(word, False, False)
         elif name == "rm":
             refused = False
+            for word in operands:
+                self._change(word)
             if any(word.startswith("--") or set(word) & set("rRd") for word in options):
                 refused = len(operands) != 1
                 self._removed = None if refused else (self._plain(operands[0]), self._where)
@@ -3000,18 +3043,55 @@ class MadeLine:
                 base = source.rstrip("/").rsplit("/", 1)[-1]
                 refused = refused or "$" in base or base in ("", ".", "..") or getattr(source, "globs", False)
                 inside = f"{operands[-1].rstrip('/')}/{base}"
-                self._written += [(operands[-1], False, False), (inside, False, False)]
+                self._write(operands[-1], False, False)
+                self._write(inside, False, False)
                 self._copies += [(source, operands[-1]), (source, inside)]
         elif name == "ln":
             refused = len(args) != 3 or args[0] != "-s"
             if not refused:
-                self._links.append(args[2])
-                self._written.append((args[2], False, False))
+                self._known(args[2])
+                self._links.append((args[2], self._function_name()))
                 self._copies.append((args[1], args[2]))
         else:
             refused = False
         if refused:
             raise Unvouched
+
+    def _function_name(self) -> str | None:
+        return self._function[0] if self._function else None
+
+    def _is_sure(self, name: str) -> bool:
+        """Whether a variable is set for certain by here: in this shell and compound, or one around it."""
+        return any(self._context[:len(site)] == site for site in self._sure_sites.get(name, []))
+
+    def _known(self, word: str) -> None:
+        """A word that names what the line changes is spelled only with variables set for certain
+        before it (`~` is HOME): else what it names as the line runs cannot be told."""
+        names = NAMES_IN.findall(word) + (["HOME"] if word.startswith("~") else [])
+        if not all(self._is_sure(name) for name in names):
+            raise Unvouched
+
+    def _write(self, word: str, emptied: bool, names_who: bool) -> None:
+        if word not in SINKS:
+            self._known(word)
+            self._written.append((word, emptied, names_who, self._function_name()))
+
+    def _change(self, word: str) -> None:
+        self._known(word)
+        self._changed.append((word, self._function_name()))
+
+    def _expansion(self, text: str) -> None:
+        """A word or a heredoc's body the shell fills in: nothing in it may have the shell evaluate a
+        value (EVALUATES), and arithmetic only of the plain form (ARITHMETIC)."""
+        plain = ARITHMETIC.findall(text)
+        if EVALUATES.search(text) or text.count("$((") != len(plain):
+            raise Unvouched
+        self._counted |= {name for inside in plain for name in re.findall(r"\b[A-Za-z_]\w*", inside)}
+
+    @staticmethod
+    def _evaluates(name: str, args: list[str]) -> bool:
+        """Whether a test has the shell evaluate an operand: `[[ x -eq y ]]`, `test -v 'a[…]'`."""
+        return bool(set(args) & (ARITHMETIC_TESTS if name == "[[" else {"-v"}))
 
     def _cd(self, args: list[str], place: tuple[str, str, bool, bool], level: Level) -> None:
         before, after, negated, top = place
@@ -3060,6 +3140,8 @@ class MadeLine:
         if not args or args[0] not in OWN_GIT_COMMANDS:
             raise Unvouched
         sub, rest = args[0], args[1:]
+        if any(word.startswith(GIT_REACHES_OUT) or (sub == "ls-remote" and word.startswith("-u")) for word in rest):
+            raise Unvouched
         moves_data = False
         if sub in ("init", "clone"):
             allowed, valued = (OWN_INIT_OPTIONS, INIT_VALUED) if sub == "init" else (OWN_CLONE_OPTIONS, CLONE_VALUED)
@@ -3084,31 +3166,39 @@ class MadeLine:
                 self._paths.append(rest[2])
             self._remotes.append((folder or level.stand or "", str(rest[1])))
             moves_data = True
-        elif sub == "config" and (written := key_write(rest)):
-            flags, positional = written
-            key = positional[0].lower() if positional else ""
-            if not flags <= OWN_CONFIG_FLAGS or len(positional) != 2 \
-                    or not (key in OWN_IDENTITY_KEYS or positional[1] in OWN_KEY_VALUES.get(key, ())):
+        elif sub == "config":
+            if written := key_write(rest):
+                flags, positional = written
+                key = positional[0].lower() if positional else ""
+                if not flags <= OWN_CONFIG_FLAGS or len(positional) != 2 \
+                        or not (key in OWN_IDENTITY_KEYS or positional[1] in OWN_KEY_VALUES.get(key, ())):
+                    raise Unvouched
+                moves_data = True
+            elif {"--unset", "--unset-all", "unset"} & set(rest):
+                moves_data = True       # a repository's own hooks path taken away (returns_to_global_hooks)
+            elif not {word for word in rest if word.startswith("-")} <= CONFIG_ONLY_READS:
                 raise Unvouched
-            moves_data = True
         elif sub == "push":
             operands, options = operands_of(rest, frozenset())
             if not options <= OWN_PUSH_OPTIONS:
                 raise Unvouched
             self._paths += [word for word in operands[:1] if "/" in word or word.startswith((".", "~", "$"))]
             moves_data = True
-        elif sub == "commit":
+        elif sub in ("commit", "add") or (sub == "branch" and any(not word.startswith("-") for word in rest)) \
+                or (sub == "tag" and rest and not {"-l", "--list"} & set(rest)):
             moves_data = True
-        elif any(word.startswith(GIT_REACHES_OUT) or (sub == "ls-remote" and word.startswith("-u"))
-                 for word in rest):
-            raise Unvouched
         if any(self._may_be_option(word) for word in rest if not word.startswith("-")):
             raise Unvouched
-        if moves_data and not (folder and self._names_a_folder(folder)):
-            if level.stand is None:
+        # a call that writes names a fresh folder, or runs where a `cd` certainly left it in one
+        if moves_data and not (folder and self._names_a_fresh_folder(folder)):
+            if folder or level.stand is None or not self._names_a_fresh_folder(level.stand):
                 raise Unvouched
             if self._function and level.stood < self._function[1]:
                 self._leans.append(self._function[1])
+
+    def _names_a_fresh_folder(self, word: str) -> bool:
+        spelled = self._spelled(word)
+        return bool(spelled) and all(path.startswith(IN_FRESH) for path in spelled)
 
     @staticmethod
     def _under(folder: str, path: str) -> str:
@@ -3129,13 +3219,21 @@ class MadeLine:
     def _assign(self, name: str, values: list[str]) -> None:
         if BARRED_NAMES.fullmatch(name) and values != [""]:
             raise Unvouched
+        if self._firm and all(self._is_sure(behind) for value in values for behind in NAMES_IN.findall(value)):
+            self._sure_sites.setdefault(name, []).append(self._context)
+        if any(ONE_POSITIONAL.search(value) for value in values):
+            self._positional[name] = self._function_name()
         self._assigned.setdefault(name, []).append(values)
         if not self._sure:
             self._uncertain.add(name)
 
-    def _spelled(self, word: str, seen: frozenset[str] = frozenset()) -> list[str] | None:
+    def _spelled(self, word: str, seen: frozenset[str] = frozenset(), *,
+                 parameters: bool = False) -> list[str] | None:
         """Every path a word may stand for, as the line sets its variables; a folder `mktemp -d`
-        makes is IN_FRESH and the variable's name. None where that cannot be told."""
+        makes is IN_FRESH and the variable's name, and with `parameters` a `$1` is the part "\1". None
+        where that cannot be told."""
+        if parameters:
+            word = ONE_POSITIONAL.sub("\1", word)
         if word.startswith("~/") or word == "~":
             word = "$HOME" + word[1:]
         found = VARIABLE.search(word)
@@ -3149,7 +3247,7 @@ class MadeLine:
             if value and fresh_folder(value) is not None:
                 values.append(IN_FRESH + name)
                 continue
-            spelled = self._spelled(value, seen | {name}) if value else None
+            spelled = self._spelled(value, seen | {name}, parameters=parameters) if value else None
             if spelled is None:
                 return None
             values += spelled
@@ -3157,11 +3255,27 @@ class MadeLine:
             values = [str(Path.home())]
         out: list[str] = []
         for value in values:
-            rest = self._spelled(word[:found.start()] + value + word[found.end():], seen)
+            rest = self._spelled(word[:found.start()] + value + word[found.end():], seen, parameters=parameters)
             if rest is None or len(out) > SPELLINGS:
                 return None
             out += rest
         return out or None
+
+    def _in_fresh(self, word: str, function: str | None) -> list[str]:
+        """Every path a word that names what the line changes stands for, all of them in fresh folders;
+        raises Unvouched where one may lie elsewhere. A `$1` may be a part of it inside a function,
+        whose arguments are then read too (_close)."""
+        paths = self._spelled(word, parameters=True)
+        if getattr(word, "globs", False) or not paths \
+                or not all(path.startswith(IN_FRESH) and ".." not in path.split("/") for path in paths):
+            raise Unvouched
+        if any("\1" in path for path in paths):
+            named = {self._positional[name] for name in self._names_behind([word]) if name in self._positional}
+            named |= {function} if ONE_POSITIONAL.search(word) else set()
+            if None in named:
+                raise Unvouched
+            self._positional_functions |= named
+        return paths
 
     def _names_behind(self, words: list[str]) -> set[str]:
         """The variables the words are spelled with, and those their values are spelled with."""
@@ -3181,22 +3295,23 @@ class MadeLine:
             raise Unvouched
         for name, args in self._called:
             if name in self._runs_arguments:
-                run = args[self._runs_arguments[name]:][:1]
-                if run and (run[0] in self._runs_arguments or run[0] not in RUNNABLE_COMMANDS | self._functions):
+                run = args[self._runs_arguments[name]:]
+                if run and (run[0] in self._runs_arguments or run[0] not in RUNNABLE_COMMANDS | self._functions
+                            or (run[0] in ("[[", "[", "test") and self._evaluates(run[0], run[1:]))):
                     raise Unvouched
         if self._leans and any(moved > min(self._leans) for moved in self._moves):
             raise Unvouched
         # a folder named by a variable is the one the walker reads only while the line sets it once
-        for name in self._names_behind([*self._paths, *(made for _, made in self._made), *self._links]):
-            if len(self._assigned.get(name, [])) > 1 or name in self._uncertain \
-                    or any(re.search(rf"(?<![$\w{{#]){name}\b", w) for w in self._arithmetic):
+        for name in self._names_behind([*self._paths, *(made for _, made in self._made),
+                                        *(word for word, _ in self._links)]):
+            if len(self._assigned.get(name, [])) > 1 or name in self._uncertain:
                 raise Unvouched
         if self._stood_bare and set(self._assigned) & {"GIT_CONFIG_GLOBAL", *SETTINGS_NAMES}:
             raise Unvouched
-        if any(self._names_behind([word]) & {name for name, sites in self._assigned.items()
-                                             if any("mktemp" in value for site in sites for value in site)}
-               or "mktemp" in word for word in self._inline_words):
-            raise Unvouched
+        for name in self._counted:
+            values = [value for site in self._assigned.get(name, []) for value in site]
+            if not values or not all(A_NUMBER.fullmatch(value) for value in values):
+                raise Unvouched
         for word in self._paths:
             if ".." in word.split("/") or getattr(word, "globs", False) \
                     or any(".." in path.split("/") for path in self._spelled(word) or []):
@@ -3219,8 +3334,13 @@ class MadeLine:
             remotes += [(path, name) for path in spelled]
         if len(set(remotes)) != len(remotes):
             raise Unvouched
-        self.made_names = {part for path in folders for part in path.split("/")[1:]}
         self._close_written(folders)
+        # what a function is handed as a part of a path climbs out of no folder
+        for name, args in self._called:
+            for word in args if name in self._positional_functions else []:
+                spelled = self._spelled(word)
+                if spelled is None or any(".." in path.split("/") for path in spelled):
+                    raise Unvouched
         # a file the line fills with text of its own and runs is code the hook has not read
         filled = {self._file_name(word) for word in self._filled if word != "/dev/null"}
         for _ in self._copies:
@@ -3242,55 +3362,36 @@ class MadeLine:
         return None if not name or "$" in name or "`" in name else name
 
     def _close_written(self, folders: list[str]) -> None:
-        """No file written, copied or linked stands where a repository is made, above it, in its
-        settings, or under a link."""
-        for word in self._links:
-            links = self._spelled(word)
-            if links is None or not all(link.startswith(IN_FRESH) for link in links):
-                raise Unvouched
-            named = [path for other in [*self._paths, *(w for w, _, _ in self._written if w != word)]
-                     for path in self._spelled(other) or []]
-            if any(path == link or path.startswith(link + "/") for link in links for path in [*folders, *named]
-                   if path != link or path in folders) \
-                    or any(link.startswith(made + "/") for link in links for made in folders):
-                raise Unvouched
-        settings = [path for value in (v for site in self._assigned.get("GIT_CONFIG_GLOBAL", []) for v in site)
-                    for path in (self._spelled(value) or [""])]
-        for word, emptied, names_who in self._written:
-            if word == "/dev/null":
-                continue
-            if getattr(word, "globs", False):
-                raise Unvouched
-            paths = self._spelled(word)
-            if paths is None or not all(path.startswith(("/", IN_FRESH)) for path in paths):
-                self.settings_moved = self.settings_moved or paths is not None
-                name = word.rsplit("/", 1)[-1]
-                if "/" not in word or "$" in name or name in ("", ".", "..") or name.lower() in SETTINGS_FILES \
-                        or "hooks" in word.lower().split("/"):
-                    raise Unvouched
-                self.written_names.add(name)
-                continue
-            for path in paths:
+        """Every file written, removed, made or linked lies in a fresh folder, none where a repository
+        is made, above it, in its settings or under a link."""
+        shared = [value for site in self._assigned.get("GIT_CONFIG_GLOBAL", []) for value in site if value]
+        settings = [path for value in shared for path in self._in_fresh(value, None)]
+        links = [path for word, function in self._links for path in self._in_fresh(word, function)]
+        touched = [path for word, function in self._changed for path in self._in_fresh(word, function)]
+        for word, emptied, names_who, function in self._written:
+            for path in self._in_fresh(word, function):
                 folder, name = os.path.dirname(path), os.path.basename(path).lower()
-                if GIT_DATA.search(path) or ".." in path.split("/") or (folder in folders and name in SETTINGS_FILES) \
+                if GIT_DATA.search(path) or (folder in folders and name in SETTINGS_FILES) \
                         or any(made == path or made.startswith(path + "/") for made in folders) \
                         or any(path.startswith(made + "/") and "hooks" in path[len(made):].lower().split("/")
                                for made in folders):
                     raise Unvouched
-                if (path in settings or name == ".gitconfig" or path.endswith("/git/config")) \
-                        and not (emptied or names_who):
-                    self.settings_filled = True
-                self.settings_moved = self.settings_moved or not path.startswith(IN_FRESH) \
-                    or (path in settings and not emptied)
+                if path in settings or name == ".gitconfig" or path.endswith("/git/config"):
+                    if not (emptied or names_who):
+                        raise Unvouched
+                    self.settings_moved = self.settings_moved or not emptied
+                touched.append(path)
+        touched += [path for word in self._paths for path in self._spelled(word) or []]
+        for at, link in enumerate(links):
+            if any(path == link or path.startswith(link + "/")
+                   for path in [*touched, *folders, *links[:at], *links[at + 1:]]) \
+                    or any(link.startswith(made + "/") for made in folders):
+                raise Unvouched
 
     def vouched(self) -> Vouched:
         moved = any(name in self._assigned and any(site != [""] for site in self._assigned[name])
                     for name in SETTINGS_NAMES)
-        shared = [path for site in self._assigned.get("GIT_CONFIG_GLOBAL", []) for value in site if value
-                  for path in (self._spelled(value) or [""])]
-        outside = not all(path.startswith(IN_FRESH) for path in shared)
-        sends = not (self.inline or outside or self.settings_filled)
-        return Vouched(True, sends, sends and not (moved or self.settings_moved))
+        return Vouched(True, not (moved or self.settings_moved))
 
 
 @functools.lru_cache(maxsize=None)
@@ -3313,9 +3414,6 @@ def vouched_for(command: str, cwd: str) -> Vouched:
         lines = [MadeLine(code) for code in codes]
     except Exception:  # noqa: BLE001 — a hook that dies lets the call through: what cannot be read is not vouched for
         return UNVOUCHED
-    # a file one script writes where no folder is known may be a folder another makes
-    if set().union(*(line.written_names for line in lines)) & set().union(*(line.made_names for line in lines)):
-        return UNVOUCHED
     return functools.reduce(Vouched.both, (line.vouched() for line in lines), VOUCHED)
 
 
@@ -3337,7 +3435,7 @@ class OwnRepositories:
     def _key(self, path: Path) -> str | None:
         """`path` as a repository the line made, or None. The folder itself, not one under it: a `cd`
         to a folder that is not there leaves git in the repository it stood in."""
-        if not self._made or not self.vouched.keys or not self._fresh(path):
+        if not self._made or not self.vouched.holds or not self._fresh(path):
             return None
         return str(path) if str(path) in self._made else None
 
@@ -3347,7 +3445,7 @@ class OwnRepositories:
         that fresh folder: a repository made under it is made in each."""
         places = [real(word) for word in words
                   if word.startswith(("/", "~")) and not UNKNOWN.search(word) and not GLOB.search(word)]
-        if not self.vouched.sends or not words or len(places) != len(words) \
+        if not self.vouched.holds or not words or len(places) != len(words) \
                 or not all(self._fresh(place) for place in places):
             return None
         return f"{next(f for f in sorted(self._folders) if str(places[0]).startswith(f))}/for.{name}"
@@ -3410,7 +3508,7 @@ class OwnRepositories:
     def push_stays(self, repo: Path, arguments: list[str]) -> bool:
         """Whether a `git push` run in `repo` sends to a repository the line made: named by its path,
         or by a remote the line gave a repository it made (`git remote add`, a clone's `origin`)."""
-        if not self._made or not (self.vouched.sends and self.vouched.pushes):
+        if not self._made or not self.vouched.pushes:
             return False
         named = push_options.remote(arguments)
         if named is None:
@@ -3680,7 +3778,7 @@ def walked(command: str, cwd: str, depth: int, given: tuple[tuple[str, str], ...
                 unread.append(str(repo))
             elif sub == "commit":
                 found.append((repo, []))
-                if elsewhere or not (vouched.sends and own.holds(repo)):
+                if elsewhere or not own.holds(repo):
                     outside.append((repo, []))
             elif sub == "push":
                 url = push_url(repo, push_options.remote(rest))
