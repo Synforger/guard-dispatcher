@@ -14,9 +14,9 @@ set -euo pipefail
 # (.github/workflows/anon-check.yml) runs THIS SAME script, so the CI and the
 # pre-commit hook can never drift — there is no second copy of the pattern.
 #
-# Word boundaries + negative lookaheads in the word list keep accessibility
-# attributes (`aria-label`, `aria-hidden`) and npm package names (`aria-query`,
-# `ark-*`) out of the false-positive lane.
+# Word boundaries + negative lookaheads in the word list keep an HTML attribute or
+# a package name that merely starts with a listed word (for a made-up word `nova`:
+# `nova-label`, `nova-query`) out of the false-positive lane.
 #
 # Called from two places:
 #   - .githooks/pre-commit       (= staged-file scan before each commit)

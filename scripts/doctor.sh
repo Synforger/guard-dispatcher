@@ -82,7 +82,13 @@ check_global() {
         printf '  %s✓%s private areas defined (%s)\n' "${GRN}" "${NC}" "${areas}"
         # Counts only: doctor runs under bootstrap, install and agents, and an area's name or a
         # document's path says what the area holds. `corpus-scan.py --status` names them.
-        python3 "$(dispatcher::guard_root)/scanners/corpus/corpus-scan.py" --summary 2>&1 | sed 's/^/    /'
+        local summary
+        summary="$(python3 "$(dispatcher::guard_root)/scanners/corpus/corpus-scan.py" --summary 2>&1)"
+        printf '%s\n' "${summary}" | sed 's/^/    /'
+        # A note, not a finding: areas with no document leave the document scan nothing to compare.
+        if [[ "${summary}" == *"): 0 documents / "* ]]; then
+            printf '  %s!%s the areas hold 0 documents — text copied from a document is compared with nothing\n' "${YEL}" "${NC}"
+        fi
     else
         printf '  %s-%s no private areas (%s) — text copied from documents is NOT checked\n' "${DIM}" "${NC}" "${areas}"
     fi

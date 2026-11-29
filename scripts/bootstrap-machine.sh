@@ -119,7 +119,7 @@ need() {
         missing=$((missing + 1))
     fi
 }
-need gitleaks        "brew install gitleaks  (secret scan in pre-commit)"
+need gitleaks        "brew install gitleaks  (secret scan in the guard repository's own commit hook and audit; the guard's machine-wide hooks run none)"
 need git-filter-repo "brew install git-filter-repo  (anon-fix range scrub)"
 need task            "brew install go-task  (Taskfile entrypoint)"
 need gh              "brew install gh  (deep audit sources 7-11)"

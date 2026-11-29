@@ -292,6 +292,25 @@ PY_STEP
     [[ "${output}" == *"agent entry guard registered (${H}/.claude-work/settings.json)"* ]]
 }
 
+@test "doctor: areas that hold no document are said in a line, which is no finding" {
+    local nothing="the areas hold 0 documents"
+    mkdir -p "${H}/org" "${H}/.config/guard"
+    printf 'company %s\n' "${H}/org" > "${H}/.config/guard/areas.txt"
+    bash "${GUARD_ROOT}/scripts/install.sh" >/dev/null
+    python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --refresh
+    run bash "${H}/.git-hooks/doctor.sh"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"${nothing}"* ]]
+    [[ "${output}" == *"doctor: clean"* ]]
+
+    printf 'the calibration table reads seventeen at dawn\n' > "${H}/org/notes.md"
+    python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --refresh
+    run bash "${H}/.git-hooks/doctor.sh"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"1 documents / "* ]]
+    [[ "${output}" != *"${nothing}"* ]]
+}
+
 @test "doctor: the operator's off switch is reported and survives a reinstall" {
     mkdir -p "${H}/org" "${H}/.config/guard" "${H}/.claude-work"
     printf 'company %s\n' "${H}/org" > "${H}/.config/guard/areas.txt"
