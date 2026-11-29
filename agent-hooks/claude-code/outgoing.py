@@ -10,6 +10,13 @@ judgement in `scanners/destinations/send-scan.py`, which decides as for a push (
   of an Office document or a PDF is taken out of it). A file whose text cannot be taken out
   (too large, or not text) is refused once the session has read inside an area or when the file
   sits inside one; otherwise it passes unscanned.
+- RemoteTrigger, DesignSync, SendToProject and PushNotification are named by the tool; their
+  payload is every string of the call. PushNotification goes to the operator's own devices and has
+  no default line: it is judged once a line of destinations.txt names it. A DesignSync upload
+  names its files by a `localPath` under the plan's `localDir`, which the upload does not repeat:
+  the guard reads them from the folder the call is typed in, so a plan with another `localDir`, an
+  upload whose file is not there and encoded contents are bodies it cannot know. The `paths` of a
+  DesignSync call name remote files.
 - WebFetch and WebSearch are named by the tool; their payload is the URL, the prompt and the query.
   A WebFetch whose host a `host:` line of destinations.txt names is named `host:<host>` instead, as
   a `curl` reading it is: a site sits where its line puts it.
@@ -40,8 +47,8 @@ was shown, so it never sends there. What a send there carries gets the word list
 private-document scan: the operator reads it before it reaches people (see send-scan.py).
 
 A reading call (a tool whose name says it reads: the first verb among its words is get / list /
-search / read / fetch / query / view / find / export / ..., not create / update / send / ...; or an
-Artifact tool's reading action) still hands the service its own
+search / read / fetch / query / view / find / export / ..., not create / update / send / ...; or a
+reading action of the Artifact tools, RemoteTrigger or DesignSync) still hands the service its own
 strings -- a search term, a query, a URL -- so those are scanned, but the files it names are not
 read, and a destination blocked for sending still takes reads. A local path in a call's arguments
 (a file to upload, a folder to save into) is not what the service receives: the files' text is. A network command without a body
@@ -124,11 +131,25 @@ WRITING = frozenset({"create", "update", "delete", "remove", "add", "send", "pos
 READS_WITH = {"suggest": frozenset({"time", "times", "slot", "slots", "availability"})}
 # Tools of the host (not MCP) that send to a service. WebFetch and WebSearch fetch, but the URL,
 # the prompt and the query they carry reach the search or fetch service, so they are sends.
-HOST_SENDERS = {"Artifact", "ArtifactData", "ArtifactComments", "WebFetch", "WebSearch"}
+HOST_SENDERS = {"Artifact", "ArtifactData", "ArtifactComments", "WebFetch", "WebSearch", "RemoteTrigger",
+                "DesignSync", "SendToProject", "PushNotification"}
 # The file tools that write, and the input keys holding the text they write (MultiEdit's is a list).
 FILE_WRITES = {"Write": ("content",), "Edit": ("new_string",), "MultiEdit": (), "NotebookEdit": ("new_source",)}
 ARTIFACT_READING = {"read", "list", "open", "quickstart"}
-ARTIFACT_DATA_READING = {"get", "list", "query"}
+# A tool of the host whose call says what it does in one argument: (that argument, its values that
+# only read). A call without one of them sends.
+READING_VALUES = {
+    "ArtifactData": ("action", frozenset({"get", "list", "query"})),
+    "ArtifactComments": ("action", frozenset({"read", "list", "watch", "unwatch"})),
+    "RemoteTrigger": ("action", frozenset({"list", "get", "list_runs", "get_run_log"})),
+    "DesignSync": ("method", frozenset({"list_projects", "get_project", "list_files", "get_file"})),
+}
+# Why a DesignSync call's files cannot be known, and what to do about it.
+UPLOAD_ELSEWHERE = "an upload's localPath is not a file under the folder the call is typed in, so the plan's " \
+                   "localDir is not known"
+PLAN_ELSEWHERE = "the plan's localDir is not the folder the call is typed in, and its uploads do not repeat it"
+UPLOAD_ENCODED = "a file's contents are given encoded"
+UPLOAD_REMEDY = "Run from the folder that holds the files, leave localDir out, and name each file by localPath"
 # The name of an argument whose value names an object the service holds: its last word is `id`
 # or `ids` (`id`, `file_id`, `file-ID`, `fileId`, `documentIDs`). A name that only ends in those
 # letters (`valid`, `android`) is not one.
@@ -267,10 +288,10 @@ def shell_words(command: str) -> list[str]:
 def reads_only(tool: str, args: dict) -> bool:
     if tool == "Artifact":
         return (args.get("action") or "publish") in ARTIFACT_READING or args.get("action") in {"delete", "pin", "unpin"}
-    if tool == "ArtifactData":
-        return args.get("action") in ARTIFACT_DATA_READING
-    if tool == "ArtifactComments":
-        return args.get("action") in {"read", "list", "watch", "unwatch"}
+    if tool in READING_VALUES:
+        argument, reading = READING_VALUES[tool]
+        value = args.get(argument)
+        return isinstance(value, str) and value in reading
     words = [word.lower() for word in TOOL_WORD.findall(tool.rsplit("__", 1)[-1])]
     for at, word in enumerate(words):
         if word in READING:
@@ -339,6 +360,28 @@ def local_files(args: dict, cwd: str) -> list[Path]:
     return found
 
 
+def design_uploads(args: dict, cwd: str) -> tuple[list[Path], str | None]:
+    """(the local files a DesignSync call uploads, why they cannot all be known). Only `finalize_plan`
+    names the folder uploads are read from (`localDir`); each `localPath` of a later upload is read
+    from the folder the call is typed in, so a plan may read from that folder alone."""
+    here = resolved(Path(cwd))
+    folder = args.get("localDir")
+    if isinstance(folder, str) and resolved(here / os.path.expanduser(folder)) != here:
+        return [], PLAN_ELSEWHERE
+    found: list[Path] = []
+    entries = args.get("files")
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("encoding"):
+            return found, UPLOAD_ENCODED
+        if isinstance(local := entry.get("localPath"), str):
+            if not (path := here / os.path.expanduser(local)).is_file():
+                return found, UPLOAD_ELSEWHERE
+            found.append(path)
+    return found, None
+
+
 class Send(NamedTuple):
     dest: str                            # the destination's name (a tool name, or host:<name>)
     payload: str                         # every text the send carries, files' text included
@@ -348,6 +391,7 @@ class Send(NamedTuple):
     handles: str = ""                    # the ids it names objects of the service by: not text it carries
     arguments: dict = {}                 # a reading call's arguments by name, matched by reads.txt (read only)
     because: str = ""                    # why the guard counts it as a send, when the call does not say it
+    remedy: str = ""                     # what to do about an `unknown` body, when a command's advice is not it
 
 
 @functools.lru_cache(maxsize=None)
@@ -457,14 +501,16 @@ def tool_send(tool: str, args: dict, cwd: str, send_scan: Path, tabs: dict | Non
     if reads_only(tool, args):
         # A search term, a query or a URL still reaches the service; the files named are not uploaded.
         return Send(name, "\n".join(texts), [], reading=True, handles=named)
+    files, unknown = design_uploads(args, cwd) if tool == "DesignSync" else (local_files(args, cwd), None)
     unreadable = []
-    for p in local_files(args, cwd):
+    for p in files:
         text, why = file_text(p, send_scan)
         if text is None:
             unreadable.append((p, why))
         else:
             texts.append(text)
-    return Send(name, "\n".join(texts), unreadable, handles=named)
+    return Send(name, "\n".join(texts), unreadable, unknown, handles=named,
+                remedy=UPLOAD_REMEDY if unknown else "")
 
 
 def body_text(tool: str, flag: str, value: str, cwd: str, send_scan: Path) -> tuple[str, list[tuple[Path, str]]]:
@@ -1318,8 +1364,9 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
             if why:
                 return f"outgoing: not sent to {name}: {why}"
         if unknown:
-            instead = ("Write the body in the command (`-d '...'`), where the shown call holds it" if ordered
-                       else "Write the body to a file and send that file instead")
+            instead = send.remedy or (
+                "Write the body in the command (`-d '...'`), where the shown call holds it" if ordered
+                else "Write the body to a file and send that file instead")
             return (f"outgoing: not sent to {name}: its body is only known when the command runs ({unknown}), "
                     f"so it cannot be scanned. {instead}")
         for path, why in unreadable:
