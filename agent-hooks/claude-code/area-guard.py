@@ -106,13 +106,14 @@ import re
 import shlex
 import sys
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "git-hooks" / "_internal"))
+import agent_roots  # noqa: E402
 import area_roles  # noqa: E402
 import children  # noqa: E402
 import code_writes  # noqa: E402
@@ -222,12 +223,123 @@ RUNS_BODY = re.compile(r"(?:\S*/)?(?:(?:ba|z|da|k)?sh|python[\d.]*|node|perl|rub
 # another language is code the guard reads as that language (code_paths, code_writes), not as words.
 RUNS_SHELL_BODY = re.compile(r"(?:\S*/)?(?:(?:ba|z|da|k)?sh|eval|xargs|source|\.)")
 PASSES_ON = {"sudo", "env", "command", "exec", "nohup", "time", "nice"}
+# The names a program reads its own standard input by.
+STDIN_FILES = {"/dev/stdin", "/dev/fd/0", "-"}
+# Programs whose `exec` hands what they are fed to a program inside a container.
+CONTAINER_TOOLS = {"docker", "podman", "kubectl"}
+# A `cat` inside a command or process substitution, up to where its heredoc opens.
+SUBSTITUTED_CAT = re.compile(r"(?:\$\(|<\()\s*(?:\S*/)?cat\b[^()`;&|\n]*$")
+# A word ahead of a substitution, cut at what ends a command or redirects and at the quote around it.
+OUTER_WORD = re.compile(r"""[^\s;&|()<>"\\]+""")
+# Stands for a heredoc's opening while the words of its command are read.
+OPENING_MARK = "__GUARD_HEREDOC__"
+# The time a crontab line begins with: five fields, or one `@reboot` and its kind.
+CRON_FIELD = r"(?:\*|\d+|[A-Za-z]{3})(?:[-/,](?:\*|\d+|[A-Za-z]{3}))*"
+CRON_TIME = re.compile(rf"(?m)^[ \t]*(?:@[A-Za-z]+|(?:{CRON_FIELD}[ \t]+){{4}}{CRON_FIELD})[ \t]+")
 
 
-def heredocs(command: str):
-    """Each heredoc of the command, in order: (where the line that opens it ends, where its body
-    ends, the program it feeds)."""
+class Heredoc(NamedTuple):
+    """A heredoc of a command line, and who runs its body."""
+
+    opening_start: int
+    opening_end: int
+    line_end: int
+    body_end: int
+    program: str    # the program it feeds; `sh` when `runner` runs the body as shell
+    runner: str     # what runs the body as shell though the program fed is not named one, or ""
+    runs_at: int    # for a runner, where the body is read as run: its opening, or the word ahead of `$(cat`
+
+
+def marked_command(line: str) -> list[str] | None:
+    """The other words of the command that holds the word OPENING_MARK in `line` (a command with its
+    earlier heredoc bodies taken out). None when the mark is no word there: inside quotes or a
+    comment, or in a line that cannot be split."""
+    try:
+        for words, _, _, _ in stepped_commands(line):
+            if OPENING_MARK in words:
+                return [word for word in words if word != OPENING_MARK]
+    except ValueError:
+        pass
+    return None
+
+
+def crontab_reads_stdin(args: list[str]) -> bool:
+    """Whether crontab is handed no file but its standard input (`-`, or no file at all)."""
+    files, takes_user = [], False
+    for word in args:
+        if takes_user:
+            takes_user = False
+        elif word == "-u":
+            takes_user = True
+        elif word == "-" or not word.startswith("-"):
+            files.append(word)
+    return files in ([], ["-"])
+
+
+def xargs_place(words: list[str]) -> int | None:
+    """Where `xargs` stands as the program of a command, past what runs it, or None."""
+    return next((at for at, word in enumerate(words)
+                 if os.path.basename(word) == "xargs" and not program_of(words[:at + 1])[0]), None)
+
+
+def fed_program(words: list[str], ahead: str) -> str:
+    """The program a heredoc feeds: the one of the command that holds its opening (`words`), past
+    what runs it (`sudo -u root`, `timeout 5`: program_of). `xargs` is that program itself: what it
+    is fed are the words of the command it runs. Where the words tell no program (none could be
+    split off, or `eval` hands them on), it is the first word after the last break in `ahead` (the
+    line up to the opening) that is no assignment and passes nothing on."""
+    if (at := xargs_place(words)) is not None:
+        return words[at]
+    if program := program_of(words)[0]:
+        return program[0]
+    segment = re.split(r"[;&|(\n]", ahead)[-1].split()
+    return next((word for word in segment if "=" not in word and word not in PASSES_ON), "")
+
+
+def stdin_runner(words: list[str]) -> str:
+    """The program of a command that runs what it is fed as shell though it is not named a shell
+    (`source /dev/stdin`, `at`, `crontab -`, `xargs sh -c`, `docker exec ... sh`), or ""."""
+    names = [os.path.basename(word) for word in words]
+    if (at := xargs_place(words)) is not None:
+        shell = next((i for i in range(at + 1, len(names)) if SHELL_CODE.fullmatch(names[i])), len(names))
+        return names[at] if any(re.fullmatch(r"-[A-Za-z]*c", word) for word in words[shell + 1:]) else ""
+    program = program_of(words)[0]
+    if not program:
+        return ""
+    tool, args = os.path.basename(program[0]), program[1:]
+    if tool in ("source", "."):
+        files = args[1:] if args[:1] == ["--"] else args
+        runs = bool(files) and files[0] in STDIN_FILES
+    elif tool == "crontab":
+        runs = crontab_reads_stdin(args)
+    elif tool in CONTAINER_TOOLS:
+        runs = "exec" in args and any(SHELL_CODE.fullmatch(os.path.basename(word))
+                                      for word in args[args.index("exec") + 1:])
+    else:
+        runs = tool in ("at", "batch")
+    return tool if runs else ""
+
+
+def substitution_runner(before: str) -> int | None:
+    """Where in `before` (a command up to a heredoc's opening) the word stands that runs what a
+    substituted `cat` writes: `eval "$(cat`, `source <(cat`, `bash -c "$(cat`. None otherwise."""
+    cat = SUBSTITUTED_CAT.search(before)
+    if not cat:
+        return None
+    words = list(OUTER_WORD.finditer(before[:cat.start()]))
+    if words and words[-1].group() == "--":
+        words.pop()
+    if words and words[-1].group() in RUNS_SHELL:
+        return words[-1].start()
+    while words and words[-1].group().startswith("-"):
+        words.pop()
+    return words[-1].start() if words and SHELL_CODE.fullmatch(os.path.basename(words[-1].group())) else None
+
+
+def read_heredocs(command: str) -> Iterator[Heredoc]:
+    """Each heredoc of the command as a Heredoc, in order. Who runs a body is told here alone."""
     pos = 0
+    outside: list[str] = []     # the command before `pos`, its heredoc bodies taken out
     while (m := HEREDOC.search(command, pos)):
         line_end = command.find("\n", m.end())
         if line_end < 0:
@@ -235,9 +347,32 @@ def heredocs(command: str):
         tabs = r"\t*" if m.group(1) else ""
         end = re.compile(rf"^{tabs}{re.escape(m.group(3))}[ \t]*$", re.M).search(command, line_end + 1)
         body_end = end.start() if end else len(command)
-        segment = re.split(r"[;&|(\n]", command[:m.start()])[-1].split()
-        yield line_end, body_end, next((w for w in segment if "=" not in w and w not in PASSES_ON), "")
+        before = "".join(outside)
+        word_at = substitution_runner(command[pos:m.start()])
+        # code is written ahead of that word only where a word of the line can stand
+        if word_at is not None and marked_command(f"{before}{command[pos:pos + word_at]} {OPENING_MARK}") is not None:
+            program, runner, runs_at = "sh", "cat", pos + word_at
+        else:
+            line = f"{before}{command[pos:m.start()]} {OPENING_MARK} {command[m.end():line_end]}"
+            words = marked_command(line) or []
+            runner, runs_at = stdin_runner(words), m.start()
+            program = "sh" if runner else fed_program(words, command[:m.start()])
+        yield Heredoc(m.start(), m.end(), line_end, body_end, program, runner, runs_at)
+        outside.append(command[pos:line_end + 1])
         pos = body_end
+
+
+def heredocs(command: str) -> Iterator[tuple[int, int, str]]:
+    """Each heredoc of the command, in order: (where the line that opens it ends, where its body
+    ends, the program it feeds, or `sh` when another runs the body as shell: read_heredocs)."""
+    for found in read_heredocs(command):
+        yield found.line_end, found.body_end, found.program
+
+
+def body_of(command: str, found: Heredoc) -> str:
+    """A heredoc's body as what reads it takes it: a crontab's lines without the times they begin with."""
+    body = command[found.line_end + 1:found.body_end]
+    return CRON_TIME.sub("", body) if found.runner == "crontab" else body
 
 
 def strip_heredocs(command: str, *, shell_only: bool = False) -> str:
@@ -681,10 +816,10 @@ def simple_commands(line: str):
 def split_heredocs(text: str) -> tuple[str, list[tuple[str, str]]]:
     """(the command line without the bodies of its heredocs, each body with the program it feeds)."""
     line, fed, pos = [], [], 0
-    for line_end, body_end, program in heredocs(text):
-        line.append(text[pos:line_end + 1])
-        fed.append((os.path.basename(program), text[line_end + 1:body_end]))
-        pos = body_end
+    for found in read_heredocs(text):
+        line.append(text[pos:found.line_end + 1])
+        fed.append((os.path.basename(found.program), body_of(text, found)))
+        pos = found.body_end
     line.append(text[pos:])
     return "".join(line), fed
 
@@ -692,16 +827,24 @@ def split_heredocs(text: str) -> tuple[str, list[tuple[str, str]]]:
 def shell_heredocs_as_code(command: str) -> str:
     """The command with each heredoc that feeds a shell written as that shell's `-c` string
     (`bash <<'SH' ... SH` is `bash -c '...'`), so what it runs is read where the command stands
-    when it reaches it, as a `-c` string is. The terminator line stays and reads as a word."""
-    out, kept_to, scanned = [], 0, 0
-    for line_end, body_end, program in heredocs(command):
-        opening = HEREDOC.search(command, scanned)
-        scanned = body_end
-        if opening and SHELL_CODE.fullmatch(os.path.basename(program)):
-            out.append(command[kept_to:opening.start()])
-            out.append("-c " + shlex.quote(command[line_end + 1:body_end]))
-            out.append(command[opening.end():line_end + 1])
-            kept_to = body_end
+    when it reaches it, as a `-c` string is. A body another runs as shell (read_heredocs) is
+    written as an `sh -c` of its own: after the command fed (`at now ; sh -c '...'`), or ahead of
+    the word that runs a substituted `cat`, outside the quotes around it (`sh -c '...'; eval
+    "$(cat ...)"`). The terminator line stays and reads as a word."""
+    out, kept_to = [], 0
+    for found in read_heredocs(command):
+        if not SHELL_CODE.fullmatch(os.path.basename(found.program)):
+            continue
+        code = "-c " + shlex.quote(body_of(command, found))
+        out.append(command[kept_to:found.runs_at])
+        if not found.runner:
+            out.append(code)
+        elif found.runs_at == found.opening_start:
+            out.append("; sh " + code)
+        else:
+            out.append(f"sh {code}; " + command[found.runs_at:found.opening_start])
+        out.append(command[found.opening_end:found.line_end + 1])
+        kept_to = found.body_end
     out.append(command[kept_to:])
     return "".join(out)
 
@@ -1513,6 +1656,55 @@ def ran_scripts_with_arguments(command: str, cwd: str, depth: int = 0, *,
     return distinct(found)
 
 
+#: Programs that copy what files hold and print none of their names: the files `cat` is given, and
+#: all but the last that `cp` and `mv` are given, are read.
+COPIERS = {"cat", "cp", "mv"}
+
+
+@functools.lru_cache(maxsize=None)
+def read_or_run_paths(command: str, cwd: str, depth: int = 0) -> tuple[str, ...]:
+    """The words of a command that stand where a path is only read or run, following where the
+    command stands and the command lines it hands on, as ran_scripts does: each program, the file of
+    code it runs and the files that code is handed, the file of a `<` redirection, and the files
+    `cat`, `cp` and `mv` copy. The folder of a `cd` is not one: whatever the command runs there can
+    print where it stands (`pwd`, `env`, `ls ..`). A program or a script that prints its own path or
+    the names of the files it is handed is not told apart from one that does not."""
+    line, _ = split_heredocs(spell_home(in_run_order(command)))
+    try:
+        steps = list(stepped_commands(line))
+    except ValueError:
+        return ()
+    found: list[str] = []
+    standing = Standing(cwd)
+    for index, (words, redirects, _, ended_by) in enumerate(steps):
+        rest, lines, nested = program_words(words)
+        for code in [*lines, *map(shlex.join, nested)] if depth < NESTED else []:
+            found += read_or_run_paths(code, standing.here, depth + 1)
+        found += [target for operator, target in redirects if operator == "<"]
+        if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
+            tool, here = os.path.basename(rest[0]), standing.here
+            found.append(rest[0])
+            fed = fed_files(redirects, steps[index - 1] if index else None)
+            if readings := script_files.ran_with_arguments(rest, here, fed):
+                # Each reading takes the same words of the line as its arguments: they are counted once.
+                arguments = readings[0][2]
+                at = len(rest) - len(arguments) - 1
+                handed = [rest[at]] if at > 0 else []
+                found += [word for word in [*handed, *arguments] if os.path.isfile(os.path.join(here, word))]
+            elif depth < NESTED and SHELL_CODE.fullmatch(tool):
+                codes = [rest[at + 1] for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
+                for code in codes:
+                    found += read_or_run_paths(code, here, depth + 1)
+            elif tool in COPIERS:
+                files = [word for word in rest[1:] if not word.startswith("-")]
+                found += files if tool == "cat" else files[:-1]
+        if ended_by == "(":
+            standing.open()
+        elif ended_by == ")":
+            standing.close()
+    return tuple(found)
+
+
 def write_targets(command: str, cwd: str) -> list[Path]:
     """Paths a Bash command names as a place it writes (see named)."""
     return named(command, cwd)[0]
@@ -1734,6 +1926,10 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
                 resolved, written = spelled(name, here)
                 paths.append(resolved)
                 orders.append(FolderOrder(resolved, written, RECORDS))
+            for line in code_writes.python.commands_run(code_writes.python.with_arguments(code, words)):
+                written, removed, folders = named_with_folders(line, here)
+                paths += [*written, *removed]
+                orders += folders
         elif script_arguments.writes_where_told(program, code):
             writes_all(words, here)
     return paths, orders
@@ -2256,8 +2452,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                     value, i = (args[i + 1] if i + 1 < len(args) else ""), i + 1
                 elif flag.startswith("-c") and not flag.startswith("--") and len(flag) > 2:
                     flag, value = "-c", args[i][2:]
-                if flag in ("-c", "--config-env") and value.lower().startswith(HOOKS_PATH):
-                    hooks_off = f"git {flag} core.hooksPath"
+                if flag in ("-c", "--config-env") and value.lower().startswith(ONE_CALL_KEYS):
+                    hooks_off = f"git {flag} {value.split('=', 1)[0]}"
                 if flag == "-C" and value:
                     repo, place = real(value, str(repo)), unknown(value, place)
                 elif flag == "--work-tree" and value:
@@ -2521,19 +2717,206 @@ def area_word_lists(targets: list[Path], areas) -> dict[str, tuple[Path, Path]]:
     return found
 
 
+# Words at the head of a command that open and close a compound command. What feeds a loop or a group
+# is written after its close (`done <<< x`, `} < f`), so a write inside one is read up to the close.
+COMPOUND_OPENS = {"if", "while", "until", "for", "select", "case", "{"}
+COMPOUND_CLOSES = {"fi", "done", "esac", "}"}
+# Commands whose effect comes later in the line than where they stand: a trap runs when the shell
+# ends, a coprocess reads what is written to it afterwards, and the others leave what they run behind
+# them (detached, scheduled, handed to a service).
+DEFERRED = {"trap", "coproc", "disown", "setsid", "screen", "tmux", "at", "batch", "launchctl"}
+# What in the code of another language starts a process that may outlive the line's next commands.
+SPAWNS = re.compile(r"\b(?:subprocess|Popen|os\.(?:system|popen|fork\w*|spawn\w*|exec\w*|posix_spawn\w*)"
+                    r"|multiprocessing|threading|child_process|setTimeout|setInterval|daemon|nohup)\b")
+
+
+def compound_nesting(words: list[str]) -> int:
+    """How many compound commands the head of a command opens (> 0) or closes (< 0)."""
+    change = 0
+    for word in words:
+        if word in COMPOUND_OPENS:
+            change += 1
+        elif word in COMPOUND_CLOSES:
+            change -= 1
+        elif word not in KEYWORDS:
+            break
+        if word in ("for", "select", "case"):
+            break
+    return change
+
+
+def step_acts_later(steps: list, at: int) -> bool:
+    """Whether a command of a line (a step as stepped_commands gives it) acts later in the line than
+    where it stands: sent to the background, a function defined, an `exec` that only opens a file, a
+    trap, a coprocess, or a program that leaves what it runs behind it (DEFERRED)."""
+    words, redirects, _, ended_by = steps[at]
+    head = program_words(words)[0]
+    defines = bool(words) and ended_by == "(" and at + 1 < len(steps) \
+        and not steps[at + 1][0] and steps[at + 1][3] == ")"
+    opens_only = not head and bool(redirects) and any(os.path.basename(word) == "exec" for word in words)
+    return ended_by == "&" or defines or opens_only or "function" in words[:1] \
+        or any(os.path.basename(word) in DEFERRED for word in words[:len(words) - len(head) + 1])
+
+
+def acts_later(command: str, cwd: str, depth: int = 0) -> bool:
+    """Whether a command line holds a command that acts later (step_acts_later), at any depth of what
+    it runs (code_acts_later). A line that cannot be split is taken to."""
+    line, _ = split_heredocs(spell_home(in_run_order(command)))
+    try:
+        steps = list(stepped_commands(line))
+    except ValueError:
+        return True
+    return any(step_acts_later(steps, at) for at in range(len(steps))) or code_acts_later(command, cwd, depth)
+
+
+def code_acts_later(command: str, cwd: str, depth: int = 0) -> bool:
+    """Whether what a command line hands on to run acts later: a command line it hands on (`eval`,
+    `trap`, `env -S`, `watch`, `find -exec`), a shell's `-c` string, a heredoc or a here-string fed to a
+    shell, or a shell script it runs, that holds a command that acts later (acts_later); or the code
+    of another language it runs, that starts a process (SPAWNS). Deeper than NESTED it is taken to."""
+    if depth >= NESTED:
+        return True
+    line, fed = split_heredocs(spell_home(in_run_order(command)))
+    try:
+        steps = list(stepped_commands(line))
+    except ValueError:
+        return True
+    shells = [body for program, body in fed if SHELL_CODE.fullmatch(program)]
+    for words, _, here_string, _ in steps:
+        head, lines, nested = program_words(words)
+        shells += [*lines, *map(shlex.join, nested)]
+        if head and SHELL_CODE.fullmatch(os.path.basename(head[0])):
+            shells += [head[i + 1] for i, word in enumerate(head[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
+            shells += [here_string] if here_string is not None else []
+    shells += [code for program, code, _ in ran_scripts(command, cwd) if SHELL_CODE.fullmatch(os.path.basename(program))]
+    others = [code for _, code, _ in handed_code(command, cwd)]
+    return any(SPAWNS.search(code) for code in others) or any(acts_later(code, cwd, depth + 1) for code in shells)
+
+
+# Programs that write what the files they are handed hold, and never their names (GNU sed's `F` writes
+# a name, so gsed is not one). head and tail name each file when handed several or told to (`-v`), so
+# only one file, unnamed, is theirs.
+WRITES_CONTENT = {"cat", "tac", "sed", "sort", "uniq", "cut", "rev", "fold", "iconv", "base64"}
+WRITES_CONTENT_OF_ONE = {"head", "tail"}
+NAMES_FILES = re.compile(r"--verbose|-[A-Za-z0-9]*v[A-Za-z0-9]*")
+# A redirection of the standard error (`2>`, `2>&1`, `&>`, `|&`): a program's error names the file it
+# could not read, so the files it is handed may then be written as names.
+ERRORS_REDIRECTED = re.compile(r"(?<![\w$])2>|&>|>&|\|&")
+
+
+def put_words(words: list[str], head: list[str], here: str, *, errors_redirected: bool = False) -> list[str]:
+    """The words of a command that can be put where it writes. A copy (cp, mv, install, ln) puts the
+    last name of each path it is handed, not the folders above it. A program that writes what a file
+    holds (WRITES_CONTENT) puts none of the files it is handed that are there now: what it writes of
+    them is not seen, as what any program reads is not -- unless the line redirects the standard error
+    (`errors_redirected`), where an error names the file, or a sed script holds an `F` (GNU sed writes
+    the file's name). Any other command puts its words whole (an `echo /x` writes `/x`)."""
+    tool = os.path.basename(head[0]) if head else ""
+    lead = words[:len(words) - len(head)]
+    if tool in COPIES:
+        return lead + [head[0]] + [word if word.startswith("-") else os.path.basename(word.rstrip("/"))
+                                   for word in head[1:]]
+    if tool in WRITES_CONTENT | WRITES_CONTENT_OF_ONE and not errors_redirected:
+        files = [word for word in head[1:] if not word.startswith("-") and Path(real(word, here)).is_file()]
+        names = tool == "sed" and any("F" in word for word in head[1:] if word not in files)
+        if not names and (tool in WRITES_CONTENT
+                          or (len(files) == 1 and not any(NAMES_FILES.fullmatch(word) for word in head[1:]))):
+            return lead + [word for word in head if word not in files]
+    return list(words)
+
+
+def writing_parts(command: str, cwd: str, holds, *, mask: Callable[[str], str] | None = None) -> list[str]:
+    """What a command line puts where `holds` says yes, read command by command as the shell runs
+    them (a `cd` moves the rest, a subshell gives the place back): every command from the head of the
+    line up to the last one that writes there, and up to the close of the loop or group around it.
+    What is written comes in through those commands: a variable set before, an earlier stage of a
+    pipe, a file written first and then moved. Of each, its words (a copy's paths by their last name,
+    the files a program that writes what they hold reads not at all, a `cd` by the folder it goes to, which `pwd` writes), the heredocs and here-strings fed to it and the code of the scripts it runs.
+    The commands after are not what is written. The whole line and the code it runs are read when the
+    line cannot be split, when nothing in it is seen to write there command by command, when its
+    loops and groups do not close, and when a command within that stretch acts later in the line
+    (one sent to the background, a trap, a function defined, an `exec` that only opens a file), or
+    hands on to run what does, at any depth (code_acts_later). `mask` is put over what comes from the
+    line itself (its words, heredocs and here-strings), not over the code of the scripts it runs."""
+    mask = mask or (lambda line: line)
+    whole = [mask(command), *(code for _, code, _ in ran_scripts(command, cwd))]
+    line, fed = split_heredocs(spell_home(in_run_order(command)))
+    try:
+        steps = list(stepped_commands(line))
+    except ValueError:
+        return whole
+    standing = Standing(cwd)
+    bodies = list(fed)
+    errors_redirected = bool(ERRORS_REDIRECTED.search(line))
+    puts: list[list[str]] = []
+    writes: list[bool] = []
+    acts_later_at: list[bool] = []
+    depths: list[int] = []
+    depth = 0
+    for at, (words, redirects, here_string, ended_by) in enumerate(steps):
+        count = sum(1 for operator, _ in redirects if operator in ("<<", "<<-"))
+        mine, bodies = bodies[:count], bodies[count:]
+        head = program_words(words)[0]
+        later = step_acts_later(steps, at)
+        put: list[str] = []
+        writing = False
+        if head and standing.move(os.path.basename(head[0]), head[1:]):
+            # Where the line stands can be written from there on (`pwd`, `env`, `ls ..`): the folder is put.
+            put = [mask(word) for word in words]
+        elif words or redirects or mine or here_string is not None:
+            step = " ".join(shlex.quote(word) for word in words) + "".join(
+                f" {operator} {shlex.quote(target)}" for operator, target in redirects if operator not in ("<<", "<<-"))
+            step += "".join(f" <<'GUARD_BODY_{n}'\n{body}\nGUARD_BODY_{n}" for n, (_, body) in enumerate(mine))
+            if here_string is not None:
+                step += f" <<< {shlex.quote(here_string)}"
+            writing = any(holds(target) for target in write_targets(step, standing.here))
+            later = later or code_acts_later(step, standing.here)
+            put = [mask(part) for part in put_words(words, head, standing.here, errors_redirected=errors_redirected)] \
+                + [mask(body) for _, body in mine] \
+                + ([mask(here_string)] if here_string is not None else []) \
+                + [code for _, code, _ in ran_scripts(step, standing.here)]
+        puts.append(put)
+        writes.append(writing)
+        acts_later_at.append(later)
+        depth += compound_nesting(words) + (ended_by == "(") - (ended_by == ")")
+        depths.append(depth)
+        if ended_by == "(":
+            standing.open()
+        elif ended_by == ")":
+            standing.close()
+    last = max((at for at, writing in enumerate(writes) if writing), default=None)
+    end = None if last is None else next((at for at in range(last, len(steps)) if depths[at] == 0), None)
+    # What ends a subshell stands after its `)` with no words of its own (`( … ) &`, `( … ) > f`).
+    while end is not None and end + 1 < len(steps) and not steps[end + 1][0]:
+        end += 1
+    if end is None or min(depths) < 0 or any(acts_later_at[:end + 1]):
+        return whole
+    return [part for put in puts[:end + 1] for part in put]
+
+
 def area_words_refusal(tool: str, args: dict, cwd: str, areas) -> str | None:
     """Why what a call writes into an area's folders may not go there, or None: it holds a word of
     that area's own list (area_word_lists), as a send to that area would. What is read is what the
-    call puts there: the text an Edit or a Write writes, and for a command its line and the code of
-    the scripts it runs (a heredoc, a `sed` expression, a program's strings). What a program reads
-    from elsewhere and writes is not seen."""
+    call puts there: the text an Edit or a Write writes, and for a command its line up to the last
+    command that writes there (writing_parts: their words, what is fed to them, the code of the
+    scripts they run). What a program reads from elsewhere and writes is not seen."""
     if tool in WRITES:
         targets = [real(args.get("file_path") or args.get("notebook_path") or "", cwd)]
         text = written_text(tool, args)
     elif tool == "Bash":
         command = args.get("command", "")
         targets = write_targets(command, cwd)
-        text = "\n".join([command, *(code for _, code, _ in ran_scripts(command, cwd))])
+        held = area_word_lists(targets, areas)
+        held_targets = {target for _, target in held.values()}
+        # A path into an agent's folder that the command only reads or runs names the folder, not
+        # what is written: the folder's name is left out of the line there (agent_roots).
+        spellings = agent_roots.pattern(guard_places.agents_folder())
+        read_or_run = agent_roots.inside(spellings, read_or_run_paths(command, cwd))
+        masks = agent_roots.masked(command, spellings, read_or_run) != command
+        text = "\n".join(writing_parts(
+            command, cwd, lambda path: bool(area_word_lists([path], areas)),
+            mask=(lambda line: spellings.sub(agent_roots.PLACEHOLDER, line)) if masks else None)) \
+            if held_targets else ""
     else:
         return None
     lists = area_word_lists(targets, areas) if text.strip() else {}
@@ -2677,7 +3060,9 @@ def may_write(target: Path, marks: set[str], areas) -> bool:
 
 BYPASS_ENV = re.compile(r"(?<![\w-])(GH_GUARD_SKIP|GUARD_[A-Z_]+|ANON_WORDS_FILE|HUSKY"
                         r"|GIT_CONFIG_(?:PARAMETERS|COUNT|KEY_\d+|VALUE_\d+|GLOBAL|SYSTEM|NOSYSTEM))=")
-GUARD_KEYS = re.compile(r"\b(core\.hookspath|guard\.scope|guard\.exemptprefix)\b", re.I)
+# A repository's own hooks run only where the machine trusts them (`guard.localHooks`, `guard.hookOwners`):
+# writing either widens that trust, so it is a guard key as `guard.scope` is.
+GUARD_KEYS = re.compile(r"\b(core\.hookspath|guard\.scope|guard\.exemptprefix|guard\.localhooks|guard\.hookowners)\b", re.I)
 
 
 # `git config` reads with one of these, or with a key alone; it writes with one of the others,
@@ -2691,6 +3076,8 @@ CONFIG_UNSETS = {"--unset", "--unset-all", "unset"}
 # Where a write lands other than the repository's own config: the machine's guard itself lives there.
 CONFIG_ELSEWHERE = {"--global", "--system", "-f", "--file", "--blob"}
 HOOKS_PATH = "core.hookspath"
+#: The keys a `git -c` may not set for one call: the hooks path, and the trust in a repository's own hooks.
+ONE_CALL_KEYS = (HOOKS_PATH, "guard.localhooks", "guard.hookowners")
 
 
 def returns_to_global_hooks(flags: set[str], positional: list[str]) -> bool:
@@ -2894,6 +3281,52 @@ def handed_code(command: str, cwd: str) -> list[tuple[str, str, str]]:
     return found
 
 
+# Programs that may turn text they are fed into commands or their words: what is piped or written
+# into them, or handed to them later in the line, can run.
+RUNS_TEXT = frozenset({"xargs", "parallel", "source", ".", "eval", "watch"})
+
+
+def runs_text(words: list[str], head: list[str]) -> bool:
+    """Whether a command may run text: a shell, an interpreter, a file run by its path (`./s.sh`, one a
+    heredoc may have just written), or a program of RUNS_TEXT among the words that lead to it."""
+    leading = [os.path.basename(word) for word in words[:len(words) - len(head) + 1]]
+    tool = os.path.basename(head[0]) if head else ""
+    return any(word in RUNS_TEXT for word in leading) or bool(SHELL_CODE.fullmatch(tool)) \
+        or script_files.kind_of(tool) is not None or (bool(head) and "/" in head[0])
+
+
+def command_texts(command: str, depth: int = 0) -> list[str]:
+    """Each simple command of a line as one text, home written out: its words and its redirections
+    (`> file`), so a check matched on text reads one command at a time. A heredoc's body or a
+    here-string is no command of its own unless it is fed to a shell; that, a shell's `-c` string and
+    a command line handed on (`eval`, `trap`, `find -exec`) are read as commands of their own. A line
+    that feeds text and holds a command that may run text (runs_text: a shell it is piped to, a file
+    it wrote and runs, `xargs`) is also read whole, as one text. A line that cannot be split is one
+    text."""
+    line, fed = split_heredocs(spell_home(in_run_order(command)))
+    try:
+        steps = list(stepped_commands(line))
+    except ValueError:
+        return [spell_home(command)]
+    texts: list[str] = []
+    inner = [body for program, body in fed if SHELL_CODE.fullmatch(program)]
+    feeds = bool(fed) or any(here_string is not None for _, _, here_string, _ in steps)
+    runs = False
+    for words, redirects, here_string, _ in steps:
+        texts.append(" ".join([*words, *(f"{operator} {target}" for operator, target in redirects)]))
+        head, lines, nested = program_words(words)
+        inner += [*lines, *map(shlex.join, nested)]
+        runs = runs or runs_text(words, head)
+        if head and SHELL_CODE.fullmatch(os.path.basename(head[0])):
+            inner += [head[at + 1] for at, word in enumerate(head[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
+            inner += [here_string] if here_string is not None else []
+    if feeds and runs:
+        texts.append(spell_home(command))
+    for code in inner if depth < NESTED else []:
+        texts += command_texts(code, depth + 1)
+    return texts
+
+
 # Any interpreter's code that names git together with a way to switch its hooks off. Only Python is
 # read for the command lines it runs; another language's code is held by these words alone.
 CODE_GIT_BYPASS = re.compile(r"--no-ver(?:i|if|ify)?\b|core\.hookspath|GIT_CONFIG_(?:PARAMETERS|COUNT|GLOBAL|SYSTEM)"
@@ -2919,13 +3352,14 @@ def bypass(command: str, cwd: str, areas, depth: int = 0) -> str | None:
                 return f"Python code that runs git with {found}"
         elif re.search(r"\bgit\b", code) and (m := CODE_GIT_BYPASS.search(code)):
             return f"{program} code that runs git with {m.group(0)} (only Python's commands are read)"
-    expanded = spell_home(command)
+    texts = command_texts(command)
     marks = "|".join(re.escape(name) for name in sorted(marks_names()))
-    if re.search(rf"\b(rm|mv|cp|truncate|tee|touch|ln)\b[^|;&]*(?:{marks})|>\s*\S*(?:{marks})", expanded):
+    if any(re.search(rf"\b(rm|mv|cp|truncate|tee|touch|ln)\b[^|;&]*(?:{marks})|>\s*\S*(?:{marks})", text)
+           for text in texts):
         return MARKS_REWRITE
-    if re.search(r"\b(mv|cp|tee|touch|ln|install)\b[^|;&]*agent-off|>\s*\S*agent-off", expanded):
+    if any(re.search(r"\b(mv|cp|tee|touch|ln|install)\b[^|;&]*agent-off|>\s*\S*agent-off", text) for text in texts):
         return "switches the entry guard off"
-    if re.search(r"\b(rm|mv|unlink|ln)\b[^|;&]*\.git-hooks(/agent-hooks)?/?(\s|$|[;&|])", expanded):
+    if any(re.search(r"\b(rm|mv|unlink|ln)\b[^|;&]*\.git-hooks(/agent-hooks)?/?(\s|$|[;&|])", text) for text in texts):
         return "removes the guards' installed hooks"
     ordered_line = in_run_order(command)
     if config_writes_guard_key(ordered_line) and not writes_derived_scope(ordered_line, cwd):
@@ -2950,6 +3384,18 @@ def bypass(command: str, cwd: str, areas, depth: int = 0) -> str | None:
     return None
 
 
+# Where the rough reading of a line that cannot be split breaks it into commands.
+ROUGH_BREAK = re.compile(r"[\n;&|]")
+
+
+def rough_commands(line: str) -> list[tuple[list[str], list[tuple[str, str]], str | None]]:
+    """The commands of a line that cannot be split into words (an unclosed quote), shaped as
+    simple_commands gives them and read with no regard to quotes: the line broken at each line break,
+    `;`, `&` and `|`, each part cut at blanks. It can take text inside quotes for a command, so it is
+    for a judgement that must not pass a line it cannot read."""
+    return [(part.split(), [], None) for part in ROUGH_BREAK.split(line)]
+
+
 def credential_change(command: str, cwd: str, depth: int = 0) -> str | None:
     """What a Bash command changes of how the operator signs in (credentials.change: a password,
     a key, a token, a login), or None. Every simple command is read past what runs it, inside
@@ -2957,7 +3403,8 @@ def credential_change(command: str, cwd: str, depth: int = 0) -> str | None:
     the command lines Python code runs are held to the same lines, as `bypass` holds them, and so are
     the command lines a command hands on as text (`su -c`, `ssh <host> …`, `tmux send-keys`, `expect`,
     `do shell script`: credentials.handed_lines). A file it writes, takes away, moves away or opens up
-    that keeps a password, a key or a token changes one too, and so does a folder that holds one."""
+    that keeps a password, a key or a token changes one too, and so does a folder that holds one.
+    A line that cannot be split into words is read roughly instead of not at all (rough_commands)."""
     for program, code, here in ran_scripts(command, cwd) if depth < NESTED else []:
         lines = "\n".join(line for line in code.splitlines() if not line.lstrip().startswith("#"))
         if SHELL_CODE.fullmatch(program) and (reason := credential_change(lines, here, depth + 1)):
@@ -2970,7 +3417,7 @@ def credential_change(command: str, cwd: str, depth: int = 0) -> str | None:
     try:
         commands = list(simple_commands(in_run_order(shell_heredocs_as_code(command))))
     except ValueError:
-        commands = []
+        commands = rough_commands(command)
     for words, _, _ in commands:
         rest, lines, nested = program_words(words)
         for found in (credentials.change(rest), *(credentials.change(program_words(inner)[0]) for inner in nested)):
