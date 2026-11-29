@@ -78,6 +78,10 @@ area, starts with nothing but its task.
     area-guard.py child check --parent TAB [--writes FILE] --text FILE
     area-guard.py marks SESSION
 
+A guard that cannot judge a call -- it raises, runs out of time, cannot be loaded, is gone, or
+finds an areas.txt it cannot read -- refuses the call unless the call only reads (fail_closed.py,
+read_only.py); an Edit or a Write of areas.txt itself is still judged, so it can be mended.
+
 Nothing is printed when a call passes, so nothing lands in the agent's context. A refusal is one
 line. Marks are kept in `<marks>/<session_id>.json` (`~/.cache/area-guard/`, or
 `<root>/state/guard/marks/` under a platform root), so they outlive compaction.
@@ -440,16 +444,32 @@ def service_areas(tool: str, args: dict, cwd: str, tabs: dict) -> tuple[set[str]
     return found, lists.unverified
 
 
+class AreasBroken(Exception):
+    """There is an areas.txt and it cannot be read, so where the boundaries are is not known."""
+
+    hint = (f"{AREAS} cannot be read, so where the boundaries are is not known; an Edit or a Write of "
+            f"that file is still judged as a change of the guard's settings, so it can be mended")
+
+
 def load_areas() -> list[tuple[str, Path]]:
-    """(name, real path), longest path first so the innermost area wins. Empty when unreadable."""
-    if not AREAS.is_file():
+    """(name, real path), longest path first so the innermost area wins. Empty with no areas.txt;
+    AreasBroken for one that cannot be read, which refuses every call that changes anything
+    (fail_closed.py)."""
+    if not (AREAS.exists() or AREAS.is_symlink()):
         return []
     try:
+        if not AREAS.is_file():
+            raise OSError(f"{AREAS} is not a file")
         areas = corpus_module().load_areas(AREAS)
-    except Exception:  # noqa: BLE001 — a broken checkout must not stop the agent; the push-time scan still refuses
-        return []
-    out = [(name, real(root)) for name, roots in areas.items() for root in roots]
+        out = [(name, real(root)) for name, roots in areas.items() for root in roots]
+    except Exception as error:
+        raise AreasBroken from error
     return sorted(out, key=lambda a: len(str(a[1])), reverse=True)
+
+
+def mends_areas(tool: str, args: dict, cwd: str) -> bool:
+    """Whether a call is an Edit or a Write of areas.txt itself: the way left to mend a broken one."""
+    return tool in ("Edit", "Write") and same_file(real(args.get("file_path") or "", cwd), AREAS)
 
 
 @functools.cache
@@ -2025,7 +2045,10 @@ def granted(path: Path, marks: set[str]) -> bool:
         lines = GRANT.read_text(encoding="utf-8").splitlines()
     except OSError:
         return False
-    areas = load_areas() if marks else []
+    try:
+        areas = load_areas() if marks else []
+    except AreasBroken:     # a marked session mending areas.txt: no area holds another until it reads
+        areas = []
     for line in lines:
         words = line.split("#", 1)[0].split()
         if not words:
@@ -3882,13 +3905,16 @@ def deny(reason: str) -> None:
 
 def main() -> int:
     if len(sys.argv) > 1:
-        if sys.argv[1] in children.command.COMMANDS:
-            return children.command.run(sys.argv[1:], child_guard())
-        return ask(sys.argv[1:])
+        try:
+            if sys.argv[1] in children.command.COMMANDS:
+                return children.command.run(sys.argv[1:], child_guard())
+            return ask(sys.argv[1:])
+        except AreasBroken as broken:
+            print(f"area-guard: {broken.hint}", file=sys.stderr)
+            return 1
     event = json.load(sys.stdin)
     if OFF.exists():
         return 0
-    areas = load_areas()
     tool, args, cwd = event.get("tool_name", ""), event.get("tool_input", {}), event.get("cwd", os.getcwd())
     session = event.get("session_id", "unknown")
     shown = monitor_calls.as_shell(tool, args)[1]       # what the operator is shown, and says yes to
@@ -3898,6 +3924,13 @@ def main() -> int:
     if tool not in HELD_RUNS and order_module().held(event.get("transcript_path")):
         deny(HELD)
         return 0
+    mending = False
+    try:
+        areas = load_areas()
+    except AreasBroken:
+        if not mends_areas(tool, args, cwd):
+            raise
+        areas, mending = [], True   # judged as a change of the settings, with the session's marks
     tool, args = monitor_calls.as_shell(tool, args)
     if tool == "Bash":
         script_files.judging(args.get("command", ""), cwd)
@@ -3905,7 +3938,7 @@ def main() -> int:
     if areas:
         children.registry.save_session(tab, session)
     child = children.registry.registration_of(tab) if areas else None
-    state = load_state(session) if areas else {"areas": [], "tabs": {}}
+    state = load_state(session) if areas or mending else {"areas": [], "tabs": {}}
     read_marks = set(state["areas"])
     marks = children.registry.held_marks(child, read_marks)
     # A send whose folder is only known as the command runs cannot be held to that folder's hooks
@@ -4023,7 +4056,7 @@ def main() -> int:
     try:
         reason = outgoing_module().check(tool, args, cwd, SEND_SCAN, frozenset(marks), private_area, tabs,
                                          event, STATE, shown=shown)
-    except Exception as error:  # noqa: BLE001 — a hook that fails lets the call run: a check that breaks sends nothing
+    except Exception as error:  # noqa: BLE001 — a check that breaks sends nothing
         where = error.__traceback__
         while where.tb_next:
             where = where.tb_next
@@ -4121,4 +4154,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    if len(sys.argv) > 1:
+        sys.exit(main())
+    # A settings entry that names this file: a call it cannot judge is refused unless it only reads.
+    import fail_closed
+    sys.exit(fail_closed.run(main, Path(__file__).resolve().parents[2]))

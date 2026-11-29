@@ -56,6 +56,7 @@ JSON
     [ "${status}" -eq 0 ]
     [ "$(printf '%s\n' "${output}" | grep -c 'area-guard.py')" -eq 1 ]
     [[ "${output}" == *'f="$HOME/.git-hooks/agent-hooks/claude-code/area-guard.py"'* ]]
+    [[ "${output}" == *'s="$HOME/.git-hooks/fail-closed/fail_closed.py"'* ]]
     [[ "${output}" == *"notify-me"* ]]
     [[ "${output}" != *"/old/place/"* ]]
     [ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["theme"])' "${H}/.claude/settings.json")" = "light" ]
@@ -78,7 +79,8 @@ JSON
     : > "${H}/missed"
     (
         while [ ! -e "${H}/done" ]; do
-            for f in agent-hooks/claude-code/area-guard.py scripts/install.sh pre-push scanners/send-scan.py; do
+            for f in agent-hooks/claude-code/area-guard.py scripts/install.sh pre-push scanners/send-scan.py \
+                fail-closed/fail_closed.py fail-closed/read_only.py; do
                 [ -e "${H}/.git-hooks/${f}" ] || echo "${f}" >> "${H}/missed"
             done
         done
@@ -92,6 +94,21 @@ JSON
     [ ! -s "${H}/missed" ] || { sort "${H}/missed" | uniq -c; return 1; }
     # nothing is left under a passing name
     [ -z "$(find "${H}/.git-hooks" -maxdepth 2 -name '.*.new-*')" ]
+}
+
+@test "install: what the entry guard runs inside is copied out of the clone, and a reinstall copies it anew" {
+    clone_to "${H}/src"
+    bash "${H}/src/scripts/install.sh" > /dev/null
+    local copies="${H}/.git-hooks/fail-closed" part
+    for part in fail_closed.py read_only.py; do
+        [ ! -L "${copies}/${part}" ]
+        cmp "${copies}/${part}" "${H}/src/agent-hooks/claude-code/${part}"
+        printf '# edited\n' >> "${H}/src/agent-hooks/claude-code/${part}"
+        ! grep -q '# edited' "${copies}/${part}"
+    done
+    bash "${H}/src/scripts/install.sh" > /dev/null
+    grep -q '# edited' "${copies}/read_only.py"
+    [ -z "$(find "${copies}" -name '.*.new-*')" ]
 }
 
 # installed_links <folder>: the inode and path of every link the install laid there.
@@ -339,7 +356,7 @@ JSON
     [[ "${output}" == *"no areas to keep it inside"* ]]
 }
 
-@test "install: the registered command refuses through the hook, and passes when the hook is gone" {
+@test "install: the registered command refuses through the hook, refuses a change with the hook gone, passes with no copy" {
     bash "${GUARD_ROOT}/scripts/install.sh" --claude-settings "${H}/.claude/settings.json" >/dev/null
     local command event
     command="$(agent_entries "${H}/.claude/settings.json" | grep area-guard.py)"
@@ -349,6 +366,14 @@ JSON
     [[ "${output}" == *'"permissionDecision": "deny"'* ]]
 
     rm "${H}/.git-hooks/agent-hooks"
+    run bash -c "${command}" <<< "${event}"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"the guard's hook file is missing"* ]]
+    run bash -c "${command}" <<< "${event/git push --no-verify/git status}"
+    [ "${status}" -eq 0 ]
+    [ -z "${output}" ]
+
+    rm -r "${H}/.git-hooks/fail-closed"
     run bash -c "${command}" <<< "${event}"
     [ "${status}" -eq 0 ]
     [ -z "${output}" ]
