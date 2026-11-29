@@ -251,10 +251,7 @@ LOCKFILES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "
 GENERATED = {".pbxproj", ".xcscheme", ".xcworkspacedata", ".storyboard", ".xib", ".plist", ".csproj", ".sln",
              ".vcxproj", ".filters", ".meta", ".uproject", ".uplugin"}
 # Names of license texts, read with `-`, `_`, `.` and spaces taken out and in upper case (is_license_text).
-LICENSE_NAMES = ("LICENSE", "LICENCE", "COPYING", "NOTICE")
-THIRD_PARTY = "THIRDPARTY"
-THIRD_PARTY_LISTS = ("NOTICE", "LICENSE", "LICENCE")
-BUNDLER_LICENSE = ".LICENSE.TXT"
+LICENSE_NAMES = ("LICENSE", "LICENCE", "COPYING", "NOTICE", "THIRDPARTYNOTICE")
 LICENSE_SEPARATORS = re.compile(r"[-_. ]")
 # Folders of a repository that hold someone else's code: public text, not the area's.
 VENDORED = {"vendor", "vendors", "external", "extern", "third_party", "thirdparty", "third-party", "3rdparty"}
@@ -1099,15 +1096,11 @@ def text_units(path: Path) -> list[str]:
 
 def is_license_text(name: str) -> bool:
     """Whether a file's name says it holds license texts, its own or those of the third-party
-    software it ships with: `LICENSE`, `COPYING`, `NOTICE`, `THIRD_PARTY_NOTICES.txt`,
-    `ThirdPartyNotices`, `THIRD-PARTY-LICENSES.md`, and the license a bundler writes beside its
-    output (`main.js.LICENSE.txt`). A name that only begins with "third party" says nothing of
-    licenses (`third-party-review.docx`) and is not one."""
-    upper = name.upper()
-    plain = LICENSE_SEPARATORS.sub("", upper)
-    return (plain.startswith(LICENSE_NAMES)
-            or (plain.startswith(THIRD_PARTY) and plain[len(THIRD_PARTY):].startswith(THIRD_PARTY_LISTS))
-            or upper.endswith(BUNDLER_LICENSE))
+    software it ships with: `LICENSE`, `COPYING`, `NOTICE`, and a notice of third-party licenses
+    (`THIRD_PARTY_NOTICES.txt`, `THIRD-PARTY-NOTICES.mobile.txt`, `ThirdPartyNotices`). A name
+    that only begins with "third party" says nothing of licenses (`third-party-review.docx`)
+    and is not one."""
+    return LICENSE_SEPARATORS.sub("", name.upper()).startswith(LICENSE_NAMES)
 
 
 def unit_reader(path: Path, tracked: bool):

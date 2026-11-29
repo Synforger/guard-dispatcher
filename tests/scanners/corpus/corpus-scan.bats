@@ -817,7 +817,7 @@ print(c.join_wrapped(['採寸表の三段目は夜', '明けに読み直すこ�
 @test "corpus: a notice of third-party licenses outside a repository is public boilerplate" {
     # A copy of a product's docs put in a client's folder ships the licenses of what it bundles.
     mkdir -p "${CLIENT}/received/vendor/sdk/docs"
-    for name in THIRD_PARTY_NOTICES.txt THIRD-PARTY-NOTICES.mobile.txt ThirdPartyNotices main.js.LICENSE.txt; do
+    for name in THIRD_PARTY_NOTICES.txt THIRD-PARTY-NOTICES.mobile.txt ThirdPartyNotices; do
         printf 'The above copyright notice and this permission notice (including the next paragraph) shall be included\n' \
             > "${CLIENT}/received/vendor/sdk/docs/${name}"
     done
