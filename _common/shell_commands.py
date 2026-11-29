@@ -193,10 +193,11 @@ def quoted_substitutions(line: str) -> str:
     the word as the one word the shell makes of it, where it would end the command at the `)` and
     read the next word as a program (`diff <(git show x:a) b.md` does not run `b.md`). One that
     stands where the program does (past assignments and the programs that run the next words), and
-    each one right after it, ends the command there instead: what it gives may be nothing, or a
-    program that runs the next words (`$(true) gh auth login` runs `gh`), so the words after it are
-    read as a command. What it runs is read where with_inner_first writes it, ahead of the command.
-    A line this reader cannot read is returned as it is."""
+    each one right after it, ends the command at each substitution instead: what it gives may be
+    nothing, or a program that runs the next words (`$(true) gh auth login` runs `gh`), so the rest
+    of the word and the words after it are read as a command (`$(true)gh` reads as `; gh`,
+    `$(echo /bin)/bash -c …` as `; /bash -c …`). What it runs is read where with_inner_first writes
+    it, ahead of the command. A line this reader cannot read is returned as it is."""
     if not INNER_OPENS.search(line):
         return line
     spans: list[tuple[int, int, str, Word]] = []
@@ -214,9 +215,33 @@ def quoted_substitutions(line: str) -> str:
             heads.add(id(word))
     out, done = [], 0
     for start, end, text, word in spans:
-        out += [line[done:start], " ; " if id(word) in heads else text]
+        if id(word) in heads:
+            text = _substitutions_as_breaks(str(word))
+        out += [line[done:start], text]
         done = end
     return "".join(out) + line[done:]
+
+
+def _substitutions_as_breaks(text: str) -> str:
+    """A word's text with each substitution in it made the end of a command, and each run of the
+    characters around them kept in place, quoted: `$(true)gh` is ` ; gh`, `e$(echo nv)` is `e ; `
+    (what a substitution gives may join the characters before it into a program, or split them)."""
+    out, piece, at = [], [], 0
+    while at < len(text):
+        if text.startswith(("$(", "<(", ">("), at):
+            end = _closing(text, at + 2) + 1
+        elif text[at] == "`":
+            _, end = _backticks(text, at, [])
+        else:
+            piece.append(text[at])
+            at += 1
+            continue
+        out += [shlex.quote("".join(piece)) if piece else "", " ; "]
+        piece = []
+        at = end
+    if piece:
+        out.append(shlex.quote("".join(piece)))
+    return "".join(out)
 
 
 def _run(words: list[Word], stdin: tuple[str, str] | None, depth: int, values: dict[str, str]) -> list[Command]:

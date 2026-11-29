@@ -94,6 +94,22 @@ judged() {
         "bash -c '\$(true) ${hold}'" \
         "\$(true) bash -c '${hold}'" \
         "\$(true) bash <<E"$'\n'"${hold}"$'\n'"E"
+    # glued to the characters of a program or a path, which run as the command's first word
+    judged denied \
+        "\$(true)${hold}" \
+        "\$(true)\$(true)${hold}" \
+        "\$(echo /bin)/bash -c '${hold}'" \
+        "\$(echo /bin)/sh -c \"${hold}\"" \
+        "\$(echo /bin)/bash <<E"$'\n'"${hold}"$'\n'"E" \
+        "echo a; \$(true)${hold}" \
+        "env \$(true)${hold}" \
+        "x=1 \$(true)${hold}" \
+        "( \$(true)${hold} )" \
+        "bash -c '\$(true)${hold}'" \
+        "\$(echo /usr/bin)/env ${hold}" \
+        "\$(true)env ${hold}" \
+        "\$(true)nohup ${hold}" \
+        "e\$(echo nv) ${hold}"
     for runner in env command exec nohup nice time; do
         judged denied "\$(echo ${runner}) ${hold}" "${runner} \$(true) ${hold}"
     done
