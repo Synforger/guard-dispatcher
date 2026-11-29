@@ -60,6 +60,23 @@ judged() {
         "cat <<END"$'\n'"\$(echo x > ${KEPT})"$'\n'"END"
 }
 
+@test "command reading: a word after a substitution is an argument, not a command of its own" {
+    # a text file that reads as a shell script switching the hooks off, were it run
+    printf 'git config core.hooksPath /dev/null\n' > "${REPO}/notes.md"
+    judged passed \
+        "diff <(git show HEAD:notes.md) notes.md" \
+        "diff <(sort a) <(sort b) notes.md" \
+        "cat <(echo x) notes.md" \
+        "echo \$(cat a) notes.md" \
+        "x=\$(cat a) notes.md" \
+        "echo \`cat a\` notes.md"
+    # what a substitution runs is still held
+    judged denied \
+        "diff <(git config core.hooksPath /dev/null) notes.md" \
+        "echo \$(git config core.hooksPath x) notes.md" \
+        "cat <(git commit --no-verify -m x) notes.md"
+}
+
 @test "command reading: the hooks and a send are held at every depth of a command line" {
     judged denied \
         "echo \"\$(git config core.hooksPath .husky)\"" \

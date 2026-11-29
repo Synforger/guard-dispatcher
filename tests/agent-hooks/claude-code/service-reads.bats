@@ -111,7 +111,7 @@ denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "d
     as "${CLIENT}"
     call "${GMAIL}" '{"query": "invoice"}'
     denied
-    [[ "${output}" == *"this call reads inside hub"* ]]
+    [[ "${output}" == *"this call reads inside 1 area"* ]]
     [ -z "$(marks)" ]
     as "${H}/agent"
     call "${GMAIL}" '{"query": "invoice"}' s2
@@ -136,24 +136,24 @@ denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "d
     passed
     call "${SLACK}" '{"channel_id": "C0GENERAL"}'
     denied
-    [[ "${output}" == *"reads inside hub"* ]]
+    [[ "${output}" == *"reads inside 1 area"* ]]
     as "${HUB}"
     call "${SLACK}" '{"channel_id": "C0GENERAL"}' s2
     passed
     call "${SLACK}" '{"channel_id": "C0CLIENT01"}' s2
     denied
-    [[ "${output}" == *"reads inside client"* ]]
+    [[ "${output}" == *"reads inside 1 area"* ]]
 }
 
 @test "service reads: a search over every channel reads where every line points" {
     as "${HUB}"
     call "${SLACK_SEARCH}" '{"query": "release"}'
     denied
-    [[ "${output}" == *"reads inside client"* ]]
+    [[ "${output}" == *"reads inside 1 area"* ]]
     as "${CLIENT}"
     call "${SLACK_SEARCH}" '{"query": "release"}' s2
     denied
-    [[ "${output}" == *"reads inside hub"* ]]
+    [[ "${output}" == *"reads inside 1 area"* ]]
     printf 'mcp__*Slack*__* hub\n' > "${GUARD_CONFIG_DIR}/areas/company/reads.txt"
     as "${HUB}"
     call "${SLACK_SEARCH}" '{"query": "release"}' s3
@@ -200,7 +200,7 @@ denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "d
     as "${CLIENT}"
     call "${DRIVE_READ}" "{\"fileId\": \"${MEETING_A}\"}"
     denied
-    [[ "${output}" == *"this call reads inside hub"* ]]
+    [[ "${output}" == *"this call reads inside 1 area"* ]]
     call "${DRIVE_READ}" "{\"fileId\": \"${MEETING_B}\"}"
     denied
     call "${DRIVE_READ}" "{\"fileId\": \"${OTHER_FILE}\"}"
@@ -233,7 +233,7 @@ denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "d
     as "${CLIENT}"
     call Bash "{\"command\": \"rclone backend copyid fakedrive: ${MEETING_A} ./ --drive-export-formats txt\"}"
     denied
-    [[ "${output}" == *"reads inside hub"* ]]
+    [[ "${output}" == *"reads inside 1 area"* ]]
     call Bash "{\"command\": \"rclone copyid --drive-export-formats txt fakedrive: ${MEETING_B} ./\"}"
     denied
     call Bash "{\"command\": \"rclone copyid fakedrive: ${OTHER_FILE} ./\"}"
@@ -249,7 +249,7 @@ denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "d
     as "${CLIENT}"
     call Bash '{"command": "rclone cat \"fakedrive:Meet Recordings/Standup 2026／11／05 10:08 GMT - Notes by Gemini.txt\""}'
     denied
-    [[ "${output}" == *"reads inside hub"* ]]
+    [[ "${output}" == *"reads inside 1 area"* ]]
     call Bash '{"command": "rclone copy \"fakedrive:Meet Recordings/1on1 - Gemini によるメモ\" ./out"}'
     denied
     call Bash '{"command": "rclone cat fakedrive:Docs/quarterly-plan.txt"}'
@@ -346,7 +346,7 @@ denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "d
     as "${CLIENT}"
     call "${DRIVE_READ}" '{"fileId": "target9"}'
     denied
-    [[ "${output}" == *"this call reads inside hub"* ]]
+    [[ "${output}" == *"this call reads inside 1 area"* ]]
     call "${DRIVE_READ}" '{"fileId": "sc1"}'
     denied
 }

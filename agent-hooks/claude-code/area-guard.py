@@ -135,7 +135,7 @@ import service_reads  # noqa: E402
 import syntax_checks  # noqa: E402
 import ticket_places  # noqa: E402
 import work_reads  # noqa: E402
-from shell_commands import _tokens as shell_tokens, program_of, with_inner_first  # noqa: E402
+from shell_commands import _tokens as shell_tokens, program_of, quoted_substitutions, with_inner_first  # noqa: E402
 from shell_lines import CONTINUES, with_line_breaks  # noqa: E402
 
 CONFIG = guard_places.settings_folder()
@@ -868,9 +868,10 @@ Step = tuple[list[str], list[tuple[str, str]], str | None, str]
 
 @functools.lru_cache(maxsize=None)
 def line_tokens(line: str) -> tuple[str, ...]:
-    """The tokens of a command line, split once a call of the hook however many judgements read it.
-    Raises ValueError on an unclosed quote."""
-    lexer = shlex.shlex(with_line_breaks(line), posix=True, punctuation_chars=True)
+    """The tokens of a command line, split once a call of the hook however many judgements read it,
+    each word that holds a substitution as one token (quoted_substitutions). Raises ValueError on an
+    unclosed quote."""
+    lexer = shlex.shlex(with_line_breaks(quoted_substitutions(line)), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = ""      # with_line_breaks left the comments out: a `#` inside a word (`$#`) is no comment
     return tuple(lexer)
@@ -3497,7 +3498,7 @@ def approval(tool: str, args: dict, event: dict, places: list[Path], areas) -> s
     reachable = reach(areas)
     acted = {a for p in places if (a := setting_area(p) or area_of(real(p), areas)) and a != EXEMPT}
     if reachable is not None and (beyond := acted - reachable):
-        return (f"it acts inside {', '.join(sorted(beyond))}, which this session does not read "
+        return (f"it acts inside {corpus_module().areas_count(beyond)} this session does not read "
                 f"(it works in {work_folder()}). "
                 f"{ask_whom(beyond, areas, set(load_state(event.get('session_id', 'unknown'))['areas']))}")
     why, found = order_module().ordered(tool, args, event, kind=order_module().CHANGE)
@@ -4101,7 +4102,7 @@ def main() -> int:
     new = {a for a in (area_of(p, areas) for p in touched) if a and a != EXEMPT} | remote | recorded
     if (reachable := reach(areas)) is not None and (beyond := new - reachable):
         deny(f"area-guard: this session reads only inside {', '.join(sorted(reachable)) or 'no area'} "
-             f"(it works in {work_folder()}), and this call reads inside {', '.join(sorted(beyond))}"
+             f"(it works in {work_folder()}), and this call reads inside {corpus_module().areas_count(beyond)}"
              f"{' (it cannot be checked: ' + '; '.join(unchecked) + ')' if unchecked else ''}"
              f"{' (a conversation record holds what its session read inside)' if beyond & recorded else ''}. "
              f"{ask_whom(beyond, areas, marks)}")
