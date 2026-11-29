@@ -2519,11 +2519,12 @@ class OwnRepositories:
             or bool(re.search(rf"(?<![\w-])(?:{'|'.join(names)})=", self._code))
 
     def _key(self, path: Path) -> str | None:
-        """The repository the line made that holds `path`, or None."""
+        """`path` as a repository the line made, or None. The folder itself, not one under it: a `cd`
+        to a folder that is not there leaves git in the repository it stood in."""
         if not self._made or not self._fresh(path) or self.redirected \
                 or any(self._reaches(brought, path) for brought in self.brought_paths):
             return None
-        return next((str(folder) for folder in (path, *path.parents) if str(folder) in self._made), None)
+        return str(path) if str(path) in self._made else None
 
     @staticmethod
     def _reaches(brought: Path, path: Path) -> bool:
@@ -2544,7 +2545,7 @@ class OwnRepositories:
         return f"{next(f for f in sorted(self._folders) if str(places[0]).startswith(f))}/for.{name}"
 
     def holds(self, path: Path) -> bool:
-        """Whether `path` lies in a repository the line made, with nothing brought to it from outside."""
+        """Whether `path` is a repository the line made, with nothing brought to it from outside."""
         key = self._key(path)
         return key is not None and self._made[key] is not None
 
@@ -3489,6 +3490,9 @@ def may_write(target: Path, marks: set[str], areas) -> bool:
 
 BYPASS_ENV = re.compile(r"(?<![\w-])(GH_GUARD_SKIP|GUARD_[A-Z_]+|ANON_WORDS_FILE|HUSKY"
                         r"|GIT_CONFIG_(?:PARAMETERS|COUNT|KEY_\d+|VALUE_\d+|GLOBAL|SYSTEM|NOSYSTEM))=")
+#: The names among them that say where git, or the guard, finds its settings: a command may set them
+#: while every send stays in a repository it made itself (OwnRepositories).
+SETTINGS_ENV = re.compile(r"GIT_CONFIG_\w+|GUARD_CONFIG_DIR|GUARD_CORPUS_CACHE")
 # A repository's own hooks run only where the machine trusts them (`guard.localHooks`, `guard.hookOwners`):
 # writing either widens that trust, so it is a guard key as `guard.scope` is.
 GUARD_KEYS = re.compile(r"\b(core\.hookspath|guard\.scope|guard\.exemptprefix|guard\.localhooks|guard\.hookowners)\b", re.I)
@@ -3808,9 +3812,8 @@ def bypass(command: str, cwd: str, areas, depth: int = 0) -> str | None:
     sends, skipping = read.sends, read.skipping
     if not sends and not skipping and not read.kept_pushes:
         return None
-    # What tells git where its settings are is let be while every send stays in a repository the line made.
     for m in BYPASS_ENV.finditer(command):
-        if read.outside or not m.group(1).startswith("GIT_CONFIG_"):
+        if read.outside or not SETTINGS_ENV.fullmatch(m.group(1)):
             return f"sends with {m.group(1)} set"
     if skipping:
         return skipping[0]

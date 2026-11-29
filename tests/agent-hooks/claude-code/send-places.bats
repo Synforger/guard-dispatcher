@@ -244,7 +244,8 @@ git push -q origin main
 git clone -q -b main "${W}/origin.git" "${W}/elsewhere"
 git -C "${W}/elsewhere" -c user.name=t commit -q --allow-empty -m "the merge"
 git -C "${W}/elsewhere" push -q -f origin main' \
-             'T=$(mktemp -d); git init -q --bare "$T/o.git"; git init -q "$T/r"; git -C "$T/r" push "$T/o.git" main'; do
+             'T=$(mktemp -d); git init -q --bare "$T/o.git"; git init -q "$T/r"; git -C "$T/r" push "$T/o.git" main' \
+             'T=$(mktemp -d); export GUARD_CONFIG_DIR="$T/c" GUARD_CORPUS_CACHE="$T/cache"; git init -q "$T/r"; git -C "$T/r" commit -q -m x'; do
         bash_in "${TOOL}" "${c}"
         passed || { echo "held: ${c}: ${output}"; return 1; }
     done
@@ -286,12 +287,15 @@ git -C "${W}/elsewhere" push -q -f origin main' \
         "git -C \"\$T/r\" config url.git@github.com:o/.insteadOf \"\$T/\"; git -C \"\$T/r\" push \"\$T/o.git\" main" \
         'git -C "$T/r" push --recurse-submodules=on-demand "$T/o.git" main' \
         'git -C "$T/r" push --no-verify "$T/o.git" main' \
-        "${own}; git -C ${TOOL} config core.hooksPath /dev/null"; do
+        "${own}; git -C ${TOOL} config core.hooksPath /dev/null" \
+        "export GUARD_CONFIG_DIR=\"\$T/c\"; git -C ${TOOL} commit -m x" \
+        "export GUARD_CONFIG_DIR=\"\$T/c\"; GH_GUARD_SKIP=1 git -C \"\$T/r\" commit -m x" \
+        "cd \"\$T/r/nothing-there\"; git config core.hooksPath /dev/null" \
+        "cd \"\$T/r/nothing-there\"; ${global}git commit -m x"; do
         bash_in "${TOOL}" "${made}${c}"
         denied || { echo "not refused: ${c}: ${output}"; return 1; }
     done
 }
-
 
 @test "send places: a for over folders inside a fresh one names such a folder, and over anything else it does not" {
     export TMPDIR="${H}/tmp"
