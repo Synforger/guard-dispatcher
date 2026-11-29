@@ -106,6 +106,7 @@ in_agent_folder() {
     mkdir -p .githooks
     printf '#!/bin/bash\nexit 1\n' > .githooks/pre-commit
     chmod +x .githooks/pre-commit
+    publish_hooks
     run_pre_commit
     [ "$status" -eq 1 ]
 }
@@ -113,12 +114,14 @@ in_agent_folder() {
 @test "pre-commit: passing repo-local hook does not skip the baseline (AND)" {
     mk_repo synforger
     mkdir -p .githooks
-    printf '#!/bin/bash\nexit 0\n' > .githooks/pre-commit
+    printf '#!/bin/bash\nprintf ran > "%s"\nexit 0\n' "${BATS_TEST_TMPDIR}/hook-ran" > .githooks/pre-commit
     chmod +x .githooks/pre-commit
+    publish_hooks
     echo "contains ${SENTINEL} here" > leak.txt
     git add leak.txt
     run_pre_commit
     [ "$status" -eq 1 ]
+    [ -e "${BATS_TEST_TMPDIR}/hook-ran" ]
 }
 
 @test "pre-commit: staged leak is caught even when the worktree copy was cleaned afterwards" {
