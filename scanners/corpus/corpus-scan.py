@@ -823,6 +823,13 @@ def load_shown(words: dict[str, set[str]]) -> dict[str, set[str]]:
     return shown
 
 
+def name_shape(word: str) -> re.Pattern[str]:
+    """How a name of an area is found in a text: as a word of its own when it is written in ASCII
+    (`acme` in `acme-tools`, not in `acmes`), anywhere when it is not. Case is ignored."""
+    shape = rf"(?<![A-Za-z0-9]){re.escape(word)}(?![A-Za-z0-9])" if word.isascii() else re.escape(word)
+    return re.compile(shape, re.IGNORECASE)
+
+
 def named_areas(text: str, read_inside: list[str]) -> list[tuple[str, str]]:
     """(area, name) for each name of an area unknown to the session that the text carries, but
     the names a `_shows` line shows."""
@@ -832,9 +839,18 @@ def named_areas(text: str, read_inside: list[str]) -> list[tuple[str, str]]:
     found = []
     for area in unknown_areas(read_inside, areas):
         for word in sorted(words.get(area, set()) - shown.get(area, set())):
-            shape = (rf"(?<![A-Za-z0-9]){re.escape(word)}(?![A-Za-z0-9])" if word.isascii() else re.escape(word))
-            if re.search(shape, text, re.IGNORECASE):
+            if name_shape(word).search(text):
                 found.append((area, word))
+    return found
+
+
+def name_places(text: str, names: list[str]) -> list[tuple[int, str]]:
+    """(line, the text as written there) for each place `names` stand in `text`, in order: what a
+    refusal shows its writer, who wrote them, without the areas they name."""
+    found = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        hits = sorted((m.start(), m.group(0)) for name in set(names) for m in name_shape(name).finditer(line))
+        found += [(number, written) for _, written in hits]
     return found
 
 
