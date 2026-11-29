@@ -250,9 +250,11 @@ LOCKFILES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "
              "Gemfile.lock", "composer.lock", "go.sum"}
 GENERATED = {".pbxproj", ".xcscheme", ".xcworkspacedata", ".storyboard", ".xib", ".plist", ".csproj", ".sln",
              ".vcxproj", ".filters", ".meta", ".uproject", ".uplugin"}
-# Names of license texts (is_license_text): the beginnings of a name in upper case, and a notice of
-# third-party licenses with `-`, `_` or nothing between its words.
-LICENSE_NAMES = ("LICENSE", "LICENCE", "COPYING", "NOTICE")
+# Names of license texts (is_license_text): one of four words as the whole name or followed by `.` or
+# `-`, and a notice of third-party licenses with `-`, `_` or nothing between its words. A table of data
+# (DATA_TABLES) is never one.
+LICENSE_FILE = re.compile(r"(?:LICENSE|LICENCE|COPYING|NOTICE)(?:[.-].*)?", re.IGNORECASE)
+DATA_TABLES = {".csv", ".tsv"}
 THIRD_PARTY_NOTICES = re.compile(r"third[-_]?party[-_]?notices(?:[-_.].*)?", re.IGNORECASE)
 # Folders of a repository that hold someone else's code: public text, not the area's.
 VENDORED = {"vendor", "vendors", "external", "extern", "third_party", "thirdparty", "third-party", "3rdparty"}
@@ -1097,16 +1099,19 @@ def text_units(path: Path) -> list[str]:
 
 def is_license_text(name: str) -> bool:
     """Whether a file's name says it holds license texts, its own or those of the third-party
-    software it ships with: a name that begins with `LICENSE`, `LICENCE`, `COPYING` or `NOTICE`
-    (`LICENSE`, `COPYING.LIB`, `NOTICE.md`), and a notice of third-party licenses
-    (`THIRD_PARTY_NOTICES.txt`, `THIRD-PARTY-NOTICES.mobile.txt`, `ThirdPartyNotices`). An Office
-    file, a PDF or a database of such a name (ANYWHERE: `Notice to employees.docx`,
-    `License agreement draft.pdf`) is a document someone wrote, not one. A notice is text a build
-    writes, so only a plain text file of that name (TEXT, or no extension) is one, and a notice in
-    the singular (`Third-party notice of termination.docx`) never is."""
+    software it ships with: `LICENSE`, `LICENCE`, `COPYING` or `NOTICE` as the whole name or
+    followed by `.` or `-` (`LICENSE`, `License.md`, `LICENSE-MIT`, `COPYING.LIB`, `NOTICE.txt`),
+    and a notice of third-party licenses (`THIRD_PARTY_NOTICES.txt`, `THIRD-PARTY-NOTICES.mobile.txt`,
+    `ThirdPartyNotices`). A name that goes on into other words (`Notice to employees.txt`,
+    `Licensees.csv`, `license_keys.csv`) is a document someone wrote, and so is a table of data
+    (`.csv`, `.tsv`) or an Office file, a PDF or a database (ANYWHERE: `License agreement draft.pdf`)
+    of any of these names. A notice is text a build writes, so only a plain text file of that name
+    (TEXT, or no extension) is one, and a notice in the singular (`Third-party notice of
+    termination.docx`) never is. A name such as `NOTICE-2026-11.txt` cannot be told from its name
+    and stays a license text."""
     suffix = Path(name).suffix.lower()
-    if name.upper().startswith(LICENSE_NAMES):
-        return suffix not in ANYWHERE
+    if LICENSE_FILE.fullmatch(name):
+        return suffix not in ANYWHERE and suffix not in DATA_TABLES
     return bool(THIRD_PARTY_NOTICES.fullmatch(name)) and (suffix in TEXT or suffix == "")
 
 
