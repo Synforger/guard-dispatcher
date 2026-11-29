@@ -71,3 +71,23 @@ words() { GUARD_WORK_FOLDER="$1" run python3 "${HOOK}" words; }
     [ "${status}" -eq 1 ]
     [[ "${output}" == *"area-guard.py words"* ]]
 }
+
+@test "word table: the destinations outside with no line that it names are the ones send-scan holds" {
+    run python3 -B - "${GUARD_ROOT}" <<'PY'
+import importlib.util, sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+sys.path[:0] = [str(root / "_common"), str(root / "agent-hooks/claude-code")]
+spec = importlib.util.spec_from_file_location("send_scan", root / "scanners/destinations/send-scan.py")
+send_scan = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(send_scan)
+import word_table
+
+held = [pattern for pattern, where, _ in send_scan.DEFAULTS if where == send_scan.OUTSIDE]
+named = list(word_table.DEFAULT_OUTSIDE)
+assert held == named, f"send-scan.py DEFAULTS {held} != word_table.py DEFAULT_OUTSIDE {named}"
+PY
+    echo "${output}"
+    [ "${status}" -eq 0 ]
+}
