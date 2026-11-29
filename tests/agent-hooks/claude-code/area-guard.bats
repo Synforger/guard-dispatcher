@@ -302,6 +302,20 @@ hub_repo() {
         bash_in "${PERSONAL}" "${command}"
         passed || { echo "refused: ${command}"; return 1; }
     done
+    # A `<<` in a quote or a comment opens no heredoc: the line after it is a git call.
+    for command in $'echo "see <<EOF"\ngit push --no-verify origin main' \
+                   $'echo \'see <<EOF\'\ngit push --no-verify origin main' \
+                   $'echo $\'see <<EOF\'\ngit push --no-verify origin main' \
+                   $'true # <<EOF\ngit push --no-verify origin main'; do
+        bash_in "${PERSONAL}" "${command}"
+        denied || { echo "not refused: ${command}"; return 1; }
+    done
+    # A heredoc opened in code, its body data, stays data.
+    for command in $'cat > notes.md <<\'EOF\'\ngit push --no-verify origin main\nEOF' \
+                   $'git commit -m "$(cat <<\'EOF\'\nwhy: git push --no-verify (a)\nEOF\n)"'; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}"; return 1; }
+    done
 }
 
 @test "area-guard: Python that puts a git call together with a skip is held however it builds it" {
@@ -2106,4 +2120,64 @@ area_words() {
         bash_in "${H}" "${c}"
         denied || { echo "not refused: ${c}"; return 1; }
     done
+}
+
+# --- a line shlex cannot split ----------------------------------------------
+# `$'don\'t'` is one word to the shell and an unclosed quote to shlex: what stands after it is
+# read all the same.
+
+ODD=$'echo $\'don\\\'t\'; '
+
+@test "area-guard: a skip flag after a quote shlex cannot split is refused" {
+    local c
+    for c in "${ODD}git push --no-verify origin main" "${ODD}git commit -n -m x" \
+             "${ODD}sudo -u root bash <<E"$'\ngit push --no-verify\nE' \
+             "echo 'x; git push --no-verify origin main"; do
+        bash_in "${PERSONAL}" "${c}"
+        denied || { echo "not refused: ${c}"; return 1; }
+    done
+}
+
+@test "area-guard: a push and a write after a quote shlex cannot split are judged" {
+    printf 'echo x > %s/s.txt\n' "${PERSONAL}" > "${H}/write.sh"
+    read_case
+    local c
+    for c in "${ODD}cd ${PERSONAL} && git push origin main" "${ODD}printf x > ${PERSONAL}/a.txt" \
+             "${ODD}mv /tmp/x ${PERSONAL}/b.txt" "${ODD}bash ${H}/write.sh" \
+             "${ODD}echo \"\$(touch ${PERSONAL}/b.txt)\"" \
+             "${ODD}python3 -c \"open('${PERSONAL}/c.txt','w').write('x')\"" \
+             "echo \$'don\\'t'"$'\n'"cd ${PERSONAL}"$'\n'"printf x > d.txt"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+    done
+}
+
+@test "area-guard: a recursive read and a script run after a quote shlex cannot split mark the session" {
+    printf 'cat %s/received/memo.md\n' "${CASE}" > "${H}/read.sh"
+    bash_in "${H}" "${ODD}grep -r value org" s2; passed
+    write_to "${PERSONAL}/a.py" s2; denied
+    bash_in "${H}" "${ODD}bash ${H}/read.sh" s3; passed
+    write_to "${PERSONAL}/a.py" s3; denied
+}
+
+@test "area-guard: a file only the operator writes, handed after a quote shlex cannot split, is refused" {
+    bash_in "${H}" "${ODD}chmod 600 ${GUARD_CONFIG_DIR}/orders.txt"
+    denied
+}
+
+@test "area-guard: what a quoted string holds is no command, where shlex cannot split the line" {
+    bash_in "${PERSONAL}" "x=\$'it\\'s; git push --no-verify origin main'; echo \"\$x\""
+    passed || { echo "${output}"; return 1; }
+    bash_in "${PERSONAL}" "${ODD}git push origin main"
+    passed || { echo "${output}"; return 1; }
+    bash_in "${PERSONAL}" "${ODD}F=(git push --no-verify); echo \"\${#F[@]}\""
+    passed || { echo "${output}"; return 1; }
+    bash_in "${PERSONAL}" $'echo "x\ngit push --no-verify\nbodies written with <<EOF\nare text"'
+    passed || { echo "${output}"; return 1; }
+}
+
+# A `<<` inside quotes is taken for a heredoc, and the body taken out holds the closing quote.
+@test "area-guard: a send after a heredoc opening written inside quotes is judged" {
+    bash_in "${PERSONAL}" $'echo "bodies written with <<EOF\nare text" && git push --no-verify'
+    denied
 }
