@@ -133,6 +133,34 @@ CHANGES=(
     "vercel env add SECRET production"
     "launchctl setenv ANTHROPIC_API_KEY x"
     "printf x > ~/.claude-work/.credentials.json"
+    # A heredoc another than a shell by name runs as shell.
+    $'source /dev/stdin <<\'EOF\'\ngh auth login\nEOF'
+    $'. /dev/stdin <<\'EOF\'\ngh auth login\nEOF'
+    $'command source /dev/fd/0 <<EOF\ngh auth login\nEOF'
+    $'eval "$(cat <<\'EOF\'\necho "it\'s (a)"\ngh auth login\nEOF\n)"'
+    $'source <(cat <<\'EOF\'\ngh auth login\nEOF\n)'
+    $'bash -x -c "$(/bin/cat <<\'EOF\'\ngh auth login\nEOF\n)"'
+    $'xargs -I{} sh -c \'{}\' <<\'EOF\'\ngh auth login\nEOF'
+    $'crontab - <<\'EOF\'\n* * * * * gh auth login\nEOF'
+    $'sudo crontab -u me <<\'EOF\'\nPATH=/bin\n*/5 1-5 1,15 jan mon-fri gh auth login\n@reboot true\nEOF'
+    $'crontab <<\'EOF\'\n@reboot gh auth login\nEOF'
+    $'at now <<\'EOF\'\ngh auth login\nEOF'
+    $'cat > f <<\'A\'\nit\'s (data\nA\nbatch <<\'EOF\'\ngh auth login\nEOF'
+    $'docker exec -i box sh <<\'EOF\'\ngh auth login\nEOF'
+    $'kubectl -n ns exec -i p -- bash -s <<\'EOF\'\ngh auth login\nEOF'
+    # A shell fed past the options and the words of what runs it.
+    $'sudo -u root bash <<E\ngh auth login\nE'
+    $'env -i bash <<E\ngh auth login\nE'
+    $'env -u X bash <<E\ngh auth login\nE'
+    $'timeout 5 bash <<E\ngh auth login\nE'
+    $'timeout -s KILL 5 bash <<E\ngh auth login\nE'
+    $'nice -n 5 bash <<E\ngh auth login\nE'
+    $'if true; then /usr/bin/env bash <<E\ngh auth login\nE\nfi'
+    # A line that cannot be split into words (an unclosed quote), read roughly.
+    $'echo \'eval "$(cat <<\'E\' …\'; gh auth login\nit\'s\nE'
+    $'# eval "$(cat <<E\nit\'s a note\nE\n)"\ngh auth login'
+    $'echo $\'don\\\'t\'; sudo -u root gh auth login'
+    $'echo $\'don\\\'t\'\nssh other-mac gh auth login'
 )
 
 # Each line: a command that only looks, beside the ones above.
@@ -177,6 +205,16 @@ LOOKS=(
     "kubectl get pods"
     "op item get github"
     "pass show github"
+    # A heredoc written as data, and the readers of the same programs.
+    $'cat > f <<\'EOF\'\ngh auth login\nEOF'
+    $'git commit -F - <<\'EOF\'\ndocs: how to sign in\n\ngh auth login\nEOF'
+    $'git commit -m "$(cat <<\'EOF\'\ngh auth login\nEOF\n)"'
+    $'bash run.sh "$(cat <<\'EOF\'\ngh auth login\nEOF\n)"'
+    $'docker exec -i box cat <<\'EOF\'\ngh auth login\nEOF'
+    $'grep xargs <<\'EOF\'\ngh auth login\nEOF'
+    "source ./env.sh"
+    "at -l"
+    "crontab -l"
     "echo login"
     "grep -rn 'gh auth login' docs"
     "cargo build"
@@ -204,6 +242,13 @@ LOOKS=(
     "gh auth --hostname github.com status"
     $'cat > probes.txt <<\'EOF\'\n# names (a look)\npass docker run auth img\nEOF'
     $'cat > notes.txt <<\'EOF\'\nthen; gh auth login | done\nEOF'
+    $'sudo -u root tee f <<E\ngh auth login\nE'
+    $'timeout 5 cat <<E\ngh auth login\nE'
+    # A line that cannot be split into words, where the change is only text in it.
+    'echo "gh auth login'
+    $'echo $\'don\\\'t run gh auth login\''
+    $'grep -rn $\'can\\\'t\' docs; echo "run gh auth login'
+    $'echo $\'it\\\'s\' && gh auth status'
 )
 
 # judged <command>... — the hook's credential_change on each command, in one process: `held` or
