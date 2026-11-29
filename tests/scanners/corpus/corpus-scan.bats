@@ -827,27 +827,37 @@ print(c.join_wrapped(['採寸表の三段目は夜', '明けに読み直すこ�
     [ "$status" -eq 0 ]
 }
 
-@test "corpus: only a text notice of third-party licenses joins the names of license texts" {
-    # A name the operator answered for (2026-11-30), and names of documents someone wrote that a
-    # wider reading would have taken out of an area's table: a notice in the singular, an Office
-    # file, a PDF or a database of that name, and the four older names spelled with separators inside them.
+@test "corpus: a name of license text is one for a text file, never for an Office file, a PDF or a database" {
+    # Names of license texts, a notice of third-party licenses among them (2026-11-30), and names of
+    # documents someone wrote that a wider reading takes out of an area's table: a notice in the
+    # singular, an Office file, a PDF or a database of one of these names, and the four older names
+    # spelled with separators inside them.
     run python3 - "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" <<'PY'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("corpus_scan", sys.argv[1])
 scan = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(scan)
-license_texts = ["LICENSE", "NOTICE.txt", "THIRD_PARTY_NOTICES.txt", "THIRD-PARTY-NOTICES.mobile.txt",
+license_texts = ["LICENSE", "NOTICE.txt", "COPYING.LIB", "LICENSE-MIT", "LICENSE.rst", "THIRD_PARTY_NOTICES.txt", "THIRD-PARTY-NOTICES.mobile.txt",
                  "ThirdPartyNotices", "third_party_notices.md"]
 documents = ["Third Party Notice to Client.docx", "third-party-notice-of-breach.pdf",
              "ThirdPartyNoticeOfTermination.xlsx", "Third_Party_Notices_draft_for_customer.docx",
              "Third-party notice of termination.txt", "No-tice.docx", "Co-pying plan.docx", "L.I.C.E.N.S.E.pptx",
              "third-party-review.docx", "ThirdParty.txt", "third_party_licenses.md", "main.js.LICENSE.txt",
-             "third-party-notices.sqlite"]
+             "third-party-notices.sqlite", "Notice to employees.docx", "License agreement draft.pdf",
+             "LICENCE terms.xlsx", "COPYING.db"]
 wrong = [n for n in license_texts if not scan.is_license_text(n)] + [n for n in documents if scan.is_license_text(n)]
 print(wrong)
 sys.exit(1 if wrong else 0)
 PY
     [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+}
+
+@test "corpus: an Office file whose name begins with a license name is the area's document" {
+    mk_office "${CLIENT}/received/Notice to employees.docx" "the second shift moves to the north gate from next month"
+    mk_repo other
+    commit_line "the second shift moves to the north gate from next month"
+    scan_last
+    [ "$status" -eq 1 ]
 }
 
 @test "corpus: a file whose name only begins with third party is the area's document" {

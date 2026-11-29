@@ -1097,15 +1097,16 @@ def text_units(path: Path) -> list[str]:
 
 def is_license_text(name: str) -> bool:
     """Whether a file's name says it holds license texts, its own or those of the third-party
-    software it ships with: a name that begins with `LICENSE`, `LICENCE`, `COPYING` or `NOTICE`,
-    and a notice of third-party licenses (`THIRD_PARTY_NOTICES.txt`, `THIRD-PARTY-NOTICES.mobile.txt`,
-    `ThirdPartyNotices`). Such a notice is text a build writes, so only a plain text file of that
-    name (TEXT, or no extension) is one: an Office file, a PDF or a database of that name
-    (`Third_Party_Notices_draft_for_customer.docx`) is a document someone wrote, and so is a notice
-    in the singular (`Third-party notice of termination.docx`)."""
-    if name.upper().startswith(LICENSE_NAMES):
-        return True
+    software it ships with: a name that begins with `LICENSE`, `LICENCE`, `COPYING` or `NOTICE`
+    (`LICENSE`, `COPYING.LIB`, `NOTICE.md`), and a notice of third-party licenses
+    (`THIRD_PARTY_NOTICES.txt`, `THIRD-PARTY-NOTICES.mobile.txt`, `ThirdPartyNotices`). An Office
+    file, a PDF or a database of such a name (ANYWHERE: `Notice to employees.docx`,
+    `License agreement draft.pdf`) is a document someone wrote, not one. A notice is text a build
+    writes, so only a plain text file of that name (TEXT, or no extension) is one, and a notice in
+    the singular (`Third-party notice of termination.docx`) never is."""
     suffix = Path(name).suffix.lower()
+    if name.upper().startswith(LICENSE_NAMES):
+        return suffix not in ANYWHERE
     return bool(THIRD_PARTY_NOTICES.fullmatch(name)) and (suffix in TEXT or suffix == "")
 
 
