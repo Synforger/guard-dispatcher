@@ -60,6 +60,61 @@ judged() {
         "cat <<END"$'\n'"\$(echo x > ${KEPT})"$'\n'"END"
 }
 
+@test "command reading: a word after a substitution is an argument, not a command of its own" {
+    # a text file that reads as a shell script switching the hooks off, were it run
+    printf 'git config core.hooksPath /dev/null\n' > "${REPO}/notes.md"
+    judged passed \
+        "diff <(git show HEAD:notes.md) notes.md" \
+        "diff <(sort a) <(sort b) notes.md" \
+        "cat <(echo x) notes.md" \
+        "echo \$(cat a) notes.md" \
+        "x=\$(cat a) notes.md" \
+        "echo \`cat a\` notes.md"
+    # what a substitution runs is still held
+    judged denied \
+        "diff <(git config core.hooksPath /dev/null) notes.md" \
+        "echo \$(git config core.hooksPath x) notes.md" \
+        "cat <(git commit --no-verify -m x) notes.md"
+}
+
+@test "command reading: a substitution where the program stands runs the words after it, and they are held" {
+    # what it gives may be nothing, or a program that runs the next words: the shell runs them
+    local hold="git commit --no-verify -m x" runner
+    judged denied \
+        "\$(true) ${hold}" \
+        "\$(echo) ${hold}" \
+        "\$(true) \$(true) ${hold}" \
+        "\`true\` ${hold}" \
+        "\$(true) env ${hold}" \
+        "echo a; \$(true) ${hold}" \
+        "echo a && \$(true) ${hold}" \
+        "x=1 \$(true) ${hold}" \
+        "( \$(true) ${hold} )" \
+        "{ \$(true) ${hold}; }" \
+        "bash -c '\$(true) ${hold}'" \
+        "\$(true) bash -c '${hold}'" \
+        "\$(true) bash <<E"$'\n'"${hold}"$'\n'"E"
+    # glued to the characters of a program or a path, which run as the command's first word
+    judged denied \
+        "\$(true)${hold}" \
+        "\$(true)\$(true)${hold}" \
+        "\$(echo /bin)/bash -c '${hold}'" \
+        "\$(echo /bin)/sh -c \"${hold}\"" \
+        "\$(echo /bin)/bash <<E"$'\n'"${hold}"$'\n'"E" \
+        "echo a; \$(true)${hold}" \
+        "env \$(true)${hold}" \
+        "x=1 \$(true)${hold}" \
+        "( \$(true)${hold} )" \
+        "bash -c '\$(true)${hold}'" \
+        "\$(echo /usr/bin)/env ${hold}" \
+        "\$(true)env ${hold}" \
+        "\$(true)nohup ${hold}" \
+        "e\$(echo nv) ${hold}"
+    for runner in env command exec nohup nice time; do
+        judged denied "\$(echo ${runner}) ${hold}" "${runner} \$(true) ${hold}"
+    done
+}
+
 @test "command reading: the hooks and a send are held at every depth of a command line" {
     judged denied \
         "echo \"\$(git config core.hooksPath .husky)\"" \
