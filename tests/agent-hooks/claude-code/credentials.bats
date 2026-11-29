@@ -168,6 +168,15 @@ CHANGES=(
     $'echo $\'don\\\'t\'; echo "$(gh auth login)"'
     $'echo $\'don\\\'t\'; sudo -u root bash <<E\ngh auth login\nE'
     $'echo $\'don\\\'t\'; source /dev/stdin <<E\ngh auth login\nE'
+    $'echo $\'don\\\'t\'; echo "see <<EOF"\ngh auth login'
+    # A `<<` that opens no heredoc (in a quote or a comment), and a body bash expands: the lines run.
+    $'echo "see <<EOF"\ngh auth login'
+    $'echo \'see <<EOF\'\ngh auth login'
+    $'echo $\'see <<EOF\'\ngh auth login'
+    $'true # <<EOF\ngh auth login'
+    $'cat <<EOF\n$(gh auth login)\nEOF'
+    $'cat <<EOF\n`gh auth login`\nEOF'
+    $'cat > f <<EOF\nnotes ) here\n$(gh auth login)\nEOF'
 )
 
 # Each line: a command that only looks, beside the ones above.
@@ -217,6 +226,9 @@ LOOKS=(
     "kubectl get pods"
     "op item get github"
     "pass show github"
+    # A heredoc bash does not expand, written as data; one opened inside a substitution in quotes.
+    $'cat > f <<\'EOF\'\n$(gh auth login) (a)\nEOF'
+    $'git commit -m "$(cat <<\'EOF\'\nnotes (a) here\ngh auth login\nEOF\n)"'
     # A heredoc written as data, and the readers of the same programs.
     $'cat > f <<\'EOF\'\ngh auth login\nEOF'
     $'git commit -F - <<\'EOF\'\ndocs: how to sign in\n\ngh auth login\nEOF'

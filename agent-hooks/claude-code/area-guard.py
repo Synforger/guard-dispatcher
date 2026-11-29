@@ -1014,14 +1014,73 @@ def split_heredocs(text: str) -> tuple[str, list[tuple[str, str]]]:
     return "".join(line), fed
 
 
+#: What bash runs in a heredoc body it expands (an unquoted delimiter): a command substitution.
+SUBSTITUTION_OPENING = re.compile(r"\$\(|`")
+
+
+def opens_outside_quotes(text: str) -> bool:
+    """Whether the end of `text` (shell code up to a `<<`) stands where bash reads code: not inside a
+    quote (`'…'`, `"…"`, `$'…'`) or a comment. A `$( … )` opens code again, inside double quotes too."""
+    stack: list[str] = []       # the open contexts: `'`, `"`, `$'`, `(` (a substitution); empty = code
+    i = 0
+    while i < len(text):
+        c, top = text[i], stack[-1] if stack else ""
+        if top == "'":
+            if c == "'":
+                stack.pop()
+        elif top in ('"', "$'"):
+            if c == "\\":
+                i += 1
+            elif c == top[-1]:
+                stack.pop()
+            elif top == '"' and text.startswith("$(", i):
+                stack.append("(")
+                i += 1
+        else:
+            if c == "\\":
+                i += 1
+            elif text.startswith("$'", i):
+                stack.append("$'")
+                i += 1
+            elif c in "'\"":
+                stack.append(c)
+            elif text.startswith("$(", i):
+                stack.append("(")
+                i += 1
+            elif c == ")" and top == "(":
+                stack.pop()
+            elif c == "#" and (i == 0 or text[i - 1] in " \t\n;&|()"):
+                line_end = text.find("\n", i)
+                if line_end < 0:
+                    return False
+                i = line_end
+        i += 1
+    return not stack or stack[-1] == "("
+
+
 def heredoc_bodies_as_words(command: str) -> str:
     """The command with the body of each heredoc moved onto its opening line as one quoted word: the
     body is read as words handed to the program it feeds (`ssh host <<EOF` hands its lines on), and a
-    `)`, `;` or `|` inside it does not end a command of the line. The terminator line stays."""
+    `)`, `;` or `|` inside it does not end a command of the line. The terminator line stays.
+
+    The command is returned as it stands when a heredoc is not one bash reads that way: its `<<` stands
+    in a quote or a comment (the lines after it are code), or its delimiter is unquoted and its body
+    holds a command substitution (bash runs it)."""
+    found = list(read_heredocs(command))
+    outside, pos = [], 0
+    for heredoc in found:
+        if not opens_outside_quotes("".join(outside) + command[pos:heredoc.opening_start]):
+            return command
+        opening = HEREDOC.match(command, heredoc.opening_start)
+        body = command[heredoc.line_end + 1:heredoc.body_end]
+        if opening and not opening.group(2) and SUBSTITUTION_OPENING.search(body):
+            return command
+        outside.append(command[pos:heredoc.line_end + 1])
+        pos = heredoc.body_end
     out, pos = [], 0
-    for line_end, body_end, _ in heredocs(command):
-        out.append(command[pos:line_end] + " " + shlex.quote(command[line_end + 1:body_end]) + "\n")
-        pos = body_end
+    for heredoc in found:
+        out.append(command[pos:heredoc.line_end] + " " + shlex.quote(command[heredoc.line_end + 1:heredoc.body_end]) + "\n")
+        pos = heredoc.body_end
     out.append(command[pos:])
     return "".join(out)
 
