@@ -1160,7 +1160,12 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
 
 - **What is scanned**: every string of the tool call and the contents of the
   local files it uploads (Claude Code's WebFetch and WebSearch included: the
-  URL, the prompt and the query reach the service); for `curl` / `wget`, the body and the files it sends
+  URL, the prompt and the query reach the service; so are its RemoteTrigger,
+  DesignSync, SendToProject and PushNotification, the last judged only where a
+  line names it. A DesignSync upload is read from the folder the call is typed
+  in, so a plan that names another `localDir`, an upload whose `localPath` is
+  not a file there and encoded contents are refused); for `curl` / `wget`, the
+  body and the files it sends
   (`-d`, `--data*`, `--json`, `-F`, `-T`, `--post-*`, or `-X POST|PUT|PATCH`),
   including what they read from standard input (`@-`, `-T -`) when it comes
   from `< file`, a here-string or a heredoc. A body only known when the command runs —
@@ -1326,7 +1331,8 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   service is not stopped for being unlisted. What publishes to the internet or
   to a personal account is outside every area with no line — the Artifact
   tools, built in or over MCP (`mcp__claude-artifacts__*`), WebFetch,
-  WebSearch and claude.ai's connectors (`mcp__claude_ai_*`);
+  WebSearch, claude.ai's connectors (`mcp__claude_ai_*`), RemoteTrigger,
+  DesignSync and SendToProject;
   a line in the file overrides that. To hold every other destination to the
   scan, end the file with `* outside`.
 

@@ -368,6 +368,106 @@ mk_binary() { printf '\x89PNG\r\n\x1a\n\0\0\0\rIHDR' > "$1"; }
     passed
 }
 
+@test "outgoing: the host tools that send to claude.ai are outside every area with no line" {
+    undeclared
+    call RemoteTrigger "$(jq -n --arg t "${CLIENT_TEXT}" '{action: "create", body: {job: {prompt: $t}}}')"
+    denied
+    [[ "${output}" == *"RemoteTrigger (outside every area)"* ]]
+    call SendToProject "$(jq -n --arg t "${CLIENT_TEXT}" '{project_name: "tool", attach_git_remote: false, proposal: {summary: $t}}')"
+    denied
+    call DesignSync "$(jq -n --arg n "${CLIENT_TEXT}" '{method: "create_project", name: $n}')"
+    denied
+    call RemoteTrigger "$(jq -n --arg t "build failed for ${SENTINEL}" '{action: "run", body: {note: $t}}')"
+    denied
+    [[ "${output}" == *"flagged identifier"* ]]
+    call RemoteTrigger '{"action": "create", "body": {"job": {"prompt": "check the build"}}}'
+    passed
+    call SendToProject '{"project_name": "tool", "attach_git_remote": false, "proposal": {"summary": "carry on with the build"}}'
+    passed
+    call DesignSync '{"method": "create_project", "name": "buttons"}'
+    passed
+}
+
+@test "outgoing: a notification to the operator's devices is judged once a line names it, not before" {
+    local note
+    note="$(jq -n --arg t "${CLIENT_TEXT}" '{message: $t, status: "proactive"}')"
+    undeclared
+    call PushNotification "${note}"
+    passed
+    destinations 'PushNotification outside'
+    call PushNotification "${note}"
+    denied
+    [[ "${output}" == *"PushNotification (outside every area)"* ]]
+    call PushNotification '{"message": "the build finished", "status": "proactive"}'
+    passed
+}
+
+@test "outgoing: a reading action of RemoteTrigger or DesignSync still passes a blocked destination, a send does not" {
+    destinations 'RemoteTrigger block' 'DesignSync block'
+    local action method
+    for action in list get list_runs get_run_log; do
+        call RemoteTrigger "$(jq -n --arg a "${action}" '{action: $a, trigger_id: "abc"}')"
+        passed || { echo "refused: ${action}"; return 1; }
+    done
+    for action in create update run create_webhook_trigger unheard_of; do
+        call RemoteTrigger "$(jq -n --arg a "${action}" '{action: $a, trigger_id: "abc"}')"
+        denied || { echo "passed: ${action}"; return 1; }
+    done
+    for method in list_projects get_project list_files get_file; do
+        call DesignSync "$(jq -n --arg m "${method}" '{method: $m, projectId: "abc"}')"
+        passed || { echo "refused: ${method}"; return 1; }
+    done
+    for method in finalize_plan write_files delete_files register_assets unregister_assets create_project report_validate; do
+        call DesignSync "$(jq -n --arg m "${method}" '{method: $m, projectId: "abc"}')"
+        denied || { echo "passed: ${method}"; return 1; }
+    done
+}
+
+# design_write <localPath> — a DesignSync upload of one file, stored as `a.html`.
+design_write() {
+    call DesignSync "$(jq -n --arg f "$1" '{method: "write_files", projectId: "abc", planId: "p1", files: [{path: "a.html", localPath: $f}]}')"
+}
+
+@test "outgoing: the files a DesignSync upload names are scanned, the remote names of a delete are not read" {
+    undeclared
+    printf 'notes: %s\n' "${CLIENT_TEXT}" > "${H}/repos/tool/page.html"
+    design_write page.html
+    denied
+    [[ "${output}" == *"DesignSync (outside every area)"* ]]
+    call DesignSync '{"method": "delete_files", "projectId": "abc", "planId": "p1", "paths": ["page.html"]}'
+    passed
+    printf 'nothing private\n' > "${H}/repos/tool/page.html"
+    design_write page.html
+    passed
+    # A file whose text cannot be taken out passes from a session that read nothing private.
+    printf 'a\0b' > "${H}/repos/tool/image.bin"
+    design_write image.bin
+    passed
+}
+
+@test "outgoing: a DesignSync upload read from a folder the call does not name is refused" {
+    undeclared
+    mkdir -p "${H}/repos/tool/bundle"
+    printf 'nothing private\n' > "${H}/repos/tool/bundle/a.html"
+    design_write a.html
+    denied
+    [[ "${output}" == *"localDir"* ]]
+    call DesignSync '{"method": "finalize_plan", "projectId": "abc", "writes": ["a.html"], "localDir": "bundle"}'
+    denied
+    [[ "${output}" == *"localDir"* ]]
+    call DesignSync "$(jq -n --arg d "${H}/repos/tool/bundle" '{method: "finalize_plan", projectId: "abc", writes: ["a.html"], localDir: $d}')"
+    denied
+    call DesignSync '{"method": "finalize_plan", "projectId": "abc", "writes": ["a.html"]}'
+    passed
+    call DesignSync "$(jq -n --arg d "${H}/repos/tool" '{method: "finalize_plan", projectId: "abc", writes: ["a.html"], localDir: $d}')"
+    passed
+    call DesignSync '{"method": "finalize_plan", "projectId": "abc", "writes": ["a.html"], "localDir": "."}'
+    passed
+    # Encoded contents cannot be read either.
+    call DesignSync '{"method": "write_files", "projectId": "abc", "planId": "p1", "files": [{"path": "a.html", "data": "bm90ZXM=", "encoding": "base64"}]}'
+    denied
+}
+
 @test "outgoing: a local path in a call's arguments is not what the service receives" {
     undeclared
     mkdir -p "${H}/${SENTINEL}-notes"

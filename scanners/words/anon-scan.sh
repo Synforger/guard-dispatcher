@@ -7,30 +7,39 @@ set -euo pipefail
 # Scans the repository for personal identifiers and operator-internal stack
 # names that must never appear in committed files.
 #
-# Single source of truth: the forbidden-word list lives in `anon-words.txt`
-# (next to this script), one PCRE fragment per line. This scanner reads that
-# file, strips comments / blank lines, and joins the fragments with `|` to
-# build the (?i) case-insensitive pattern. The GitHub Action
-# (.github/workflows/anon-check.yml) runs THIS SAME script, so the CI and the
-# pre-commit hook can never drift — there is no second copy of the pattern.
+# The forbidden words live in a word list, one PCRE fragment per line, which
+# anon-pattern.sh turns into one (?i) pattern (a `cs:` line keeps its case). The
+# list is the first of these that is set or there, as resolved below:
+#   1. $ANON_WORDS_FILE
+#   2. `git config guard.wordlist`
+#   3. the operator master (guard_places.py master-words)
+#   4. anon-words.txt next to this script
 #
-# Word boundaries + negative lookaheads in the word list keep accessibility
-# attributes (`aria-label`, `aria-hidden`) and npm package names (`aria-query`,
-# `ark-*`) out of the false-positive lane.
+# Word boundaries + negative lookaheads in the word list keep an HTML attribute or
+# a package name that merely starts with a listed word (for a made-up word `nova`:
+# `nova-label`, `nova-query`) out of the false-positive lane.
 #
-# Called from two places:
-#   - .githooks/pre-commit       (= staged-file scan before each commit)
-#   - .tooling/os/<os>/lint.sh   (= full-tree scan via `task lint`)
+# Called by:
+#   - git-hooks/pre-commit (staged files), commit-msg (the message) and
+#     pre-push (the ref names it pushes)
+#   - scanners/words/anon-audit-deep.sh (the tracked files of a repository)
+#   - scanners/destinations/send-scan.py (what a send carries)
+#   - scanners/corpus/corpus-scan.py (a role name an area shows outside it)
+#   - agent-hooks/claude-code/area-guard.py (what a call writes into an area)
+#   - gh-shim/gh-guard.sh and scripts/pr-create.sh (what gh sends)
+#   - .tooling/local-ci/audit.sh (`task audit`, through ~/.git-hooks/scanners/)
+# CI (.github/workflows/ci.yml) does not scan the tree with it: its tests run it.
 #
 # Exit code:
 #   0 = clean
-#   1 = personal identifier found
-#   2 = word list missing / empty (configuration error)
+#   1 = personal identifier found, or a file that could not be read
+#   2 = word list missing, empty or not compiling (configuration error)
 #
 # Optional env:
-#   ANON_SCAN_PATHS  newline-separated subset of files to scan (used by the
-#                    pre-commit hook to limit the scan to staged files).
-#                    Empty = scan the whole tree.
+#   ANON_SCAN_PATHS  newline-separated subset of files to scan (how the hooks
+#                    limit the scan to what is being sent). Empty = the tracked
+#                    files of the repository here, or the whole tree outside one.
+#   ANON_SHOW_MATCH  report each hit as the word and the text around it.
 # =============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
