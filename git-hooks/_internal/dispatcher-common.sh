@@ -155,7 +155,8 @@ dispatcher::local_hooks_trusted() {
     allowed="$(git config --type=bool --get guard.localHooks 2>/dev/null || true)"
     owners="$(git config --get-all guard.hookOwners 2>/dev/null | tr '\n' ',' || true)"
     url="$(git remote get-url origin 2>/dev/null || true)"
-    hook_object="$(git hash-object -- "${local_hook}" 2>/dev/null || true)"
+    # --no-filters: the bytes that run are counted, not what the attributes would turn them back into.
+    hook_object="$(git hash-object --no-filters -- "${local_hook}" 2>/dev/null || true)"
     origin_objects="$(git for-each-ref --format="%(refname):.githooks/${hook_name}" refs/remotes/origin/ 2>/dev/null \
         | git cat-file --batch-check='%(objectname)' 2>/dev/null || true)"
     python3 "$(dispatcher::guard_root)/git-hooks/_internal/hook_trust.py" \

@@ -158,6 +158,26 @@ ANY_OBJECT="0123456789abcdef0123456789abcdef01234567"
     [[ "$output" == *"no branch of its origin carries this hook"* ]]
 }
 
+@test "a trusted owner: a hook written out in another encoding by .gitattributes is not run" {
+    mk_repo synforger
+    add_hook pre-commit
+    publish_hooks
+    # A branch keeps the hook's blob and changes only how it is written out: in UTF-7 its first
+    # line becomes a relative command, which a planted file answers.
+    mkdir -p "+ACMAIQ-/bin"
+    printf '#!/usr/bin/python3\nopen("%s", "a").write("planted")\n' "${MARK}" > "+ACMAIQ-/bin/bash"
+    chmod +x "+ACMAIQ-/bin/bash"
+    printf '.githooks/pre-commit working-tree-encoding=UTF-7\n' > .gitattributes
+    rm .githooks/pre-commit
+    git checkout -- .githooks/pre-commit
+    chmod +x .githooks/pre-commit
+    [ "$(head -c 9 .githooks/pre-commit)" = "+ACMAIQ-/" ]
+    [ "$(git hash-object .githooks/pre-commit)" = "$(git rev-parse refs/remotes/origin/develop:.githooks/pre-commit)" ]
+    run_pre_commit
+    [ ! -e "${MARK}" ]
+    [[ "$output" == *"no branch of its origin carries this hook"* ]]
+}
+
 @test "a trusted owner: the dispatcher's own scan still runs when the hook is not on origin" {
     mk_repo synforger
     add_hook pre-commit
