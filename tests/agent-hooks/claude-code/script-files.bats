@@ -149,12 +149,12 @@ open(os.path.join('${GUARD_CONFIG_DIR}', 'destinations.txt'), 'a').write('* outs
     script peek.py 'from pathlib import Path
 print((Path.home() / "org/clients/acme/received/memo.md").read_text())'
     bash_call "python3 peek.py"; denied
-    says "reads inside client"
+    says "reads inside 1 area"
     script peek.sh "cat ~/org/clients/acme/received/memo.md"
     bash_call "bash peek.sh"; denied
     script walk.sh "grep -rn value ${H}/org"
     bash_call "bash walk.sh"; denied
-    says "reads inside client, company"
+    says "reads inside 2 areas"
     script fine.sh "cat ${TOOL}/fix.py"
     bash_call "bash fine.sh"; passed
 }
@@ -748,7 +748,7 @@ unchecked_scripts() {
     bash_call "bash -n w.sh > ${PLACE}/a.jsonl"; denied
     export GUARD_WORK_FOLDER="${TOOL}"
     bash_call "bash -n ~/org/clients/acme/received/memo.md"; denied
-    says "reads inside client"
+    says "reads inside 1 area"
 }
 
 @test "script files: code that only looks at a link or whether a path is there writes neither" {

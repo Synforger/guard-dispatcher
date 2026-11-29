@@ -490,7 +490,7 @@ record_of() {
     # a session that may read no area is refused before it reads, by every way in
     export GUARD_WORK_FOLDER="${PERSONAL}"
     agent Read file_path "${record}" "${H}" s1; denied
-    [[ "${output}" == *"this call reads inside client"*"a conversation record holds what its session read inside"* ]]
+    [[ "${output}" == *"this call reads inside 1 area"*"a conversation record holds what its session read inside"* ]]
     bash_in "${H}" "python3 -c \"print(open('${record}').read())\"" s1; denied
     bash_in "${H}" "grep -rn notes ~/.claude" s1; denied
     agent Grep pattern "notes" "${H}" s1; denied           # a Grep of the whole home reaches it too
@@ -513,7 +513,7 @@ record_of() {
     for folder in "~/.claude" "~/.claude-work" "~/.claude-work/projects" "~/.claude-work/projects/-work"; do
         bash_in "${H}" "grep -rn notes ${folder}" s1
         denied || { echo "not counted: ${folder}"; return 1; }
-        [[ "${output}" == *"this call reads inside client"* ]]
+        [[ "${output}" == *"this call reads inside 1 area"* ]]
     done
     agent Grep path "${H}/.claude-work" "${H}" s1; denied
     agent Read file_path "${H}/.claude-work/projects/-work/${id}.jsonl" "${H}" s1; denied
@@ -1750,7 +1750,7 @@ write_text() {
     agent Read file_path "${CASE}/received/memo.md"; passed
     agent Read file_path "${COMPANY_REPO}/notes.md"; passed
     agent Read file_path "${H}/org/clients/beta/memo.md"; denied
-    [[ "${output}" == *"reads inside beta"* ]]
+    [[ "${output}" == *"reads inside 1 area"* ]]
     bash_in "${H}" "cat ${H}/org/clients/beta/memo.md"; denied
 }
 
@@ -1770,7 +1770,7 @@ write_text() {
     export GUARD_WORK_FOLDER="${PERSONAL}"
     # the home folder holds the company and the client: what walks it reads them both
     bash_in "${H}" "grep -rnoE someword ."; denied
-    [[ "${output}" == *"reads inside client, company"* ]]
+    [[ "${output}" == *"reads inside 2 areas"* ]]
     bash_in "${H}" "grep -rn someword ${H}"; denied
     bash_in "${H}" "find . -type f -exec cat {} +"; denied
     bash_in "${H}" "find . -type f | xargs cat"; denied
@@ -1794,7 +1794,7 @@ write_text() {
     bash_in "${H}" "cd ${PERSONAL}; find . -type f | xargs cat"; passed
     # and from a folder without areas, a cd into the folder that holds them walks them
     bash_in "${PERSONAL}" "cd ${H} && grep -rn someword ."; denied
-    [[ "${output}" == *"reads inside client, company"* ]]
+    [[ "${output}" == *"reads inside 2 areas"* ]]
     bash_in "${PERSONAL}" "cd ${H}; rg someword"; denied
     bash_in "${PERSONAL}" "cd ${H} && cd - && cd ${H} && find . -type f -exec cat {} +"; denied
     # a subshell gives the place back, popd too, and a cd whose target cannot be read leaves it where it stood
@@ -1810,7 +1810,7 @@ write_text() {
     bash_in "${H}" $'cat > /tmp/probe.txt <<\'EOF\'\nx\nEOF\ncd '"${PERSONAL}"$' && true && find . -name a -exec cat {} + ; echo done'; passed
     bash_in "${H}" $'echo start\ncd '"${PERSONAL}"$'\nfind . -type f | xargs cat'; passed
     bash_in "${PERSONAL}" $'echo start\ncd '"${H}"$'\ngrep -rn someword .'; denied
-    [[ "${output}" == *"reads inside client, company"* ]]
+    [[ "${output}" == *"reads inside 2 areas"* ]]
     # a line that goes on (a backslash, a control operator) and a comment are still one command
     bash_in "${PERSONAL}" $'cd '"${H}"$' &&\n  grep -rn someword .'; denied
     bash_in "${PERSONAL}" $'cd '"${H}"$' # into the home\ngrep -rn someword .'; denied

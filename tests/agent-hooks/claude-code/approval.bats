@@ -145,7 +145,7 @@ PY_YES
     said "はい"
     bash_in "${CASE_REPO}" "${HOOKS_OFF}"
     denied
-    [[ "${output}" == *"acts inside client, which this session does not read"* ]]
+    [[ "${output}" == *"acts inside 1 area this session does not read"* ]]
     export GUARD_WORK_FOLDER="${CASE}"
     bash_in "${CASE_REPO}" "${HOOKS_OFF}"
     passed
@@ -165,7 +165,7 @@ PY_YES
     said "はい"
     write_to "${GUARD_CONFIG_DIR}/areas/client/allow.txt" "x" toolu_2
     denied
-    [[ "${output}" == *"acts inside client"* ]]
+    [[ "${output}" == *"acts inside 1 area"* ]]
     export GUARD_WORK_FOLDER="${CASE}"
     write_to "${GUARD_CONFIG_DIR}/areas/client/allow.txt" "x" toolu_3
     passed

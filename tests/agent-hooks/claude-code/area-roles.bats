@@ -49,7 +49,7 @@ denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "d
     as "${TEAM}"
     call "${SLACK}" '{"channel_id": "C1"}'
     denied
-    [[ "${output}" == *"this call reads inside hub"* ]]
+    [[ "${output}" == *"this call reads inside 1 area"* ]]
     [[ "${output}" == *'the tab of gatherer (`tabs send gatherer <a file with what to do>`)'* ]]
     # The desk reaches the company only, not the hub: it is no one to ask for this.
     [[ "${output}" != *"tabs send desk"* ]]
@@ -142,6 +142,6 @@ LINES
     as "${TEAM}"
     call mcp__claude_ai_Google_Drive__read_file_content '{"fileId": "1AbC"}'
     denied
-    [[ "${output}" == *"this call reads inside hub (it cannot be checked: the list meetings could not be checked"* ]]
+    [[ "${output}" == *"this call reads inside 1 area (it cannot be checked: the list meetings could not be checked"* ]]
     [[ "${output}" == *"tabs send gatherer"* ]]
 }

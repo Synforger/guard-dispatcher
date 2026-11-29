@@ -367,7 +367,8 @@ def unreadable_line(unreadable: list) -> str:
 def areas_count(names) -> str:
     """How many areas, without their names: a line printed on every push or `gh` call lands in
     whatever reads the output -- an agent's conversation, a CI log -- and an area's name names
-    what it holds. A refusal still names the area, for the operator to act on."""
+    what it holds. A refusal names only the areas the session it goes to has read; one it has not
+    is counted too, and the tab to ask is named by its outward name (roles.txt)."""
     n = len(names)
     return f"{n} area" + ("" if n == 1 else "s")
 

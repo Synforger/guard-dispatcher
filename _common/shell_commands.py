@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import sys
 from typing import NamedTuple
 
@@ -186,6 +187,26 @@ def with_inner_first(line: str, depth: int = 0) -> str:
     return "".join(out) + line[done:]
 
 
+def quoted_substitutions(line: str) -> str:
+    """The line with each word that holds a substitution (`$(...)`, a backtick, `<(...)`, `>(...)`)
+    single-quoted, for a reader that splits a line as shlex does: it takes the word as the one word
+    the shell makes of it, where it would end the command at the `)` and read the next word as a
+    program (`diff <(git show x:a) b.md` does not run `b.md`). A line this reader cannot read is
+    returned as it is."""
+    if not INNER_OPENS.search(line):
+        return line
+    spans: list[tuple[int, int, str]] = []
+    try:
+        _tokens(line, spans=spans)
+    except ValueError:
+        return line
+    out, done = [], 0
+    for start, end, text in spans:
+        out += [line[done:start], text]
+        done = end
+    return "".join(out) + line[done:]
+
+
 def _run(words: list[Word], stdin: tuple[str, str] | None, depth: int, values: dict[str, str]) -> list[Command]:
     """The command these words run, after the command lines and the commands its leading words hand on."""
     program, lines, nested = program_of(words)
@@ -204,8 +225,10 @@ def _run(words: list[Word], stdin: tuple[str, str] | None, depth: int, values: d
 # line break; a heredoc's redirect is followed by ("heredoc", [body]), filled when its line ends.
 # Each command line inside a word or a heredoc body follows it as ("inner", code).
 
-def _tokens(line: str, held: list[tuple[int, str]] | None = None) -> list[tuple]:
-    """The line's tokens. `held` takes each command line inside, with where the command holding it starts."""
+def _tokens(line: str, held: list[tuple[int, str]] | None = None,
+            spans: list[tuple[int, int, str]] | None = None) -> list[tuple]:
+    """The line's tokens. `held` takes each command line inside, with where the command holding it
+    starts; `spans` each word that holds one, as (start, end, the word single-quoted)."""
     tokens: list[tuple] = []
     inner: list[str] = []
     pending: list[tuple[bool, str, bool, list]] = []   # (tabs stripped, delimiter, quoted, body)
@@ -241,6 +264,8 @@ def _tokens(line: str, held: list[tuple[int, str]] | None = None) -> list[tuple]
             end = _closing(line, at + 2)
             tokens += [("word", Word(line[at:end + 1], expands=True)), ("inner", line[at + 2:end])]
             hold([line[at + 2:end]])
+            if spans is not None:
+                spans.append((at, end + 1, shlex.quote(line[at:end + 1])))
             at = end + 1
         elif (op := next((r for r in REDIRECTS if line.startswith(r, at)), None)) and \
                 (char != "&" or op.startswith("&>")):
@@ -262,7 +287,10 @@ def _tokens(line: str, held: list[tuple[int, str]] | None = None) -> list[tuple]
             at += len(op)
             opened = None
         else:
+            start = at
             word, at = _word(line, at, inner)
+            if spans is not None and inner:
+                spans.append((start, at, shlex.quote(str(word))))
             tokens += [("word", word), *(("inner", code) for code in inner)]
             hold(inner)
             inner.clear()
