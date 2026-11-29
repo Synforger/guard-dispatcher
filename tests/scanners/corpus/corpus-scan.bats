@@ -840,7 +840,7 @@ scan = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(scan)
 license_texts = ["LICENSE", "LICENSE.md", "LICENSE.txt", "LICENSE-MIT", "LICENSE-APACHE", "LICENSE.rst", "LICENCE",
                  "COPYING", "COPYING.LIB", "COPYING.LESSER", "NOTICE", "NOTICE.txt", "license", "License.md",
-                 "NOTICE-2026-11.txt", "THIRD_PARTY_NOTICES.txt", "THIRD-PARTY-NOTICES.mobile.txt",
+                 "NOTICE-2026-11.txt", "LICENSE_1_0.txt", "THIRD_PARTY_NOTICES.txt", "THIRD-PARTY-NOTICES.mobile.txt",
                  "ThirdPartyNotices", "third_party_notices.md"]
 documents = ["Third Party Notice to Client.docx", "third-party-notice-of-breach.pdf",
              "ThirdPartyNoticeOfTermination.xlsx", "Third_Party_Notices_draft_for_customer.docx",
@@ -849,7 +849,7 @@ documents = ["Third Party Notice to Client.docx", "third-party-notice-of-breach.
              "third-party-notices.sqlite", "Notice to employees.docx", "License agreement draft.pdf",
              "LICENCE terms.xlsx", "COPYING.db", "Notice to employees.txt", "Notice of schedule change.md",
              "Licensees.csv", "license_keys.csv", "License keys.txt", "Copying procedure.md", "notice_2026-11.txt",
-             "LICENSE.csv", "notices.md"]
+             "LICENSE.csv", "notices.md", "LICENSE_MIT", "license_keys_2026.csv"]
 wrong = [n for n in license_texts if not scan.is_license_text(n)] + [n for n in documents if scan.is_license_text(n)]
 print(wrong)
 sys.exit(1 if wrong else 0)

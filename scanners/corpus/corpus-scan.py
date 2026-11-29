@@ -250,10 +250,10 @@ LOCKFILES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "
              "Gemfile.lock", "composer.lock", "go.sum"}
 GENERATED = {".pbxproj", ".xcscheme", ".xcworkspacedata", ".storyboard", ".xib", ".plist", ".csproj", ".sln",
              ".vcxproj", ".filters", ".meta", ".uproject", ".uplugin"}
-# Names of license texts (is_license_text): one of four words as the whole name or followed by `.` or
-# `-`, and a notice of third-party licenses with `-`, `_` or nothing between its words. A table of data
+# Names of license texts (is_license_text): one of four words as the whole name or followed by `.` or `-`,
+# a license followed by `_` and a digit (Boost's `LICENSE_1_0.txt`), and a notice of third-party licenses with `-`, `_` or nothing between its words. A table of data
 # (DATA_TABLES) is never one.
-LICENSE_FILE = re.compile(r"(?:LICENSE|LICENCE|COPYING|NOTICE)(?:[.-].*)?", re.IGNORECASE)
+LICENSE_FILE = re.compile(r"(?:LICENSE|LICENCE|COPYING|NOTICE)(?:[.-].*)?|LICEN[CS]E_[0-9].*", re.IGNORECASE)
 DATA_TABLES = {".csv", ".tsv"}
 THIRD_PARTY_NOTICES = re.compile(r"third[-_]?party[-_]?notices(?:[-_.].*)?", re.IGNORECASE)
 # Folders of a repository that hold someone else's code: public text, not the area's.
@@ -1100,7 +1100,9 @@ def text_units(path: Path) -> list[str]:
 def is_license_text(name: str) -> bool:
     """Whether a file's name says it holds license texts, its own or those of the third-party
     software it ships with: `LICENSE`, `LICENCE`, `COPYING` or `NOTICE` as the whole name or
-    followed by `.` or `-` (`LICENSE`, `License.md`, `LICENSE-MIT`, `COPYING.LIB`, `NOTICE.txt`),
+    followed by `.` or `-` (`LICENSE`, `License.md`, `LICENSE-MIT`, `COPYING.LIB`, `NOTICE.txt`), a
+    license followed by `_` and a digit (Boost's `LICENSE_1_0.txt`; a dated notice such as
+    `notice_2026-11.txt` is a document),
     and a notice of third-party licenses (`THIRD_PARTY_NOTICES.txt`, `THIRD-PARTY-NOTICES.mobile.txt`,
     `ThirdPartyNotices`). A name that goes on into other words (`Notice to employees.txt`,
     `Licensees.csv`, `license_keys.csv`) is a document someone wrote, and so is a table of data
@@ -1108,7 +1110,7 @@ def is_license_text(name: str) -> bool:
     of any of these names. A notice is text a build writes, so only a plain text file of that name
     (TEXT, or no extension) is one, and a notice in the singular (`Third-party notice of
     termination.docx`) never is. A name such as `NOTICE-2026-11.txt` cannot be told from its name
-    and stays a license text."""
+    and stays a license text; `LICENSE_MIT` goes on into a word and is a document."""
     suffix = Path(name).suffix.lower()
     if LICENSE_FILE.fullmatch(name):
         return suffix not in ANYWHERE and suffix not in DATA_TABLES
