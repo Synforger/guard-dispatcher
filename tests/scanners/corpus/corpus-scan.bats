@@ -830,7 +830,7 @@ print(c.join_wrapped(['採寸表の三段目は夜', '明けに読み直すこ�
 @test "corpus: only a text notice of third-party licenses joins the names of license texts" {
     # A name the operator answered for (2026-11-30), and names of documents someone wrote that a
     # wider reading would have taken out of an area's table: a notice in the singular, an Office
-    # file or a PDF of that name, and the four older names spelled with separators inside them.
+    # file, a PDF or a database of that name, and the four older names spelled with separators inside them.
     run python3 - "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" <<'PY'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("corpus_scan", sys.argv[1])
@@ -841,7 +841,8 @@ license_texts = ["LICENSE", "NOTICE.txt", "THIRD_PARTY_NOTICES.txt", "THIRD-PART
 documents = ["Third Party Notice to Client.docx", "third-party-notice-of-breach.pdf",
              "ThirdPartyNoticeOfTermination.xlsx", "Third_Party_Notices_draft_for_customer.docx",
              "Third-party notice of termination.txt", "No-tice.docx", "Co-pying plan.docx", "L.I.C.E.N.S.E.pptx",
-             "third-party-review.docx", "ThirdParty.txt", "third_party_licenses.md", "main.js.LICENSE.txt"]
+             "third-party-review.docx", "ThirdParty.txt", "third_party_licenses.md", "main.js.LICENSE.txt",
+             "third-party-notices.sqlite"]
 wrong = [n for n in license_texts if not scan.is_license_text(n)] + [n for n in documents if scan.is_license_text(n)]
 print(wrong)
 sys.exit(1 if wrong else 0)
