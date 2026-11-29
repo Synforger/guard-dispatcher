@@ -121,10 +121,20 @@ denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "d
     done
 }
 
+@test "peers: a refused name is shown where its writer wrote it, and the area it names is not" {
+    tell plain $'first line\nthe ACME tab and acme-tools\nnothing here\nacme again'
+    denied
+    [[ "${output}" == *"(line 2 'ACME', line 2 'acme', line 4 'acme')"* ]]
+    [[ "${output}" != *"client"* ]]
+    tell plain $'acme\nacme\nacme\nacme\nacme\nacme\nacme'
+    denied
+    [[ "${output}" == *"line 5 'acme' and 2 more)"* ]]
+}
+
 @test "peers: a name of an area the receiver has not read inside is refused, in every direction" {
     tell plain "the acme tab asks for a fix"
     denied
-    [[ "${output}" == *"names 1 area that session has not read inside"* ]]
+    [[ "${output}" == *"names 1 area that session has not read inside (line 1 'acme')"* ]]
     tell company "the acme tab asks for a fix"
     denied
     tell client "the acme tab asks for a fix"
@@ -866,5 +876,6 @@ tickets_setup() {
     mkdir -p "${H}/s1" "${H}/s2"
     run python3 "${PEERS}" --places
     [ "${status}" -eq 0 ]
-    [[ "${output}" != *"s1"* ]]
+    # The whole list, line by line: a throwaway folder's name may hold any two letters, "s1" among them.
+    [ "${output}" = "${OUTSIDE_PLACE}"$'\n'"${CLIENT_PLACE}"$'\n'"${COMPANY_PLACE}" ]
 }

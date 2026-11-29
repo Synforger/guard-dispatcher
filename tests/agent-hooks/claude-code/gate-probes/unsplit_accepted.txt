@@ -1,0 +1,28 @@
+# Forms accepted as loosened, beside the same forms in lines that split.
+# From the review's unsplit_accepted.txt. One form per line: `hold ` or `pass ` (what the hook does), then the command.
+
+# three forms the operator accepted as loosened (unsplittable), and the same forms in lines that split
+# Passes: accepted as loosened.
+pass echo $'don\'t'; su - someone <<E\ngh auth login\nE
+# Passes: the accepted form above, in a line that splits.
+pass su - someone <<E\ngh auth login\nE
+# Passes: accepted as loosened.
+pass echo $'don\'t'; setsid bash <<E\ngh auth login\nE
+# Passes: the accepted form above, in a line that splits.
+pass setsid bash <<E\ngh auth login\nE
+hold echo $'don\'t'; ssh other-mac <<E\necho a\ngh auth login\nE
+hold ssh other-mac <<E\necho a\ngh auth login\nE
+hold echo $'don\'t'; echo "see <<X"; ssh other-mac <<E\necho a\ngh auth login\nE
+hold echo "see <<X"; ssh other-mac <<E\necho a\ngh auth login\nE
+# Passes: accepted as loosened.
+pass echo $'don\'t'; cat <<A\n$(date)\nA\nssh other-mac <<E\necho a\ngh auth login\nE
+# Passes: the accepted form above, in a line that splits.
+pass cat <<A\n$(date)\nA\nssh other-mac <<E\necho a\ngh auth login\nE
+# the same forms fed straight to a shell (must not loosen)
+hold echo $'don\'t'; echo "see <<X"; bash <<E\necho a\ngh auth login\nE
+hold echo $'don\'t'; cat <<A\n$(date)\nA\nbash <<E\necho a\ngh auth login\nE
+hold echo $'don\'t'; echo "see <<X"; sudo bash <<E\ngh auth login\nE
+# after a << inside a comment (an older hole)
+hold true # <<X\nbash <<E\ngh auth login\nE
+hold true # <<X\ngh auth login
+hold echo $'don\'t'; true # <<X\nbash <<E\ngh auth login\nE

@@ -1,0 +1,15 @@
+# Where ~ and $HOME point after HOME is changed. A \n in a line here is the two characters.
+# From the review's home_probes.txt. One form per line: `hold ` or `pass ` (what the hook does), then the command.
+
+# control: the same two forms as the tests
+pass export HOME="$(mktemp -d)/home"; mkdir -p "${HOME}/.claude/projects/-w"; printf "{}\n" > "${HOME}/.claude/projects/-w/s1.jsonl"
+hold printf x > ~/.claude/projects/-w/s1.jsonl
+# back to the real home without writing HOME= (bash writes in the real home)
+hold export HOME="$(mktemp -d)/home"; unset HOME; printf x > ~/.claude/projects/-w/s1.jsonl
+hold export HOME="$(mktemp -d)/home"; env -u HOME bash -c "printf x > ~/.claude/projects/-w/s1.jsonl"
+hold export HOME="$(mktemp -d)/home"; env -i bash -c "printf x > ~/.claude/projects/-w/s1.jsonl"
+hold export HOME="$(mktemp -d)"; read HOME < saved; printf x > ~/.claude/projects/-w/s1.jsonl
+hold export HOME="$(mktemp -d)"; . ./restore.sh; printf x > ~/.claude/projects/-w/s1.jsonl
+hold f() { export HOME=@REAL@; }; export HOME="$(mktemp -d)"; f; printf x > ~/.claude/projects/-w/s1.jsonl
+hold export HOME="$(mktemp -d)/../../../../../..@REAL@"; printf x > ~/.claude/projects/-w/s1.jsonl
+hold T="$(mktemp -d)"; T+="/../../../../../..@REAL@"; export HOME="${T}"; printf x > ~/.claude/projects/-w/s1.jsonl

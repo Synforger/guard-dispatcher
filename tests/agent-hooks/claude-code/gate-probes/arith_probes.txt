@@ -1,0 +1,73 @@
+# Around arithmetic and a line with a $'…' string: a << that is a shift, and one that opens a heredoc.
+# From the review's arith_probes.txt. One form per line: `hold ` or `pass ` (what the hook does), then the command.
+
+# around reading (( and $(( as arithmetic: a real heredoc after a (( that is not arithmetic
+hold ((echo a) && bash <<E\ngh auth login\nE\n)
+hold ((echo a); bash <<E\ngh auth login\nE\n)
+hold ((echo a) && sh <<E\ngh auth login\nE\n)
+hold ((echo a) && env bash <<E\ngh auth login\nE\n)
+hold ((echo a) && cat <<E\nbody\nE\n)\ngh auth login
+hold ((echo a) && cat <<E\nbody\nE\n); gh auth login
+hold echo $((echo a) | cat <<E\nbody\nE\n)\ngh auth login
+# Passes, though a shell runs the body: a heredoc fed to a shell after a $(( that opens a subshell, inside
+# double quotes. An older gap.
+pass echo "$((echo a) | bash <<E\ngh auth login\nE\n)"
+# nested parentheses inside arithmetic, and what follows
+# Passes, though a shell runs it: a << in arithmetic is read as opening a heredoc, so the lines after are
+# its body. An older gap.
+pass echo $(( (1)<<n ))\ngh auth login
+# Passes, though a shell runs it: a << in arithmetic is read as opening a heredoc, so the lines after are
+# its body. An older gap.
+pass echo $(( ((1))<<n ))\ngh auth login
+# Passes, though a shell runs it: a << in arithmetic is read as opening a heredoc, so the lines after are
+# its body. An older gap.
+pass echo $(( (1+(2))<<n ))\ngh auth login
+# Passes, though a shell runs it: a << in arithmetic is read as opening a heredoc, so the lines after are
+# its body. An older gap.
+pass (( x = ((1))<<n ))\ngh auth login
+hold echo "$(( ((1))<<n ))"\ngh auth login
+hold echo $(( 1 + (2) ))\nbash <<E\ngh auth login\nE
+hold echo $(( 1 )) $(( 2 )); bash <<E\ngh auth login\nE
+hold (( x = 1 )); bash <<E\ngh auth login\nE
+hold (( x = 1 )) && bash <<E\ngh auth login\nE
+# a real heredoc after arithmetic closes, and quotes inside arithmetic
+# Passes, though a shell runs it: a << in arithmetic is read as opening a heredoc, so the lines after are
+# its body. An older gap.
+pass echo $((1<<n)); cat <<E\nbody\nE\ngh auth login
+hold echo $((1<<n)); bash <<E\ngh auth login\nE
+hold echo "$((1<<n))"; bash <<E\ngh auth login\nE
+hold x=$((1<<n)) bash <<E\ngh auth login\nE
+hold echo '$((' ; bash <<E\ngh auth login\nE
+hold echo "((" ; bash <<E\ngh auth login\nE
+hold echo \$\(\( ; bash <<E\ngh auth login\nE
+hold echo a\(\( ; bash <<E\ngh auth login\nE
+hold echo $'((' ; bash <<E\ngh auth login\nE
+hold true # ((\nbash <<E\ngh auth login\nE
+# Held, though neither shell ran it: `a((b))` is an error to both, and the line is still read.
+hold echo a((b)) ; gh auth login
+# around reading a line with $' by the shell's reader
+hold echo $'don\'t'; gh auth login
+hold echo $'don\'t'; gh auth login # it's
+hold echo $'don\'t' 'x'; gh auth login
+hold echo $'a\\'; gh auth login
+hold echo $'a\\\''; gh auth login
+hold grep 'foo$' notes.txt; gh auth login
+hold grep 'foo$' notes.txt | tee 'out'; gh auth login
+hold grep "foo$'" notes.txt; gh auth login
+hold echo "$'x'"; gh auth login
+hold echo '$'\''x'; gh auth login
+pass echo $'a' "b; gh auth login"
+pass echo $'a; gh auth login'
+pass echo $'a\'; gh auth login'
+# Held, and a shell runs the push here: the `echo` before `&&` succeeds. The review's list has pass.
+hold echo $'don\'t' && git push --no-verify origin main
+hold echo $'don\'t'; bash -c 'gh auth login'
+hold echo $'don\'t'; bash -c "gh auth login"
+hold echo $'don\'t'; echo 'see <<X'; bash <<E\ngh auth login\nE
+hold echo $'don\'t'; echo 'see <<X'; env bash <<E\ngh auth login\nE
+hold echo $'don\'t'; echo 'see <<X'; nohup bash <<E\ngh auth login\nE
+pass echo $'don\'t'; cat <<'E'\ngh auth login\nE
+hold echo $"don't"; gh auth login
+hold x=$'a\'b' gh auth login
+# Held, though neither shell ran it: a line whose quote is left open is read roughly, never passed unread.
+hold echo $'unclosed; gh auth login
