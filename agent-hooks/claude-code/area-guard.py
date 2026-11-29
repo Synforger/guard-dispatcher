@@ -2618,6 +2618,19 @@ def operands_of(arguments: list[str], valued: frozenset[str]) -> tuple[list[str]
     return operands, options
 
 
+@functools.cache
+def repository_variables() -> tuple[str, ...]:
+    """The variables that tell git where a repository's data or settings are (`GIT_CONFIG_*` aside:
+    those name the settings of the machine, not of one repository)."""
+    return tuple(name for name in corpus_module().REPOSITORY_GIT_VARS if not name.startswith("GIT_CONFIG_"))
+
+
+def names_repository_elsewhere(code: str) -> bool:
+    """Whether a line, or the environment of the session, sets one of repository_variables()."""
+    names = repository_variables()
+    return bool(set(names) & set(os.environ)) or bool(re.search(rf"(?<![\w-])(?:{'|'.join(names)})=", code))
+
+
 class OwnRepositories:
     """The repositories a command line makes for itself in a folder `mktemp -d` made: with `git init`,
     or `git clone` from one of them. What it commits, configures and pushes between them stays in that
@@ -2639,11 +2652,9 @@ class OwnRepositories:
 
     @functools.cached_property
     def redirected(self) -> bool:
-        """Whether the line, the one that runs it or the environment tells git where a repository's data
-        or settings are (`GIT_CONFIG_*` aside: those name the settings of the machine, not of one repository)."""
-        names = [name for name in corpus_module().REPOSITORY_GIT_VARS if not name.startswith("GIT_CONFIG_")]
-        return self._told_elsewhere or bool(set(names) & set(os.environ)) \
-            or bool(re.search(rf"(?<![\w-])(?:{'|'.join(names)})=", self._code))
+        """Whether the line, the one that runs it or the environment tells git to find a repository
+        elsewhere (names_repository_elsewhere)."""
+        return self._told_elsewhere or names_repository_elsewhere(self._code)
 
     def _key(self, path: Path) -> str | None:
         """`path` as a repository the line made, or None. The folder itself, not one under it: a `cd`
@@ -2827,7 +2838,7 @@ def walked(command: str, cwd: str, depth: int, given: tuple[tuple[str, str], ...
     # A shell script read from standard input (`bash < run.sh`): the words below drop redirections.
     for program, code, here in ran_scripts(command, cwd, fed_only=True) if depth < NESTED else []:
         if SHELL_CODE.fullmatch(program):
-            read = walked(code, here, depth + 1, (), told_elsewhere)
+            read = walked(code, here, depth + 1, (), told_elsewhere or names_repository_elsewhere(command))
             for path in read.brought:
                 own.brought(path)
             found += read.sends
@@ -2958,7 +2969,7 @@ def walked(command: str, cwd: str, depth: int, given: tuple[tuple[str, str], ...
             # A line that names BASH_ENV or ENV anywhere (`export BASH_ENV=…; X=… bash s.sh`) may have the
             # shell read a file of code first: the script is then not all it runs, and gets no value.
             handed = () if STARTUP_NAMED.search(command) else tuple(sorted(gives.items()))
-            read = walked(code, str(here), depth + 1, handed, own.redirected if fresh else told_elsewhere)
+            read = walked(code, str(here), depth + 1, handed, own.redirected)
             for path in read.brought:
                 own.brought(path)
             found.extend([] if lost else read.sends)
@@ -3671,10 +3682,10 @@ SCOPES_BELOW_CORPUS = {"", "exempt", "corpus"}
 REDIRECTS = re.compile(r"^(?:cd|pushd|popd|env|export|[A-Za-z_][A-Za-z0-9_]*=.*)$")
 
 
-def writes_own_repositories(command: str, cwd: str) -> bool:
+def writes_own_repositories(command: str, cwd: str, told_elsewhere: bool) -> bool:
     """True when every guard key the command writes goes into the own settings of a repository the
     command made in a folder of `mktemp -d` (OwnRepositories): no repository outside it is touched."""
-    read = walked(command, cwd, 0, (), False)
+    read = walked(command, cwd, 0, (), told_elsewhere)
     return not read.other_key_writes and read.own_key_writes == len(guard_key_writes(in_run_order(command)))
 
 
@@ -3899,20 +3910,22 @@ CODE_GIT_BYPASS = re.compile(r"--no-ver(?:i|if|ify)?\b|core\.hookspath|GIT_CONFI
                              r"|\bHUSKY\b", re.I)
 
 
-def bypass(command: str, cwd: str, areas, depth: int = 0) -> str | None:
+def bypass(command: str, cwd: str, areas, depth: int = 0, told_elsewhere: bool = False) -> str | None:
     """Why a command switches the guards off or around, or None. It passes on the operator's yes
     (`approval`), but for the marks. A shell script the command runs from a file (ran_scripts) is
     held to the same lines, its comment lines left out: they are matched as text here. So is a
     command line Python code runs (code_writes.python.commands_run); another language's code that
-    names git and a way to switch its hooks off is held as it stands."""
+    names git and a way to switch its hooks off is held as it stands. `told_elsewhere`: a line that
+    runs this one tells git to find a repository elsewhere."""
+    told = told_elsewhere or names_repository_elsewhere(command)
     for program, code, here in ran_scripts(command, cwd) if depth < NESTED else []:
         lines = "\n".join(line for line in code.splitlines() if not line.lstrip().startswith("#"))
-        if SHELL_CODE.fullmatch(program) and (reason := bypass(lines, here, areas, depth + 1)):
+        if SHELL_CODE.fullmatch(program) and (reason := bypass(lines, here, areas, depth + 1, told)):
             return reason
     for program, code, here in handed_code(command, cwd) if depth < NESTED else []:
         if script_files.kind_of(program) == "python":
             for line in code_writes.python.commands_run(code):
-                if reason := bypass(line, here, areas, depth + 1):
+                if reason := bypass(line, here, areas, depth + 1, told):
                     return f"{reason}, in a command the Python code runs"
             if found := code_writes.python.git_skip(code):
                 return f"Python code that runs git with {found}"
@@ -3929,9 +3942,9 @@ def bypass(command: str, cwd: str, areas, depth: int = 0) -> str | None:
         return "removes the guards' installed hooks"
     ordered_line = in_run_order(command)
     if config_writes_guard_key(ordered_line) and not writes_derived_scope(ordered_line, cwd) \
-            and not writes_own_repositories(command, cwd):
+            and not writes_own_repositories(command, cwd, told_elsewhere):
         return "a git config that switches the hooks off"
-    read = walked(command, cwd, 0, (), False)
+    read = walked(command, cwd, 0, (), told_elsewhere)
     sends, skipping = read.sends, read.skipping
     if not sends and not skipping and not read.kept_pushes:
         return None

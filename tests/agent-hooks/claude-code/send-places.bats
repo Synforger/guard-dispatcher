@@ -337,3 +337,15 @@ git -C "${W}/elsewhere" push -q -f origin main' \
     bash_in "${TOOL}" "(cd ${HUSKY}; cat <(ls) x; git commit -m x)"
     denied || { echo "the folder was lost across a substitution: ${output}"; return 1; }
 }
+
+@test "send places: a repository named elsewhere by the line that runs a script is not one the script made" {
+    printf 'T="$(mktemp -d)"; git init -q "$T/r"; git -C "$T/r" config core.hooksPath /dev/null\n' > "${H}/setup.sh"
+    export TMPDIR="${H}/tmp"
+    local c
+    bash_in "${TOOL}" "bash ${H}/setup.sh"; passed
+    for c in "export GIT_DIR=${TOOL}/.git; bash ${H}/setup.sh" "GIT_DIR=${TOOL}/.git bash ${H}/setup.sh" \
+             "export GIT_DIR=${TOOL}/.git; bash < ${H}/setup.sh" "env GIT_COMMON_DIR=${TOOL}/.git sh ${H}/setup.sh"; do
+        bash_in "${TOOL}" "${c}"
+        denied || { echo "not refused: ${c}: ${output}"; return 1; }
+    done
+}
