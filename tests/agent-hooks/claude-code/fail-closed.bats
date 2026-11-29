@@ -256,11 +256,38 @@ break_areas() { printf 'company relative/path\n' > "${GUARD_CONFIG_DIR}/areas.tx
     call MultiEdit file_path "${GUARD_CONFIG_DIR}/areas.txt"; refused_for "AreasBroken"
 }
 
+@test "fail-closed: an areas.txt an area keeps that cannot be read is mended the same way, in both layouts" {
+    local settings kept
+    for settings in "${GUARD_CONFIG_DIR}" "${H}/platform/config/guard/boundaries"; do
+        if [ "${settings}" != "${GUARD_CONFIG_DIR}" ]; then
+            unset GUARD_CONFIG_DIR
+            export AGENT_PLATFORM_ROOT="${H}/platform"
+            mkdir -p "${settings}" "${H}/platform/config/guard/entry"
+            printf 'company ~/org\n' > "${settings}/areas.txt"
+            grant="${H}/platform/config/guard/entry/agent-writes.txt"
+        else
+            grant="${settings}/agent-writes.txt"
+        fi
+        kept="${settings}/areas/company/areas.txt"
+        mkdir -p "${kept%/*}"
+        printf '\377\376\n' > "${kept}"
+        writes_file; refused_for "AreasBroken"
+        call Write file_path "${kept}"; refused_for "an agent does not write or remove the guard's settings"
+        printf '*\n' > "${grant}"
+        call Write file_path "${kept}"; passed
+        call Edit file_path "${kept}"; passed
+        call Write file_path "${kept%/*}/destinations.txt"; refused_for "AreasBroken"
+        call Write file_path "${REPO}/areas/company/areas.txt"; refused_for "AreasBroken"
+        rm "${grant}" "${kept}"
+        writes_file; passed
+    done
+}
+
 @test "fail-closed: the questions a script asks of the guard are refused while areas.txt is broken" {
     break_areas
     run python3 "${HOOK}" may-write s1 "${REPO}/a.txt"
     [ "${status}" -eq 1 ]
-    [[ "${output}" == "area-guard: "*"areas.txt cannot be read"* ]]
+    [[ "${output}" == "area-guard: "*"areas.txt"*"cannot be read"* ]]
 }
 
 # --- what only reads ----------------------------------------------------------------

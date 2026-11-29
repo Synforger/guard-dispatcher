@@ -995,12 +995,15 @@ step earlier, before each tool call, from the same `areas.txt`:
   files out of the clone (`~/.git-hooks/fail-closed/`), so they judge even
   with the clone gone; a copy follows the clone at the next install. A machine
   with no copy runs the hook as it is, and passes calls when the hook is not
-  there. The operator's switch (below) passes every call all the same.
-- **An `areas.txt` that cannot be read** is such a failure: where the
-  boundaries are is not known, so only reading calls pass. An `Edit` or a
-  `Write` of `areas.txt` itself is still judged, as any change of the guard's
-  settings is (the operator's grant, or the operator's yes), so it can be
-  mended. A machine with no `areas.txt` has no areas.
+  there. `doctor.sh` tells in a line when a copy differs from the clone, or a
+  settings entry does not run the hook inside it. The operator's switch (below)
+  passes every call all the same.
+- **An `areas.txt` that cannot be read**, the machine's or one an area keeps
+  (`areas/<area>/areas.txt`), is such a failure: where the boundaries are is
+  not known, so only reading calls pass. An `Edit` or a `Write` of an
+  `areas.txt` is still judged, as any change of the guard's settings is (the
+  operator's grant, or the operator's yes), so it can be mended. A machine with
+  no `areas.txt` has no areas.
 - **The operator's switch** is one file: while `$GUARD_CONFIG_DIR/agent-off`
   exists, the entry guard passes every call. Installing or updating the guard
   leaves it alone, so a guard switched off stays off until the file is

@@ -347,6 +347,37 @@ JSON
     [[ "${output}" == *"agent entry guard registered (${H}/.claude-work/settings.json)"* ]]
 }
 
+@test "doctor: a fail-closed copy that is not the clone's, or an entry around it, is told in one line and is no finding" {
+    clone_to "${H}/src"
+    mkdir -p "${H}/.claude"
+    bash "${H}/src/scripts/install.sh" --claude-settings "${H}/.claude/settings.json" >/dev/null
+    run bash "${H}/.git-hooks/doctor.sh"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" != *"fail-closed"* ]]
+
+    printf '# moved on\n' >> "${H}/src/agent-hooks/claude-code/read_only.py"
+    run bash "${H}/.git-hooks/doctor.sh"
+    [ "${status}" -eq 0 ]
+    [ "$(printf '%s\n' "${output}" | grep -c 'fail-closed')" -eq 1 ]
+    [[ "${output}" == *"differs from the clone (read_only.py)"* ]]
+
+    rm -r "${H}/.git-hooks/fail-closed"
+    run bash "${H}/.git-hooks/doctor.sh"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"differs from the clone (fail_closed.py read_only.py)"* ]]
+
+    bash "${H}/src/scripts/install.sh" >/dev/null
+    cat > "${H}/.claude/settings.json" <<'JSON'
+{"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command",
+  "command": "f=\"$HOME/.git-hooks/agent-hooks/claude-code/area-guard.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\""}]}]}}
+JSON
+    run bash "${H}/.git-hooks/doctor.sh"
+    [ "${status}" -eq 0 ]
+    [ "$(printf '%s\n' "${output}" | grep -c 'fail-closed')" -eq 1 ]
+    [[ "${output}" == *"the entry in ${H}/.claude/settings.json does not run the guard inside its fail-closed copy"* ]]
+    [[ "${output}" == *"agent entry guard registered (${H}/.claude/settings.json)"* ]]
+}
+
 @test "doctor: without areas, an unregistered agent guard is only noted" {
     mkdir -p "${H}/.claude"
     printf '{}\n' > "${H}/.claude/settings.json"

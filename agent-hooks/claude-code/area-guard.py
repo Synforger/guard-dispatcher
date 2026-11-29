@@ -80,7 +80,8 @@ area, starts with nothing but its task.
 
 A guard that cannot judge a call -- it raises, runs out of time, cannot be loaded, is gone, or
 finds an areas.txt it cannot read -- refuses the call unless the call only reads (fail_closed.py,
-read_only.py); an Edit or a Write of areas.txt itself is still judged, so it can be mended.
+read_only.py); an Edit or a Write of an areas.txt, the machine's or an area's own, is still judged,
+so it can be mended.
 
 Nothing is printed when a call passes, so nothing lands in the agent's context. A refusal is one
 line. Marks are kept in `<marks>/<session_id>.json` (`~/.cache/area-guard/`, or
@@ -445,10 +446,11 @@ def service_areas(tool: str, args: dict, cwd: str, tabs: dict) -> tuple[set[str]
 
 
 class AreasBroken(Exception):
-    """There is an areas.txt and it cannot be read, so where the boundaries are is not known."""
+    """The areas.txt files are there and cannot be read, so where the boundaries are is not known."""
 
-    hint = (f"{AREAS} cannot be read, so where the boundaries are is not known; an Edit or a Write of "
-            f"that file is still judged as a change of the guard's settings, so it can be mended")
+    hint = (f"{AREAS}, or an area's own areas.txt under {guard_places.setting('areas')}, cannot be read, so "
+            f"where the boundaries are is not known; an Edit or a Write of one of those files is still judged "
+            f"as a change of the guard's settings, so it can be mended")
 
 
 def load_areas() -> list[tuple[str, Path]]:
@@ -468,8 +470,13 @@ def load_areas() -> list[tuple[str, Path]]:
 
 
 def mends_areas(tool: str, args: dict, cwd: str) -> bool:
-    """Whether a call is an Edit or a Write of areas.txt itself: the way left to mend a broken one."""
-    return tool in ("Edit", "Write") and same_file(real(args.get("file_path") or "", cwd), AREAS)
+    """Whether a call is an Edit or a Write of an areas.txt, the machine's or one an area keeps
+    (`areas/<area>/areas.txt`): the way left to mend a broken one."""
+    if tool not in ("Edit", "Write"):
+        return False
+    target = real(args.get("file_path") or "", cwd)
+    parts = (settings_name(target) or "").split(os.sep)
+    return same_file(target, AREAS) or (len(parts) == 3 and parts[0] == "areas" and parts[2] == "areas.txt")
 
 
 @functools.cache
