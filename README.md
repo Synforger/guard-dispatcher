@@ -604,7 +604,10 @@ the current folder's remote — never the folder the command was typed in:
 | public on GitHub | outside every area, wherever its clone lives |
 | private, cloned on this machine | where that clone lives |
 | private with no local clone, visibility unknown, or not determinable (a gist, `gh repo create`) | outside every area (fail-closed) |
-| not on GitHub (a local path, another host) | where the sending repository lives |
+| another machine, in a `host:<host>:<path>` root of `areas.txt` | the area of the innermost root holding the path |
+| any other host that is not GitHub, named by a `host:<host>` line of `destinations.txt` | where the first such line puts it |
+| any other host that is not GitHub (a URL of any scheme, `host:path`, a `<helper>::` address), named by no line | outside every area (fail-closed) |
+| a path on this machine | where the sending repository lives |
 
 Visibility is asked without credentials first (only a public repository
 answers), then as each account `gh` holds, and remembered for ten minutes.
@@ -1173,7 +1176,8 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   `ssh` command whose command or standard input names a path in it, is a send
   into that area (`corpus-scan.py --where --dest <url>` names the area's folder
   here); a path in no root is
-  judged by the machine's own `host:<host>` line. Naming such a path marks an
+  judged by the machine's own `host:<host>` line (a `git push` to a host no line
+  names is checked against every area). Naming such a path marks an
   agent session as naming a folder here does.
   Every host a `curl` pattern stands for (`{a,b}`, `[1-3]`) is a destination, and
   a variable whose value the command line leaves in no doubt (a literal, `$HOME`,

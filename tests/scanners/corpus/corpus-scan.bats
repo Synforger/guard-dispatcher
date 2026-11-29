@@ -285,10 +285,65 @@ mk_clone_at() {
         run python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --where --dest "${url}"
         [ "$output" = "${client}" ] || { echo "${url} -> ${output}"; return 1; }
     done
-    for url in nas1:/srv/other.git build1:/srv/acme/x.git "${BATS_TEST_TMPDIR}/bare.git"; do
-        run python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --where --dest "${url}"
-        [ "$output" = "$(pwd -P)" ] || { echo "${url} -> ${output}"; return 1; }   # in no root: the sender
+    for url in nas1:/srv/other.git build1:/srv/acme/x.git; do
+        placed OUTSIDE "${url}" || return 1                 # in no root, on a host no line names
     done
+    printf 'host:build1 company\n' > "${GUARD_CONFIG_DIR}/destinations.txt"
+    placed "${work}" build1:/srv/acme/x.git                 # in no root: the host's line
+    placed "${client}" build1:~/acme/x.git                  # a root wins over the host's line
+}
+
+# placed <area folder | OUTSIDE> <url> — where --where puts a push to <url>.
+placed() {
+    run python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --where --dest "$2"
+    [ "${lines[${#lines[@]}-1]}" = "$1" ] || { echo "$2 -> ${output}"; return 1; }
+}
+
+@test "corpus: a push to a host that is not GitHub and no line declares is outside every area, whatever its form" {
+    mk_repo_at "${CLIENT}/repos/pipeline"
+    local url
+    for url in forge.example:acme/x.git git@forge.example:acme/x.git ssh://git@forge.example:2222/acme/x.git \
+        https://forge.example/acme/x.git https://user:p@ss@forge.example:8443/x.git http://forge.example/x.git \
+        git://forge.example/x.git "git+ssh://forge.example/x.git" "ssh://[2001:db8::1]/x.git" "codecommit::region://x" \
+        https://github.example.com/acme/x.git ssh://forge.example; do
+        placed OUTSIDE "${url}" || return 1
+    done
+    # A path on this machine names no host: it stays where the sending repository lives.
+    for url in "${BATS_TEST_TMPDIR}/bare.git" "file://${BATS_TEST_TMPDIR}/bare.git" ./bare.git ../bare.git ./a:b.git; do
+        placed "$(pwd -P)" "${url}" || return 1
+    done
+    base="$(git rev-parse HEAD)"
+    commit_line "${CLIENT_TEXT}"
+    head="$(git rev-parse HEAD)"
+    for url in git@forge.example:acme/x.git https://forge.example/acme/x.git; do
+        run_pre_push_to "${url}" "refs/heads/feature/x ${head} refs/heads/feature/x ${base}"
+        [ "$status" -ne 0 ] || { echo "passed: ${url}"; return 1; }
+        [[ "$output" == *"client text"* ]]
+    done
+}
+
+@test "corpus: a host: line places a push to its machine, the machine's own lines before an area's" {
+    mk_repo_at "${CLIENT}/repos/pipeline"
+    local work client url
+    work="$(cd -P "${WORK}" && pwd)" client="$(cd -P "${CLIENT}" && pwd)"
+    printf '%s\n' 'host:Forge.example client' 'host:*.corp.example company' 'host:public.example outside' \
+        'host:shut.example block' '* company' > "${GUARD_CONFIG_DIR}/destinations.txt"
+    placed "${client}" git@forge.example:acme/x.git
+    placed "${client}" https://FORGE.example/acme/x.git
+    placed "${work}" ssh://git.corp.example/x.git
+    for url in public.example:x.git shut.example:x.git https://unnamed.example/x.git; do
+        placed OUTSIDE "${url}" || return 1                 # a line for every destination (`*`) names no host
+    done
+    mkdir -p "${GUARD_CONFIG_DIR}/areas/client"
+    printf '%s\n' 'host:unnamed.example client' 'host:public.example client' \
+        > "${GUARD_CONFIG_DIR}/areas/client/destinations.txt"
+    placed "${client}" https://unnamed.example/x.git
+    placed OUTSIDE public.example:x.git
+    base="$(git rev-parse HEAD)"
+    commit_line "${CLIENT_TEXT}"
+    head="$(git rev-parse HEAD)"
+    run_pre_push_to "git@forge.example:acme/x.git" "refs/heads/feature/x ${head} refs/heads/feature/x ${base}"
+    [ "$status" -eq 0 ]
 }
 
 @test "corpus: a client's history pushed to the company's machine is judged as sent into the company" {

@@ -103,8 +103,11 @@ a public repository leaves the client all the same:
                                      outside every area (fail-closed)
     another machine, in a root of areas.txt (`build1:/srv/acme/x.git`, `ssh://build1/srv/acme/x.git`)
                                      the area of the innermost root holding the path
-    not on GitHub (a local path, another host)
-                                     where the sending repository lives
+    any other host that is not GitHub, named by a `host:<host>` line of destinations.txt
+                                     where the first such line puts it
+    any other host that is not GitHub, named by no line
+                                     outside every area (fail-closed)
+    a path on this machine           where the sending repository lives
 
     corpus-scan.py --range <from>..<to> [--dest <url>]   a push (pre-push passes the push URL;
                                           several bases come as "<to> ^<from> ^<from>")
@@ -891,6 +894,12 @@ def load_remote_areas(source: Path | None = None) -> list[tuple[str, str, str]]:
 # machine's home).
 SSH_URL = re.compile(r"^ssh://(?:[^@/]+@)?([^/:@]+)(?::\d+)?(/.*)$", re.I)
 SCP_URL = re.compile(r"^(?:[^@/:]+@)?([^/:@]+):(?!//)(.+)$")
+# Any URL that names a machine, whatever its scheme (`file:` names none); a user name or password
+# ends at the last `@` before the path.
+URL_HOST = re.compile(r"^(?!file:)[a-z][a-z0-9+.-]*://(?:[^/?#]*@)?(\[[^\]]*\]|[^/:?#]+)", re.I)
+# git's `<helper>::<address>`: a remote helper takes the push wherever the address says, which only
+# the helper reads. Its name stands for the machine.
+REMOTE_HELPER = re.compile(r"^([a-z][a-z0-9+.-]*)::", re.I)
 
 
 def push_place(url: str) -> tuple[str, str] | None:
@@ -906,6 +915,16 @@ def push_place(url: str) -> tuple[str, str] | None:
     else:
         return None
     return host.lower(), path.rstrip("/") or "/"
+
+
+def push_host(url: str) -> str | None:
+    """The machine a push URL names (a URL of any scheme, or git's `host:path`), or the remote
+    helper of a `<helper>::<address>`, lower case; None for a path on this machine."""
+    url = url.strip()
+    if m := REMOTE_HELPER.match(url) or URL_HOST.match(url):
+        return m.group(1).lower()
+    place = push_place(url)
+    return place[0] if place else None
 
 
 def remote_area(host: str, path: str, remote: list[tuple[str, str, str]]) -> str | None:
@@ -2259,6 +2278,21 @@ def holding(place: Path, areas: dict[str, list[Path]]) -> frozenset[str]:
                      and any(len(r.parts) > cut and contains([r], place) for r in roots))
 
 
+def destination_rules(kind: str) -> list[tuple[str, str, bool]]:
+    """(the pattern after `kind`, lower case, where it sits, whether it is marked `order`) of the
+    lines of destinations.txt that start with `kind`, the machine's before the areas' own."""
+    path = guard_places.setting("destinations.txt")
+    out = []
+    for line in read_lines(path):
+        words = line.split("#", 1)[0].split()
+        if len(words) >= 2 and words[0].lower().startswith(kind):
+            out.append((words[0][len(kind):].lower(), words[1], words[2:3] == [ORDER]))
+    if area_folders():
+        out += [(pattern[len(kind):].lower(), target, ordered)
+                for pattern, target, ordered in kept_destinations(load_areas()) if pattern.lower().startswith(kind)]
+    return out
+
+
 def repo_rules() -> list[tuple[str, str, bool]]:
     """(`<owner>/<name>` pattern, where it sits, whether a push that rewrites its history needs the
     operator's approval) of the `repo:` lines of destinations.txt: where a GitHub repository sits
@@ -2266,16 +2300,7 @@ def repo_rules() -> list[tuple[str, str, bool]]:
     is outside every area even for a private repository, which its owner may publish tomorrow). A
     third word other than `order` keeps the place the line declares here: send-scan.py refuses the
     line as written, and a push is not let through meanwhile."""
-    path = guard_places.setting("destinations.txt")
-    out = []
-    for line in read_lines(path):
-        words = line.split("#", 1)[0].split()
-        if len(words) >= 2 and words[0].lower().startswith("repo:"):
-            out.append((words[0][5:].lower(), words[1], words[2:3] == [ORDER]))
-    if area_folders():
-        out += [(pattern[5:].lower(), target, ordered) for pattern, target, ordered in kept_destinations(load_areas())
-                if pattern.lower().startswith("repo:")]
-    return out
+    return destination_rules("repo:")
 
 
 def forced_push_needs_order(dest: str) -> bool:
@@ -2319,6 +2344,17 @@ def destination(slugs: set[str], sender: Path, areas: dict[str, list[Path]]) -> 
                 return clone
             return areas[target][0]
     return cloned_place(slugs, sender, areas, say_why=True)
+
+
+def host_destination(host: str, areas: dict[str, list[Path]]) -> Path | None:
+    """Where a push to a machine lands when no `host:<host>:<path>` root of areas.txt holds its path:
+    in the area the first `host:` line that names the machine puts it; None = outside every area,
+    as the line says or with no line."""
+    target = next((t for pattern, t, _ in destination_rules("host:") if fnmatch.fnmatchcase(host, pattern)), None)
+    if target not in UNSCANNED and areas.get(target):
+        return areas[target][0]
+    say(f"destination host {host} is placed in no area by a `host:` line -- checked against every area")
+    return None
 
 
 def cloned_place(slugs: set[str], sender: Path, areas: dict[str, list[Path]], say_why: bool = False) -> Path | None:
@@ -2649,15 +2685,15 @@ def main(argv: list[str] | None = None) -> int:
                            sender, areas)
     elif args.dest and (slug := github_repo(args.dest)):
         here = destination({slug}, sender, areas)
-    elif args.dest and (place := push_place(args.dest)):
+    elif args.dest and (host := push_host(args.dest)):
+        place = push_place(args.dest)
         try:
-            area = remote_area(*place, load_remote_areas())
+            area = remote_area(*place, load_remote_areas()) if place else None
         except ValueError as error:
             say(f"REFUSED — {error}")
             return 2
-        if area is not None:
-            # A folder on another machine has no text here: the area stands in by its folder here.
-            here = areas[area][0]
+        # A folder on another machine has no text here: the area stands in by its folder here.
+        here = areas[area][0] if area is not None else host_destination(host, areas)
     elif args.dest_area:
         # A service has no folder: the area it sits in is declared, and stands in by its first
         # root. Several areas (`a,b`) are a session that has read in all.
