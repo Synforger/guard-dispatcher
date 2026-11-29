@@ -93,6 +93,14 @@ commit_bypassing_hooks() {
     git -c core.hooksPath=/dev/null commit -q -m "$1"
 }
 
+# publish_hooks [branch] — commit the repository's .githooks and let a branch of origin carry them,
+# as a fetch of a pushed branch would (the dispatcher runs a trusted owner's hook only then).
+publish_hooks() {
+    git add .githooks
+    commit_bypassing_hooks "hooks"
+    git update-ref "refs/remotes/origin/${1:-develop}" HEAD
+}
+
 run_pre_commit() { run bash "${GUARD_ROOT}/git-hooks/pre-commit"; }
 run_commit_msg() { run bash "${GUARD_ROOT}/git-hooks/commit-msg" "$@"; }
 

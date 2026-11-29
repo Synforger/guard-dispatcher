@@ -250,6 +250,12 @@ LOCKFILES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "
              "Gemfile.lock", "composer.lock", "go.sum"}
 GENERATED = {".pbxproj", ".xcscheme", ".xcworkspacedata", ".storyboard", ".xib", ".plist", ".csproj", ".sln",
              ".vcxproj", ".filters", ".meta", ".uproject", ".uplugin"}
+# Names of license texts (is_license_text): one of four words as the whole name or followed by `.` or `-`,
+# a license followed by `_` and a digit (Boost's `LICENSE_1_0.txt`), and a notice of third-party licenses with `-`, `_` or nothing between its words. A table of data
+# (DATA_TABLES) is never one.
+LICENSE_FILE = re.compile(r"(?:LICENSE|LICENCE|COPYING|NOTICE)(?:[.-].*)?|LICEN[CS]E_[0-9].*", re.IGNORECASE)
+DATA_TABLES = {".csv", ".tsv"}
+THIRD_PARTY_NOTICES = re.compile(r"third[-_]?party[-_]?notices(?:[-_.].*)?", re.IGNORECASE)
 # Folders of a repository that hold someone else's code: public text, not the area's.
 VENDORED = {"vendor", "vendors", "external", "extern", "third_party", "thirdparty", "third-party", "3rdparty"}
 # Raised whenever a change to reading or printing makes the kept prints of an unchanged document wrong.
@@ -1091,6 +1097,26 @@ def text_units(path: Path) -> list[str]:
     return data.decode("utf-8", "replace").splitlines()
 
 
+def is_license_text(name: str) -> bool:
+    """Whether a file's name says it holds license texts, its own or those of the third-party
+    software it ships with: `LICENSE`, `LICENCE`, `COPYING` or `NOTICE` as the whole name or
+    followed by `.` or `-` (`LICENSE`, `License.md`, `LICENSE-MIT`, `COPYING.LIB`, `NOTICE.txt`), a
+    license followed by `_` and a digit (Boost's `LICENSE_1_0.txt`; a dated notice such as
+    `notice_2026-11.txt` is a document),
+    and a notice of third-party licenses (`THIRD_PARTY_NOTICES.txt`, `THIRD-PARTY-NOTICES.mobile.txt`,
+    `ThirdPartyNotices`). A name that goes on into other words (`Notice to employees.txt`,
+    `Licensees.csv`, `license_keys.csv`) is a document someone wrote, and so is a table of data
+    (`.csv`, `.tsv`) or an Office file, a PDF or a database (ANYWHERE: `License agreement draft.pdf`)
+    of any of these names. A notice is text a build writes, so only a plain text file of that name
+    (TEXT, or no extension) is one, and a notice in the singular (`Third-party notice of
+    termination.docx`) never is. A name such as `NOTICE-2026-11.txt` cannot be told from its name
+    and stays a license text; `LICENSE_MIT` goes on into a word and is a document."""
+    suffix = Path(name).suffix.lower()
+    if LICENSE_FILE.fullmatch(name):
+        return suffix not in ANYWHERE and suffix not in DATA_TABLES
+    return bool(THIRD_PARTY_NOTICES.fullmatch(name)) and (suffix in TEXT or suffix == "")
+
+
 def unit_reader(path: Path, tracked: bool):
     """(kind, read) for a file, or None when it is not a document. kind "runs" prints every run
     of prose (Office, PDF, SQLite, Markdown outside repositories); kind "rows" prints whole rows of data
@@ -1100,7 +1126,7 @@ def unit_reader(path: Path, tracked: bool):
     if name.startswith("~$") or name in LOCKFILES or suffix in {".lock", ".map"} or name.endswith(".min.js"):
         return None
     # Public boilerplate: license texts, and project files an IDE writes from its own template.
-    if name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE")) or suffix in GENERATED:
+    if is_license_text(name) or suffix in GENERATED:
         return None
     if suffix in OFFICE:
         # Office files are measured by their text, not their size: a deck is
@@ -1324,7 +1350,7 @@ def public_prints(name: str, text: str) -> set[int]:
     """What a public file makes unremarkable: every run of its prose, every line of its code."""
     prints = {v for line in text.splitlines() if (v := line_print(line)) is not None}
     if (Path(name).suffix.lower() in {".md", ".rst", ".txt"}
-            or Path(name).name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE"))):
+            or is_license_text(Path(name).name)):
         # A license reads the same however each copy wraps its lines, so its runs are kept too.
         prints |= fingerprints(text)
     return prints
