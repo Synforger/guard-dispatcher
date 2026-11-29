@@ -60,6 +60,11 @@ SETS_NAMES = frozenset({"read", "printf", "print", "typeset", "declare", "local"
 PARAMETER_NAME = re.compile(r"\d+|argv(?:\[.*)?|argv\+?=.*", re.S)
 #: The options of `read` whose next word is a count or a descriptor, no name.
 READ_COUNTS = frozenset({"-t", "-n", "-N", "-u", "-k"})
+#: The words of zsh that stand before a command and leave it to run in this shell.
+PRECOMMANDS = frozenset({"noglob", "nocorrect", "-"})
+#: zsh's other ways to give new parameters, wherever they stand: their name `argv` (`(( argv[1]=5 ))`),
+#: and an assignment inside an expansion (`${x::=y}`).
+ASSIGNS_ANYWHERE = re.compile(r"(?<![\w.$])argv(?!\w)|::=")
 #: A `$'…'` string that spells a character by its code, which the reading takes as it is written.
 SPELLED_BY_CODE = re.compile(r"\$'[^']*\\(?![nt])")
 #: The start of a heredoc, and whether its delimiter is quoted (its body is then expanded by no one here).
@@ -126,7 +131,7 @@ def for_sends(code: str, words: list[str]) -> str | None:
         return None
     aside = _without_literals(code)
     places = _shift_places(code)
-    if aside is None or places is None or DEFINES_FUNCTION.search(aside[0]):
+    if aside is None or places is None or DEFINES_FUNCTION.search(aside[0]) or ASSIGNS_ANYWHERE.search(aside[0]):
         return None
     filled, undecided = _without_shifts(aside[0], words, places=places)
     if undecided:
@@ -195,11 +200,12 @@ def _read_command(words: list[str], around: tuple[str, str], frames: list[str], 
     if not program:
         return True
     name, arguments = program[0], program[1:]
-    if (getattr(name, "expands", False) and "/" not in name) or name in RUNS_HERE or SETS_PARAMETER.fullmatch(name) \
+    if (getattr(name, "expands", False) and "/" not in name) or getattr(name, "globs", False) \
+            or name in RUNS_HERE | PRECOMMANDS or SETS_PARAMETER.fullmatch(name) \
             or name == "zparseopts" or (name == "set" and _gives_words(arguments)):
         return False
     if name in SETS_NAMES and any(PARAMETER_NAME.fullmatch(word) or (word.startswith("IFS=") and word != "IFS=")
-                                  for word in _names_given(name, arguments)):
+                                  or (word == "IFS" and name != "unset") for word in _names_given(name, arguments)):
         return False
     if name == "shift":
         if around[0] != ";" or around[1] != ";" or frames not in ([], ["if"]) \

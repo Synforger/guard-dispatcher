@@ -2537,13 +2537,20 @@ def fresh_folder(value: str) -> str | None:
     return str(Path(os.path.expanduser(parent)) / "mktemp.XXXXXX")
 
 
+#: What may change HOME while its name does not stand bare: zsh's `${HOME::=x}`, and a builtin given a
+#: name that is text and then a variable (`read "HO${x}ME"`).
+SETS_UNSEEN = re.compile(r"::=|\b(?:export|declare|typeset|readonly|local|read|printf\s+-v|mapfile|readarray|unset|getopts)\b"
+                         r"[^;&|\n]*?\s[\"']?\w+[$`]")
+
+
 @functools.lru_cache(maxsize=None)
 def moves_home(code: str) -> bool:
-    """Whether shell code may give HOME another value than the session's, in a way its words do not
-    show as a plain value: rebinds, or a builtin that sets a name built as it runs."""
-    return rebinds(code, "HOME") or bool(BUILT_NAME.search(code))
+    """Whether shell code may give HOME another value than the session's: rebinds, a builtin that sets a
+    name built as it runs, or SETS_UNSEEN."""
+    return rebinds(code, "HOME") or bool(BUILT_NAME.search(code) or SETS_UNSEEN.search(code))
 
 
+@functools.lru_cache(maxsize=None)
 def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, str], ...] = (),
                 home_moved: bool = False) -> tuple[
         tuple[tuple[Path, list[str]], ...], tuple[str, ...], tuple[str, ...], tuple[tuple[Path, str, str], ...]]:
@@ -2602,7 +2609,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     fresh: set[str] = set()
     # Names once given a value not known: a branch read before may have left it there, so a fresh
     # folder given later does not stand for it. Nor does it for a name that holds a value already.
-    once_unknown: set[str] = {"HOME"} if home_moved else set()
+    once_unknown: set[str] = set()
     branches = Branches({} if redefined else head)
     lost: str | None = None            # the word that took the command where it cannot be read
     pushed: list[str | None] = []
@@ -2630,10 +2637,13 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             for word, raw in zip(assigned, as_written[len(argv) - len(assigned):]):
                 name, _, value = word.partition("=")
                 rewrite = HOME_WRITTEN_OUT.fullmatch(raw)
-                if rewrite and rewrite["name"] == name and name in values and "HOME" not in once_unknown:
-                    if values[name] == "~" or values[name].startswith("~/"):
+                if rewrite and rewrite["name"] == name and name in values:
+                    if not values[name].startswith("~"):
+                        continue        # nothing to write out, whatever HOME holds
+                    if (values[name] == "~" or values[name].startswith("~/")) \
+                            and not home_moved and "HOME" not in once_unknown:
                         values[name] = values.get("HOME", os.environ.get("HOME", "~")) + values[name][1:]
-                    continue
+                        continue
                 folder = fresh_folder(value)
                 if folder is not None and name not in once_unknown and name not in values:
                     values[name] = folder

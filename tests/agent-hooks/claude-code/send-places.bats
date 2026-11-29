@@ -314,12 +314,15 @@ takes_folder() {
                 $'if [ "$1" = nothing ]; then\necho "fi"\nshift\nfi' $'while false; do\necho "done"\nshift\ndone' \
                 "builtin set ${HUSKY}" "command set ${HUSKY}" "s''et ${HUSKY}" ". ${H}/setargs.sh" \
                 "source ${H}/setargs.sh" "argv=(${HUSKY})" "argv[1]=${HUSKY}" "1=${HUSKY}" "read 1 < ${H}/home.txt" \
-                "IFS=/" "trap 'set -- ${HUSKY}' DEBUG"; do
+                "IFS=/" "trap 'set -- ${HUSKY}' DEBUG" "read IFS < ${H}/home.txt" \
+                "noglob set ${HUSKY}" "nocorrect set ${HUSKY}" "- set ${HUSKY}" "{set,--,${HUSKY}}" \
+                "(( argv[1] = 5 ))" ": \${argv::=${HUSKY}}" ': $((argv=5))'; do
         folder_script "${line}" 'cd "$1"' 'git commit -q -m x'
         bash_in "${TOOL}" "bash ${H}/s.sh ${TOOL} ${HUSKY}"
         unread || { echo "not refused as unknown after: ${line}: ${output}"; return 1; }
     done
-    for line in "read -r HOME < ${H}/home.txt" "printf -v HOME %s ${H}/repos" $'n=HOME\nread -r "$n" < '"${H}/home.txt"; do
+    for line in "read -r HOME < ${H}/home.txt" "printf -v HOME %s ${H}/repos" $'n=HOME\nread -r "$n" < '"${H}/home.txt" \
+                ": \${HOME::=${H}/repos}" $'x=\nread -r "HO${x}ME" < '"${H}/home.txt"; do
         folder_script 'D="$1"' "${line}" 'D="${D/#\~/$HOME}"' 'cd "$D"' 'git commit -q -m x'
         bash_in "${TOOL}" "bash ${H}/s.sh '~/on'"
         unread || { echo "not refused as unknown after: ${line}: ${output}"; return 1; }
