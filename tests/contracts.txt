@@ -1,8 +1,9 @@
 # The promises the tests keep: one row is one thing the guard promises, and the test file that guards it.
 #
 # Format = <what keeps the promise> | <the test file> | <the promise, in one sentence>   (paths from the repository root)
-# Checked by tests/contracts.bats (run with the suite, so by CI too): every test file under tests/ is in a row,
-# and every row names a target and a test file that exist.
+# Checked by `task lint:test-contracts` (a step of `task ci`, so of CI too; the area is declared in
+# .tooling/repo/test-areas.txt): every test file under tests/ is in a row, and a row's test file, and its target
+# when it is a path, exist.
 #
 # A new test file comes with its row. A promise is said in what can be seen from outside: what is refused, what
 # passes, what a command prints or writes. The guard is a guard: a test is removed only when no red it has seen
@@ -73,6 +74,3 @@ scanners/words                              | tests/scanners/words/scanners.bats
 scripts/client-checks.sh                    | tests/scripts/client-checks.bats                            | Each judgement of the guard missing from the client's configuration is printed on a line of its own.
 scripts/doctor.sh                           | tests/scripts/doctor.bats                                   | `doctor.sh --machine` names every repository the guard does not check, to a session only for the areas it reads.
 scripts/install.sh                          | tests/scripts/install.bats                                  | install.sh and bootstrap-machine.sh lay the guard's links and folders on a machine, and doctor.sh finds them in place.
-
-# --- this table ---
-tests/contracts.txt                         | tests/contracts.bats                                        | Every test file has a row here, and every row names a target and a test file that exist.
