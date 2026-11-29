@@ -169,6 +169,15 @@ CHANGES=(
     $'echo $\'don\\\'t\'; sudo -u root bash <<E\ngh auth login\nE'
     $'echo $\'don\\\'t\'; source /dev/stdin <<E\ngh auth login\nE'
     $'echo $\'don\\\'t\'; echo "see <<EOF"\ngh auth login'
+    # A `$'…'` string shlex reads wrong with no error: the line is read by the shell's reader first.
+    $'echo $\'don\\\'t\'; echo \'see <<X\'; bash <<E\ngh auth login\nE'
+    $'echo $\'don\\\'t\'; echo \'see <<X\'; env bash <<E\ngh auth login\nE'
+    $'echo $\'don\\\'t\'; echo \'see <<X\'; nohup bash <<E\ngh auth login\nE'
+    $'echo $\'don\\\'t\'; gh auth login # it\'s'
+    # A `<<` in arithmetic is a shift: the line after it runs.
+    $'echo $((1<<n))\ngh auth login'
+    $'x=$((1<<n))\ngh auth login'
+    $'(( x = 1<<n ))\ngh auth login'
     # A `<<` that opens no heredoc (in a quote or a comment), and a body bash expands: the lines run.
     $'echo "see <<EOF"\ngh auth login'
     $'echo \'see <<EOF\'\ngh auth login'
@@ -226,6 +235,9 @@ LOOKS=(
     "kubectl get pods"
     "op item get github"
     "pass show github"
+    # A shift by a number, and a `$'…'` string that is only text.
+    "echo \$((1<<20))"
+    $'echo $\'it\\\'s fine\''
     # A heredoc bash does not expand, written as data; one opened inside a substitution in quotes.
     $'cat > f <<\'EOF\'\n$(gh auth login) (a)\nEOF'
     $'git commit -m "$(cat <<\'EOF\'\nnotes (a) here\ngh auth login\nEOF\n)"'
