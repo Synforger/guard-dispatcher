@@ -147,7 +147,8 @@ sections below spell the places the first way.
 
 Every hook follows the same AND-composition:
 
-1. If the repository ships its own `.githooks/<hook>`, run it first. A
+1. If the repository ships its own `.githooks/<hook>` and the machine
+   trusts the repository (*Repository hooks* below), run it first. A
    failing repo hook fails the operation — but a passing one does not
    skip the baseline. Repo hooks add rules; they never replace the
    guard.
@@ -205,7 +206,7 @@ written into any repository:
 `guard.wordlist` feeds the scanners a scope-specific list (resolution
 order is single-sourced in *Word list* above).
 `guard.allowedEmails` (comma-separated) replaces the built-in identity
-list for that scope. Existing repo-local `.githooks/` keep running
+list for that scope. The `.githooks/` of a trusted repository keep running
 first (AND-composition), so per-repo rules still apply on top.
 
 The push-time identity check additionally accepts GitHub bot accounts
@@ -248,7 +249,31 @@ session's folder at the same place in that worktree.
 Scanners always come from this checkout's `scanners/` — individual
 repositories need no toolkit of their own, and a copy a repository carries
 (`.tooling/local-ci/anon-scan.sh`) does not replace them. A repository's own
-checks run from its `.githooks/`, before the machine's scan.
+checks run from its `.githooks/` (when the machine trusts it), before the
+machine's scan.
+
+### Repository hooks
+
+A repository's `.githooks/<hook>` runs with the operator's rights, so the
+dispatcher runs it only for a repository the machine trusts. The decision comes
+from the machine's git settings and the repository's remote, never from a file
+the repository's own tree carries:
+
+| Setting | Trusts |
+|---|---|
+| `guard.localHooks = true` | the repository it is set in (`.git/config`), or every repository under a folder that an `includeIf "gitdir:…"` file of the machine's config covers |
+| `guard.hookOwners = a,b` | the repositories whose `origin` fetch address is a GitHub address of owner `a` or `b` (case-insensitive) |
+| built in | the Synforger org |
+
+A GitHub address is `https://github.com/<owner>/<repo>`, or an ssh form
+(`ssh://git@host/<owner>/<repo>`, `git@host:<owner>/<repo>`) whose host is
+`github.com` or `github-<alias>`, an ssh host entry of the machine. The address
+is the one git uses (`url.<base>.insteadOf` applied). A repository with no
+`origin`, or an address of any other shape, is not trusted.
+
+A hook that is not run does not stop the commit or the push: one line on stderr
+names the hook and the two settings that allow it, and the dispatcher's own
+checks run as always.
 
 ### Private documents
 
@@ -707,9 +732,14 @@ step earlier, before each tool call, from the same `areas.txt`:
   syntax tree, and counts only the parts that reach a call that writes (an
   `open` in a writing mode, `Path.write_text` and the other methods of a path
   that write it, the destination of a rename) or a call the guard does not
-  know (`shutil.copy`, `subprocess.run`, a library's `save`), following a name
+  know (`shutil.copy`, a library's `save`), following a name
   back to the values it was given: a path handed to `os.path.relpath`, a
-  string's methods, `print` or an `open` that reads is text. A name the code
+  string's methods, `print` or an `open` that reads is text. A call that runs a
+  command (`subprocess.run`, `os.system`) counts what it is handed, as a program
+  the guard does not know may write any path it is given, but for the program
+  itself (the first word of a list) and the variables it sets (`env=`); its
+  command line is also read as one typed into Bash. What the command gave back
+  (`.stdout`, `.returncode`) is a value and names no file. A name the code
   rebinds (loops over, takes as a parameter, binds twice) is a call the guard
   does not know, whatever it is spelled; a name one plain assignment alone
   binds is read as what it is given (`esc = html.escape` is `html.escape`,
@@ -749,9 +779,13 @@ step earlier, before each tool call, from the same `areas.txt`:
 - On every machine, areas or not, a `Bash` command that switches the guards off
   or around is refused: `--no-verify`, `git commit -n`, the skip variables,
   `git -c core.hooksPath=…`, setting `core.hooksPath` / `guard.scope` /
-  `guard.exemptPrefix`, clearing the marks, creating the off switch, removing
+  `guard.exemptPrefix`, widening the trust in a repository's own hooks
+  (`guard.localHooks` / `guard.hookOwners`, set or given to one call with `git -c`), clearing the marks, creating the off switch, removing
   the installed hooks, or sending from a repository the git hooks do not reach. Each passes on
   the operator's yes (see *A change the operator approves* below), but clearing the marks.
+  Clearing the marks, creating the off switch and removing the hooks are read one command at a
+  time, a command line handed on (`eval`, a shell's `-c` string, a heredoc fed to a shell) as
+  commands of its own; the text of a heredoc fed to anything else is none.
   A command line that Python code runs (code written into the command or handed to it in a
   file: `subprocess`, `os.system`, `os.exec*`, `os.spawn*`, with the variables an `env=` mapping
   sets) is held to the same. So is a call that runs a command (or one made by name: `exec`,
@@ -780,6 +814,33 @@ step earlier, before each tool call, from the same `areas.txt`:
   Taking a repository's own `core.hooksPath` away (`--unset` in the repository's config) is not
   refused at all: it puts the repository back under the machine's hooks. The same unset in the
   global or system config, or in a file named with `--file`, is refused like any other change.
+- On every machine, an agent's call that changes how the operator signs in is held for the
+  operator's yes to that very call (*A change the operator approves*), as switching the guards
+  is: a password, a PIN, a key, a token or a login (`credentials.py`). That is the machine's
+  password and keychain (`passwd`, `dscl -passwd`, `sysadminctl -resetPasswordFor`, `security`
+  but its `find-*` and other looks, `fdesetup`, a disk's passphrase, Touch ID, the login window),
+  Kerberos, ssh keys and the hosts trusted (`ssh-keygen` but `-l`/`-y`/`-F` and the other looks,
+  `ssh-add` but its lists, `ssh-copy-id`), gpg, openssl, age, minisign, signify and WireGuard keys,
+  git's stored logins (`git credential approve|reject|store|erase`, a `credential.*` key), the
+  logins, tokens, keys and secrets of a service's tool (`gh auth login|refresh|switch|setup-git`,
+  `gh secret set`, `gh ssh-key add`, `gh api` writing to a keys, tokens or secrets endpoint,
+  `tailscale login|logout|switch|cert`, `tailscale up --auth-key`, `tailscale lock` but its status,
+  `npm login`, `npm token create`, a credential key set through `config`, `docker login`,
+  `gcloud auth login`, `aws configure`, `kubectl create secret`, `claude setup-token`, a password
+  store's changes, and the same words of the other tools of that kind, also run through `npx` and
+  the like), and writing a file that keeps one (`~/.ssh/id_*`, `authorized_keys`, `~/.gnupg/`,
+  `~/Library/Keychains/`, `gh`'s `hosts.yml`, `~/.netrc`, `~/.git-credentials`, a tool's
+  credentials file, the platform's `secrets/`). A command that only looks (`gh auth status`,
+  `gh auth token`, `security find-generic-password`, `ssh-keygen -l`) passes. The command is read
+  past what runs it (`sudo`, `env`, `xargs`), inside `bash -c`, `eval`, a command substitution
+  and a heredoc fed to a shell, and in a shell script it runs from a file and the command lines
+  Python code runs. So are the command lines a command hands on as text: `su -c`, `ssh <host> <command>`
+  (the other machine runs it), `tmux send-keys`, `expect`'s `spawn` and osascript's `do shell script`;
+  and the programs that run what follows their own words (`direnv exec`, `arch`, `script`, `op run --`,
+  `launchctl asuser`). Taking away, moving away or opening up (`rm`, `trash`, `mv`, `chmod`) a file that
+  keeps one, or a folder that holds one, is held too. Not read: a shell function defined in the same
+  command and called by another name. What the operator types is not judged: the hook sees an agent's
+  calls only.
 - On every machine, a `git` commit or push and a sending `gh` call are judged where they run:
   the command is followed through `cd`, `pushd` / `popd`, a subshell and `git -C`, with a
   variable set to a literal earlier in the command (`W=/a/b; cd $W`) or in the session's
@@ -795,8 +856,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   other branches left out; an `if` any of whose conditions holds more is read whole.
 - What an agent writes into an area's folders is held to that area's word list when the area keeps
   one of its own beside the operator's (`company.txt` in the word lists' folder), as a send to that
-  area is: the text an Edit or a Write puts there, and for a command that writes there (a
-  redirection, `sed -i`, a program's code) its line and the code of the scripts it runs. A word of
+  area is: the text an Edit or a Write puts there, and of a command line every command up to the
+  last one that writes there (a redirection, `sed -i`, a program's code) and to the close of the loop
+  or group around it: their words, what is fed to them and the code of the scripts they run. A copy's
+  paths are read by their last name, the folder a `cd` goes to and a file a program that writes what
+  it holds reads (`cat`, `sed`, `sort`, `head` or `tail` of one file, …) not at all. The commands after, which
+  put nothing there, are not read for the list; a line with a command in that stretch that acts later
+  (sent to the background, a trap, a function, an `exec` that opens a file) is read whole. A word of
   the list is refused before it is written, with the words it met. A file in an agent's own folder
   (`<platform root>/agents/…`) is the agent's notes and is not held to it. What a program reads
   from elsewhere and writes is not seen.
@@ -962,7 +1028,19 @@ step earlier, before each tool call, from the same `areas.txt`:
   name (`python3 -m`), a program found on PATH by its bare name, what the code
   imports or starts in turn, a file over 512 KiB and one that is not text. A
   shell script's comment lines are not held to the lines about switching the
-  guards off.
+  guards off. A file the same command writes first is read too: one it writes
+  from text the line holds (a heredoc or here-string given to `cat` or `tee`,
+  the text `echo` and `printf` print, written by `>` or `>>`), or puts there
+  with `cp`, `mv` or `install` from a source the line can name (a file on the
+  disk, or one the command writes). The file is read as the disk holds it and,
+  as a second reading, with what the command writes there added, since a write
+  may fail and the old file then runs; nothing a command adds takes away what
+  the disk's reading is refused for. Code the command line holds or writes is
+  no file the guard has read before it runs, so a file only the operator writes
+  handed to it is refused as before. A shell given its code on standard input (a heredoc, a
+  here-string, or a pipe from `cat`, `echo` or `printf`) is read as that code.
+  A file written another way (a download, `sed -i`, a copy from a source the
+  line cannot name) is read as the disk holds it.
 - **A script asks before it writes where its arguments say.** The guard reads
   the script, not where the words handed to it go, and a relative path handed
   to a script resolves where the script runs, not where the session stands —
@@ -1593,7 +1671,14 @@ contract:
 - **No push publishes** matching content: every outgoing commit is
   deep-scanned — all blobs (full diffs), the message, and the
   author/committer name+email — and the pushed branch or tag name is
-  scanned as well (`pre-push`). A new-branch push scans exactly the
+  scanned as well (`pre-push`). On a push to
+  `git@github.com:<owner>/<repo>` or `https://github.com/<owner>/<repo>`,
+  what that account already shows of itself passes in the author/committer
+  fields alone: a name that is exactly `<owner>`, and an address that is
+  exactly `<owner>@users.noreply.github.com` or
+  `<digits>+<owner>@users.noreply.github.com` (`--dest <push URL>` of
+  `anon-audit-deep.sh`; pinned in `tests/scanners/words/scanners.bats` and
+  `tests/git-hooks/hooks.bats`). A new-branch push scans exactly the
   commits the remote does not already have, less those another remote holds
   when a push there is checked against the same areas
   (`corpus-scan.py --checked`): they have crossed every boundary this push
