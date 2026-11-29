@@ -1273,19 +1273,25 @@ def glob_paths(name: str) -> list[Path]:
         return []
 
 
+def overflows(pattern: str) -> bool:
+    """Whether a glob matches more files than are looked at (GLOB_MATCHES)."""
+    return len(first_matches(pattern, GLOB_MATCHES + 1)) > GLOB_MATCHES
+
+
 def overflowing_globs(command: str, cwd: str) -> list[tuple[Path, list[str]]]:
     """For each glob a command names that matches more files than named_paths looks at
     (GLOB_MATCHES), the folder it starts in (code_walks.fixed_front), shaped as recursive_reads
     gives folders: what lies past those files is read too, so everything under that folder counts."""
     fronts = [code_walks.fixed_front(name) for stretch in named_stretches(command, cwd) for name in standing(stretch)
-              if len(first_matches(name, GLOB_MATCHES + 1)) > GLOB_MATCHES]
+              if overflows(name)]
     return [(real(front), []) for front in dict.fromkeys(fronts)]
 
 
 def record_areas(tool: str, args: dict, cwd: str) -> set[str]:
     """The areas the sessions read inside whose conversation records this call reads (records):
-    a record named, or every record under a folder read recursively (recursive_reads, walked_reads)
-    or under the start of a glob that matches too much to look at (overflowing_globs)."""
+    a record named, or matched by a glob of the code (walked_reads), or every record under a folder
+    read recursively (recursive_reads, walked_reads) or under the start of a glob that matches too
+    much to look at (overflowing_globs)."""
     homes = {Path.home(), real(Path.home())}
     files: list[Path] = []
     folders: list[Path] = []
@@ -1295,8 +1301,9 @@ def record_areas(tool: str, args: dict, cwd: str) -> set[str]:
             folders.append(real(args.get("path") or cwd, cwd))
     elif tool == "Bash":
         command = args.get("command", "")
-        files += [] if path_only(command) else named_paths(command, cwd)
-        folders += [folder for folder, _ in [*recursive_reads(command, cwd), *walked_reads(command, cwd),
+        walked = walked_reads(command, cwd)
+        files += [*([] if path_only(command) else named_paths(command, cwd)), *walked.files]
+        folders += [folder for folder, _ in [*recursive_reads(command, cwd), *walked.folders,
                                               *overflowing_globs(command, cwd)]]
     sessions = {s for f in files if (s := records.session_of(f, homes))}
     for folder in folders:
@@ -2356,13 +2363,13 @@ def operator_file_handed(command: str, cwd: str, depth: int = 0) -> Path | None:
 
 def bash_marks(command: str, cwd: str, areas) -> list[Path]:
     """What a Bash command reads from: its folder always, the area paths it names unless
-    it only checks them, the folders the Python code it runs walks (walked_reads), and the roots of
-    the areas inside a folder it reads recursively or inside the start of a glob that matches too
+    it only checks them, what the Python code it runs walks and globs (walked_reads), and the roots
+    of the areas inside a folder it reads recursively or inside the start of a glob that matches too
     much to look at (overflowing_globs)."""
     named = [] if path_only(command) else mentioned_paths(command, areas, cwd)
     walked = walked_reads(command, cwd)
-    return [*named, real(cwd), *(folder for folder, _ in walked),
-            *roots_under([*recursive_reads(command, cwd), *walked, *overflowing_globs(command, cwd)], areas)]
+    return [*named, real(cwd), *walked.files, *(folder for folder, _ in walked.folders),
+            *roots_under([*recursive_reads(command, cwd), *walked.folders, *overflowing_globs(command, cwd)], areas)]
 
 
 # The programs that read the contents of every file under the folders they are given. A program
@@ -2519,22 +2526,39 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
 UNDER_HOME = re.compile(r"(?:~|\$HOME|\$\{HOME\})/+(?=[^/.\s])")
 
 
+class WalkedReads(NamedTuple):
+    """What the Python code a command runs reads by walking and globbing: the folders it reads every
+    file under, shaped as recursive_reads gives them (nothing left out), and the files its globs match."""
+
+    folders: tuple[tuple[Path, list[str]], ...]
+    files: tuple[Path, ...]
+
+
 @functools.lru_cache(maxsize=None)
-def walked_reads(command: str, cwd: str) -> tuple[tuple[Path, list[str]], ...]:
-    """The folders the Python code a command runs reads every file under, shaped as recursive_reads
-    gives them (nothing left out): where the code walks folders (code_walks), those its walking calls
-    are pointed at and those among the words the command hands it. Where what the calls are pointed
-    at is not all told, every folder the code names (named_folders) counts as well."""
-    found: list[Path] = []
+def walked_reads(command: str, cwd: str) -> WalkedReads:
+    """What the Python code a command runs reads where it walks folders (code_walks). The folders:
+    those its walking calls are pointed at, those among the words the command hands it and, where
+    what the calls are pointed at is not all told, every folder the code names (named_folders). The
+    files: what each glob that goes down into no folder matches, as a glob a command names does
+    (glob_paths); past what is looked at, everything under the folder it starts in (but for the
+    folder the code runs in)."""
+    folders: list[Path] = []
+    files: list[Path] = []
     for code, words, here in python_runs(command, cwd):
         if (walk := code_walks.walk_of(code)) is None:
             continue
         handed = [name for word in words for name in (word, word.partition("=")[2])]
         # `os.path.isdir` takes a word too long to be a name for no folder, where `Path.is_dir` raises.
-        found += [real(name, here) for name in [*walk.folders, *handed]
-                  if name and os.path.isdir(os.path.join(here, os.path.expanduser(name)))]
-        found += [] if walk.complete else named_folders(code)
-    return tuple((folder, []) for folder in dict.fromkeys(found))
+        folders += [real(name, here) for name in [*walk.folders, *handed]
+                    if name and os.path.isdir(os.path.join(here, os.path.expanduser(name)))]
+        folders += [] if walk.complete else named_folders(code)
+        for pattern in walk.patterns:
+            spelled = os.path.join(glob.escape(here), pattern)
+            files += glob_paths(spelled)
+            front = code_walks.fixed_front(pattern)
+            if overflows(spelled) and not code_walks.is_run_folder(front):
+                folders.append(real(front, here))
+    return WalkedReads(tuple((folder, []) for folder in dict.fromkeys(folders)), tuple(dict.fromkeys(files)))
 
 
 def named_folders(code: str) -> list[Path]:

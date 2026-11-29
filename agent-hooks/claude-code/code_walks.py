@@ -7,11 +7,14 @@ what it finds. A call that lists one level (`os.listdir`, `os.scandir`, `iterdir
 when the code also reads what files hold (an `open`, `read_text`, `read_bytes`, a copy of a file):
 alone it gives names.
 
-The folders walked are the ones those calls are pointed at, composed from what the code holds
-(path_values): the folder handed to the call, the path a method is called on, a glob's fixed front
-(what stands before its first glob character). Where one of them cannot be composed, or a walking
+What is walked is what those calls are pointed at, composed from what the code holds (path_values):
+the folder handed to the call, the path a method is called on. A glob that goes down (a `**` in its
+pattern, `recursive=`) walks the folder it starts in (its fixed front: what stands before its first
+glob character). One that does not go down walks no folder: its pattern is given, for the caller to
+match against the files, as a glob a command names is. The folder the code runs in, walked by itself
+(`.`, `Path.cwd()`), is not counted. Where what a call is pointed at cannot be composed, or a walking
 call is handed on without being called, what the code walks is not all told, and the caller judges
-by every folder the code names.
+by every folder the code names as well.
 
 The code is read as a syntax tree, so an imported name is the call it stands for (`from os import
 walk`) and another module's function of the same name is not (`ast.walk`). Code that does not parse
@@ -24,6 +27,7 @@ import ast
 import os
 import re
 import warnings
+from collections.abc import Iterable
 from typing import NamedTuple
 
 import path_values
@@ -49,11 +53,21 @@ RECURSIVE_GLOB = re.compile(r"\brecursive\s*=\s*True\b|\*\*[/'\"]")
 
 
 class Walk(NamedTuple):
-    """What code walks: the folders its walking calls are pointed at, as far as they can be composed
-    (a relative one is read from the folder the code runs in), and whether those are all of them."""
+    """What code walks, as far as it can be composed (a relative path is read from the folder the code
+    runs in): the folders it reads every file under, the patterns of the globs that go down into none,
+    and whether those are all there is."""
 
     folders: tuple[str, ...]
+    patterns: tuple[str, ...]
     complete: bool
+
+
+class Pointed(NamedTuple):
+    """What one walking call is pointed at (see Walk)."""
+
+    folders: frozenset[str] = frozenset()
+    patterns: frozenset[str] = frozenset()
+    complete: bool = True
 
 
 def walk_of(code: str) -> Walk | None:
@@ -64,7 +78,7 @@ def walk_of(code: str) -> Walk | None:
         functions = {name for _, name in called}
         methods = {name.rsplit(".", 1)[-1] for is_method, name in called if is_method}
         walks = _walks(functions, methods, bool(RECURSIVE_GLOB.search(code)))
-        return Walk((), False) if walks else None
+        return Walk((), (), False) if walks else None
     imported = _imports(tree)
     values = path_values.PathValues(tree, imported)
     calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
@@ -95,6 +109,7 @@ def walk_of(code: str) -> Walk | None:
     walking_methods = DESCENDING_METHODS | (LISTING_METHODS if reads else frozenset())
     called = {id(call.func): call for call in calls}
     folders: list[str] = []
+    patterns: list[str] = []
     complete = True
     pointed = 0
     for node, function, method in named:
@@ -108,13 +123,13 @@ def walk_of(code: str) -> Walk | None:
             continue                  # a glob that gives names, in code whose other glob goes down
         found = _pointed_at(call, function, method, values)
         pointed += 1
-        if found is None:
-            complete = False
-        else:
-            folders += sorted(found)
+        folders += sorted(found.folders)
+        patterns += sorted(found.patterns)
+        complete = complete and found.complete
     if functions & MOVING:
-        complete = complete and all(os.path.isabs(folder) for folder in folders)
-    return Walk(tuple(dict.fromkeys(folders)), complete and pointed > 0)
+        complete = complete and all(os.path.isabs(path) for path in [*folders, *patterns])
+    return Walk(tuple(dict.fromkeys(folder for folder in folders if not is_run_folder(folder))),
+                tuple(dict.fromkeys(patterns)), complete and pointed > 0)
 
 
 def running_code(code: str) -> str:
@@ -133,6 +148,11 @@ def running_code(code: str) -> str:
         return ast.unparse(tree)
     except (ValueError, RecursionError):
         return code
+
+
+def is_run_folder(path: str) -> bool:
+    """Whether a composed path is the folder the code runs in, by itself (`.`, `./`)."""
+    return bool(path) and os.path.normpath(path) == "."
 
 
 def fixed_front(pattern: str) -> str:
@@ -155,10 +175,11 @@ def _reads(functions: set[str], methods: set[str]) -> bool:
 
 
 def _pointed_at(call: ast.Call, function: str | None, method: str | None,
-                values: path_values.PathValues) -> frozenset[str] | None:
-    """The folders a walking call is pointed at, or None when they cannot be composed."""
+                values: path_values.PathValues) -> Pointed:
+    """What a walking call is pointed at."""
+    untold = Pointed(complete=False)
     if any(isinstance(arg, ast.Starred) for arg in call.args) or any(k.arg is None for k in call.keywords):
-        return None
+        return untold
 
     def argument(at: int | None, keyword: str) -> ast.expr | None:
         """What the call is handed at the place `at` (None: by keyword alone) or as `keyword`."""
@@ -171,26 +192,48 @@ def _pointed_at(call: ast.Call, function: str | None, method: str | None,
             return None if otherwise is None else frozenset({otherwise})
         return values.of(node)
 
+    def folders(found: frozenset[str] | None) -> Pointed:
+        return untold if found is None else Pointed(folders=found)
+
     if function in FOLDER_ARGUMENT:
         at, keyword, otherwise = FOLDER_ARGUMENT[function]
-        return composed(argument(at, keyword), otherwise)
+        return folders(composed(argument(at, keyword), otherwise))
     if function == "shutil.make_archive":
         root, base = composed(argument(2, "root_dir"), "."), composed(argument(3, "base_dir"), ".")
-        return None if root is None or base is None else \
-            frozenset(os.path.normpath(os.path.join(one, other)) for one in root for other in base)
+        return folders(None if root is None or base is None else
+                       frozenset(os.path.normpath(os.path.join(one, other)) for one in root for other in base))
     if function in GLOBS:
         pattern, root = composed(argument(0, "pathname")), composed(argument(None, "root_dir"), "")
-        return None if pattern is None or root is None else \
-            frozenset(fixed_front(os.path.join(one, other)) for one in root for other in pattern)
+        if pattern is None or root is None:
+            return untold
+        return _globbed((os.path.join(one, other) for one in root for other in pattern),
+                        recursive=_given_recursive(call))
     # A path's method: called on the path, or through its class with the path handed first.
     through_class = values.dotted(call.func) is not None
     receiver = argument(0, "self") if through_class else call.func.value
     base = composed(receiver)
-    if method != "glob" or base is None:
-        return base
+    if method != "glob":
+        return folders(base)
+    if base is None:
+        return untold
     pattern = composed(argument(1 if through_class else 0, "pattern"))
-    return base if pattern is None else \
-        frozenset(fixed_front(os.path.join(one, other)) for one in base for other in pattern)
+    if pattern is None:
+        # What it looks for is not told, so it may go down from the path it is called on.
+        return Pointed(folders=base, complete=False)
+    # A path's glob goes down by a `**` in its pattern alone.
+    return _globbed((os.path.join(one, other) for one in base for other in pattern), recursive=False)
+
+
+def _globbed(patterns: Iterable[str], *, recursive: bool) -> Pointed:
+    """What a glob of these patterns is pointed at: the folder each that goes down starts in, and
+    the others as they stand."""
+    down, flat = set(), set()
+    for pattern in patterns:
+        if recursive or "**" in pattern:
+            down.add(fixed_front(pattern))
+        else:
+            flat.add(pattern)
+    return Pointed(frozenset(down), frozenset(flat))
 
 
 def _parsed(code: str) -> ast.Module | None:
@@ -221,11 +264,16 @@ def _bare_string(statement: ast.AST) -> bool:
         and isinstance(statement.value.value, str)
 
 
+def _given_recursive(call: ast.Call) -> bool:
+    """Whether a call is given `recursive=` as anything but False."""
+    return any(given.arg == "recursive" and not (isinstance(given.value, ast.Constant) and not given.value.value)
+               for given in call.keywords)
+
+
 def _recurses(call: ast.Call) -> bool:
     """Whether a call of `glob.glob` / `glob.iglob` goes down: `recursive=` given anything but
     False, or a `**` in what it is handed."""
-    if any(keyword.arg == "recursive" and not (isinstance(keyword.value, ast.Constant) and not keyword.value.value)
-           for keyword in call.keywords):
+    if _given_recursive(call):
         return True
     return any(isinstance(part, ast.Constant) and isinstance(part.value, str) and "**" in part.value
                for part in ast.walk(call))

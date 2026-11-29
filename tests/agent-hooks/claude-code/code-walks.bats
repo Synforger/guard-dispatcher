@@ -203,7 +203,7 @@ PY
 @test "code walks: a listing of one level reads under the folder when the code reads what files hold" {
     local line
     for line in "[open(n) for n in os.listdir(A)]" "[e for e in os.scandir(A) if io.open(e.path)]" \
-                "[p.read_text() for p in Path(A).iterdir()]" "[p.read_bytes() for p in Path(A).glob('*')]" \
+                "[p.read_text() for p in Path(A).iterdir()]" "[p.read_bytes() for p in Path(A).glob('team/projects/*')]" \
                 "[shutil.copy2(p, '.') for p in glob.glob(A + '/*')]" "[p.open() for p in Path(A).iterdir()]"; do
         printf 'import glob, io, os, shutil\nfrom pathlib import Path\nA = "%s"\n%s\n' "${AGENTS}" "${line}" > "${WORK}/s.py"
         bash_in "python3 s.py"
@@ -255,8 +255,8 @@ for d in ROOTS: list(os.walk(Path.home() / d))' \
 scan(a)' \
                 'def scan(d="org"): return list(os.walk(Path.home() / d))
 scan()' \
-                '[p.read_text() for p in Path.home().joinpath(a).glob("*/notes.md")]' \
-                '[open(p) for p in glob.glob(os.path.join(os.path.expanduser("~"), a, "*.md"))]'; do
+                '[p.read_text() for p in Path.home().joinpath(a).glob("*/team/projects/*/received/*.md")]' \
+                '[open(p) for p in glob.glob(os.path.join(os.path.expanduser("~"), a, "*", "team", "projects", "*"))]'; do
         walks 'a = "org"' "${line}"
         bash_in "python3 s.py"; refused || { echo "not counted: ${line}"; return 1; }
     done
@@ -307,6 +307,56 @@ for d in ROOTS: list(os.walk(d))' \
     bash_in "python3 s.py"; refused
 }
 
+# --- a glob that goes down into no folder, and the folder the code runs in ---
+
+@test "code walks: a glob that goes down into no folder reads what it matches, not what lies under its start" {
+    mkdir -p "${H}/.claude-work"
+    printf '{}\n' > "${H}/.claude/settings.json"
+    printf '{}\n' > "${H}/.claude-work/settings.json"
+    local line
+    for line in '[p.read_text() for p in sorted(Path.home().glob(".claude*/settings.json"))]' \
+                '[open(p) for p in glob.glob(os.path.expanduser("~/.claude*/settings.json"))]' \
+                '[p for p in Path(Path.home() / "org").glob("*") if p.is_file() and p.read_text()]' \
+                '[open(p) for p in glob.glob("*.txt", root_dir=str(Path.home() / "org"))]'; do
+        walks "${line}"
+        bash_in "python3 s.py"; passed || { echo "counted: ${line}"; return 1; }
+    done
+    walks 'r = ".claude"' '[p.read_text() for p in Path.home().joinpath(r).glob("projects/*/*.jsonl")]'
+    bash_in "python3 s.py"; refused
+    walks 'a = "org"' '[open(p) for p in glob.glob("*/team/projects/*", root_dir=str(Path.home() / a))]'
+    bash_in "python3 s.py"; refused
+}
+
+@test "code walks: a glob that goes down, or looks for what the code does not tell, reads under its start" {
+    local line
+    for line in 'p = "**/nothing"; [x.read_text() for x in Path(A).glob(p)]' \
+                'p = "**"; [open(x) for x in glob.glob(os.path.join(A, p))]' \
+                'list(glob.glob(os.path.join(A, "n*"), recursive=True))' \
+                '[x.read_text() for x in Path(A).glob(sys.argv[1])]'; do
+        walks 'A = Path.home() / "org"' "${line}"
+        bash_in "python3 s.py nothing"; refused || { echo "not counted: ${line}"; return 1; }
+    done
+}
+
+@test "code walks: the folder the code runs in, walked by itself, is not counted" {
+    # Run from the home folder, which holds the area.
+    local line
+    for line in 'list(os.walk("."))' 'list(os.walk("./"))' 'list(Path(".").rglob("*"))' 'list(Path().rglob("*"))' \
+                'list(Path.cwd().rglob("*"))' 'list(os.walk(os.getcwd()))' 'list(os.walk(os.path.abspath(".")))' \
+                '[open(n) for n in os.listdir()]' 'list(glob.glob("**", recursive=True))' \
+                '[p.read_text() for p in Path(".").glob("**/journal/*.md")]'; do
+        walks "${line}"
+        bash_in "python3 ${WORK}/s.py" "${H}"; passed || { echo "counted: ${line}"; return 1; }
+    done
+    # A folder below it, a folder moved to, and the folder handed to the code as a word count as before.
+    walks 'list(os.walk("./org"))'
+    bash_in "python3 ${WORK}/s.py" "${H}"; refused
+    walks 'NAMED = Path.home() / "org"' 'os.chdir(NAMED); list(os.walk("."))'
+    bash_in "python3 ${WORK}/s.py" "${H}"; refused
+    walks 'list(os.walk(sys.argv[1]))'
+    bash_in "python3 ${WORK}/s.py ." "${H}"; refused
+}
+
 # --- a glob that matches more than is looked at ------------------------------
 
 @test "code walks: a glob of the records that matches more than is looked at reads under its start" {
@@ -336,6 +386,11 @@ for d in ROOTS: list(os.walk(d))' \
     bash_in "cat ${H}/org/*/*.txt"; refused
     bash_in "cat ${WORK}/many/*.txt"; passed
     bash_in "cat ${H}/org/other/10*.txt"; passed
+    # a pattern the code puts together, so no line of it names it in one piece
+    walks 'a = "org"' '[p.read_text() for p in Path.home().joinpath(a).glob("*/*.txt")]'
+    bash_in "python3 s.py"; refused
+    walks 'a = "many"' '[p.read_text() for p in Path(a).glob("*.txt")]'
+    bash_in "python3 s.py"; passed
 }
 
 @test "code walks: an operand too long to be a file name breaks no reading of a recursive grep" {
