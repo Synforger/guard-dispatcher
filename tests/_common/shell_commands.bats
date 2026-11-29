@@ -180,3 +180,8 @@ EOF"
     [ "$(words_of 1)" = "curl|-T|\${PARALLEL_ARGUMENT}|https://a.example/" ]
     [ "$(expands_of 1)" = "[false,false,true,false]" ]
 }
+
+@test "shell_commands: a word the filled-in text may make several words or none is marked" {
+    read_line 'x $a "$b" ${c}d "p $e" $(f) "$(g)" `h` "$@" $@ "${i[@]}" "${!j@}" "${k[0]}" $? "$#" $$ $((1+2)) $"$l" $'\''$m'\'' '\''$n'\'' o*'
+    [ "$(sed -n '$p' <<< "${output}" | jq -c '.splits')" = "[false,true,false,true,false,true,false,true,true,true,true,true,false,false,false,false,false,false,false,false,false]" ]
+}

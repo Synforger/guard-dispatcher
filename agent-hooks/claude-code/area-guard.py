@@ -3146,8 +3146,14 @@ class MadeLine:
 
     @staticmethod
     def _evaluates(name: str, args: list[str]) -> bool:
-        """Whether a test has the shell evaluate an operand: `[[ x -eq y ]]`, `test -v 'a[…]'`."""
-        return bool(set(args) & (ARITHMETIC_TESTS if name == "[[" else {"-v"}))
+        """Whether a test may have the shell evaluate an operand: `[[ x -eq y ]]`, `test -v 'a[…]'`,
+        or an expansion of `[` and `test` that may give the `-v` itself: one the shell splits, or one
+        standing where an operator stands, ahead of another."""
+        if name == "[[":
+            return bool(set(args) & ARITHMETIC_TESTS)
+        filled = [getattr(word, "expands", True) for word in args]
+        return "-v" in args or any(getattr(word, "splits", True) for word in args) \
+            or any(first and second for first, second in zip(filled, filled[1:]))
 
     def _cd(self, args: list[str], place: tuple[str, str, bool, bool], level: Level) -> None:
         before, after, negated, top = place
@@ -3358,7 +3364,7 @@ class MadeLine:
         for name, args, defined in self._called:
             for shifts in self._runs_arguments.get(name, ()):
                 # which word runs is told only where each word shifted away stays one word
-                if any(getattr(word, "expands", False) for word in args[:shifts]):
+                if any(getattr(word, "splits", True) or getattr(word, "globs", False) for word in args[:shifts]):
                     raise Unvouched
                 run = args[shifts:]
                 if run and (run[0] in self._runs_arguments or run[0] not in RUNNABLE_COMMANDS | defined

@@ -5,7 +5,8 @@ words, fed by which standard input (outgoing.py reads every send from them). A c
 does not see is a send the guard does not judge, so this reads the line the way Bash does:
 
 - quotes: a `$` inside single quotes is a character, sent as it is written; one outside them, or
-  inside double quotes, is filled in by this machine's shell as the command runs (`Word.expands`)
+  inside double quotes, is filled in by this machine's shell as the command runs (`Word.expands`);
+  a word that may then become more words than one, or none, is marked (`Word.splits`)
 - a command substitution (`$( ... )`, backticks) and a process substitution (`<( ... )`,
   `>( ... )`) is a command line of its own and is read in turn, wherever it stands, inside double
   quotes too; the word that holds one is only known when the command runs
@@ -99,22 +100,29 @@ VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*
 # A pattern the shell expands into file names, in a word's unquoted characters (a quoted or
 # filled-in character is a NUL there); the same, for a word whose quoting is not known.
 GLOB = re.compile(r"[*?]|\[[^\]\0]+\]|\{[^{}\0]*(?:,|\.\.)[^{}\0]*\}")
+# Expansions that give several words even inside double quotes: `$@`, `${a[@]}`, `${!prefix@}`.
+MANY_WORDS = re.compile(r"\$(?:@|\{@|\{!?[A-Za-z_]\w*\[@\]|\{![A-Za-z_]\w*@\})")
+# Expansions that give one number wherever they stand: `$?`, `$#`, `$$`, `$(( ... ))`.
+ONE_NUMBER = re.compile(r"\$(?:[?#$]|\(\()")
 # Backslashes the shell takes out of an unquoted heredoc body (before `$`, a backtick, itself or a line break).
 BODY_ESCAPE = frozenset("$`\\\n")
 
 
 class Word(str):
     """A word of a command as the program gets it, with whether this machine's shell fills part of
-    it in as the command runs (a variable or a substitution outside single quotes), and whether it
-    is a pattern the shell expands into the names of the files that match it."""
+    it in as the command runs (a variable or a substitution outside single quotes), whether what is
+    filled in may make it several words or none (outside quotes, or `"$@"` and `"${a[@]}"`), and
+    whether it is a pattern the shell expands into the names of the files that match it."""
 
     expands: bool
     globs: bool
+    splits: bool
 
-    def __new__(cls, text: str, *, expands: bool = False, globs: bool = False) -> Word:
+    def __new__(cls, text: str, *, expands: bool = False, globs: bool = False, splits: bool = False) -> Word:
         word = super().__new__(cls, text)
         word.expands = expands
         word.globs = globs
+        word.splits = splits
         return word
 
 
@@ -274,10 +282,11 @@ def _word(line: str, at: int, inner: list[str]) -> tuple[Word, int]:
     """The word that starts at `at`, and where it ends."""
     text: list[str] = []
     bare: list[str] = []   # the unquoted characters, each other one a NUL (GLOB)
-    runtime = False
+    runtime = splits = False
     size = len(line)
     while at < size and line[at] not in WORD_END:
         char = line[at]
+        start = at
         if char == "'":
             end = line.find("'", at + 1)
             if end < 0:
@@ -287,15 +296,20 @@ def _word(line: str, at: int, inner: list[str]) -> tuple[Word, int]:
         elif char == '"':
             part, filled, at = _double(line, at + 1, inner)
             runtime |= filled
+            splits |= bool(MANY_WORDS.search(line, start, at))
         elif char == "\\":
             part = line[at + 1:at + 2] if line[at + 1:at + 2] != "\n" else ""
             at += 2
         elif char == "$":
             part, filled, at = _dollar(line, at, inner, quoted=False)
             runtime |= filled
+            if line.startswith('$"', start):
+                splits |= bool(MANY_WORDS.search(line, start, at))
+            else:
+                splits |= filled and not ONE_NUMBER.match(line, start)
         elif char == "`":
             part, at = _backticks(line, at, inner)
-            runtime = True
+            runtime = splits = True
         else:
             text.append(char)
             bare.append(char)
@@ -303,7 +317,7 @@ def _word(line: str, at: int, inner: list[str]) -> tuple[Word, int]:
             continue
         text.append(part)
         bare.append("\0" * len(part))
-    return Word("".join(text), expands=runtime, globs=bool(GLOB.search("".join(bare)))), at
+    return Word("".join(text), expands=runtime, globs=bool(GLOB.search("".join(bare))), splits=splits), at
 
 
 def _double(line: str, at: int, inner: list[str]) -> tuple[str, bool, int]:
@@ -622,4 +636,5 @@ if __name__ == "__main__":
     import json
     for command in simple_commands(sys.argv[1]):
         print(json.dumps({"words": list(command.words), "expands": [w.expands for w in command.words],
-                          "globs": [w.globs for w in command.words], "stdin": command.stdin}, ensure_ascii=False))
+                          "globs": [w.globs for w in command.words], "splits": [w.splits for w in command.words],
+                          "stdin": command.stdin}, ensure_ascii=False))

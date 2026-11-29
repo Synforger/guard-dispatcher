@@ -529,3 +529,26 @@ F
         passed || { echo "held: ${c}: ${output}"; return 1; }
     done
 }
+
+@test "send places: what a test or a shift is given counts only where the shell cannot make other words of it" {
+    export TMPDIR="${H}/tmp"
+    local own='git -C "$T/r" config core.hooksPath /dev/null' c
+    for c in \
+        'a=a; op=-v; [ $op "$a" ]' \
+        'a="-v x"; [ $a ]' \
+        'a="-v x"; test $a' \
+        'op=-v; x=y; [ "$op" "$x" ]' \
+        'a="-v x"; check() { "$@"; }; check [ $a ]' \
+        'f() { shift; "$@"; }; E=; f $E true true' \
+        'g() { f "$@" true; }; f() { shift; "$@"; }; g a' \
+        'f() { shift; "$@"; }; f * true true'; do
+        bash_in "${TOOL}" "T=\"\$(mktemp -d)\"; git init -q \"\$T/r\"; ${c}; ${own}"
+        denied || { echo "not refused: ${c}: ${output}"; return 1; }
+    done
+    for c in \
+        'x=y; [ "$x" = "y" ]; [ -n "$x" ]; [ "$x" ]; [ $? -eq 0 ]' \
+        'has() { grep -q x "$T/r/f"; }; check() { local what="$1"; shift; if "$@"; then :; fi; }; k=code; check "a changed ${k} exits 1" [ "${k}" = x ]'; do
+        bash_in "${TOOL}" "T=\"\$(mktemp -d)\"; git init -q \"\$T/r\"; ${c}; ${own}"
+        passed || { echo "held: ${c}: ${output}"; return 1; }
+    done
+}
