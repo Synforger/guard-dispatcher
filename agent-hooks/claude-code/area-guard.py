@@ -950,6 +950,44 @@ def stepped_commands(line: str):
     yield from steps_of(line_tokens(line))
 
 
+#: The words that open a process substitution, an argument of the command it stands in.
+PROCESS_SUBSTITUTIONS = ("<(", ">(")
+
+
+def substitutions_aside(tokens: Iterable[str]) -> list[str]:
+    """The tokens of a command line with each process substitution set ahead of the command it stands
+    in, as a subshell of its own. The word that opens it stays among that command's words, and what
+    follows its `)` is that command's words too, not a command. A line that opens one and holds a
+    `case`, whose labels end in `)`, is left as it stands."""
+    tokens = list(tokens)
+    if not set(PROCESS_SUBSTITUTIONS) & set(tokens) or "case" in tokens:
+        return tokens
+    breaks = outgoing_module().SHELL_BREAK
+    rest = iter([piece for token in tokens
+                 for piece in (glued(token) if token and set(token) <= set(";&|()") else [token])])
+
+    def read(inside: bool) -> list[str]:
+        """The tokens up to the end of the line, or with `inside` up to the `)` of this substitution."""
+        done: list[str] = []
+        command: list[str] = []
+        depth = 0
+        for token in rest:
+            if token in PROCESS_SUBSTITUTIONS:
+                done += ["(", *read(True), ")"]
+                command.append(token)
+            elif token in breaks or (token and set(token) <= set(";&|()")):
+                if inside and token == ")" and not depth:
+                    break
+                depth += (token == "(") - (token == ")")
+                done += [*command, token]
+                command = []
+            else:
+                command.append(token)
+        return done + command
+
+    return read(False)
+
+
 def steps_of(tokens: Iterable[str]) -> Iterator[Step]:
     """The tokens of a command line as the commands stepped_commands gives."""
     breaks = outgoing_module().SHELL_BREAK
@@ -957,7 +995,7 @@ def steps_of(tokens: Iterable[str]) -> Iterator[Step]:
     redirects: list[tuple[str, str]] = []
     here = operator = None
     labels = CaseLabels()
-    for token in tokens:
+    for token in substitutions_aside(tokens):
         if operator is not None:
             if operator == "<<<":
                 here = token
@@ -3020,7 +3058,7 @@ def walked(command: str, cwd: str, depth: int, given: tuple[tuple[str, str], ...
 
     current: list[str] = []
     labels = CaseLabels()
-    for w in [p for word in words for p in pieces(word)] + [";"]:
+    for w in substitutions_aside([p for word in words for p in pieces(word)]) + [";"]:
         if w not in breaks:
             current.append(w)
             continue

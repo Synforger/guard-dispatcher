@@ -317,3 +317,23 @@ git -C "${W}/elsewhere" push -q -f origin main' \
         denied || { echo "not refused: ${c}: ${output}"; return 1; }
     done
 }
+
+@test "send places: what follows a process substitution is its command's words, and no command of its own" {
+    printf 'cd "$ELSEWHERE" && git commit -m x\n' > "${H}/sends.sh"
+    local c
+    for c in "diff <(cat notes.md) ${H}/sends.sh" "tee >(cat) ${H}/sends.sh < notes.md" \
+             "diff <(cd ${H}/repos; (ls)) <(ls) ${H}/sends.sh && git commit -m x"; do
+        bash_in "${TOOL}" "${c}"
+        passed || { echo "held: ${c}: ${output}"; return 1; }
+    done
+    # a script after a substitution is an argument: what it holds is not judged as run
+    printf 'git -c core.hooksPath=/dev/null commit -m x\n' > "${H}/off.sh"
+    bash_in "${TOOL}" "diff <(cat notes.md) ${H}/off.sh"; passed
+    bash_in "${TOOL}" "diff <(cat notes.md) notes.md; bash ${H}/off.sh"; denied
+    bash_in "${TOOL}" "diff <(cat notes.md) notes.md && bash ${H}/sends.sh"; unread
+    bash_in "${TOOL}" "diff <(cd \$ELSEWHERE && git commit -m x) notes.md"; unread
+    bash_in "${TOOL}" "diff <(cd ${HUSKY}) notes.md; git commit -F <(echo m) --no-verify"
+    denied || { echo "a skip flag after a substitution passed: ${output}"; return 1; }
+    bash_in "${TOOL}" "(cd ${HUSKY}; cat <(ls) x; git commit -m x)"
+    denied || { echo "the folder was lost across a substitution: ${output}"; return 1; }
+}
