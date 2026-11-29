@@ -374,15 +374,21 @@ def judge_session(name: str, payload: Path, read_inside: list[str]) -> tuple[int
         return status, why
     # The names of the areas it does not know are not told it either: a client's name in a message
     # to a session that has not read the client says where the sender works.
+    text = payload.read_text(encoding="utf-8", errors="replace")
     try:
-        named = corpus_module().named_areas(payload.read_text(encoding="utf-8", errors="replace"), read_inside)
+        named = corpus_module().named_areas(text, read_inside)
     except ValueError as error:
         return 2, f"{error}; nothing is sent until it is fixed"
     if named:
-        for area, word in named:
-            print(f"    {area} name {word!r}", file=sys.stderr)
+        # Where each name stands, as its writer wrote it: the writer finds it without cutting the text
+        # down, and learns no area's own name (a word only says that it names one, as the refusal does).
+        places = corpus_module().name_places(text, [word for _, word in named])
+        shown = ", ".join(f"line {line} {written!r}" for line, written in places[:SHOWN_HITS])
+        more = f" and {len(places) - SHOWN_HITS} more" if len(places) > SHOWN_HITS else ""
+        for line, written in places:
+            print(f"    line {line}: {written!r}", file=sys.stderr)
         return 1, (f"not sent to {name} ({place}): it names {corpus_module().areas_count({a for a, _ in named})} "
-                   f"that session has not read inside. Write it without the name")
+                   f"that session has not read inside ({shown}{more}). Write it without the name")
     return 0, ""
 
 

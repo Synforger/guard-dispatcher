@@ -53,6 +53,7 @@ agent-hooks/claude-code/apple_events.py     | tests/agent-hooks/claude-code/appl
 agent-hooks/claude-code/word_table.py       | tests/agent-hooks/claude-code/word-table.bats               | `area-guard.py words` prints which words may go where, naming only the areas the session may read, and a word-list refusal names it.
 agent-hooks/claude-code/written_files.py    | tests/agent-hooks/claude-code/written-files.bats            | A file a command writes or copies and then runs, and code a shell is fed on standard input, is judged as the code that runs.
 agent-hooks/claude-code/credentials.py      | tests/agent-hooks/claude-code/credentials.bats              | An agent's call that changes a password, a key, a token or a login passes only on the operator's yes to it; a call that only looks passes.
+agent-hooks/claude-code/area-guard.py       | tests/agent-hooks/claude-code/gate-probes.bats              | Every command form a review judged the reading with is held or passed by the whole hook as the line of the form says.
 
 # --- the gh command guard ---
 gh-shim/gh-guard.sh                         | tests/gh-shim/gh-guard.bats                                 | A gh call that carries text (arguments, a body file, stdin, an api payload, a gist) is scanned before it runs and refused when flagged; a call that only reads passes.

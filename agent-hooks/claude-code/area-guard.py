@@ -1033,14 +1033,22 @@ def rough_commands(line: str) -> list[Step]:
     return [(part.split(), [], None, ";") for part in ROUGH_BREAK.split(line)]
 
 
+#: The opening of a `$'…'` string. shlex takes its `\'` for the end of the quote and, where the count of
+#: quotes comes out even, splits the line wrong without an error, so such a line is read by the reader
+#: of shell_commands first.
+ANSI_C_OPENING = "$'"
+
+
 def split_steps(line: str) -> list[Step]:
     """The commands of a line as stepped_commands gives them, a line shlex cannot split read by
-    the reader of shell_commands (reread_tokens). Raises ValueError where neither reads it (a quote
+    the reader of shell_commands (reread_tokens). A line with a `$'…'` string is read by that reader
+    first, and by shlex where that reader cannot. Raises ValueError where neither reads it (a quote
     really left open)."""
+    readers = (reread_tokens, line_tokens) if ANSI_C_OPENING in line else (line_tokens, reread_tokens)
     try:
-        return list(stepped_commands(line))
+        return list(steps_of(readers[0](line)))
     except ValueError:
-        return list(steps_of(reread_tokens(line)))
+        return list(steps_of(readers[1](line)))
 
 
 def read_steps(line: str, *, written: str, rough_line: str | None = None) -> list[Step]:
