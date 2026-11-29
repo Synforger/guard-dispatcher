@@ -224,3 +224,331 @@ pick_script() {
     done
 }
 
+@test "send places: what a command commits, configures and pushes inside repositories it makes in a mktemp folder is let be" {
+    export TMPDIR="${H}/tmp"
+    local c
+    for c in 'T="$(mktemp -d)"; A="${T}/agent"; git -C "${A}/projects/p" init -q; git -C "${A}/projects/p" config --local guard.scope corpus' \
+             'T="$(mktemp -d)"; ln -s /usr/share "${T}/agent-tooling"; git init -q "${T}/r"; git -C "${T}/r" config core.hooksPath /dev/null' \
+             'WORK="$(cd -P "$(mktemp -d)" && pwd)"; git init -q "${WORK}/repo"; git -C "${WORK}/repo" -c user.name=t commit -q --allow-empty -m x' \
+             'W=$(cd $(mktemp -d) && pwd -P); git init -q $W/r; cd $W/r && git commit -m x' \
+             'WORK="$(mktemp -d)"; export GIT_CONFIG_GLOBAL="${WORK}/gitconfig" GIT_CONFIG_NOSYSTEM=1; git init -q "${WORK}/repo"; git -C "${WORK}/repo" commit -q -m x' \
+             'W="$(cd -P "$(mktemp -d)" && pwd)"
+export GIT_CONFIG_GLOBAL="${W}/gitconfig" GIT_CONFIG_NOSYSTEM=1
+: > "${GIT_CONFIG_GLOBAL}"
+git init -q --bare "${W}/origin.git"
+git init -q "${W}/repo"
+cd "${W}/repo" || exit 2
+git -c user.name=t commit -q --allow-empty -m "old main"
+git remote add origin "${W}/origin.git"
+git push -q origin main
+git clone -q -b main "${W}/origin.git" "${W}/elsewhere"
+git -C "${W}/elsewhere" -c user.name=t commit -q --allow-empty -m "the merge"
+git -C "${W}/elsewhere" push -q -f origin main' \
+             'T=$(mktemp -d); git init -q --bare "$T/o.git"; git init -q "$T/r"; git -C "$T/r" push "$T/o.git" main' \
+             'T=$(mktemp -d); export GUARD_CONFIG_DIR="$T/c" GUARD_CORPUS_CACHE="$T/cache"; git init -q "$T/r"; git -C "$T/r" commit -q -m x'; do
+        bash_in "${TOOL}" "${c}"
+        passed || { echo "held: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "send places: what reaches past the repositories a command makes in a mktemp folder is held" {
+    export TMPDIR="${H}/tmp"
+    # T holds a repository the command made (r) and a bare one it made (o.git).
+    local made='T="$(mktemp -d)"; git init -q "$T/r"; git init -q --bare "$T/o.git"; '
+    local own='git -C "$T/r" config core.hooksPath /dev/null'
+    local global='export GIT_CONFIG_GLOBAL="$T/g"; '
+    local c
+    for c in \
+        'git -C "$T/r" push https://github.com/o/tool main' \
+        'git -C "$T/r" push origin main' \
+        'git -C "$T/r" remote add origin https://github.com/o/tool; git -C "$T/r" push origin main' \
+        "git -C ${TOOL} config core.hooksPath /dev/null" \
+        "cd ${TOOL} && git config guard.scope exempt" \
+        "${global}git -C ${TOOL} commit -m x" \
+        "${global}git -C ${TOOL} push origin main" \
+        "${global}git -C \"\$T/r\" commit -m x; gh pr create --title t --body b" \
+        "export GUARD_OFF=1; git -C \"\$T/r\" commit -m x" \
+        "HUSKY=0 git -C \"\$T/r\" push \"\$T/o.git\" main" \
+        'git -C /tmp/mktemp.XXXXXX config core.hooksPath x' \
+        "git -C ${TOOL} worktree add \"\$T/w\"; git -C \"\$T/w\" config core.hooksPath /dev/null" \
+        "ln -s ${TOOL} \"\$T/l\"; git -C \"\$T/l\" config core.hooksPath /dev/null" \
+        "ln -s ${TOOL} \"\$T/l\"; git init -q \"\$T/l\"; ${global}git -C \"\$T/l\" commit -m x" \
+        "ln -sf ${TOOL}/.git/config \"\$T/r/.git/config\"; ${own}" \
+        "bash -c 'ln -s ${TOOL} /x'; mv ${TOOL} \"\$T/r\"; ${own}" \
+        "cd \"\$T/r\" && ln -s ${TOOL}/.git; ${own}" \
+        'git -C "$T/r" config --global core.hooksPath /dev/null' \
+        'git -C "$T/r" config --glob core.hooksPath /dev/null' \
+        'git -C "$T/r" config --file "$T/f" core.hooksPath /dev/null' \
+        "git -C \"\$T/r\" --git-dir ${TOOL}/.git config core.hooksPath /dev/null" \
+        "export GIT_DIR=${TOOL}/.git; ${own}" \
+        "GIT_CONFIG=${TOOL}/.git/config ${own}" \
+        "git clone -q ${TOOL} \"\$T/c\"; git -C \"\$T/c\" config core.hooksPath /dev/null" \
+        "git clone -q ${TOOL} \"\$T/c\"; git -C \"\$T/c\" push origin main" \
+        "git -C \"\$T/r\" config url.git@github.com:o/.insteadOf \"\$T/\"; git -C \"\$T/r\" push \"\$T/o.git\" main" \
+        'git -C "$T/r" push --recurse-submodules=on-demand "$T/o.git" main' \
+        'git -C "$T/r" push --no-verify "$T/o.git" main' \
+        "${own}; git -C ${TOOL} config core.hooksPath /dev/null" \
+        "export GUARD_CONFIG_DIR=\"\$T/c\"; git -C ${TOOL} commit -m x" \
+        "export GUARD_CONFIG_DIR=\"\$T/c\"; GH_GUARD_SKIP=1 git -C \"\$T/r\" commit -m x" \
+        "cd \"\$T/r/nothing-there\"; git config core.hooksPath /dev/null" \
+        "cd \"\$T/r/nothing-there\"; ${global}git commit -m x"; do
+        bash_in "${TOOL}" "${made}${c}"
+        denied || { echo "not refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "send places: a for over folders inside a fresh one names such a folder, and over anything else it does not" {
+    export TMPDIR="${H}/tmp"
+    local made='W="$(mktemp -d)"; A="${W}/a"; B="${W}/b"; ' c
+    for c in 'for repo in "${A}" "${B}"; do git init -q "${repo}"; git -C "${repo}" commit -q --allow-empty -m x; done' \
+             'for repo in "${A}" "${B}"; do git init -q "${repo}"; git -C "${repo}" config core.hooksPath /dev/null; done'; do
+        bash_in "${TOOL}" "${made}${c}"
+        passed || { echo "held: ${c}: ${output}"; return 1; }
+    done
+    for c in "for repo in \"\${A}\" ${TOOL}; do git init -q \"\${repo}\"; git -C \"\${repo}\" config core.hooksPath /dev/null; done" \
+             "for repo in \"\${A}\" \"\${ELSEWHERE}\"; do git init -q \"\${repo}\"; git -C \"\${repo}\" commit -m x; done" \
+             'for repo in "${W}"/*; do git -C "${repo}" commit -m x; done' \
+             'for repo in a b; do git -C "${repo}" commit -m x; done' \
+             "ln -s ${TOOL} \"\${A}\"; for repo in \"\${A}\"; do git init -q \"\${repo}\"; git -C \"\${repo}\" config core.hooksPath x; done" \
+             "for repo in \"\${A}\"; do git init -q \"\${repo}\"; done; for repo in ${TOOL}; do git -C \"\${repo}\" config core.hooksPath x; done" \
+             "for repo in \"\${A}\"; do git init -q \"\${repo}\"; done; repo=${TOOL}; git -C \"\${repo}\" config core.hooksPath x" \
+             'for repo in "${A}" "${B}"; do git -C "${repo}" config core.hooksPath x; done'; do
+        bash_in "${TOOL}" "${made}${c}"
+        denied || { echo "not refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "send places: what follows a process substitution is its command's words, and no command of its own" {
+    printf 'cd "$ELSEWHERE" && git commit -m x\n' > "${H}/sends.sh"
+    local c
+    for c in "diff <(cat notes.md) ${H}/sends.sh" "tee >(cat) ${H}/sends.sh < notes.md" \
+             "diff <(cd ${H}/repos; (ls)) <(ls) ${H}/sends.sh && git commit -m x"; do
+        bash_in "${TOOL}" "${c}"
+        passed || { echo "held: ${c}: ${output}"; return 1; }
+    done
+    # a script after a substitution is an argument: what it holds is not judged as run
+    printf 'git -c core.hooksPath=/dev/null commit -m x\n' > "${H}/off.sh"
+    bash_in "${TOOL}" "diff <(cat notes.md) ${H}/off.sh"; passed
+    bash_in "${TOOL}" "diff <(cat notes.md) notes.md; bash ${H}/off.sh"; denied
+    bash_in "${TOOL}" "diff <(cat notes.md) notes.md && bash ${H}/sends.sh"; unread
+    bash_in "${TOOL}" "diff <(cd \$ELSEWHERE && git commit -m x) notes.md"; unread
+    bash_in "${TOOL}" "diff <(cd ${HUSKY}) notes.md; git commit -F <(echo m) --no-verify"
+    denied || { echo "a skip flag after a substitution passed: ${output}"; return 1; }
+    bash_in "${TOOL}" "(cd ${HUSKY}; cat <(ls) x; git commit -m x)"
+    denied || { echo "the folder was lost across a substitution: ${output}"; return 1; }
+}
+
+@test "send places: a repository named elsewhere by the line that runs a script is not one the script made" {
+    printf 'T="$(mktemp -d)"; git init -q "$T/r"; git -C "$T/r" config core.hooksPath /dev/null\n' > "${H}/setup.sh"
+    export TMPDIR="${H}/tmp"
+    local c
+    bash_in "${TOOL}" "bash ${H}/setup.sh"; passed
+    for c in "export GIT_DIR=${TOOL}/.git; bash ${H}/setup.sh" "GIT_DIR=${TOOL}/.git bash ${H}/setup.sh" \
+             "export GIT_DIR=${TOOL}/.git; bash < ${H}/setup.sh" "env GIT_COMMON_DIR=${TOOL}/.git sh ${H}/setup.sh"; do
+        bash_in "${TOOL}" "${c}"
+        denied || { echo "not refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "send places: a script fed on standard input that links or moves something is read, and so is what follows it" {
+    printf 'T="$(mktemp -d)"; ln -s %s "$T/l"\n' "${TOOL}" > "${H}/links.sh"
+    printf 'mv %s/nothing %s/nothing-else\n' "${H}" "${H}" > "${H}/moves.sh"
+    export TMPDIR="${H}/tmp"
+    bash_in "${TOOL}" "bash < ${H}/links.sh"; passed
+    bash_in "${TOOL}" "bash < ${H}/links.sh; git -C ${TOOL} config core.hooksPath /dev/null"
+    denied || { echo "not refused: ${status} ${output}"; return 1; }
+    bash_in "${TOOL}" "sh < ${H}/moves.sh; git commit --no-verify -m x"
+    denied || { echo "not refused: ${status} ${output}"; return 1; }
+}
+
+# denied_all <head> <command>... — every command, written after <head>, is refused from the tool's repository.
+denied_all() {
+    local head="$1" c
+    shift
+    for c in "$@"; do
+        bash_in "${TOOL}" "${head}${c}"
+        denied || { echo "not refused: ${c}: ${status} ${output}"; return 1; }
+    done
+}
+
+@test "send places: a bracket a line quotes is a character, not the shell's own" {
+    denied_all "" \
+        "if ( echo '<(' ) then git commit --no-verify -m x; fi" \
+        'if ( : "<(" ) then git commit --no-verify -m x; fi' \
+        'if ( : \<\( ) then git commit --no-verify -m x; fi' \
+        'while ( echo ">(" ) do git commit --no-verify -m x; break; done' \
+        "if ( echo '<(' ) then gh auth login; fi"
+    export TMPDIR="${H}/tmp"
+    denied_all 'T="$(mktemp -d)"; git init -q "$T/r"; ' \
+        "( cd \"\$T/r\"; echo '<(' ); git config core.hooksPath /dev/null" \
+        '( cd "$T/r"; diff <(echo "(a") <(echo "(b") ); git config core.hooksPath /dev/null'
+}
+
+@test "send places: a repository the command made counts only where the shell certainly stands in it or names it" {
+    export TMPDIR="${H}/tmp"
+    local own='git -C "$T/r" config core.hooksPath /dev/null' here='git config core.hooksPath /dev/null'
+    denied_all 'T="$(mktemp -d)"; git init -q "$T/r"; ' \
+        "false && cd \"\$T/r\"; ${here}" \
+        "if false; then cd \"\$T/r\"; fi; ${here}" \
+        "while false; do cd \"\$T/r\"; done; ${here}" \
+        "cd \"\$T/r\" | true; ${here}" \
+        "cd \"\$T/r\" & wait; ${here}" \
+        "f() { cd \"\$T/r\"; }; ${here}" \
+        "g() { cd ${TOOL}; }; cd \"\$T/r\"; g; ${here}" \
+        "(cd \"\$T/r\"); ${here}" \
+        "cd \"\$T/r\" && true; ${here}" \
+        "cd \"\$T/r\" || true; ${here}" \
+        "cd \"\$T/r\"; cd -; ${here}" \
+        "cd \"\$T/r\"; eval 'cd ${TOOL}'; ${here}" \
+        "rm -rf \"\$T/r\"; cd \"\$T/r\"; ${here}" \
+        "chmod 000 \"\$T/r\"; cd \"\$T/r\"; ${here}" \
+        "git -C \"\" config core.hooksPath /dev/null" \
+        "false && R=\"\$T/r\"; git -C \"\$R\" config core.hooksPath /dev/null" \
+        "R=\"\$T/r\" true; git -C \"\$R\" config core.hooksPath /dev/null" \
+        "read -r T <<< ${H}/repos; ${own}" \
+        "printf -v T %s ${H}/repos; ${own}" \
+        "eval T=${H}/repos; ${own}" \
+        "for T in ${H}/repos; do :; done; ${own}" \
+        "f() { T=${H}/repos; }; f; ${own}" \
+        "read -r GIT_DIR <<< ${TOOL}/.git; export GIT_DIR; ${own}" \
+        ': "${GIT_DIR:='"${TOOL}"'/x}"; export GIT_DIR; '"${own}" \
+        "set -a; . ${H}/git.env; ${own}" \
+        "export \$(cat ${H}/git.env); ${own}" \
+        "rm -rf \"\$T/r/.git\"; echo \"gitdir: ${TOOL}/.git\" > \"\$T/r/.git\"; ${own}" \
+        "rm -rf \"\$T/r\"; cp -R ${H}/links/r \"\$T/r\"; ${own}" \
+        "rm -rf \"\$T/r\"; tar -xf ${H}/links.tar -C \"\$T\"; ${own}" \
+        "python3 -c \"import os; os.symlink('${TOOL}', '\$T/l')\"; ${own}" \
+        "ln -s ${TOOL} \"\$T/r/origin\"; ${own}" \
+        "printf 'x' > \"\$T/r/\"\$'\\x2e'git/config; ${own}" \
+        "x=-rf; rm \$x \"\$T/r\"; ${own}" \
+        "printf 'rm -rf \"\$1\"\\n' > \"\$T/s.sh\"; bash \"\$T/s.sh\" \"\$T/r\"; ${own}" \
+        "printf 'x\\n' > \"\$T/a\"; cp \"\$T/a\" \"\$T/b.sh\"; bash \"\$T/b.sh\"; ${own}" \
+        "git -C ${H}/tmp/mktemp.XXXXXX/q config core.hooksPath /dev/null"
+    denied_all "" \
+        "T=\"\$(mktemp -d)\"; : > \"\$T/r\"; git init -q \"\$T/r\"; cd \"\$T/r\"; ${here}" \
+        "T=\"\$(mktemp -d /nonexistent/XXXXXX)\"; git init -q \"\$T/r\"; cd \"\$T/r\"; ${here}" \
+        "false && T=\"\$(mktemp -d)\"; git init -q \"\$T/r\"; cd \"\$T/r\"; ${here}" \
+        "f() { T=\"\$(mktemp -d)\"; }; git init -q \"\$T/r\"; cd \"\$T/r\"; ${here}" \
+        "W=\"\$(mktemp -d)\"; for repo in \"\$W/a\"; do git init -q \"\$repo\"; read -r repo < ${H}/list.txt; git -C \"\$repo\" config core.hooksPath /dev/null; done"
+}
+
+@test "send places: a push or a commit among made repositories is held where the line sets what git reads" {
+    export TMPDIR="${H}/tmp"
+    local push='git -C "$T/r" push -q "$T/o.git" main' origin='git -C "$T/r" remote add origin "$T/o.git"; '
+    denied_all 'T="$(mktemp -d)"; git init -q "$T/r"; git init -q --bare "$T/o.git"; ' \
+        "export GIT_CONFIG_GLOBAL=${H}/evil; ${push}" \
+        "export GIT_CONFIG_SYSTEM=${H}/evil; ${push}" \
+        "export HOME=${H}/evil; ${push}" \
+        "export XDG_CONFIG_HOME=${H}/evil; ${push}" \
+        "export GIT_CONFIG_GLOBAL=\"\$T/g\"; printf '[url \"x\"]\\n' > \"\$T/g\"; ${push}" \
+        "printf '[url \"x\"]\\n' >> ${H}/.gitconfig; ${push}" \
+        "git -C \"\$T/r\" -c url.x.insteadO\"\"f=\"\$T/\" push -q \"\$T/o.git\" main" \
+        "git -C \"\$T/r\" config inc''lude.path ${H}/evil; ${push}" \
+        "git -C \"\$T/r\" config remote.origin.u''rl https://example.invalid/o; ${push}" \
+        "echo x >> \"\$T/r/.git/\"config; ${push}" \
+        "printf 'x\\n' > \"\$T/o.git/hooks/post-receive\"; ${push}" \
+        "false && ${origin}git -C \"\$T/./r\" remote add origin https://example.invalid/o; git -C \"\$T/r\" push -q origin main" \
+        "export GIT_CONFIG_GLOBAL=\"\$T/g\"; git -C \"\$T/r\" commit -q -m x; git -C ${TOOL} commit -q -m y" \
+        "export GIT_CONFIG_GLOBAL=\"\$T/g\"; git -C \"\$T/r\" commit -q -m x; echo ${TOOL} | xargs -I{} git -C {} commit -q -m y" \
+        "export GIT_CONFIG_GLOBAL=\"\$T/g\"; git -C \"\$T/r\" commit -q -m x; python3 -c \"import subprocess\"" \
+        "export GIT_CONFIG_GLOBAL=\"\$T/g\"; printf '[core]\\nhooksPath = %s\\n' \"\$T/h\" > \"\$T/g\"; git -C \"\$T/r\" commit -q -m x" \
+        "export GIT_CONFIG_GLOBAL=\"\$T/g\"; (cd \"\$T/r\" && git commit -q -m x); git commit -q -m y"
+}
+
+@test "send places: a word that may become an option, a link or a run command leaves no repository counted as made" {
+    export TMPDIR="${H}/tmp"
+    denied_all 'T="$(mktemp -d)"; git init -q "$T/r"; git init -q --bare "$T/o.git"; ' \
+        "ln -s ${TOOL} \"\$T/l\"; git -C \"\$T/r\" remote add origin \"\$T/l/../o.git\"; git -C \"\$T/r\" push -q origin main" \
+        "run() { \"\$@\"; }; run printf -v T %s ${H}/repos; git -C \"\$T/r\" config core.hooksPath /dev/null" \
+        "run() { \"\$@\"; }; run rm -rf \"\$T/r\"; git -C \"\$T/r\" config core.hooksPath /dev/null" \
+        "run() { set -- rm -rf \"\$T/r\"; \"\$@\"; }; run true; git -C \"\$T/r\" config core.hooksPath /dev/null" \
+        "run() { if false; then shift; fi; \"\$@\"; }; run rm true; git -C \"\$T/r\" config core.hooksPath /dev/null" \
+        "sed -e p -e 'w /tmp/x' f; git -C \"\$T/r\" config core.hooksPath /dev/null" \
+        "x=/tmp/y; printf 'x\\n' > \"\$(pwd)/hooks/post-receive\"; git -C \"\$T/r\" push -q \"\$T/o.git\" main"
+}
+
+@test "send places: a guard key is vouched for only where the line writes, removes and evaluates nothing outside" {
+    export TMPDIR="${H}/tmp"
+    local own='git -C "$T/r" config core.hooksPath /dev/null' here='git config core.hooksPath /dev/null'
+    local user='-c user.name=t -c user.email=t@example.invalid' c
+    local off="printf '[core]\\nhooksPath = /dev/null\\n'"
+    for c in \
+        "${off} >> ${H}/.gitconfig" \
+        "${off} > \"\$T/x\"; cp \"\$T/x\" ${H}/.gitconfig" \
+        "sort -uo ${H}/.gitconfig \"\$T/x\"" \
+        "sort -uo \"\$T/g\" \"\$T/s\"; export GIT_CONFIG_GLOBAL=\"\$T/g\"; git -C \"\$T/r\" push -q \"\$T/o.git\" main" \
+        "rm ${H}/.gitconfig" \
+        "rm -f ${H}/.gitconfig" \
+        "R=${H}/.gitconfig; trap 'rm -rf \"\$R\"' EXIT" \
+        "D=${TOOL}/.gi; set -k; git -C \"\$T/r\" ${user} commit -q --allow-empty -m x GIT_DIR=\"\${D}t\"" \
+        "[[ 1 -eq 'a[\$(${here})]' ]]" \
+        "x='a[\$(${here})]'; echo \$((x))" \
+        "export PS4='\$(${here})'; set -x; true" \
+        "echo \"\${ ${here}; }\"" \
+        "E='-v a[\$(${here})]'; [ \$E ]" \
+        "cat > \"\$T/f\" <<'F'
+a[\$(${here})]
+F
+[ \"\$(cat \"\$T/f\")\" ]"; do
+        bash_in "${TOOL}" "T=\"\$(mktemp -d)\"; git init -q \"\$T/r\"; git init -q --bare \"\$T/o.git\"; ${c}; ${own}"
+        denied || { echo "not refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "send places: a call counts as a function's, and its words as read, only where the shell runs them so" {
+    export TMPDIR="${H}/tmp"
+    local own='git -C "$T/r" config core.hooksPath /dev/null' out="${H}/.gitconfig" c
+    for c in \
+        "false && tee() { :; }; echo x | tee ${out}" \
+        "if false; then tee() { :; }; fi; echo x | tee ${out}" \
+        "( tee() { :; } ); echo x | tee ${out}" \
+        "tee() { :; } | cat; echo x | tee ${out}" \
+        "tee() { :; }; unset tee; echo x | tee ${out}" \
+        "check() { \"\$@\"; }; check tee ${out}; tee() { :; }" \
+        "f() { \"\$@\"; shift; \"\$@\"; }; f true tee ${out}" \
+        "f() { false && shift; \"\$@\"; }; f tee true ${out}" \
+        "f() { shift; \"\$@\"; }; E=; f \$E true tee ${out}" \
+        "env cd \"\$T/r\" && git config core.hooksPath /dev/null" \
+        "D=\"\$T/a ${out}\"; rm -f \$D" \
+        "w() { echo x > \"\$T/\$1\"; }; run() { \"\$@\"; }; run w ../../..${out}" \
+        "w() { echo x > \$T/\$1/\$2; }; w .? x" \
+        "w() { rm -f \$T/\$1; }; w \"a ${out}\"" \
+        "f() { return 0; F=\"\$T/x\"; }; f; echo x > \"\${F}${out}\"" \
+        "f() { local F; F=\"\$T/x\"; }; f; echo x > \"\${F}${out}\"" \
+        "f() { F=\"\$T/x\"; }; false && f; echo x > \"\${F}${out}\"" \
+        "f() { F=\"\$T/x\"; }; f | cat; echo x > \"\${F}${out}\"" \
+        "f() { F=\"\$T/x\"; }; F= f; echo x > \"\${F}${out}\""; do
+        bash_in "${TOOL}" "T=\"\$(mktemp -d)\"; git init -q \"\$T/r\"; ${c}; ${own}"
+        denied || { echo "not refused: ${c}: ${output}"; return 1; }
+    done
+    for c in \
+        'scene() { S="$T/$1"; mkdir -p "$S"; }; scene one; echo x > "$S/state"' \
+        'scene() { export S="$T/$1"; mkdir -p "$S"; [ -n "$S" ] || return 1; }; scene one; echo x > "$S/state"' \
+        'has() { grep -q x "$T/r/f"; }; check() { local what="$1"; shift; if "$@"; then :; fi; }; check name has x'; do
+        bash_in "${TOOL}" "T=\"\$(mktemp -d)\"; git init -q \"\$T/r\"; ${c}; ${own}"
+        passed || { echo "held: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "send places: what a test or a shift is given counts only where the shell cannot make other words of it" {
+    export TMPDIR="${H}/tmp"
+    local own='git -C "$T/r" config core.hooksPath /dev/null' c
+    for c in \
+        'a=a; op=-v; [ $op "$a" ]' \
+        'a="-v x"; [ $a ]' \
+        'a="-v x"; test $a' \
+        'op=-v; x=y; [ "$op" "$x" ]' \
+        'a="-v x"; check() { "$@"; }; check [ $a ]' \
+        'f() { shift; "$@"; }; E=; f $E true true' \
+        'g() { f "$@" true; }; f() { shift; "$@"; }; g a' \
+        'f() { shift; "$@"; }; f * true true'; do
+        bash_in "${TOOL}" "T=\"\$(mktemp -d)\"; git init -q \"\$T/r\"; ${c}; ${own}"
+        denied || { echo "not refused: ${c}: ${output}"; return 1; }
+    done
+    for c in \
+        'x=y; [ "$x" = "y" ]; [ -n "$x" ]; [ "$x" ]; [ $? -eq 0 ]' \
+        'has() { grep -q x "$T/r/f"; }; check() { local what="$1"; shift; if "$@"; then :; fi; }; k=code; check "a changed ${k} exits 1" [ "${k}" = x ]'; do
+        bash_in "${TOOL}" "T=\"\$(mktemp -d)\"; git init -q \"\$T/r\"; ${c}; ${own}"
+        passed || { echo "held: ${c}: ${output}"; return 1; }
+    done
+}
