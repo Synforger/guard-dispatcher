@@ -2661,6 +2661,9 @@ PLAIN_COMMANDS = frozenset((":", "true", "false", "echo", "printf", "cat", "grep
                             "[", "[[", "sed", "sort", "return", "exit"))
 #: What a function's `"$@"` may be handed to run: tests and a search, which write nothing whatever they get.
 RUNNABLE_COMMANDS = frozenset((":", "true", "false", "grep", "test", "[", "[["))
+#: What `env` may start. It starts a program of the machine: a word that is the shell's own (`cd`,
+#: `shift`) or a function's name would not do in the shell what the reading takes it to do.
+ENV_STARTS = frozenset(("git", "bash", "sh", "python", "python3", "env"))
 #: The words `set` may take: options, never the words that become `"$@"`.
 SET_WORDS = re.compile(r"[-+][euxo]+|pipefail|errexit|nounset|xtrace")
 #: Programs and builtins read word by word (MadeLine); no function of the line may take one of their names.
@@ -2697,9 +2700,13 @@ SED_PLAIN = re.compile(r"s([#|/,])(?:(?!\1).)*\1(?:(?!\1).)*\1g?"
 #: The options of `sort` such a line may give: none of them names a file or a program.
 SORT_OPTIONS = re.compile(r"-[unr]+")
 #: What an expansion may not hold: each of these has the shell evaluate a value as arithmetic or as a
-#: prompt, which runs a command written inside it (`${!x}`, `${x@P}`, `$[x]`, `${x:n}`, `${a[n]}`).
-EVALUATES = re.compile(r"\$\[|\$\{![^}]|\$\{[A-Za-z_]\w*@"
+#: prompt, which runs a command written inside it (`${!x}`, `${x@P}`, `$[x]`, `${x:n}`, `${a[n]}`), or
+#: runs the command itself (`${ x; }`).
+EVALUATES = re.compile(r"\$\[|\$\{[\s|]|\$\{![^}]|\$\{[A-Za-z_]\w*@"
                        r"|\$\{#?(?:[A-Za-z_]\w*|\d+|[@*])(?::(?![-+?=]|\d+(?::\d+)?\})|\[(?!(?:\d+|@|\*)\]))")
+#: A command written in a subscript, as text: it runs where the shell reads the text as a variable's
+#: name (`[ -v 'a[$(…)]' ]`, also where an expansion gives those words).
+SUBSCRIPT_RUNS = re.compile(r"\w\[[^]\n]*(?:\$\(|`)")
 #: `$((...))` of names, numbers and the four operations, which the reading takes where each name only
 #: ever holds a number.
 ARITHMETIC = re.compile(r"\$\(\(([\sA-Za-z_0-9+\-*/%]*)\)\)")
@@ -2710,6 +2717,8 @@ ARITHMETIC_TESTS = frozenset(("-eq", "-ne", "-lt", "-le", "-gt", "-ge", "-v", "-
 SINKS = ("/dev/null", "/dev/stdout", "/dev/stderr")
 #: The options of `git config` that only read.
 CONFIG_ONLY_READS = frozenset(("--get", "--get-all", "--get-regexp", "--list", "-l", "--local", "--global"))
+#: A character at which the shell may split what an expansion gives into several words.
+BLANK = re.compile(r"[ \t\n]")
 #: A positional parameter as a part of a path.
 ONE_POSITIONAL = re.compile(r"\$(?:[1-9](?!\d)|\{[1-9]\})")
 #: A word that is one variable, or one substitution, and nothing else.
@@ -2777,9 +2786,18 @@ class MadeLine:
         self._links: list[tuple[str, str | None]] = []  # (where `ln` puts a link, the function it stands in)
         self._remotes: list[tuple[str, str]] = []       # (the repository as written, the name of a remote)
         self._functions: set[str] = set()
-        self._called: list[tuple[str, list[str]]] = []
-        self._runs_arguments: dict[str, int] = {}       # function -> the shifts before its `"$@"`
+        # function whose body has been read -> the variables it has set whenever it comes back
+        self._defined: dict[str, set[str]] = {}
+        self._body: tuple = ()                          # the context of the outermost part of the body being read
+        self._local: set[str] = set()                   # variables that body keeps to itself
+        self._set_on_return: set[str] | None = None     # what that body had set at its first `return`
+        # (the function, its arguments, the functions defined by then)
+        self._called: list[tuple[str, list[str], frozenset[str]]] = []
+        self._runs_arguments: dict[str, set[int]] = {}  # function -> the shifts before each `"$@"`
         self._shifts: dict[str, int] = {}
+        self._unset: set[str] = set()
+        self._runs_here = False                         # the command being read runs, in this shell, if reached
+        self._ahead: set[str] = set()                   # variables assigned ahead of that command, for it alone
         self._function: tuple[str, int] | None = None   # the body being read: (name, when it began)
         self._opening: str | None = None                # a function named, its `{` not yet read
         self._leans: list[int] = []                     # bodies that run git where the line stood
@@ -2791,6 +2809,8 @@ class MadeLine:
         if "mktemp.XXXXXX" in code or DEFAULT_ASSIGNED.search(code) or SPELLED_BY_CODE.search(code):
             raise Unvouched
         self._read(shell_tokens(plain_mktemp(code)), Level(), own_shell=True)
+        if self._opening:
+            raise Unvouched
         self._close()
 
     def _read(self, tokens: list[tuple], first: Level, *, own_shell: bool, outer: tuple = ()) -> None:
@@ -2807,8 +2827,12 @@ class MadeLine:
                 inner.append(token[1])
             elif token[0] == "redirect" and at + 1 < len(tokens):
                 at += 1
-                if tokens[at][0] == "heredoc" and getattr(tokens[at][1][0], "expands", False):
-                    self._expansion(tokens[at][1][0])
+                if tokens[at][0] == "heredoc":
+                    body = tokens[at][1][0]
+                    if SUBSCRIPT_RUNS.search(str(body or "")):
+                        raise Unvouched
+                    if getattr(body, "expands", False):
+                        self._expansion(body)
                 redirects.append((token[1], tokens[at][1] if tokens[at][0] == "word" else ""))
             elif token[0] != "break" or words or redirects:
                 operator = token[1] if token[0] == "control" else ";"
@@ -2854,6 +2878,8 @@ class MadeLine:
         if any(GIT_DATA.search(word) for word in [*words, *(target for _, target in redirects)]):
             raise Unvouched
         for word in [*words, *(target for _, target in redirects)]:
+            if isinstance(word, str) and SUBSCRIPT_RUNS.search(word):
+                raise Unvouched
             if getattr(word, "expands", False):
                 self._expansion(word)
         words, negated = list(words), False
@@ -2864,15 +2890,25 @@ class MadeLine:
                 level.opened.append(self._now)
             elif keyword == "{":
                 if self._opening:
+                    # a call names the function only where its definition certainly ran, once, in this shell
+                    if not top or level.frames or before not in STATEMENT_STARTS or self._opening in self._defined:
+                        raise Unvouched
                     self._function = (self._opening, self._now)
                 level.frames.append("function" if self._opening else "group")
                 level.opened.append(self._now)
+                if self._opening:
+                    self._body = outer + tuple(part for one in levels for part in (id(one), *one.opened))
+                    self._local, self._set_on_return = set(), None
                 self._opening = None
             elif keyword in ("}", "fi", "done"):
                 if not level.frames:
                     raise Unvouched
                 level.opened.pop()
                 if level.frames.pop() == "function":
+                    if after in ("|", "|&"):
+                        raise Unvouched
+                    self._defined[self._function[0]] = self._set_by_body() \
+                        if self._set_on_return is None else self._set_on_return
                     self._function = None
             negated = negated or keyword == "!"
         if self._opening and words:
@@ -2904,8 +2940,11 @@ class MadeLine:
         # words that are all assignments, or an export of them, stay set: an assignment ahead of a command does not
         stays = all(ASSIGNMENT.fullmatch(word) for word in words[words[:1] == ["export"]:])
         self._sure = runs_always and stays
-        self._firm = stays and before in STATEMENT_STARTS and after not in ("|", "|&")
+        self._runs_here = before in STATEMENT_STARTS and after not in ("|", "|&")
+        self._firm = stays and self._runs_here
+        self._ahead = set()
         while words and ASSIGNMENT.fullmatch(words[0]):
+            self._ahead.add(words[0].partition("=")[0].rstrip("+"))
             self._set(words.pop(0))
         if self._removed is not None and words:
             folder, where = self._removed
@@ -2926,7 +2965,7 @@ class MadeLine:
         if name == "$@":
             if not self._function:
                 raise Unvouched
-            self._runs_arguments[self._function[0]] = self._shifts.get(self._function[0], 0)
+            self._runs_arguments.setdefault(self._function[0], set()).add(self._shifts.get(self._function[0], 0))
             return
         if getattr(name, "expands", False) or "/" in name:
             raise Unvouched
@@ -2953,7 +2992,7 @@ class MadeLine:
                 args = args[2:]
             while args and ASSIGNMENT.fullmatch(args[0]):
                 self._set(args.pop(0))
-            if not args or args[0].startswith("-"):
+            if not args or args[0] not in ENV_STARTS:
                 raise Unvouched
             self._program(args, redirects, place, level)
         elif name in ("export", "local", "readonly", "unset"):
@@ -2964,10 +3003,18 @@ class MadeLine:
                     self._set(word)
                 elif name in ("local", "unset"):
                     self._assign(str(word), [""])
+                if name == "local":
+                    self._local.add(word.partition("=")[0].rstrip("+"))
+                elif name == "unset":
+                    self._unset.add(str(word))
         elif name in PLAIN_COMMANDS or name in READ_COMMANDS:
             self._file_command(name, args)
         elif name in self._functions:
-            self._called.append((str(name), args))
+            self._called.append((str(name), args, frozenset(self._defined)))
+            # what the function sets whenever it comes back is set after a call that certainly runs
+            if self._runs_here:
+                for variable in self._defined.get(str(name), set()) - self._ahead:
+                    self._sure_sites.setdefault(variable, []).append(self._context)
         else:
             raise Unvouched
 
@@ -3013,7 +3060,8 @@ class MadeLine:
                 self._paths.append(f"${removed[1]}")
         elif name == "shift":
             # the words `"$@"` stands for are told only where every shift of a function is certain and takes one
-            refused = bool(args) or bool(self._function) and self._where != ("function",)
+            refused = bool(args) or bool(self._function) \
+                and (self._where != ("function",) or not self._runs_here)
             if self._function:
                 self._shifts[self._function[0]] = self._shifts.get(self._function[0], 0) + 1
         elif name == "mktemp":
@@ -3052,6 +3100,10 @@ class MadeLine:
                 self._known(args[2])
                 self._links.append((args[2], self._function_name()))
                 self._copies.append((args[1], args[2]))
+        elif name == "return":
+            refused = False
+            if self._function and self._set_on_return is None:
+                self._set_on_return = self._set_by_body()
         else:
             refused = False
         if refused:
@@ -3059,6 +3111,10 @@ class MadeLine:
 
     def _function_name(self) -> str | None:
         return self._function[0] if self._function else None
+
+    def _set_by_body(self) -> set[str]:
+        """The variables the body being read has set so far on every way through it, its own aside."""
+        return {name for name, sites in self._sure_sites.items() if self._body in sites} - self._local
 
     def _is_sure(self, name: str) -> bool:
         """Whether a variable is set for certain by here: in this shell and compound, or one around it."""
@@ -3266,8 +3322,10 @@ class MadeLine:
         raises Unvouched where one may lie elsewhere. A `$1` may be a part of it inside a function,
         whose arguments are then read too (_close)."""
         paths = self._spelled(word, parameters=True)
+        # a path with a blank in it is split into several where its expansion is not quoted
         if getattr(word, "globs", False) or not paths \
-                or not all(path.startswith(IN_FRESH) and ".." not in path.split("/") for path in paths):
+                or not all(path.startswith(IN_FRESH) and ".." not in path.split("/") and not BLANK.search(path)
+                           for path in paths):
             raise Unvouched
         if any("\1" in path for path in paths):
             named = {self._positional[name] for name in self._names_behind([word]) if name in self._positional}
@@ -3293,12 +3351,21 @@ class MadeLine:
         """What is told only once the whole line is read."""
         if self._removed is not None:
             raise Unvouched
-        for name, args in self._called:
-            if name in self._runs_arguments:
-                run = args[self._runs_arguments[name]:]
-                if run and (run[0] in self._runs_arguments or run[0] not in RUNNABLE_COMMANDS | self._functions
+        # `unset` takes a function away where no variable has its name: the call then starts a program
+        if self._unset & self._functions:
+            raise Unvouched
+        handed: list[tuple[str, list[str]]] = [(name, args) for name, args, _ in self._called]
+        for name, args, defined in self._called:
+            for shifts in self._runs_arguments.get(name, ()):
+                # which word runs is told only where each word shifted away stays one word
+                if any(getattr(word, "expands", False) for word in args[:shifts]):
+                    raise Unvouched
+                run = args[shifts:]
+                if run and (run[0] in self._runs_arguments or run[0] not in RUNNABLE_COMMANDS | defined
                             or (run[0] in ("[[", "[", "test") and self._evaluates(run[0], run[1:]))):
                     raise Unvouched
+                if run:
+                    handed.append((str(run[0]), run[1:]))
         if self._leans and any(moved > min(self._leans) for moved in self._moves):
             raise Unvouched
         # a folder named by a variable is the one the walker reads only while the line sets it once
@@ -3335,11 +3402,12 @@ class MadeLine:
         if len(set(remotes)) != len(remotes):
             raise Unvouched
         self._close_written(folders)
-        # what a function is handed as a part of a path climbs out of no folder
-        for name, args in self._called:
+        # what a function is handed as a part of a path climbs out of no folder and stays one word
+        for name, args in handed:
             for word in args if name in self._positional_functions else []:
                 spelled = self._spelled(word)
-                if spelled is None or any(".." in path.split("/") for path in spelled):
+                if getattr(word, "globs", False) or spelled is None \
+                        or any(".." in path.split("/") or BLANK.search(path) for path in spelled):
                     raise Unvouched
         # a file the line fills with text of its own and runs is code the hook has not read
         filled = {self._file_name(word) for word in self._filled if word != "/dev/null"}

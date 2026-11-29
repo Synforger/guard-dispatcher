@@ -466,3 +466,66 @@ denied_all() {
         "sed -e p -e 'w /tmp/x' f; git -C \"\$T/r\" config core.hooksPath /dev/null" \
         "x=/tmp/y; printf 'x\\n' > \"\$(pwd)/hooks/post-receive\"; git -C \"\$T/r\" push -q \"\$T/o.git\" main"
 }
+
+@test "send places: a guard key is vouched for only where the line writes, removes and evaluates nothing outside" {
+    export TMPDIR="${H}/tmp"
+    local own='git -C "$T/r" config core.hooksPath /dev/null' here='git config core.hooksPath /dev/null'
+    local user='-c user.name=t -c user.email=t@example.invalid' c
+    local off="printf '[core]\\nhooksPath = /dev/null\\n'"
+    for c in \
+        "${off} >> ${H}/.gitconfig" \
+        "${off} > \"\$T/x\"; cp \"\$T/x\" ${H}/.gitconfig" \
+        "sort -uo ${H}/.gitconfig \"\$T/x\"" \
+        "sort -uo \"\$T/g\" \"\$T/s\"; export GIT_CONFIG_GLOBAL=\"\$T/g\"; git -C \"\$T/r\" push -q \"\$T/o.git\" main" \
+        "rm ${H}/.gitconfig" \
+        "rm -f ${H}/.gitconfig" \
+        "R=${H}/.gitconfig; trap 'rm -rf \"\$R\"' EXIT" \
+        "D=${TOOL}/.gi; set -k; git -C \"\$T/r\" ${user} commit -q --allow-empty -m x GIT_DIR=\"\${D}t\"" \
+        "[[ 1 -eq 'a[\$(${here})]' ]]" \
+        "x='a[\$(${here})]'; echo \$((x))" \
+        "export PS4='\$(${here})'; set -x; true" \
+        "echo \"\${ ${here}; }\"" \
+        "E='-v a[\$(${here})]'; [ \$E ]" \
+        "cat > \"\$T/f\" <<'F'
+a[\$(${here})]
+F
+[ \"\$(cat \"\$T/f\")\" ]"; do
+        bash_in "${TOOL}" "T=\"\$(mktemp -d)\"; git init -q \"\$T/r\"; git init -q --bare \"\$T/o.git\"; ${c}; ${own}"
+        denied || { echo "not refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "send places: a call counts as a function's, and its words as read, only where the shell runs them so" {
+    export TMPDIR="${H}/tmp"
+    local own='git -C "$T/r" config core.hooksPath /dev/null' out="${H}/.gitconfig" c
+    for c in \
+        "false && tee() { :; }; echo x | tee ${out}" \
+        "if false; then tee() { :; }; fi; echo x | tee ${out}" \
+        "( tee() { :; } ); echo x | tee ${out}" \
+        "tee() { :; } | cat; echo x | tee ${out}" \
+        "tee() { :; }; unset tee; echo x | tee ${out}" \
+        "check() { \"\$@\"; }; check tee ${out}; tee() { :; }" \
+        "f() { \"\$@\"; shift; \"\$@\"; }; f true tee ${out}" \
+        "f() { false && shift; \"\$@\"; }; f tee true ${out}" \
+        "f() { shift; \"\$@\"; }; E=; f \$E true tee ${out}" \
+        "env cd \"\$T/r\" && git config core.hooksPath /dev/null" \
+        "D=\"\$T/a ${out}\"; rm -f \$D" \
+        "w() { echo x > \"\$T/\$1\"; }; run() { \"\$@\"; }; run w ../../..${out}" \
+        "w() { echo x > \$T/\$1/\$2; }; w .? x" \
+        "w() { rm -f \$T/\$1; }; w \"a ${out}\"" \
+        "f() { return 0; F=\"\$T/x\"; }; f; echo x > \"\${F}${out}\"" \
+        "f() { local F; F=\"\$T/x\"; }; f; echo x > \"\${F}${out}\"" \
+        "f() { F=\"\$T/x\"; }; false && f; echo x > \"\${F}${out}\"" \
+        "f() { F=\"\$T/x\"; }; f | cat; echo x > \"\${F}${out}\"" \
+        "f() { F=\"\$T/x\"; }; F= f; echo x > \"\${F}${out}\""; do
+        bash_in "${TOOL}" "T=\"\$(mktemp -d)\"; git init -q \"\$T/r\"; ${c}; ${own}"
+        denied || { echo "not refused: ${c}: ${output}"; return 1; }
+    done
+    for c in \
+        'scene() { S="$T/$1"; mkdir -p "$S"; }; scene one; echo x > "$S/state"' \
+        'scene() { export S="$T/$1"; mkdir -p "$S"; [ -n "$S" ] || return 1; }; scene one; echo x > "$S/state"' \
+        'has() { grep -q x "$T/r/f"; }; check() { local what="$1"; shift; if "$@"; then :; fi; }; check name has x'; do
+        bash_in "${TOOL}" "T=\"\$(mktemp -d)\"; git init -q \"\$T/r\"; ${c}; ${own}"
+        passed || { echo "held: ${c}: ${output}"; return 1; }
+    done
+}
