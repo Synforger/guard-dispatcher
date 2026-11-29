@@ -292,3 +292,24 @@ git -C "${W}/elsewhere" push -q -f origin main' \
     done
 }
 
+
+@test "send places: a for over folders inside a fresh one names such a folder, and over anything else it does not" {
+    export TMPDIR="${H}/tmp"
+    local made='W="$(mktemp -d)"; A="${W}/a"; B="${W}/b"; ' c
+    for c in 'for repo in "${A}" "${B}"; do git init -q "${repo}"; git -C "${repo}" commit -q --allow-empty -m x; done' \
+             'for repo in "${A}" "${B}"; do git init -q "${repo}"; git -C "${repo}" config core.hooksPath /dev/null; done'; do
+        bash_in "${TOOL}" "${made}${c}"
+        passed || { echo "held: ${c}: ${output}"; return 1; }
+    done
+    for c in "for repo in \"\${A}\" ${TOOL}; do git init -q \"\${repo}\"; git -C \"\${repo}\" config core.hooksPath /dev/null; done" \
+             "for repo in \"\${A}\" \"\${ELSEWHERE}\"; do git init -q \"\${repo}\"; git -C \"\${repo}\" commit -m x; done" \
+             'for repo in "${W}"/*; do git -C "${repo}" commit -m x; done' \
+             'for repo in a b; do git -C "${repo}" commit -m x; done' \
+             "ln -s ${TOOL} \"\${A}\"; for repo in \"\${A}\"; do git init -q \"\${repo}\"; git -C \"\${repo}\" config core.hooksPath x; done" \
+             "for repo in \"\${A}\"; do git init -q \"\${repo}\"; done; for repo in ${TOOL}; do git -C \"\${repo}\" config core.hooksPath x; done" \
+             "for repo in \"\${A}\"; do git init -q \"\${repo}\"; done; repo=${TOOL}; git -C \"\${repo}\" config core.hooksPath x" \
+             'for repo in "${A}" "${B}"; do git -C "${repo}" config core.hooksPath x; done'; do
+        bash_in "${TOOL}" "${made}${c}"
+        denied || { echo "not refused: ${c}: ${output}"; return 1; }
+    done
+}

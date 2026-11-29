@@ -2532,6 +2532,17 @@ class OwnRepositories:
         data = path / ".git"
         return path == brought or brought in path.parents or brought in (data, path / "config") or data in brought.parents
 
+    def stand_in(self, name: str, words: list[str]) -> str | None:
+        """The one folder a name stands for that a `for` sets to each of `words` in turn, where every
+        word is a folder written out inside a fresh folder, with nothing brought to it; else None. It
+        is a name of its own in that fresh folder: a repository made under it is made in each."""
+        places = [real(word) for word in words
+                  if word.startswith(("/", "~")) and not UNKNOWN.search(word) and not GLOB.search(word)]
+        if not words or len(places) != len(words) or not all(self._fresh(place) for place in places) \
+                or any(self._reaches(brought, place) for brought in self.brought_paths for place in places):
+            return None
+        return f"{next(f for f in sorted(self._folders) if str(places[0]).startswith(f))}/for.{name}"
+
     def holds(self, path: Path) -> bool:
         """Whether `path` lies in a repository the line made, with nothing brought to it from outside."""
         key = self._key(path)
@@ -2711,6 +2722,7 @@ def walked(command: str, cwd: str, depth: int, given: tuple[tuple[str, str], ...
     # Names once given a value not known: a branch read before may have left it there, so a fresh
     # folder given later does not stand for it. Nor does it for a name that holds a value already.
     once_unknown: set[str] = set()
+    looped: set[str] = set()    # names a `for` set to folders in fresh ones (OwnRepositories.stand_in)
     branches = Branches({} if redefined else head)
     lost: str | None = None            # the word that took the command where it cannot be read
     pushed: list[str | None] = []
@@ -2725,12 +2737,26 @@ def walked(command: str, cwd: str, depth: int, given: tuple[tuple[str, str], ...
             return place
         return None if place.startswith(("/", "~")) else before
 
+    def loop_over(name: str, words: list[str]) -> None:
+        """Follow `for name in words` where every word lies in a fresh folder; a later `for` of the same
+        name over anything else leaves it unknown."""
+        stands = own.stand_in(name, words) if not lost else None
+        if stands is not None and name not in once_unknown and (name in looped or name not in values):
+            values[name] = stands
+            looped.add(name)
+        elif name in looped:
+            looped.discard(name)
+            values.pop(name, None)
+            once_unknown.add(name)
+
     def run(argv: list[str]) -> None:
         nonlocal lost, kept_pushes, own_key_writes, other_key_writes
         argv = branches.step(argv)
         if not branches.live():
             return
         argv = [filled(w) for w in argv]
+        if argv[:1] == ["for"] and argv[2:3] == ["in"]:
+            loop_over(argv[1], argv[3:])
         assigned = argv[argv[0] in DECLARES:] if argv else []
         if assigned and all(ASSIGNMENT.fullmatch(w) for w in assigned):
             # `W=/a/b` alone on its command (or after export / local): later words may spell it $W.
