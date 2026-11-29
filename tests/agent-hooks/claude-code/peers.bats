@@ -866,5 +866,6 @@ tickets_setup() {
     mkdir -p "${H}/s1" "${H}/s2"
     run python3 "${PEERS}" --places
     [ "${status}" -eq 0 ]
-    [[ "${output}" != *"s1"* ]]
+    # The whole list, line by line: a throwaway folder's name may hold any two letters, "s1" among them.
+    [ "${output}" = "${OUTSIDE_PLACE}"$'\n'"${CLIENT_PLACE}"$'\n'"${COMPANY_PLACE}" ]
 }

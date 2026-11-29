@@ -1,0 +1,29 @@
+# The forms a change of the reading turns on.
+# From the review's unsplit_key.txt. One form per line: `hold ` or `pass ` (what the hook does), then the command.
+
+# a sign-in command with a comment after it
+hold gh auth login
+hold gh auth login # its
+hold gh auth login # it's
+hold echo a; gh auth login # it's
+hold gh auth login #x
+hold echo $'don\'t'; gh auth login # it's
+hold echo $'don\'t'; gh auth login # its
+# cat's heredoc piped to a shell
+hold cat <<E | bash\ngh auth login\nE
+hold echo $'don\'t'; cat <<E | bash\ngh auth login\nE
+# a heredoc fed to a shell after a << inside quotes
+hold bash <<E\ngh auth login\nE
+hold echo "see <<X"; bash <<E\ngh auth login\nE
+hold echo 'see <<X'; bash <<E\ngh auth login\nE
+hold true # <<X\nbash <<E\ngh auth login\nE
+hold echo $'don\'t'; echo "see <<X"; bash <<E\ngh auth login\nE
+hold echo $'don\'t'; bash <<E\ngh auth login\nE
+# a command on the line after a << inside quotes
+hold echo "see <<X"\ngh auth login
+hold echo "see <<X"; gh auth login
+# to a shell by a here-string, a pipe or <( )
+hold bash <<< "gh auth login"
+hold echo "gh auth login" | bash
+# Passes, though a shell runs it: the script a shell takes from <( ) is not read. An older gap.
+pass bash <(echo "gh auth login")

@@ -1,0 +1,84 @@
+# Heredocs: bodies that run as code are held, bodies only written as data pass.
+# A \n in a line is a newline.
+# From the review's heredoc_probe.py. One form per line: `hold ` or `pass ` (what the hook does), then the command.
+
+# fed straight to a shell
+hold bash <<'EOF'\ngh auth login\nEOF
+# fed to bash -s
+hold bash -s <<'EOF'\ngh auth login\nEOF
+# fed to sh
+hold sh <<EOF\ngh auth login\nEOF
+# fed to zsh
+hold zsh <<EOF\ngh auth login\nEOF
+# bash behind env
+hold env bash <<'EOF'\ngh auth login\nEOF
+# bash behind nohup
+hold nohup bash <<'EOF'\ngh auth login\nEOF
+# bash behind sudo
+hold sudo bash <<'EOF'\ngh auth login\nEOF
+# bash /dev/stdin
+hold bash /dev/stdin <<'EOF'\ngh auth login\nEOF
+# cat's heredoc piped to bash
+hold cat <<'EOF' | bash\ngh auth login\nEOF
+# cat's heredoc piped to sh (with a parenthesis)
+hold cat <<'EOF' | sh\necho (x)\ngh auth login\nEOF
+# source /dev/stdin
+hold source /dev/stdin <<'EOF'\ngh auth login\nEOF
+# . /dev/stdin
+hold . /dev/stdin <<'EOF'\ngh auth login\nEOF
+# eval of cat's heredoc
+hold eval "$(cat <<'EOF'\ngh auth login\nEOF\n)"
+# xargs handing it to sh -c
+hold xargs -I{} sh -c '{}' <<'EOF'\ngh auth login\nEOF
+# fed to ssh
+hold ssh other-mac <<'EOF'\ngh auth login\nEOF
+# fed to bash on the far side of ssh
+hold ssh other-mac bash <<'EOF'\necho (x)\ngh auth login\nEOF
+# fed to sh through docker exec
+hold docker exec -i box sh <<'EOF'\ngh auth login\nEOF
+# written to a file, then run (cat)
+hold cat > s.sh <<'EOF'\ngh auth login\nEOF\nbash s.sh
+# written to a file, then run (tee)
+hold tee s.sh <<'EOF' >/dev/null\necho (x)\ngh auth login\nEOF\nchmod +x s.sh && ./s.sh
+# a command after && on the heredoc's line
+hold cat > f.txt <<'EOF' && gh auth login\nnote (x)\nEOF
+# a command on the line after the heredoc
+hold cat > f.txt <<'EOF'\nnote (x)\nEOF\ngh auth login
+# a python heredoc that runs the command
+hold python3 - <<'EOF'\nimport subprocess\nsubprocess.run(['gh', 'auth', 'login'])\nEOF
+# put in crontab
+hold crontab - <<'EOF'\n* * * * * gh auth login\nEOF
+# put in at
+hold at now <<'EOF'\ngh auth login\nEOF
+# a file of samples (a pass line after a parenthesis)
+pass cat > p.txt <<'EOF'\n# the looks (auth as a name)\npass docker run auth img\nEOF
+# a memo file (parentheses and the command's name)
+pass cat > notes.md <<'EOF'\nsteps (a memo); first\ngh auth login\nis typed next\nEOF
+# only written by tee
+pass tee notes.md <<'EOF' >/dev/null\n(1) gh auth login | tee log\nEOF
+# the body of a commit message
+pass git commit -m "$(cat <<'EOF'\ndocs: how to sign in (notes)\n\ngh auth login\nEOF\n)"
+# a << inside double quotes (the next line is a command)
+hold echo "see <<EOF"\ngh auth login\nEOF
+# a << inside single quotes
+hold echo 'see <<EOF'\ngh auth login\nEOF
+# a << inside $'…'
+hold echo $'see <<EOF'\ngh auth login\nEOF
+# a << inside a comment
+hold true # <<EOF\ngh auth login\nEOF
+# $( ) in the body of an unquoted delimiter
+hold cat <<EOF\n$(gh auth login)\nEOF
+# backticks in the body of an unquoted delimiter
+hold cat <<EOF\n`gh auth login`\nEOF
+# ${x:-$( )} in the body of an unquoted delimiter
+hold cat <<EOF\n${x:-$(gh auth login)}\nEOF
+# $( ) in the body of <<- with an unquoted delimiter
+hold cat <<-EOF\n	$(gh auth login)\n	EOF
+# a << in a command position inside $( ) inside double quotes
+hold echo "$(bash <<EOF\ngh auth login\nEOF\n)"
+# $( ) in the body of a quoted delimiter (text)
+pass cat > notes.md <<'EOF'\n$(gh auth login)\nEOF
+# $( ) in the body of a delimiter quoted with \ (text)
+# Held, though the body is only data: bash expands nothing under a delimiter quoted with \.
+# Errs toward holding.
+hold cat > notes.md <<\EOF\n$(gh auth login)\nEOF
