@@ -250,9 +250,10 @@ LOCKFILES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "
              "Gemfile.lock", "composer.lock", "go.sum"}
 GENERATED = {".pbxproj", ".xcscheme", ".xcworkspacedata", ".storyboard", ".xib", ".plist", ".csproj", ".sln",
              ".vcxproj", ".filters", ".meta", ".uproject", ".uplugin"}
-# Names of license texts, read with `-`, `_`, `.` and spaces taken out and in upper case (is_license_text).
-LICENSE_NAMES = ("LICENSE", "LICENCE", "COPYING", "NOTICE", "THIRDPARTYNOTICE")
-LICENSE_SEPARATORS = re.compile(r"[-_. ]")
+# Names of license texts (is_license_text): the beginnings of a name in upper case, and a notice of
+# third-party licenses with `-`, `_` or nothing between its words.
+LICENSE_NAMES = ("LICENSE", "LICENCE", "COPYING", "NOTICE")
+THIRD_PARTY_NOTICES = re.compile(r"third[-_]?party[-_]?notices(?:[-_.].*)?", re.IGNORECASE)
 # Folders of a repository that hold someone else's code: public text, not the area's.
 VENDORED = {"vendor", "vendors", "external", "extern", "third_party", "thirdparty", "third-party", "3rdparty"}
 # Raised whenever a change to reading or printing makes the kept prints of an unchanged document wrong.
@@ -1096,11 +1097,15 @@ def text_units(path: Path) -> list[str]:
 
 def is_license_text(name: str) -> bool:
     """Whether a file's name says it holds license texts, its own or those of the third-party
-    software it ships with: `LICENSE`, `COPYING`, `NOTICE`, and a notice of third-party licenses
-    (`THIRD_PARTY_NOTICES.txt`, `THIRD-PARTY-NOTICES.mobile.txt`, `ThirdPartyNotices`). A name
-    that only begins with "third party" says nothing of licenses (`third-party-review.docx`)
-    and is not one."""
-    return LICENSE_SEPARATORS.sub("", name.upper()).startswith(LICENSE_NAMES)
+    software it ships with: a name that begins with `LICENSE`, `LICENCE`, `COPYING` or `NOTICE`,
+    and a notice of third-party licenses (`THIRD_PARTY_NOTICES.txt`, `THIRD-PARTY-NOTICES.mobile.txt`,
+    `ThirdPartyNotices`). Such a notice is text a build writes: an Office file or a PDF of that
+    name (`Third_Party_Notices_draft_for_customer.docx`) is a document someone wrote, and so is a
+    notice in the singular (`Third-party notice of termination.docx`)."""
+    if name.upper().startswith(LICENSE_NAMES):
+        return True
+    suffix = Path(name).suffix.lower()
+    return bool(THIRD_PARTY_NOTICES.fullmatch(name)) and suffix not in OFFICE and suffix != ".pdf"
 
 
 def unit_reader(path: Path, tracked: bool):
