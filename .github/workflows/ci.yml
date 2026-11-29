@@ -28,7 +28,10 @@ jobs:
         with:
           fetch-depth: 0   # the bats suite resolves references against history
       - name: Install bats, GNU parallel and pdftotext
-        run: sudo apt-get update -q && sudo apt-get install -y -q bats parallel poppler-utils
+        # A mirror that times out once fails the whole run; apt tries each download again instead.
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update -q
+          sudo apt-get -o Acquire::Retries=5 install -y -q bats parallel poppler-utils
       # A developer's machine always has a name for git: the global config, or else the account's
       # full name. The runner's account has neither, and tests that move HOME lose a global one, so
       # the name is set for the whole system, where any repository's own config still wins.
