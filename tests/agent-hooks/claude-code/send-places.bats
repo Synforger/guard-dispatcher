@@ -304,3 +304,33 @@ takes_folder() {
     bash_in "${AGENT}" "bash ${H}/s.sh ${TOOL}"
     unread || { echo "a default that is itself a parameter: ${output}"; return 1; }
 }
+
+@test "send places: parameters or HOME changed in a spelling the arguments do not tell leave a script's send unknown" {
+    ln -s "${TOOL}" "${H}/on"
+    printf 'set -- %s\n' "${HUSKY}" > "${H}/setargs.sh"
+    printf '%s\n' "${H}/repos" > "${H}/home.txt"
+    local line
+    for line in "'shift'" "sh''ift" 's\hift' $'x=shi\n${x}ft' $'false &&\nshift' 'shift 3' \
+                $'if [ "$1" = nothing ]; then\necho "fi"\nshift\nfi' $'while false; do\necho "done"\nshift\ndone' \
+                "builtin set ${HUSKY}" "command set ${HUSKY}" "s''et ${HUSKY}" ". ${H}/setargs.sh" \
+                "source ${H}/setargs.sh" "argv=(${HUSKY})" "argv[1]=${HUSKY}" "1=${HUSKY}" "read 1 < ${H}/home.txt" \
+                "IFS=/" "trap 'set -- ${HUSKY}' DEBUG"; do
+        folder_script "${line}" 'cd "$1"' 'git commit -q -m x'
+        bash_in "${TOOL}" "bash ${H}/s.sh ${TOOL} ${HUSKY}"
+        unread || { echo "not refused as unknown after: ${line}: ${output}"; return 1; }
+    done
+    for line in "read -r HOME < ${H}/home.txt" "printf -v HOME %s ${H}/repos" $'n=HOME\nread -r "$n" < '"${H}/home.txt"; do
+        folder_script 'D="$1"' "${line}" 'D="${D/#\~/$HOME}"' 'cd "$D"' 'git commit -q -m x'
+        bash_in "${TOOL}" "bash ${H}/s.sh '~/on'"
+        unread || { echo "not refused as unknown after: ${line}: ${output}"; return 1; }
+        bash_in "${TOOL}" "V='~/on'; ${line}; V=\"\${V/#\\~/\$HOME}\"; cd \"\$V\" && git commit -q -m x"
+        unread || { echo "not refused as unknown on the line after: ${line}: ${output}"; return 1; }
+    done
+    # a script the line runs once it has changed HOME reads that HOME
+    folder_script 'D="$1"' 'D="${D/#\~/$HOME}"' 'cd "$D"' 'git commit -q -m x'
+    bash_in "${TOOL}" "read -r HOME < ${H}/home.txt; bash ${H}/s.sh '~/on'"
+    unread || { echo "HOME changed on the line: ${output}"; return 1; }
+    # zsh writes the `~` of a pattern out, so only the escaped one stands for the character
+    bash_in "${TOOL}" "V='~/on'; V=\"\${V/#~/\$HOME}\"; cd \"\$V\" && git commit -q -m x"
+    unread || { echo "an unescaped ~ in the pattern: ${output}"; return 1; }
+}

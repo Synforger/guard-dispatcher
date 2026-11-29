@@ -15,6 +15,8 @@ from __future__ import annotations
 import re
 import shlex
 
+from shell_commands import ASSIGNMENT, _tokens, program_of
+
 #: A positional parameter of a shell script: `$1` `${1}` `${1:-x}` `${1=x}` `$@` `${@}` `$*` `${@:2}`.
 POSITIONAL = re.compile(
     r"\$(?:(?P<digit>[1-9])|\{(?P<braced>[1-9])(?::?(?P<operator>[-=])(?P<default>[^}]*))?\}"
@@ -43,8 +45,23 @@ UNWRITTEN = re.compile(r"[$`*?\[]|\{[^{}]*(?:,|\.\.)[^{}]*\}")
 #: A function's definition: the `$1` of its body is its own.
 DEFINES_FUNCTION = re.compile(r"(?m)(?:^|[;&|{(]|\b(?:then|do|else)\b)[ \t]*"
                               r"(?:function[ \t]+[\w:.-]+|[A-Za-z_][\w:.-]*[ \t]*\([ \t]*\))")
-#: A `set` where a command starts, and the words it is given.
-SET_COMMAND = re.compile(r"(?m)(?:^|[;&|{(]|\b(?:then|do|else)\b)[ \t]*set\b([^\n;&|)]*)")
+#: The shell's words that open a compound command and those that close one; the others that may stand
+#: before a command change nothing.
+OPENS = frozenset({"if", "while", "until", "for", "select", "case", "{"})
+CLOSES = frozenset({"fi", "done", "esac", "}"})
+PASSED_OVER = frozenset({"then", "else", "elif", "do", "!", "time"})
+#: Commands that run code in this shell the text does not hold, which may give new parameters.
+RUNS_HERE = frozenset({".", "source", "eval", "getopts"})
+#: A command that sets a parameter by its place, as zsh reads it (`1=x`, `argv[2]=x`, `*=(a b)`), the
+#: builtins that set a name they are given, and a word that names a parameter to one of them.
+SETS_PARAMETER = re.compile(r"(?:\d+|[@*]|argv)(?:\[[^\]]*\])?\+?=.*", re.S)
+SETS_NAMES = frozenset({"read", "printf", "print", "typeset", "declare", "local", "integer", "float", "export",
+                        "readonly", "unset", "vared", "getln"})
+PARAMETER_NAME = re.compile(r"\d+|argv(?:\[.*)?|argv\+?=.*", re.S)
+#: The options of `read` whose next word is a count or a descriptor, no name.
+READ_COUNTS = frozenset({"-t", "-n", "-N", "-u", "-k"})
+#: A `$'…'` string that spells a character by its code, which the reading takes as it is written.
+SPELLED_BY_CODE = re.compile(r"\$'[^']*\\(?![nt])")
 #: The start of a heredoc, and whether its delimiter is quoted (its body is then expanded by no one here).
 HEREDOC = re.compile(r"<<-?[ \t]*(?P<quote>['\"\\]?)(?P<word>[\w.-]+)['\"]?")
 
@@ -99,22 +116,107 @@ def for_sends(code: str, words: list[str]) -> str | None:
     """The script with the words a command writes for it in place, as the reading of its sends takes
     it, or None where the text does not say what its parameters are: no word, a word the shell has yet
     to write out or one that would need quoting (inside the script's own quotes it would name another
-    folder), a function defined, a form of UNREADABLE or a `set` that gives new words, a `shift` the
-    words do not decide, or quoting that cannot be followed. What this shell expands nothing in (a
-    single-quoted string, a comment, the body of a heredoc with a quoted delimiter) stays as it is. A
-    `shift` in the body of an `if` is decided where the condition compares one positional parameter
-    with a written text."""
+    folder), a function defined, a form of UNREADABLE, a command that may change the parameters where
+    the text does not say how (_shift_places), a `shift` the words do not decide, or quoting that
+    cannot be followed. What this shell expands nothing in (a single-quoted string, a comment, the body
+    of a heredoc with a quoted delimiter) stays as it is. A `shift` in the body of an `if` is decided
+    where the condition compares one positional parameter with a written text."""
     if not words or any(UNWRITTEN.search(word) or (word and not PLAIN_WORD.fullmatch(word)) for word in words) \
-            or UNREADABLE.search(code):
+            or UNREADABLE.search(code) or SPELLED_BY_CODE.search(code):
         return None
     aside = _without_literals(code)
-    if aside is None or DEFINES_FUNCTION.search(aside[0]) \
-            or any(_gives_words(found[1].split()) for found in SET_COMMAND.finditer(aside[0])):
+    places = _shift_places(code)
+    if aside is None or places is None or DEFINES_FUNCTION.search(aside[0]):
         return None
-    filled, undecided = _without_shifts(aside[0], words, sends=True)
+    filled, undecided = _without_shifts(aside[0], words, places=places)
     if undecided:
         return None
     return re.sub("\x00(\\d+)\x00", lambda found: aside[1][int(found[1])], filled)
+
+
+def _shift_places(code: str) -> list[str] | None:
+    """Where each `shift` of the script stands, in order, as the shell reads its commands, however the
+    word is quoted: "top" (a command of its own, in no compound command) or "if" (one in the body of an
+    `if` and nothing else). None where a command may change the parameters and the text does not say
+    how: a `shift` elsewhere or joined to another command, a `set` that gives new words (behind
+    `builtin` or `command` too), code run in this shell (RUNS_HERE), a command named only as it runs, a
+    parameter set by its place or by zsh's name `argv` (SETS_PARAMETER, SETS_NAMES), `IFS` (which
+    splits them) set, or a line the shell cannot be followed on."""
+    try:
+        tokens = _tokens(code)
+    except ValueError:
+        return None
+    frames: list[str] = []
+    places: list[str] = []
+    words: list[str] = []
+    before, skipped = ";", False
+    for token in [*tokens, ("break",)]:
+        if token[0] == "word":
+            if not skipped:
+                words.append(token[1])
+            skipped = False
+        elif token[0] == "redirect":
+            skipped = token[1] not in ("<<", "<<-")     # the word after it names a file: no word of the command
+        elif token[0] == "break" and not words:
+            continue
+        elif token[0] in ("control", "break"):
+            operator = token[1] if token[0] == "control" else ";"
+            if not _read_command(words, (before, operator), frames, places):
+                return None
+            if operator == "(":
+                frames.append(operator)
+            elif operator == ")" and frames[-1:] == ["("]:
+                frames.pop()
+            before, words = operator, []
+    return places
+
+
+def _read_command(words: list[str], around: tuple[str, str], frames: list[str], places: list[str]) -> bool:
+    """Read one command of _shift_places, following the compound commands its leading words open and
+    close; False where it may change the parameters in a way the text does not say."""
+    words = list(words)
+    while words and words[0] in OPENS | CLOSES | PASSED_OVER:
+        keyword = words.pop(0)
+        if keyword in OPENS:
+            frames.append(keyword)
+        elif keyword in CLOSES and frames:
+            frames.pop()
+        if keyword in ("for", "select", "case"):
+            return not {"argv", "IFS"} & set(words[:1])
+    while words and ASSIGNMENT.fullmatch(words[0]):
+        name, _, value = words.pop(0).partition("=")
+        if name.rstrip("+") == "argv" or (name.rstrip("+") == "IFS" and value):
+            return False
+    if not words:
+        return True
+    program, lines, _ = program_of(words)
+    if any(_shift_places(line) != [] for line in lines):        # `trap '…' DEBUG` runs between the commands
+        return False
+    if not program:
+        return True
+    name, arguments = program[0], program[1:]
+    if (getattr(name, "expands", False) and "/" not in name) or name in RUNS_HERE or SETS_PARAMETER.fullmatch(name) \
+            or name == "zparseopts" or (name == "set" and _gives_words(arguments)):
+        return False
+    if name in SETS_NAMES and any(PARAMETER_NAME.fullmatch(word) or (word.startswith("IFS=") and word != "IFS=")
+                                  for word in _names_given(name, arguments)):
+        return False
+    if name == "shift":
+        if around[0] != ";" or around[1] != ";" or frames not in ([], ["if"]) \
+                or not (len(arguments) <= 1 and all(word.isdigit() for word in arguments)):
+            return False
+        places.append("if" if frames else "top")
+    return True
+
+
+def _names_given(builtin: str, arguments: list[str]) -> list[str]:
+    """The words of a builtin of SETS_NAMES that may name what it sets: the one after `-v` for `printf`
+    and `print`, and for the others every word but the count an option of `read` takes."""
+    if builtin in ("printf", "print"):
+        return [word for before, word in zip(arguments, arguments[1:]) if before == "-v"] \
+            + [word[2:] for word in arguments[:1] if word.startswith("-v") and len(word) > 2]
+    return [word for before, word in zip(["", *arguments], arguments)
+            if not (builtin == "read" and before in READ_COUNTS)]
 
 
 def _gives_words(words: list[str]) -> bool:
@@ -169,12 +271,16 @@ def _filled(text: str, words: list[str]) -> str:
     return POSITIONAL.sub(fill, QUOTED_EACH.sub(lambda _: " ".join(_spelled(word) for word in words), text))
 
 
-def _without_shifts(code: str, words: list[str], *, sends: bool = False) -> tuple[str, bool]:
+def _without_shifts(code: str, words: list[str], *, places: list[str] | None = None) -> tuple[str, bool]:
     """(the script with each `shift` at its top level applied to what follows it, and whether one sits
     inside a block). The words of each stretch are written out here; the rest of the text is not
-    touched. With `sends`, `$#` is written out too, and a `shift` in the body of an `if` the words
-    decide (_decided_body) is applied or left out as that says."""
+    touched. With `places`, where the shell reads each `shift` to stand (_shift_places), the script is
+    read for its sends: `$#` is written out too, a `shift` in the body of an `if` the words decide
+    (_decided_body) is applied or left out as that says, and the second value is also True where the
+    lines do not hold those `shift`s where the shell reads them, or one takes more words than are left."""
+    sends = places is not None
     depth, left, out, inside = 0, list(words), [], False
+    read = 0                            # the `shift`s of `places` the lines have held
     decided: dict[int, bool] = {}       # the lines of a decided body, and whether it runs
     lines = code.splitlines()
     for at, line in enumerate(lines):
@@ -182,14 +288,22 @@ def _without_shifts(code: str, words: list[str], *, sends: bool = False) -> tupl
             decided.update(_decided_body(lines, at, left))
         shift = SHIFT_LINE.fullmatch(line)
         if shift and (depth == 0 or at in decided):
+            taken = int(shift.group(1) or 1)
+            if sends:
+                if places[read:read + 1] != ["if" if at in decided else "top"]:
+                    return code, True
+                read += 1
+                # the shell keeps its parameters where a `shift` asks for more than there are
+                if decided.get(at, True) and taken > len(left):
+                    return code, True
             if decided.get(at, True):
-                left = left[int(shift.group(1) or 1):]
+                left = left[taken:]
             continue
         inside = inside or bool(re.search(r"\bshift\b", line))
         out.append(_filled(COUNT.sub(str(len(left)), line) if sends else line, left))
         depth += len(BLOCK_OPENS.findall(line)) - len(BLOCK_CLOSES.findall(line))
         depth = max(depth, 0)
-    return "\n".join(out), inside
+    return "\n".join(out), inside or (sends and read != len(places))
 
 
 def _decided_body(lines: list[str], at: int, words: list[str]) -> dict[int, bool]:
