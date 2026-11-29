@@ -1,0 +1,8 @@
+# This repository's docs-check exceptions: one substring or glob per line. A reference flagged by
+# docs-check.sh is suppressed when its path matches a line here or in the template's
+# .tooling/local-ci/docs-check-ignore.base.txt. Use for intentional references to paths that do not exist
+# in this repository (examples in prose, planned layouts whose root already exists). Keep this list short:
+# every entry is a hole in the net.
+
+# a media type the README names as one, not a path (the check reads any `word/word` as a path)
+application/json

@@ -1,0 +1,6 @@
+# The repository's version, read and rewritten by `task version:bump` and `task release:cut`. The release is
+# carried by the git tag, and no file of the repository holds the number, so no target is listed.
+
+current_version: "1.3.0"
+
+targets:

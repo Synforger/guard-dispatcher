@@ -1,10 +1,12 @@
 name: CI
 
 # Mirror of the local gate suite — the checks themselves live in the
-# repository (bats suite over throwaway git repos with sentinel word
-# lists) and run offline; this workflow only gives GitHub a trigger to
-# run the same suite on pull requests, so external contributors get a
-# status check without owning the guard machinery.
+# Taskfile / .tooling and run offline; this workflow only gives GitHub
+# a trigger to run the same `task ci` on pull requests, so external
+# contributors get a status check without owning the guard machinery.
+#
+# Distributed by the template: change it in the template repository. What a
+# repository needs installed goes into .github/actions/setup/action.yml.
 #
 # Visibility guard: public-repo runner minutes are free; on a private
 # repository this workflow refuses to run so it can never consume the
@@ -18,26 +20,33 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   gates:
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 0   # the bats suite resolves references against history
-      - name: Install bats, GNU parallel and pdftotext
-        # A mirror that times out once fails the whole run; apt tries each download again instead.
+          fetch-depth: 0   # the docs gate resolves references against history
+          persist-credentials: false
+      # A pinned release archive, verified against its checksum, instead of an install script fetched at run time.
+      - name: Install go-task
+        env:
+          TASK_VERSION: v3.54.0
+          TASK_SHA256: 680859dbb4d881a9c72d4d9a8f510825450849af8567deacd7302c01124416fb
         run: |
-          sudo apt-get -o Acquire::Retries=5 update -q
-          sudo apt-get -o Acquire::Retries=5 install -y -q bats parallel poppler-utils
-      # A developer's machine always has a name for git: the global config, or else the account's
-      # full name. The runner's account has neither, and tests that move HOME lose a global one, so
-      # the name is set for the whole system, where any repository's own config still wins.
-      - name: A name for git, as a developer's machine has
-        run: |
-          sudo git config --system user.name Fixture
-          sudo git config --system user.email synforger@users.noreply.github.com
-      - name: Dispatcher bats suite
-        run: bats -r --jobs "$(getconf _NPROCESSORS_ONLN)" tests/
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --output task.tar.gz \
+            "https://github.com/go-task/task/releases/download/${TASK_VERSION}/task_linux_amd64.tar.gz"
+          echo "${TASK_SHA256}  task.tar.gz" | sha256sum --check -
+          sudo tar --extract --gzip --file task.tar.gz --directory /usr/local/bin task
+          rm task.tar.gz
+      - name: Set up the repository's tools and dependencies
+        uses: ./.github/actions/setup
+      - name: Check the template's files
+        run: python3 .tooling/template/check_drift.py
+      - name: Run the local gate suite
+        run: task ci
