@@ -18,6 +18,10 @@ tasks:
       - task --list
 
   ci:repo:
-    desc: This repository's gates (run by `task ci`) — the bats suite, one test per core (needs GNU parallel)
+    desc: This repository's gates (run by `task ci`) — the bats suite, one test per core where GNU parallel is installed, one at a time where it is not
+    vars:
+      # bats runs tests in parallel only through GNU parallel; without it, --jobs fails the whole run.
+      JOBS:
+        sh: if command -v parallel >/dev/null 2>&1; then echo "--jobs $(getconf _NPROCESSORS_ONLN)"; fi
     cmds:
-      - bats -r --jobs "$(getconf _NPROCESSORS_ONLN)" tests/
+      - bats -r {{.JOBS}} tests/
