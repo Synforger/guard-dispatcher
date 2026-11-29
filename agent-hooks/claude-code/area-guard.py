@@ -1236,32 +1236,56 @@ def mentioned_paths(command: str, areas, cwd: str) -> list[Path]:
 
 
 @functools.lru_cache(maxsize=None)
-def named_paths(command: str, cwd: str, depth: int = 0) -> tuple[Path, ...]:
-    """Every path a Bash command names standing by themselves, globs matched (mentioned_paths), and
-    every path the code of a file it runs names (ran_scripts), as that code written into the command.
-    A call of the hook reads each command line from each folder once, and names each path once."""
+def named_stretches(command: str, cwd: str, depth: int = 0) -> tuple[str, ...]:
+    """Each stretch that can name a file, of a Bash command (said) and of the code of a file it runs
+    (ran_scripts): a shell script's as a command's, other code's as code written into the command.
+    A call of the hook reads each command line from each folder once, and gives each stretch once."""
     stretches = list(said(command))
     for program, code, here in ran_scripts(command, cwd) if depth < NESTED else []:
         if SHELL_CODE.fullmatch(program):
-            stretches += [str(path) for path in named_paths(code, here, depth + 1)]
+            stretches += named_stretches(code, here, depth + 1)
         else:
             stretches += [stretch for stretch, _ in literals(code, globs=True)]
-    found = [path for stretch in dict.fromkeys(stretches) for name in standing(stretch) for path in glob_paths(name)]
+    return tuple(dict.fromkeys(stretches))
+
+
+@functools.lru_cache(maxsize=None)
+def named_paths(command: str, cwd: str) -> tuple[Path, ...]:
+    """Every path a Bash command and the code it runs name standing by themselves (named_stretches),
+    globs matched (mentioned_paths). A call of the hook names each path once."""
+    found = [path for stretch in named_stretches(command, cwd) for name in standing(stretch) for path in glob_paths(name)]
     return tuple(dict.fromkeys(found))
+
+
+def first_matches(pattern: str, count: int) -> list[str]:
+    """The first `count` files a glob matches; none for what is no glob or cannot be matched."""
+    try:
+        return list(itertools.islice(glob.iglob(pattern), count)) if GLOB.search(pattern) else []
+    except (OSError, ValueError, re.error):
+        return []
 
 
 def glob_paths(name: str) -> list[Path]:
     """The path a name spells and, for a glob, the first GLOB_MATCHES it matches."""
     try:
-        matches = list(itertools.islice(glob.iglob(name), GLOB_MATCHES)) if GLOB.search(name) else []
-        return [real(match) for match in [name, *matches]]
-    except (OSError, ValueError, re.error):
+        return [real(match) for match in [name, *first_matches(name, GLOB_MATCHES)]]
+    except (OSError, ValueError):
         return []
+
+
+def overflowing_globs(command: str, cwd: str) -> list[tuple[Path, list[str]]]:
+    """For each glob a command names that matches more files than named_paths looks at
+    (GLOB_MATCHES), the folder it starts in (code_walks.fixed_front), shaped as recursive_reads
+    gives folders: what lies past those files is read too, so everything under that folder counts."""
+    fronts = [code_walks.fixed_front(name) for stretch in named_stretches(command, cwd) for name in standing(stretch)
+              if len(first_matches(name, GLOB_MATCHES + 1)) > GLOB_MATCHES]
+    return [(real(front), []) for front in dict.fromkeys(fronts)]
 
 
 def record_areas(tool: str, args: dict, cwd: str) -> set[str]:
     """The areas the sessions read inside whose conversation records this call reads (records):
-    a record named, or every record under a folder read recursively (recursive_reads, walked_reads)."""
+    a record named, or every record under a folder read recursively (recursive_reads, walked_reads)
+    or under the start of a glob that matches too much to look at (overflowing_globs)."""
     homes = {Path.home(), real(Path.home())}
     files: list[Path] = []
     folders: list[Path] = []
@@ -1272,10 +1296,11 @@ def record_areas(tool: str, args: dict, cwd: str) -> set[str]:
     elif tool == "Bash":
         command = args.get("command", "")
         files += [] if path_only(command) else named_paths(command, cwd)
-        folders += [folder for folder, _ in [*recursive_reads(command, cwd), *walked_reads(command, cwd)]]
+        folders += [folder for folder, _ in [*recursive_reads(command, cwd), *walked_reads(command, cwd),
+                                              *overflowing_globs(command, cwd)]]
     sessions = {s for f in files if (s := records.session_of(f, homes))}
     for folder in folders:
-        if folder.is_dir():
+        if os.path.isdir(folder):
             sessions |= records.sessions_under(folder, homes)
     return set().union(*(children.registry.marks_of(s, set(load_state(s)["areas"])) for s in sessions)) \
         if sessions else set()
@@ -2332,11 +2357,12 @@ def operator_file_handed(command: str, cwd: str, depth: int = 0) -> Path | None:
 def bash_marks(command: str, cwd: str, areas) -> list[Path]:
     """What a Bash command reads from: its folder always, the area paths it names unless
     it only checks them, the folders the Python code it runs walks (walked_reads), and the roots of
-    the areas inside a folder it reads recursively."""
+    the areas inside a folder it reads recursively or inside the start of a glob that matches too
+    much to look at (overflowing_globs)."""
     named = [] if path_only(command) else mentioned_paths(command, areas, cwd)
     walked = walked_reads(command, cwd)
     return [*named, real(cwd), *(folder for folder, _ in walked),
-            *roots_under([*recursive_reads(command, cwd), *walked], areas)]
+            *roots_under([*recursive_reads(command, cwd), *walked, *overflowing_globs(command, cwd)], areas)]
 
 
 # The programs that read the contents of every file under the folders they are given. A program
@@ -2482,7 +2508,8 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
     excluded = _excluded_dirs(args)
     for name in given or ["."]:
         folder = real(name, cwd)
-        if folder.is_dir():
+        # `os.path.isdir` takes a word too long to be a name for no folder, where `Path.is_dir` raises.
+        if os.path.isdir(folder):
             found.append((folder, excluded))
     return found
 
@@ -2495,15 +2522,18 @@ UNDER_HOME = re.compile(r"(?:~|\$HOME|\$\{HOME\})/+(?=[^/.\s])")
 @functools.lru_cache(maxsize=None)
 def walked_reads(command: str, cwd: str) -> tuple[tuple[Path, list[str]], ...]:
     """The folders the Python code a command runs reads every file under, shaped as recursive_reads
-    gives them (nothing left out): where the code walks folders (code_walks), the folders it names
-    (named_folders) and the folders among the words the command hands it."""
+    gives them (nothing left out): where the code walks folders (code_walks), those its walking calls
+    are pointed at and those among the words the command hands it. Where what the calls are pointed
+    at is not all told, every folder the code names (named_folders) counts as well."""
     found: list[Path] = []
     for code, words, here in python_runs(command, cwd):
-        if code_walks.walks_folders(code):
-            handed = [name for word in words for name in (word, word.partition("=")[2]) if name]
-            # `os.path.isdir` takes a word too long to be a name for no folder, where `Path.is_dir` raises.
-            found += [*named_folders(code), *(real(name, here) for name in handed
-                                              if os.path.isdir(os.path.join(here, os.path.expanduser(name))))]
+        if (walk := code_walks.walk_of(code)) is None:
+            continue
+        handed = [name for word in words for name in (word, word.partition("=")[2])]
+        # `os.path.isdir` takes a word too long to be a name for no folder, where `Path.is_dir` raises.
+        found += [real(name, here) for name in [*walk.folders, *handed]
+                  if name and os.path.isdir(os.path.join(here, os.path.expanduser(name)))]
+        found += [] if walk.complete else named_folders(code)
     return tuple((folder, []) for folder in dict.fromkeys(found))
 
 
@@ -4188,7 +4218,7 @@ def main() -> int:
         if tool == "Grep":
             # Grep walks the folder it is given (its own folder when none): every area inside it is read.
             folder = real(args.get("path") or cwd, cwd)
-            if folder.is_dir():
+            if os.path.isdir(folder):
                 touched += roots_under([(folder, [])], areas)
     elif tool == "Bash":
         command = args.get("command", "")

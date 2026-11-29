@@ -678,21 +678,29 @@ step earlier, before each tool call, from the same `areas.txt`:
   code the command hands to a program is read as that code written into the
   command (see *A script in a file* below).
 
-  Python code walks folders itself, so the folders it works with are read the same
-  way: the areas whose roots lie under them, and the transcripts under them (below).
-  The code is the one the command runs (a script file, `python3 -c`, a heredoc or a
-  here-string fed to Python). The folders are those it names standing by themselves
-  (`"/srv/a"`, `Path.home() / "a"`, `"~/a"`; not in a comment or a docstring) and
-  those among the words the command hands it (`python3 walk.py a`). They count when
-  the code goes down into folders (`os.walk`, `os.fwalk`, a path's `walk` or
-  `rglob`, `shutil.copytree`, `shutil.make_archive`, a recursive `glob.glob`), or
-  lists one level (`os.listdir`, `os.scandir`, `iterdir`, a glob) and also reads
-  what files hold (`open`, `read_text`, `read_bytes`, `shutil.copy`): a listing of
-  names alone reads no area. A pattern globbed from the home folder
-  (`Path.home().glob("*/a.md")`) names what it matches, as any glob does. Not read
-  this way: a folder the code reaches by a relative string it holds, by the home
-  folder alone or by a value it builds as it runs, what a module it imports walks,
-  and code of another language.
+  Python code walks folders itself, so the folders it walks are read the same way:
+  the areas whose roots lie under them, and the transcripts under them (below). The
+  code is the one the command runs (a script file, `python3 -c`, a heredoc or a
+  here-string fed to Python). It walks when it goes down into folders (`os.walk`,
+  `os.fwalk`, a path's `walk` or `rglob`, `shutil.copytree`, `shutil.make_archive`,
+  a recursive `glob.glob`), or lists one level (`os.listdir`, `os.scandir`,
+  `iterdir`, a glob) and also reads what files hold (`open`, `read_text`,
+  `read_bytes`, `shutil.copy`): a listing of names alone reads no area. The folders
+  are those the walking calls are pointed at, put together from what the code holds
+  (strings, the home folder, `Path(...)`, `os.path.join`, `joinpath`, `/`, the
+  default behind an environment variable, and the values its names are given; a
+  glob counts the folder it starts in; a relative one is read from where the command
+  stands), and those among the words the command hands the code
+  (`python3 walk.py a`). A folder the code only builds other paths from is not one.
+  Where a folder walked cannot be put together (`sys.argv`, `__file__`, what a call
+  returns), every folder the code names standing by itself counts too (not in a
+  comment or a docstring). Not read: what a module the code imports walks, and code
+  of another language.
+
+  A glob names the first 64 files it matches; one that matches more, in a command or
+  in code, also reads everything under the folder it starts in (`~/a` for
+  `~/a/*/*.md`). A pattern globbed from the home folder in code
+  (`Path.home().glob("*/a.md")`) is such a glob.
 
   A command that only checks the paths it names marks nothing either: `test`,
   `[ … ]`, `stat`, `realpath`, `readlink` or `ls -d` run on its own, every
