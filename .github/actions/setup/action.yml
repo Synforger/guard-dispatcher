@@ -1,0 +1,25 @@
+# This repository's preparation for `task ci`: the tools and dependencies the gates need. The workflow
+# .github/workflows/ci.yml calls it after checking out the repository and installing go-task. The file is
+# the repository's own; the template adds it only when it is missing. Pin an action by its commit SHA.
+name: Set up
+description: Install the tools the gates need
+
+runs:
+  using: composite
+  steps:
+    # bats runs the suite, GNU parallel runs one test per core, and pdftotext (poppler-utils) reads the
+    # PDFs of the private-document tests.
+    - name: Install bats, GNU parallel and pdftotext
+      shell: bash
+      # A mirror that times out once fails the whole run; apt tries each download again instead.
+      run: |
+        sudo apt-get -o Acquire::Retries=5 update -q
+        sudo apt-get -o Acquire::Retries=5 install -y -q bats parallel poppler-utils
+    # A developer's machine always has a name for git: the global config, or else the account's
+    # full name. The runner's account has neither, and tests that move HOME lose a global one, so
+    # the name is set for the whole system, where any repository's own config still wins.
+    - name: A name for git, as a developer's machine has
+      shell: bash
+      run: |
+        sudo git config --system user.name Fixture
+        sudo git config --system user.email synforger@users.noreply.github.com

@@ -92,7 +92,7 @@ Scanners read one PCRE fragment per line from the first of:
 2. `git config guard.wordlist` (scope-specific list — see *Local scope opt-in* below)
 3. the operator master: `$ANON_TRUTH_PATH`, else `$HOME/.config/anon-words/master.txt`
    (recommended location; `<root>/config/guard/exit/words/master.txt` under a platform root)
-4. a repo-local `.tooling/local-ci/anon-words.txt` (legacy)
+4. a repo-local `<repo>/.tooling/local-ci/anon-words.txt` (legacy)
 
 A `gh` send is scanned with the list of the repository it sends to, as a push
 is: `gh-shim/_internal/words_folder.py` reads the git settings of that
@@ -128,15 +128,15 @@ for a place: `python3 _common/guard_places.py marks`).
 
 | On its own | Under `<root>` |
 |---|---|
-| `~/.config/guard/areas.txt`, `areas/`, `ignore.txt`, `patterns/` | `config/guard/boundaries/` (same names) |
-| `~/.config/guard/background.txt` | `config/guard/boundaries/public.txt` |
-| `~/.config/guard/agent-writes.txt`, `agent-off`, `handoff.txt`, `work-folders.txt` | `config/guard/entry/` |
-| `~/.config/guard/allow.txt`, `destinations.txt`, `orders.txt` | `config/guard/exit/` |
-| `~/.config/anon-words/` (the word lists) | `config/guard/exit/words/` |
-| `~/.config/guard-dispatcher/weekly-audit.conf`, `known/` | `config/guard/audit/` |
-| `~/.cache/area-guard/` (the marks) | `state/guard/marks/` |
-| `~/.local/state/guard-dispatcher/` (the audit's logs) | `state/guard/audit/` |
-| `~/.cache/guard-corpus/` (the tables of the areas' text) | `cache/guard/corpus/` |
+| `~/.config/guard/areas.txt`, `areas/`, `ignore.txt`, `patterns/` | `<root>/config/guard/boundaries/` (same names) |
+| `~/.config/guard/background.txt` | `<root>/config/guard/boundaries/public.txt` |
+| `~/.config/guard/agent-writes.txt`, `agent-off`, `handoff.txt`, `work-folders.txt` | `<root>/config/guard/entry/` |
+| `~/.config/guard/allow.txt`, `destinations.txt`, `orders.txt` | `<root>/config/guard/exit/` |
+| `~/.config/anon-words/` (the word lists) | `<root>/config/guard/exit/words/` |
+| `~/.config/guard-dispatcher/weekly-audit.conf`, `known/` | `<root>/config/guard/audit/` |
+| `~/.cache/area-guard/` (the marks) | `<root>/state/guard/marks/` |
+| `~/.local/state/guard-dispatcher/` (the audit's logs) | `<root>/state/guard/audit/` |
+| `~/.cache/guard-corpus/` (the tables of the areas' text) | `<root>/cache/guard/corpus/` |
 
 A variable that names one place — `GUARD_CONFIG_DIR` (the settings, kept in one flat folder),
 `AREA_GUARD_STATE`, `GUARD_CORPUS_CACHE`, `ANON_TRUTH_PATH` — wins over the root for that place.
@@ -248,7 +248,7 @@ session's folder at the same place in that worktree.
 
 Scanners always come from this checkout's `scanners/` — individual
 repositories need no toolkit of their own, and a copy a repository carries
-(`.tooling/local-ci/anon-scan.sh`) does not replace them. A repository's own
+(`<repo>/.tooling/local-ci/anon-scan.sh`) does not replace them. A repository's own
 checks run from its `.githooks/` (when the machine trusts it), before the
 machine's scan.
 
@@ -261,7 +261,7 @@ the repository's own tree carries:
 
 | Setting | Trusts |
 |---|---|
-| `guard.localHooks = true` | the repository it is set in (`.git/config`), or every repository under a folder that an `includeIf "gitdir:…"` file of the machine's config covers |
+| `guard.localHooks = true` | the repository it is set in (its local git config), or every repository under a folder that an `includeIf "gitdir:…"` file of the machine's config covers |
 | `guard.hookOwners = a,b` | the repositories whose `origin` fetch address is a GitHub address of owner `a` or `b` (case-insensitive) |
 | built in | the Synforger org |
 
@@ -1885,7 +1885,15 @@ scripts/            setting up and checking a machine: bootstrap-machine.sh,
                     weekly-audit.sh, install-weekly-audit.sh
 tests/              bats suite, the same tree as the parts it tests
   _internal/        helpers.bash, the fixtures every test loads
+docs/               documents for contributors: internals/verification.md
+.githooks/          the repository's own commit hook: branch guard, secret
+                    scan, template check
+.tooling/           this repository's gates, run by `task ci`; repo/ holds
+                    its own values
 ```
+
+`.githooks/` and most of `.tooling/` come from the repository template and are
+changed there (see `CONTRIBUTING.md`).
 
 `install.sh` links each scanner into `~/.git-hooks/scanners/` under its name
 alone, so other repositories call `~/.git-hooks/scanners/anon-scan.sh`
@@ -1894,20 +1902,22 @@ whichever folder holds it.
 ## Tests
 
 ```sh
-brew install bats-core parallel   # once
-bats -r --jobs "$(getconf _NPROCESSORS_ONLN)" tests/
+brew install bats-core parallel jq go-task   # once
+task ci
 ```
 
-The tests run in parallel, one per core (`--jobs` needs GNU parallel);
-`bats -r tests/` runs them one after another.
+`task ci` runs every gate of the repository, ending with the bats suite, and is
+what GitHub Actions runs on a pull request. The suite runs in parallel, one
+test per core (`--jobs` needs GNU parallel); `bats -r tests/` runs it alone,
+one test after another.
 
 Every test builds a throwaway git repo and a sentinel-only word list
 under the test tmpdir — no operator data is read and nothing outside
 the tmpdir is touched.
 
 `tests/contracts.txt` says in one row what each test file keeps (the code it
-guards and the promise); `tests/contracts.bats` fails when a test file has no
-row or a row names what is gone. A new test file comes with its row. The
+guards and the promise); `task lint:test-contracts` fails when a test file has no
+row or a row names a file that is gone. A new test file comes with its row. The
 suite ends with its ten slowest tests.
 
 ## License
