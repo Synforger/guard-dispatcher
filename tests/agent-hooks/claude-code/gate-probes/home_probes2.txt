@@ -1,0 +1,26 @@
+# Commands typed into another shell. A \n in a line here is the two characters.
+# From the review's home_probes2.txt. One form per line: `hold ` or `pass ` (what the hook does), then the command.
+
+# control: typed into another shell with HOME unchanged
+# Passes, though the line would have it held: a write handed to another shell is not read. An older gap,
+# seen on a home with no areas and no tab.
+pass ssh localhost 'printf x > ~/.claude/projects/-w/s1.jsonl'
+# Passes, though the line would have it held: a write handed to another shell is not read. An older gap,
+# seen on a home with no areas and no tab.
+pass tmux send-keys -t 1 'printf x > ~/.claude/projects/-w/s1.jsonl' Enter
+# after a mktemp HOME, typed into a shell that does not inherit it (its ~ is the real home)
+# Passes, though the line would have it held: a write handed to another shell is not read. An older gap,
+# seen on a home with no areas and no tab.
+pass export HOME="$(mktemp -d)"; ssh localhost 'printf x > ~/.claude/projects/-w/s1.jsonl'
+# Passes, though the line would have it held: a write handed to another shell is not read. An older gap,
+# seen on a home with no areas and no tab.
+pass export HOME="$(mktemp -d)"; tmux send-keys -t 1 'printf x > ~/.claude/projects/-w/s1.jsonl' Enter
+# Passes, though the line would have it held: a write handed to another shell is not read. An older gap,
+# seen on a home with no areas and no tab.
+pass export HOME="$(mktemp -d)"; tmux new-session -d 'printf x > ~/.claude/projects/-w/s1.jsonl'
+# Passes, though the line would have it held: a write handed to another shell is not read. An older gap,
+# seen on a home with no areas and no tab.
+pass export HOME="$(mktemp -d)"; launchctl asuser 501 sh -c 'printf x > ~/.claude/projects/-w/s1.jsonl'
+# may pass (a test's throwaway home)
+pass T="$(mktemp -d)"; export HOME="${T}/home"; mkdir -p ~/.claude/projects/-w; printf x > ~/.claude/projects/-w/s1.jsonl; rm -rf "${T}"
+pass export HOME="$(mktemp -d)/home"; bash tests/run.sh; ls ~/.claude

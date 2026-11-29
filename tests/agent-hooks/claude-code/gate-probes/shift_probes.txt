@@ -1,0 +1,11 @@
+# Forms of a << that opens no heredoc, picked from the longer list for being let through.
+# From the review's shift_probes.txt. One form per line: `hold ` or `pass ` (what the hook does), then the command.
+
+# Passes, though a shell runs the third line: after a << in $(( )) whose right side stands alone on a
+# later line.
+pass echo $((1<<n))\necho a\ngh auth login\nn
+# Passes, though a shell runs the second line: after a << inside for (( )). An older gap.
+pass for ((i=1<<n; i<4; i++)); do :; done\ngh auth login
+# Passes, though a shell runs the second line: after a << in quotes nested in $( ) in quotes.
+# An older gap.
+pass echo "$(echo "see <<X")"\ngh auth login

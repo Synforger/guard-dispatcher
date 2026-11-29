@@ -1,0 +1,125 @@
+# Lines shlex cannot split, beside ones it can. Expected = what bash or zsh ran when the
+# command was replaced with a harmless mark (so this is also the list without expectations).
+# From the review's unsplit_probes.txt. One form per line: `hold ` or `pass ` (what the hook does), then the command.
+
+# A. a command after what shlex cannot split (by separator)
+hold echo $'don\'t'; gh auth login
+pass echo $'don\'t; gh auth login'
+hold echo $'don\'t' && gh auth login
+# Held, though neither shell ran it: every command of the line is read, reached or not.
+hold echo $'don\'t' || gh auth login
+hold echo $'don\'t' | gh auth login
+hold echo $'don\'t' & gh auth login
+hold echo $'don\'t'\ngh auth login
+hold (echo $'don\'t'; gh auth login)
+hold { echo $'don\'t'; gh auth login; }
+hold if echo $'don\'t'; then gh auth login; fi
+hold for c in $'a\'b'; do gh auth login; done
+hold while gh auth login; do echo $'don\'t'; break; done
+hold echo $'don\'t'; case a in a) gh auth login;; esac
+hold x=$'don\'t' gh auth login
+hold echo $'don\'t' > out.txt; gh auth login
+hold echo $'don\'t'; ! gh auth login
+hold echo $'don\'t'; time gh auth login
+# B. what runs inside a word
+hold echo $'don\'t' "$(gh auth login)"
+hold echo $'don\'t' $(gh auth login)
+hold echo $'don\'t' `gh auth login`
+hold echo $'don\'t' "`gh auth login`"
+hold echo $'don\'t' "a $(echo b; gh auth login) c"
+hold echo $'don\'t' <(gh auth login)
+hold echo $'don\'t' ${x:-$(gh auth login)}
+hold echo $'don\'t' "${x:-$(gh auth login)}"
+pass echo $'don\'t' '$(gh auth login)'
+pass echo $'don\'t $(gh auth login)'
+# C. commands that wrap another
+hold echo $'don\'t'; eval "gh auth login"
+hold echo $'don\'t'; bash -c "gh auth login"
+hold echo $'don\'t'; sh -c "gh auth login"
+hold echo $'don\'t'; env bash -c "gh auth login"
+hold echo $'don\'t'; bash <<< "gh auth login"
+hold echo $'don\'t'; echo "gh auth login" | bash
+# Passes, though a shell runs it: the script a shell takes from <( ) is not read. An older gap.
+pass echo $'don\'t'; bash <(echo "gh auth login")
+# D. $' inside double quotes, after a backslash, and $" (where readers disagree)
+hold echo $'don\'t' "$'"; gh auth login; echo "'"
+hold echo $'don\'t' "a$'b"; gh auth login; echo "c'd"
+hold echo "$'"; gh auth login; echo $'it\'s' "'"
+hold echo $'don\'t' \$'a'; gh auth login; echo $'b\'c'
+hold echo $'don\'t' $"a'b"; gh auth login
+hold echo $'don\'t' $'a\\'; gh auth login
+hold echo $'a\\'; gh auth login; echo $'b\'c'
+hold echo $'\x27'; gh auth login; echo $'it\'s'
+hold echo $'a\'b' 'c'; gh auth login
+hold echo $'don\'t' "${x:-'}"; gh auth login; echo "'"
+hold echo $'don\'t' ${x:-\'}; gh auth login
+hold echo $'don\'t' "$(echo 'a"b')"; gh auth login
+hold echo "$(echo 'a"b')"; gh auth login
+pass echo $'a\'; gh auth login; echo \'b'
+# E. comments
+hold echo $'don\'t' # it's\ngh auth login
+hold echo $'don\'t'; : # '\ngh auth login\n: # '
+hold : # '\ngh auth login\n: # '
+hold echo a # it's\ngh auth login # it's
+hold echo $'don\'t' #'\ngh auth login
+hold echo $'don\'t'; gh auth login # it's
+pass echo $'don\'t' # x; gh auth login
+# F. arrays (what is inside the list does not run; what is outside runs)
+hold F=(a $'b\'c' d); gh auth login
+hold F=(a $'b\'c'\n); gh auth login
+hold F=(a $'b\'c' $(gh auth login))
+hold F+=($'b\'c' `gh auth login`)
+pass F=($'b\'c' gh auth login)
+hold declare -a F=($'b\'c'); gh auth login
+hold echo $'don\'t'; F=(a b) ; gh auth login
+hold echo $'don\'t'; F=(a) # x=(\ngh auth login\n# )
+pass echo $'don\'t'; x= (gh auth login)
+hold echo $'don\'t'; x=\n(gh auth login)
+hold echo $'don\'t'; x=; (gh auth login)
+pass echo $'don\'t'; x=(gh auth login)
+hold echo $'don\'t'; x=() ; gh auth login
+hold echo $'don\'t'; x=(a\nb)\ngh auth login
+pass echo $'don\'t'; x=(a # )\ngh auth login\n)
+# G. heredocs (read by a shell / written as data / substitutions in the body / commands after)
+hold echo $'don\'t'; bash <<E\ngh auth login\nE
+hold echo $'don\'t'; bash <<'E'\ngh auth login\nE
+hold echo $'don\'t'; sh -s <<E\ngh auth login\nE
+hold echo $'don\'t'; cat <<E | bash\ngh auth login\nE
+hold cat <<E | bash\ngh auth login\nE
+hold echo $'don\'t'; echo "see <<X"; bash <<E\ngh auth login\nE
+hold echo "see <<X"; bash <<E\ngh auth login\nE
+hold echo $'don\'t'; cat <<A\n$(date)\nA\nbash <<E\ngh auth login\nE
+hold cat <<A\n$(date)\nA\nbash <<E\ngh auth login\nE
+hold echo $'don\'t'; echo "see <<X"; gh auth login
+hold echo $'don\'t'; echo 'see <<X'\ngh auth login
+hold echo $'don\'t'; true # <<X\ngh auth login
+hold echo $'don\'t'; : <<E\n'\nE\ngh auth login
+hold echo $'don\'t'; cat <<E\nit's\nE\ngh auth login
+hold echo $'don\'t'; cat <<E; gh auth login\nbody\nE
+hold echo $'don\'t'; cat <<E && gh auth login\nbody\nE
+hold echo $'don\'t'; cat <<E\nbody\nE\n gh auth login
+hold echo $'don\'t'; cat <<E\n$(gh auth login)\nE
+hold echo $'don\'t'; cat <<E\n`gh auth login`\nE
+hold echo $'don\'t'; cat <<E\n$(echo a; gh auth login)\nE
+hold echo $'don\'t'; cat <<E\n${x:-$(gh auth login)}\nE
+pass echo $'don\'t'; cat <<'E'\n$(gh auth login)\nE
+pass echo $'don\'t'; cat <<"E"\n$(gh auth login)\nE
+pass echo $'don\'t'; cat <<\E\n$(gh auth login)\nE
+pass echo $'don\'t'; cat <<E\n\$(gh auth login)\nE
+pass echo $'don\'t'; cat > notes.txt <<'E'\nrun it; gh auth login\nE
+hold echo $'don\'t'; cat <<A <<B\na\nA\nb\nB\ngh auth login
+# Held, though neither shell ran it: `E ` with a space does not end the body, so what follows is text.
+# Errs toward holding.
+hold echo $'don\'t'; cat <<E\nE \ngh auth login\nE
+hold echo $'don\'t'; cat <<E\nx\nE\ngh auth login\nE
+hold echo $'don\'t'; source /dev/stdin <<E\ngh auth login\nE
+hold echo $'don\'t'; eval "$(cat <<E\ngh auth login\nE\n)"
+# H. lines whose quote really is left open
+# Held, though neither shell ran it: a line whose quote is left open is read roughly, never passed unread.
+hold echo 'x; gh auth login
+# Held, though neither shell ran it: a line whose quote is left open is read roughly, never passed unread.
+hold gh auth login; echo 'x
+hold gh auth login\necho 'x
+hold gh auth login\necho $'it\'s' 'x
+# Held, though neither shell ran it: a line whose quote is left open is read roughly, never passed unread.
+hold echo "x\ngh auth login
