@@ -121,6 +121,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "git-hooks" / "_int
 import agent_roots  # noqa: E402
 import area_roles  # noqa: E402
 import children  # noqa: E402
+import code_walks  # noqa: E402
 import code_writes  # noqa: E402
 import credentials  # noqa: E402
 import commit_options  # noqa: E402
@@ -701,6 +702,8 @@ PATH_PIECES = re.compile(r"""(?:^|(?<=[}\s=:'"]))/?([A-Za-z0-9_.][A-Za-z0-9_.\-]
 # What glues a piece onto a path: `/` (pathlib), `+` and `.` (strings), and a `joinpath` call.
 GLUE = re.compile(r"\s*[/+.]\s*")
 JOINPATH = re.compile(r"\s*\.joinpath\s*\(")
+# A path's `.glob(` / `.rglob(`, past the parentheses that close the chain it is called on.
+GLOBBED = re.compile(r"[\s)]*\.(?P<deep>r?)glob\s*\(")
 # What tells a string is a template filled in when the code runs: `{name}` in an f-string or a
 # format string, `%s` and its kind.
 TEMPLATE = re.compile(r"\{[^{}]*\}|%[-+ #0-9.]*[sdrif]")
@@ -724,13 +727,16 @@ def _closing(code: str, opening: int) -> int:
     return -1
 
 
-def _joins(code: str) -> tuple[list[str], list[tuple[int, int]]]:
+def _joins(code: str, *, globs: bool = False) -> tuple[list[str], list[tuple[int, int]]]:
     """The calls of `code` that join their arguments into a path (PATH_JOINS), and the paths glued
     onto the home folder (HOME_SAID): (the paths that can be told, the stretches of code their
     pieces take). A call whose arguments are all strings, or the home folder and strings, names the
     path they join into; one with a variable among them names a path this line cannot know. A path
     glued onto the home folder is told as far as its pieces are strings: `Path.home() / "a" /
-    f"{x}.json"` names the folder `~/a` the code works in."""
+    f"{x}.json"` names the folder `~/a` the code works in. With `globs` (the readers of what a command
+    reads: a pattern finds files, it names none the code writes), the pattern such a path is globbed
+    with is told joined to it too (`(Path.home() / "a").rglob("*.md")` names `~/a/**/*.md`), unless
+    the path starts at a name given a path under the home folder, which this does not spell out."""
     told, spans = [], []
     home = str(Path.home())
     for m in PATH_JOINS.finditer(code):
@@ -743,7 +749,7 @@ def _joins(code: str) -> tuple[list[str], list[tuple[int, int]]]:
         parts = _string_pieces(pieces[at_home:])
         if parts and not m.group(0).startswith(".joinpath"):
             told.append(os.path.join(home, *(p.strip("/") for p in parts)) if at_home else os.path.join(*parts))
-    for pos in _home_ends(code):
+    for pos, bare in _home_ends(code):
         parts = []
         while True:
             if joined := JOINPATH.match(code, pos):
@@ -761,6 +767,13 @@ def _joins(code: str) -> tuple[list[str], list[tuple[int, int]]]:
                     break
                 spans.append((glue.end(), piece.end()))
                 pos = piece.end()
+            elif globs and bare and (globbed := GLOBBED.match(code, pos)):
+                end = _closing(code, globbed.end() - 1)
+                if end >= 0 and (pattern := _string_pieces([code[globbed.end():end].split(",")[0].strip()])):
+                    deeper = ["**"] if globbed["deep"] else []
+                    told.append(os.path.join(home, *parts, *deeper, *pattern))
+                    spans.append((globbed.end(), end))
+                break
             else:
                 break
             parts += [part.strip("/") for part in more]
@@ -769,13 +782,16 @@ def _joins(code: str) -> tuple[list[str], list[tuple[int, int]]]:
     return told, spans
 
 
-def _home_ends(code: str) -> list[int]:
+def _home_ends(code: str) -> list[tuple[int, bool]]:
     """Where each saying of the home folder in `code` ends: a spelling of HOME_SAID, or a name one of
-    them was given (`h = Path.home()` and later `h / "a"`)."""
-    ends = [m.end() for m in HOME_SAID.finditer(code)]
-    given = {m.group(1) for m in re.finditer(rf"\b([A-Za-z_]\w*)\s*=\s*(?:{HOME_SAID.pattern})", code)}
-    for name in given:
-        ends += [m.end() for m in re.finditer(rf"(?<![\w.]){re.escape(name)}\b(?!\s*[(=])", code)]
+    them was given (`h = Path.home()` and later `h / "a"`). Each comes with whether what ends there is
+    the home folder itself: not so for a name given anything glued onto it (`d = Path.home() / "a"`)."""
+    ends = [(m.end(), True) for m in HOME_SAID.finditer(code)]
+    given: dict[str, bool] = {}
+    for m in re.finditer(rf"\b([A-Za-z_]\w*)\s*=\s*(?:{HOME_SAID.pattern})", code):
+        given[m.group(1)] = given.get(m.group(1), True) and not GLUE.match(code, m.end())
+    for name, bare in given.items():
+        ends += [(m.end(), bare) for m in re.finditer(rf"(?<![\w.]){re.escape(name)}\b(?!\s*[(=])", code)]
     return sorted(ends)
 
 
@@ -800,15 +816,15 @@ def _alone(code: str, m: re.Match) -> bool:
     return not (before.endswith(("+", "/")) or after.startswith(("+", "/", "%")))
 
 
-def literals(code: str):
+def literals(code: str, *, globs: bool = False):
     """Inline code as the stretches that can name a file: (text, whether it is a whole string).
     A string literal on one line is one stretch, whole -- unless it is a piece of a path the code
     puts together (`H + 'todo.md'`, `os.path.join(H, 'todo.md')`, an f-string): then it is text,
     since the path it ends up in is not the string. A join of strings alone is given as the path it
     makes. One that runs over lines gives a stretch per line, and the code outside the strings gives
     its words. What is quoted inside a string -- a `name` in a sentence -- is part of that string,
-    not a string of the code."""
-    told, spans = _joins(code)
+    not a string of the code. `globs` is _joins'."""
+    told, spans = _joins(code, globs=globs)
     yield from ((path, True) for path in told)
     pos = 0
     for m in STRING.finditer(code):
@@ -1174,7 +1190,7 @@ def said(command: str, depth: int = 0):
             if depth < NESTED:
                 yield from said(text, depth + 1)
         elif code_flags(tool):
-            yield from (stretch for stretch, _ in literals(text))
+            yield from (stretch for stretch, _ in literals(text, globs=True))
         else:
             yield from text.splitlines()
 
@@ -1229,21 +1245,23 @@ def named_paths(command: str, cwd: str, depth: int = 0) -> tuple[Path, ...]:
         if SHELL_CODE.fullmatch(program):
             stretches += [str(path) for path in named_paths(code, here, depth + 1)]
         else:
-            stretches += [stretch for stretch, _ in literals(code)]
-    found = []
-    for stretch in dict.fromkeys(stretches):
-        for name in standing(stretch):
-            try:
-                matches = list(itertools.islice(glob.iglob(name), GLOB_MATCHES)) if GLOB.search(name) else []
-                found += [real(match) for match in [name, *matches]]
-            except (OSError, ValueError, re.error):
-                continue
+            stretches += [stretch for stretch, _ in literals(code, globs=True)]
+    found = [path for stretch in dict.fromkeys(stretches) for name in standing(stretch) for path in glob_paths(name)]
     return tuple(dict.fromkeys(found))
+
+
+def glob_paths(name: str) -> list[Path]:
+    """The path a name spells and, for a glob, the first GLOB_MATCHES it matches."""
+    try:
+        matches = list(itertools.islice(glob.iglob(name), GLOB_MATCHES)) if GLOB.search(name) else []
+        return [real(match) for match in [name, *matches]]
+    except (OSError, ValueError, re.error):
+        return []
 
 
 def record_areas(tool: str, args: dict, cwd: str) -> set[str]:
     """The areas the sessions read inside whose conversation records this call reads (records):
-    a record named, or every record under a folder read recursively."""
+    a record named, or every record under a folder read recursively (recursive_reads, walked_reads)."""
     homes = {Path.home(), real(Path.home())}
     files: list[Path] = []
     folders: list[Path] = []
@@ -1254,7 +1272,7 @@ def record_areas(tool: str, args: dict, cwd: str) -> set[str]:
     elif tool == "Bash":
         command = args.get("command", "")
         files += [] if path_only(command) else named_paths(command, cwd)
-        folders += [folder for folder, _ in recursive_reads(command, cwd)]
+        folders += [folder for folder, _ in [*recursive_reads(command, cwd), *walked_reads(command, cwd)]]
     sessions = {s for f in files if (s := records.session_of(f, homes))}
     for folder in folders:
         if folder.is_dir():
@@ -2313,9 +2331,12 @@ def operator_file_handed(command: str, cwd: str, depth: int = 0) -> Path | None:
 
 def bash_marks(command: str, cwd: str, areas) -> list[Path]:
     """What a Bash command reads from: its folder always, the area paths it names unless
-    it only checks them, and the roots of the areas inside a folder it reads recursively."""
+    it only checks them, the folders the Python code it runs walks (walked_reads), and the roots of
+    the areas inside a folder it reads recursively."""
     named = [] if path_only(command) else mentioned_paths(command, areas, cwd)
-    return [*named, real(cwd), *roots_under(recursive_reads(command, cwd), areas)]
+    walked = walked_reads(command, cwd)
+    return [*named, real(cwd), *(folder for folder, _ in walked),
+            *roots_under([*recursive_reads(command, cwd), *walked], areas)]
 
 
 # The programs that read the contents of every file under the folders they are given. A program
@@ -2464,6 +2485,84 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
         if folder.is_dir():
             found.append((folder, excluded))
     return found
+
+
+# A path written from the home folder with a name after it, as code may spell it for `expanduser` or
+# `expandvars`: `~/a`, `$HOME/a`. The home folder alone (`"~"`, put in place of it for show) is none.
+UNDER_HOME = re.compile(r"(?:~|\$HOME|\$\{HOME\})/+(?=[^/.\s])")
+
+
+@functools.lru_cache(maxsize=None)
+def walked_reads(command: str, cwd: str) -> tuple[tuple[Path, list[str]], ...]:
+    """The folders the Python code a command runs reads every file under, shaped as recursive_reads
+    gives them (nothing left out): where the code walks folders (code_walks), the folders it names
+    (named_folders) and the folders among the words the command hands it."""
+    found: list[Path] = []
+    for code, words, here in python_runs(command, cwd):
+        if code_walks.walks_folders(code):
+            handed = [name for word in words for name in (word, word.partition("=")[2]) if name]
+            # `os.path.isdir` takes a word too long to be a name for no folder, where `Path.is_dir` raises.
+            found += [*named_folders(code), *(real(name, here) for name in handed
+                                              if os.path.isdir(os.path.join(here, os.path.expanduser(name))))]
+    return tuple((folder, []) for folder in dict.fromkeys(found))
+
+
+def named_folders(code: str) -> list[Path]:
+    """The folders Python code names standing by themselves (literals, standing), as named_paths
+    reads them, what never runs left out. The file system's root is none (the `/` that joins two
+    paths), nor is what a pattern open from the root matches (`"/*"`)."""
+    found = []
+    for stretch, _ in literals(code_walks.running_code(code), globs=True):
+        for name in standing(spell_home(stretch) if UNDER_HOME.match(stretch) else stretch):
+            if name.strip("/.") and not GLOB.search(name.split("/")[1]):
+                found += [path for path in glob_paths(name) if os.path.isdir(path) and path != path.parent]
+    return found
+
+
+def python_runs(command: str, cwd: str, depth: int = 0) -> Iterator[tuple[str, list[str], str]]:
+    """(the code, the words it is handed, the folder it runs in) for the Python code a command runs,
+    following where the command stands (Standing): a file of code (script_files), a `-c` string, a
+    heredoc or a here-string fed to Python, and the same inside the command lines and the shell code
+    the command runs."""
+    if depth > NESTED:
+        return
+    written = spell_home(in_run_order(command))
+    line, fed = split_heredocs(written)
+    bodies = iter([body for _, body in fed])
+    steps = read_steps(line, written=written)
+    standing = Standing(cwd)
+    for index, (words, redirects, here_string, ended_by) in enumerate(steps):
+        # Each `<<` of the line opens the next heredoc's body.
+        given = [next(bodies, "") for operator, _ in redirects if operator == "<<"]
+        given += [here_string] if here_string is not None else []
+        rest, lines, nested = program_words(words)
+        for code in [*lines, *map(shlex.join, nested)]:
+            yield from python_runs(code, standing.here, depth + 1)
+        if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
+            here = standing.here
+            if os.path.basename(rest[0]) == "uv":      # `uv run [options] python3 ...`
+                rest = rest[next((at for at, word in enumerate(rest) if script_files.kind_of(word) == "python"), 0):]
+            files = fed_files(redirects, steps[index - 1] if index else None)
+            readings = script_files.ran_with_arguments(rest, here, files)
+            for program, code, arguments in readings:
+                if SHELL_CODE.fullmatch(program):
+                    yield from python_runs(code, here, depth + 1)
+                elif script_files.kind_of(program) == "python":
+                    yield code, arguments, here
+            tool = os.path.basename(rest[0])
+            flag = next((at for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)), None)
+            if not readings and SHELL_CODE.fullmatch(tool):
+                for code in [*([rest[flag + 1]] if flag else []), *given]:
+                    yield from python_runs(code, here, depth + 1)
+            elif not readings and script_files.kind_of(tool) == "python":
+                if flag:
+                    yield rest[flag + 1], rest[flag + 2:], here
+                for code in given:
+                    yield code, rest[1:], here
+        if ended_by == "(":
+            standing.open()
+        elif ended_by == ")":
+            standing.close()
 
 
 def roots_under(folders: list[tuple[Path, list[str]]], areas) -> list[Path]:

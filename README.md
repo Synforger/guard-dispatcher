@@ -678,6 +678,22 @@ step earlier, before each tool call, from the same `areas.txt`:
   code the command hands to a program is read as that code written into the
   command (see *A script in a file* below).
 
+  Python code walks folders itself, so the folders it works with are read the same
+  way: the areas whose roots lie under them, and the transcripts under them (below).
+  The code is the one the command runs (a script file, `python3 -c`, a heredoc or a
+  here-string fed to Python). The folders are those it names standing by themselves
+  (`"/srv/a"`, `Path.home() / "a"`, `"~/a"`; not in a comment or a docstring) and
+  those among the words the command hands it (`python3 walk.py a`). They count when
+  the code goes down into folders (`os.walk`, `os.fwalk`, a path's `walk` or
+  `rglob`, `shutil.copytree`, `shutil.make_archive`, a recursive `glob.glob`), or
+  lists one level (`os.listdir`, `os.scandir`, `iterdir`, a glob) and also reads
+  what files hold (`open`, `read_text`, `read_bytes`, `shutil.copy`): a listing of
+  names alone reads no area. A pattern globbed from the home folder
+  (`Path.home().glob("*/a.md")`) names what it matches, as any glob does. Not read
+  this way: a folder the code reaches by a relative string it holds, by the home
+  folder alone or by a value it builds as it runs, what a module it imports walks,
+  and code of another language.
+
   A command that only checks the paths it names marks nothing either: `test`,
   `[ … ]`, `stat`, `realpath`, `readlink` or `ls -d` run on its own, every
   argument literal (no second command, pipe, redirect, substitution, glob or
