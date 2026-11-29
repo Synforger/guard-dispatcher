@@ -250,6 +250,12 @@ LOCKFILES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "
              "Gemfile.lock", "composer.lock", "go.sum"}
 GENERATED = {".pbxproj", ".xcscheme", ".xcworkspacedata", ".storyboard", ".xib", ".plist", ".csproj", ".sln",
              ".vcxproj", ".filters", ".meta", ".uproject", ".uplugin"}
+# Names of license texts, read with `-`, `_`, `.` and spaces taken out and in upper case (is_license_text).
+LICENSE_NAMES = ("LICENSE", "LICENCE", "COPYING", "NOTICE")
+THIRD_PARTY = "THIRDPARTY"
+THIRD_PARTY_LISTS = ("NOTICE", "LICENSE", "LICENCE")
+BUNDLER_LICENSE = ".LICENSE.TXT"
+LICENSE_SEPARATORS = re.compile(r"[-_. ]")
 # Folders of a repository that hold someone else's code: public text, not the area's.
 VENDORED = {"vendor", "vendors", "external", "extern", "third_party", "thirdparty", "third-party", "3rdparty"}
 # Raised whenever a change to reading or printing makes the kept prints of an unchanged document wrong.
@@ -1091,6 +1097,19 @@ def text_units(path: Path) -> list[str]:
     return data.decode("utf-8", "replace").splitlines()
 
 
+def is_license_text(name: str) -> bool:
+    """Whether a file's name says it holds license texts, its own or those of the third-party
+    software it ships with: `LICENSE`, `COPYING`, `NOTICE`, `THIRD_PARTY_NOTICES.txt`,
+    `ThirdPartyNotices`, `THIRD-PARTY-LICENSES.md`, and the license a bundler writes beside its
+    output (`main.js.LICENSE.txt`). A name that only begins with "third party" says nothing of
+    licenses (`third-party-review.docx`) and is not one."""
+    upper = name.upper()
+    plain = LICENSE_SEPARATORS.sub("", upper)
+    return (plain.startswith(LICENSE_NAMES)
+            or (plain.startswith(THIRD_PARTY) and plain[len(THIRD_PARTY):].startswith(THIRD_PARTY_LISTS))
+            or upper.endswith(BUNDLER_LICENSE))
+
+
 def unit_reader(path: Path, tracked: bool):
     """(kind, read) for a file, or None when it is not a document. kind "runs" prints every run
     of prose (Office, PDF, SQLite, Markdown outside repositories); kind "rows" prints whole rows of data
@@ -1100,7 +1119,7 @@ def unit_reader(path: Path, tracked: bool):
     if name.startswith("~$") or name in LOCKFILES or suffix in {".lock", ".map"} or name.endswith(".min.js"):
         return None
     # Public boilerplate: license texts, and project files an IDE writes from its own template.
-    if name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE")) or suffix in GENERATED:
+    if is_license_text(name) or suffix in GENERATED:
         return None
     if suffix in OFFICE:
         # Office files are measured by their text, not their size: a deck is
@@ -1324,7 +1343,7 @@ def public_prints(name: str, text: str) -> set[int]:
     """What a public file makes unremarkable: every run of its prose, every line of its code."""
     prints = {v for line in text.splitlines() if (v := line_print(line)) is not None}
     if (Path(name).suffix.lower() in {".md", ".rst", ".txt"}
-            or Path(name).name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE"))):
+            or is_license_text(Path(name).name)):
         # A license reads the same however each copy wraps its lines, so its runs are kept too.
         prints |= fingerprints(text)
     return prints
