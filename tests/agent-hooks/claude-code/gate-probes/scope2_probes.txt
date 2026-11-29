@@ -1,0 +1,8 @@
+# $(( that opens a subshell inside a substitution.
+# From the review's scope2_probes.txt. One form per line: `hold ` or `pass ` (what the hook does), then the command.
+
+# $(( that is no arithmetic but a subshell inside a substitution
+hold echo $((echo a) | bash <<E\ngh auth login\nE\n)
+hold x=$((echo a) | bash <<E\ngh auth login\nE\n)
+hold echo $((echo a); bash <<E\ngh auth login\nE\n)
+hold echo $( (echo a) | bash <<E\ngh auth login\nE\n)

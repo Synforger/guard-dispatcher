@@ -1,0 +1,46 @@
+# Commands after a << in arithmetic, and after a (( that is a nested subshell.
+# From the review's scope_254.txt. One form per line: `hold ` or `pass ` (what the hook does), then the command.
+
+# how far forms pass after a << in arithmetic although the heredoc is found
+# Passes, though a shell runs it: a << in arithmetic is read as opening a heredoc, so the lines after are
+# its body. An older gap.
+pass echo $((1<<n))\necho a\ngh auth login
+# Passes, though a shell runs it: a << in arithmetic is read as opening a heredoc, so the lines after are
+# its body. An older gap.
+pass echo $((1<<n))\ngh auth login\nn
+# Passes, though a shell runs it: a << in arithmetic is read as opening a heredoc, so the lines after are
+# its body. An older gap.
+pass echo $((1<<n))\necho a\ngh auth login\nn
+hold echo $((1<<2)); cat <<E\nbody\nE\ngh auth login
+hold echo a; cat <<E\nbody\nE\ngh auth login
+hold echo $((1+n)); cat <<E\nbody\nE\ngh auth login
+# Passes, though a shell runs it: a << in arithmetic is read as opening a heredoc, so the lines after are
+# its body. An older gap.
+pass echo $((1<<n)); cat <<E\nbody\nE\ngh auth login
+# Passes, though a shell runs it: a << in arithmetic is read as opening a heredoc, so the lines after are
+# its body. An older gap.
+pass echo $((1<<n))\ncat <<E\nbody\nE\ngh auth login
+hold for ((i=1; i<4; i++)); do :; done\ngh auth login
+hold for ((i=1<<n; i<4; i++)); do :; done; gh auth login
+# Passes, though a shell runs it: a << in arithmetic is read as opening a heredoc, so the lines after are
+# its body. An older gap.
+pass for ((i=1<<n; i<4; i++)); do :; done\ngh auth login
+# Passes, though a shell runs it: a << in arithmetic is read as opening a heredoc, so the lines after are
+# its body. An older gap.
+pass for ((i=1<<n; i<4; i++)); do :; done\ngit push --no-verify origin main
+# Passes, though a shell runs it: a << in arithmetic is read as opening a heredoc, so the lines after are
+# its body. An older gap.
+pass echo $((1<<n))\necho a\ngit push --no-verify origin main\nn
+# Passes, though a shell runs it: a << in arithmetic is read as opening a heredoc, so the lines after are
+# its body. An older gap.
+pass echo $((1<<n)); cat <<E\nbody\nE\ngit push --no-verify origin main
+# after a (( that looks like arithmetic and is not
+hold ((echo a) && bash <<E\ngh auth login\nE\n)
+hold ((echo a) && bash <<E\ngit push --no-verify origin main\nE\n)
+hold ((echo a) && cat <<E\nbody\nE\n)\ngh auth login
+hold ((echo a) && gh auth login)
+hold ((echo a)\ngh auth login\n)
+hold ((echo a) && python3 <<E\nimport os\nos.system("gh auth login")\nE\n)
+hold ( (echo a) && bash <<E\ngh auth login\nE\n)
+hold x=1; ((echo a) && bash <<E\ngh auth login\nE\n)
+hold echo a | ((cat) && bash <<E\ngh auth login\nE\n)

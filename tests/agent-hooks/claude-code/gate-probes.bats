@@ -80,6 +80,18 @@ judged() {
     judged shift_probes 3
 }
 
+@test "gate probes: around arithmetic, and lines with a \$'…' string" {
+    judged arith_probes 51
+}
+
+@test "gate probes: commands after a << in arithmetic, and after a (( that is a nested subshell" {
+    judged scope_254 23
+}
+
+@test "gate probes: a \$(( that opens a subshell inside a substitution" {
+    judged scope2_probes 4
+}
+
 @test "gate probes: a form judged otherwise than its line says, and a lost form, turn the test red" {
     printf '%s\n' '# a comment' 'hold echo nothing' 'pass gh auth login' > "${BATS_TEST_TMPDIR}/wrong.txt"
     run python3 "${PROBES}/judge.py" "${HOOK}" "${BATS_TEST_TMPDIR}/wrong.txt" "${H}/work"
