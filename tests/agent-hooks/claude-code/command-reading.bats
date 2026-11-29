@@ -77,6 +77,28 @@ judged() {
         "cat <(git commit --no-verify -m x) notes.md"
 }
 
+@test "command reading: a substitution where the program stands runs the words after it, and they are held" {
+    # what it gives may be nothing, or a program that runs the next words: the shell runs them
+    local hold="git commit --no-verify -m x" runner
+    judged denied \
+        "\$(true) ${hold}" \
+        "\$(echo) ${hold}" \
+        "\$(true) \$(true) ${hold}" \
+        "\`true\` ${hold}" \
+        "\$(true) env ${hold}" \
+        "echo a; \$(true) ${hold}" \
+        "echo a && \$(true) ${hold}" \
+        "x=1 \$(true) ${hold}" \
+        "( \$(true) ${hold} )" \
+        "{ \$(true) ${hold}; }" \
+        "bash -c '\$(true) ${hold}'" \
+        "\$(true) bash -c '${hold}'" \
+        "\$(true) bash <<E"$'\n'"${hold}"$'\n'"E"
+    for runner in env command exec nohup nice time; do
+        judged denied "\$(echo ${runner}) ${hold}" "${runner} \$(true) ${hold}"
+    done
+}
+
 @test "command reading: the hooks and a send are held at every depth of a command line" {
     judged denied \
         "echo \"\$(git config core.hooksPath .husky)\"" \
