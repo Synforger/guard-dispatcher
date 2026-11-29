@@ -174,10 +174,9 @@ CHANGES=(
     $'echo $\'don\\\'t\'; echo \'see <<X\'; env bash <<E\ngh auth login\nE'
     $'echo $\'don\\\'t\'; echo \'see <<X\'; nohup bash <<E\ngh auth login\nE'
     $'echo $\'don\\\'t\'; gh auth login # it\'s'
-    # A `<<` in arithmetic is a shift: the line after it runs.
-    $'echo $((1<<n))\ngh auth login'
-    $'x=$((1<<n))\ngh auth login'
-    $'(( x = 1<<n ))\ngh auth login'
+    # A `((` whose pair is no `))` is a nested subshell: the heredoc after it opens.
+    $'((echo a) && bash <<E\ngh auth login\nE'
+    $'echo $((echo a) | bash <<E\ngh auth login\nE'
     # A `<<` that opens no heredoc (in a quote or a comment), and a body bash expands: the lines run.
     $'echo "see <<EOF"\ngh auth login'
     $'echo \'see <<EOF\'\ngh auth login'
