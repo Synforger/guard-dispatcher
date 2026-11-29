@@ -143,15 +143,25 @@ dispatcher::detect_repo_kind() {
 #   guard.localHooks  true — this repository (its .git/config) or a whole folder of them (an
 #                     includeIf file of the machine's config) is allowed
 #   guard.hookOwners  comma-separated GitHub owners whose repositories are allowed, added to the
-#                     built-in Synforger org
+#                     built-in Synforger org, for a hook that a branch of origin carries as it is
 # The fetch address of `origin` is the one git itself uses (url.<base>.insteadOf applied).
+#
+# Usage:  dispatcher::local_hooks_trusted <hook-name> <hook path>
+# Exit 0: trusted. 1: the repository is not trusted. 2: its owner is, but no branch of origin
+# carries this hook.
 dispatcher::local_hooks_trusted() {
-    local allowed owners url
+    local hook_name="$1" local_hook="$2"
+    local allowed owners url hook_object origin_objects
     allowed="$(git config --type=bool --get guard.localHooks 2>/dev/null || true)"
     owners="$(git config --get-all guard.hookOwners 2>/dev/null | tr '\n' ',' || true)"
     url="$(git remote get-url origin 2>/dev/null || true)"
+    # --no-filters: the bytes that run are counted, not what the attributes would turn them back into.
+    hook_object="$(git hash-object --no-filters -- "${local_hook}" 2>/dev/null || true)"
+    origin_objects="$(git for-each-ref --format="%(refname):.githooks/${hook_name}" refs/remotes/origin/ 2>/dev/null \
+        | git cat-file --batch-check='%(objectname)' 2>/dev/null || true)"
     python3 "$(dispatcher::guard_root)/git-hooks/_internal/hook_trust.py" \
-        --local-hooks "${allowed:-unset}" --owners "${owners}" --url "${url}"
+        --local-hooks "${allowed:-unset}" --owners "${owners}" --url "${url}" \
+        --hook-object "${hook_object}" --origin-objects "${origin_objects}"
 }
 
 # Run the repo-local hook if it exists and the repository is trusted, then RETURN
@@ -159,8 +169,8 @@ dispatcher::local_hooks_trusted() {
 #
 # Usage:  dispatcher::run_local_hook <hook-name> "$@"
 #
-# Looks for `<repo-root>/.githooks/<hook-name>` and, when present, executable and the repository
-# is one the machine trusts (dispatcher::local_hooks_trusted), runs it with the original arguments
+# Looks for `<repo-root>/.githooks/<hook-name>` and, when present, executable and a hook the
+# machine trusts (dispatcher::local_hooks_trusted), runs it with the original arguments
 # and propagates its exit code. Unlike an exec-style delegation, control returns to the caller so
 # the dispatcher's own baseline checks still run afterwards — a repo-local hook adds rules on top
 # of the baseline, it can never replace it. A hook that is not run costs the operation nothing:
@@ -183,11 +193,21 @@ dispatcher::run_local_hook() {
     local local_hook="${repo_root}/.githooks/${hook_name}"
     [ -x "${local_hook}" ] || return 0
 
-    if ! dispatcher::local_hooks_trusted; then
-        printf 'guard: .githooks/%s of this repository was not run (its origin is not a trusted owner). Allow it with `git config guard.localHooks true` (this repository) or `git config guard.hookOwners <owner>` (that owner'"'"'s repositories).\n' \
-            "${hook_name}" >&2
-        return 0
-    fi
+    local verdict=0
+    dispatcher::local_hooks_trusted "${hook_name}" "${local_hook}" || verdict=$?
+    case "${verdict}" in
+        0) ;;
+        2)
+            printf 'guard: .githooks/%s of this repository was not run (no branch of its origin carries this hook: a branch fetched from elsewhere, or an edit not yet pushed). It runs once a branch of origin carries it, or with `git config guard.localHooks true` (this repository).\n' \
+                "${hook_name}" >&2
+            return 0
+            ;;
+        *)
+            printf 'guard: .githooks/%s of this repository was not run (its origin is not a trusted owner). Allow it with `git config guard.localHooks true` (this repository) or `git config guard.hookOwners <owner>` (that owner'"'"'s repositories).\n' \
+                "${hook_name}" >&2
+            return 0
+            ;;
+    esac
 
     "${local_hook}" "$@"
 }
