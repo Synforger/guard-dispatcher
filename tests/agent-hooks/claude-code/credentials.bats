@@ -79,6 +79,8 @@ CHANGES=(
     "gh auth --hostname github.com login"
     "gh auth --hostname=github.com login"
     "gcloud beta auth --quiet login"
+    $'ssh other-mac <<\'EOF\'\necho (x)\ngh auth login\nEOF'
+    $'cat > f <<EOF && gh auth login\nx)\nEOF'
     "gh auth switch"
     "gh auth setup-git"
     "gh secret set API_TOKEN"
@@ -204,6 +206,11 @@ LOOKS=(
     "docker run auth -p 80:80 img"
     "kubectl exec auth -it -- sh"
     "docker compose logs auth --tail 100 web"
+    "kubectl auth can-i get pods"
+    "kubectl auth can-i --list"
+    "docker run auth img"
+    "docker compose restart auth web"
+    "gh repo clone auth dir"
     "aws configure list"
     "aws s3 ls"
     "docker ps"
@@ -245,6 +252,8 @@ LOOKS=(
     "direnv allow"
     "rm ~/.claude.json.bak"
     "gh auth --hostname github.com status"
+    $'cat > probes.txt <<\'EOF\'\n# names (a look)\npass docker run auth img\nEOF'
+    $'cat > notes.txt <<\'EOF\'\nthen; gh auth login | done\nEOF'
     $'sudo -u root tee f <<E\ngh auth login\nE'
     $'timeout 5 cat <<E\ngh auth login\nE'
     # A line that cannot be split into words, where the change is only text in it.
