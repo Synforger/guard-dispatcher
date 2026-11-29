@@ -337,10 +337,14 @@ def substitution_runner(before: str) -> int | None:
 
 
 def read_heredocs(command: str) -> Iterator[Heredoc]:
-    """Each heredoc of the command as a Heredoc, in order. Who runs a body is told here alone."""
-    pos = 0
+    """Each heredoc of the command as a Heredoc, in order. Who runs a body is told here alone. A `<<`
+    in a quote or a comment opens none: the lines after it are code (opens_outside_quotes)."""
+    pos = search_from = 0
     outside: list[str] = []     # the command before `pos`, its heredoc bodies taken out
-    while (m := HEREDOC.search(command, pos)):
+    while (m := HEREDOC.search(command, search_from)):
+        if not opens_outside_quotes("".join(outside) + command[pos:m.start()]):
+            search_from = m.end()
+            continue
         line_end = command.find("\n", m.end())
         if line_end < 0:
             return
@@ -359,7 +363,7 @@ def read_heredocs(command: str) -> Iterator[Heredoc]:
             program = "sh" if runner else fed_program(words, command[:m.start()])
         yield Heredoc(m.start(), m.end(), line_end, body_end, program, runner, runs_at)
         outside.append(command[pos:line_end + 1])
-        pos = body_end
+        pos = search_from = body_end
 
 
 def heredocs(command: str) -> Iterator[tuple[int, int, str]]:
@@ -962,20 +966,14 @@ def heredoc_bodies_as_words(command: str) -> str:
     body is read as words handed to the program it feeds (`ssh host <<EOF` hands its lines on), and a
     `)`, `;` or `|` inside it does not end a command of the line. The terminator line stays.
 
-    The command is returned as it stands when a heredoc is not one bash reads that way: its `<<` stands
-    in a quote or a comment (the lines after it are code), or its delimiter is unquoted and its body
-    holds a command substitution (bash runs it)."""
+    The command is returned as it stands when a heredoc's delimiter is unquoted and its body holds a
+    command substitution: bash runs it. A `<<` in a quote or a comment is no heredoc (read_heredocs)."""
     found = list(read_heredocs(command))
-    outside, pos = [], 0
     for heredoc in found:
-        if not opens_outside_quotes("".join(outside) + command[pos:heredoc.opening_start]):
-            return command
         opening = HEREDOC.match(command, heredoc.opening_start)
         body = command[heredoc.line_end + 1:heredoc.body_end]
         if opening and not opening.group(2) and SUBSTITUTION_OPENING.search(body):
             return command
-        outside.append(command[pos:heredoc.line_end + 1])
-        pos = heredoc.body_end
     out, pos = [], 0
     for heredoc in found:
         out.append(command[pos:heredoc.line_end] + " " + shlex.quote(command[heredoc.line_end + 1:heredoc.body_end]) + "\n")

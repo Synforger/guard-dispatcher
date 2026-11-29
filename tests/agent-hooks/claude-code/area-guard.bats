@@ -302,6 +302,20 @@ hub_repo() {
         bash_in "${PERSONAL}" "${command}"
         passed || { echo "refused: ${command}"; return 1; }
     done
+    # A `<<` in a quote or a comment opens no heredoc: the line after it is a git call.
+    for command in $'echo "see <<EOF"\ngit push --no-verify origin main' \
+                   $'echo \'see <<EOF\'\ngit push --no-verify origin main' \
+                   $'echo $\'see <<EOF\'\ngit push --no-verify origin main' \
+                   $'true # <<EOF\ngit push --no-verify origin main'; do
+        bash_in "${PERSONAL}" "${command}"
+        denied || { echo "not refused: ${command}"; return 1; }
+    done
+    # A heredoc opened in code, its body data, stays data.
+    for command in $'cat > notes.md <<\'EOF\'\ngit push --no-verify origin main\nEOF' \
+                   $'git commit -m "$(cat <<\'EOF\'\nwhy: git push --no-verify (a)\nEOF\n)"'; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}"; return 1; }
+    done
 }
 
 @test "area-guard: Python that puts a git call together with a skip is held however it builds it" {
