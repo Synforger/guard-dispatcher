@@ -2139,6 +2139,21 @@ def adds_openings(path: Path, tool: str, args: dict, marks: set[str]) -> bool:
         before, after, may_include=settings_name(path) == OPENINGS_NAME)
 
 
+def unread_addition(path: Path, tool: str, args: dict) -> str | None:
+    """Why a line an Edit or a Write adds to orders.txt, openings.txt or a file openings.txt includes
+    would not be read (order.line_fault), or None. Such a line is not added as an opening: the change
+    waits for the operator's yes."""
+    try:
+        before = path.read_text(encoding="utf-8") if path.exists() else ""
+    except (OSError, UnicodeDecodeError):
+        return None     # adds_openings and adds_relay_lines refuse a file they cannot read
+    after = orders_edit.text_after(tool, args, before)
+    for line in orders_edit.added_lines(before, after) if after is not None else []:
+        if why := order_module().line_fault(line):
+            return f"the added line {line.strip()[:80]!r} would not be read: it {why}"
+    return None
+
+
 def holds_transcripts(path: Path, reach: str) -> bool:
     """Whether an order that takes `path` away, replaces it or fills it (FolderOrder) touches the
     transcripts: the folder of transcripts (`~/.claude*/projects`, a folder in it, but for a
@@ -4007,8 +4022,12 @@ def main() -> int:
         writer |= remote_marks(command, cwd)
     what = kept(Path(written), transcript, writer) if tool in WRITES else \
         kept_by(args.get("command", ""), cwd, transcript, writer) if tool == "Bash" else None
-    if what and tool in WRITES and ((what[1].endswith(ADDS_ONLY) and adds_openings(Path(written), tool, args, writer))
-                                    or (not writer and adds_relay_lines(Path(written), tool, args))):
+    unread = None
+    if what and tool in WRITES and (what[1].endswith(ADDS_ONLY) or settings_name(Path(written)) == "orders.txt"):
+        unread = unread_addition(Path(written), tool, args)
+    if what and tool in WRITES and not unread and (
+            (what[1].endswith(ADDS_ONLY) and adds_openings(Path(written), tool, args, writer))
+            or (not writer and adds_relay_lines(Path(written), tool, args))):
         what = None
     # The guard's settings change on the operator's yes; a transcript, which judges that yes, never.
     if what:
@@ -4021,7 +4040,7 @@ def main() -> int:
         if not is_setting or why:
             deny(f"area-guard: an agent does not write or remove {what[0]}: {what[1]} "
                  f"(code written into a command counts as writing every path it names)"
-                 + (f": {why}" if why else ""))
+                 + (f"; {unread}" if unread else "") + (f": {why}" if why else ""))
             return 0
 
     # A password, a key, a token or a login is the operator's to change (after the settings and the
