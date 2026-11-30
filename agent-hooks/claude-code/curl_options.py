@@ -16,6 +16,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import path_checks
+
 #: Short options that take a value: the rest of the word, or the next word.
 SHORT_VALUED = frozenset("EKCbcdDFPHhmoxUQreXYytzTuAw")
 #: Short options that take none.
@@ -112,4 +114,5 @@ def default_config(words: list[str]) -> Path | None:
     if first == "--disable" or (first.startswith("-q") and not first.startswith("--")):
         return None
     folders = [os.environ.get("CURL_HOME"), os.environ.get("XDG_CONFIG_HOME"), os.path.expanduser("~")]
-    return next((Path(f) / ".curlrc" for f in folders if f and (Path(f) / ".curlrc").is_file()), None)
+    return next((Path(f) / ".curlrc" for f in folders
+                 if f and path_checks.is_file(Path(f) / ".curlrc", untold=True)), None)

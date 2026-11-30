@@ -102,6 +102,7 @@ import code_writes  # noqa: E402
 import curl_options  # noqa: E402
 import destination_words  # noqa: E402
 import local_names  # noqa: E402
+import path_checks  # noqa: E402
 import script_files  # noqa: E402
 from service_reads import rclone_reads  # noqa: E402
 from path_forms import resolved  # noqa: E402
@@ -189,6 +190,10 @@ SHELL_BREAK = {"&&", "||", ";", "|", "&", "|&", ";;", "(", ")"}
 UNREAD = "host:?"
 UNREAD_WHY = "an address with more hosts than can be listed, or with a host that cannot be read"
 RUNTIME_WORD = "a substitution or a variable"
+# What stands for the host of a browser call's address that cannot be read. Where such a call
+# sends cannot be told, so it is refused whatever the destinations declare.
+UNREAD_HOST = "?"
+UNREAD_PAGE = f"browser:{UNREAD_HOST}"
 MACHINE_UNKNOWN = "the machine it names is only known when the command runs"
 
 
@@ -318,7 +323,7 @@ def is_local_path(text: str) -> bool:
     """An absolute or ~ path on this machine (its folder exists): a name for a local file, not text sent."""
     if not text.startswith(("/", "~")) or "\n" in text:
         return False
-    return Path(os.path.expanduser(text)).parent.is_dir()
+    return path_checks.is_dir(Path(os.path.expanduser(text)).parent, untold=False)
 
 
 def carried(args: dict) -> tuple[list[str], list[str]]:
@@ -355,7 +360,7 @@ def local_files(args: dict, cwd: str) -> list[Path]:
         for c in candidates:
             p = Path(os.path.expanduser(c))
             p = p if p.is_absolute() else Path(cwd) / p
-            if p.is_file():
+            if path_checks.is_file(p, untold=True):      # one that cannot be read goes unscanned
                 found.append(p)
     return found
 
@@ -376,7 +381,7 @@ def design_uploads(args: dict, cwd: str) -> tuple[list[Path], str | None]:
         if entry.get("encoding"):
             return found, UPLOAD_ENCODED
         if isinstance(local := entry.get("localPath"), str):
-            if not (path := here / os.path.expanduser(local)).is_file():
+            if not path_checks.is_file(path := here / os.path.expanduser(local), untold=False):
                 return found, UPLOAD_ELSEWHERE
             found.append(path)
     return found, None
@@ -454,11 +459,15 @@ def tab_ids(value) -> set[str]:
 
 
 def opened_host(tool: str, args: dict) -> str | None:
-    """The host a browser call opens its tab at (an MCP call with a `tabId` and an http(s) `url`)."""
+    """The host a browser call opens its tab at (an MCP call with a `tabId` and an http(s) `url`);
+    UNREAD_HOST when the address cannot be read."""
     url = args.get("url")
     if not tool.startswith("mcp__") or not isinstance(url, str) or not tab_ids(args):
         return None
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return UNREAD_HOST
     return parts.hostname if parts.scheme in ("http", "https") else None
 
 
@@ -790,10 +799,13 @@ def local_payload(ref: str, cwd: str, send_scan: Path) -> tuple[str, list[tuple[
     carries nothing."""
     path = Path(os.path.expanduser(ref))
     path = path if path.is_absolute() else Path(cwd) / path
-    if path.is_dir():
-        return "", [(path, "a folder")]
-    if not path.is_file():
-        return "", []
+    try:
+        if path.is_dir():
+            return "", [(path, "a folder")]
+        if not path.is_file():
+            return "", []
+    except (OSError, ValueError):
+        return "", [(path, "a path that cannot be read")]
     text, why = file_text(path, send_scan)
     return (text, []) if text is not None else ("", [(path, why)])
 
@@ -808,7 +820,7 @@ def stdin_payload(stdin, cwd: str, send_scan: Path) -> tuple[str, list[tuple[Pat
     if kind == "text":
         return source, [], None
     path = Path(os.path.expanduser(source))
-    if not (path if path.is_absolute() else Path(cwd) / path).exists():
+    if not path_checks.exists(path if path.is_absolute() else Path(cwd) / path, untold=False):
         # The shell cannot open it, unless the command line makes it before this command runs.
         return "", [], "a file that is not there before the command runs"
     text, files = local_payload(source, cwd, send_scan)
@@ -1276,7 +1288,7 @@ def file_send(tool: str, args: dict, cwd: str, send_scan: Path) -> Send | None:
     else:
         texts = [str(args.get(k) or "") for k in FILE_WRITES[tool]]
     unreadable = []
-    if tool != "Write" and path.is_file():
+    if tool != "Write" and path_checks.is_file(path, untold=True):
         text, why = file_text(path, send_scan)
         if text is None:
             unreadable.append((path, why))
@@ -1344,6 +1356,9 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
 
     def refusal(send: Send) -> str | None:
         name, payload, unreadable, unknown, reading, handles = send[:6]
+        if name == UNREAD_PAGE:
+            return ("outgoing: not sent: the address this call opens cannot be read, so where it sends cannot "
+                    "be told. Write an address that can be read")
         if name.startswith(SESSION):
             if why := to_session(name[len(SESSION):], payload, event):
                 return why
