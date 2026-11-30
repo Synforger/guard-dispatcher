@@ -981,15 +981,75 @@ def stepped_commands(line: str):
     yield from steps_of(line_tokens(line))
 
 
+#: What opens a process substitution: the commands up to its `)` run in a subshell, and the command
+#: that holds it takes the opening as a word, where the file it names would stand.
+PROCESS_OPENS = ("<(", ">(")
+#: The characters of the tokens that are the shell's own, and no word.
+OPERATORS = frozenset(";&|()<>")
+
+
+def _closes(tokens: Iterable[str]) -> bool:
+    """Whether a `)` among the tokens closes what stands open ahead of them."""
+    depth = 0
+    for token in tokens:
+        if set(token) <= OPERATORS:
+            for character in token:
+                depth += (character == "(") - (character == ")")
+                if depth < 0:
+                    return True
+    return False
+
+
 def steps_of(tokens: Iterable[str]) -> Iterator[Step]:
-    """The tokens of a command line as the commands stepped_commands gives."""
+    """The tokens of a command line as the commands stepped_commands gives. The commands inside a
+    process substitution (PROCESS_OPENS) are a subshell of their own, given ahead of the pipeline of
+    the command that holds it, which stays one command: what follows the `)` is its words. One that
+    nothing closes (a `<(` that was quoted), and one a heredoc of its pipeline stands ahead of (the
+    bodies are taken in the order the commands are given), is a word like any other."""
     breaks = outgoing_module().SHELL_BREAK
     words: list[str] = []
     redirects: list[tuple[str, str]] = []
     here = operator = None
     labels = CaseLabels()
-    for token in tokens:
-        if operator is not None:
+    steps: list[Step] = []
+    begun = 0           # where, in `steps`, the pipeline being read begins
+    held: list[tuple] = []      # per process substitution open: the command that holds it, as it stood
+    depth = 0           # the subshells open inside the innermost process substitution
+
+    def ended(ended_by: str) -> None:
+        nonlocal words, redirects, here, begun
+        steps.append((words, redirects, here, ended_by))
+        if ended_by not in ("|", "|&"):
+            begun = len(steps)
+        words, redirects, here = [], [], None
+
+    def closed() -> None:
+        """The innermost process substitution closes: the command that holds it goes on."""
+        nonlocal words, redirects, here, operator, steps, begun, depth
+        ended(")")
+        inside = [([], [], None, "("), *steps]
+        opening, words, redirects, here, operator, steps, begun, depth = held.pop()
+        steps[begun:begun] = inside
+        begun += len(inside)
+        if operator is None:
+            words.append(opening)
+        else:                           # `> >(cmd)`: the substitution is the file redirected to
+            redirects.append((operator, opening))
+            operator = None
+
+    waiting = list(tokens)[::-1]
+    while waiting:
+        token = waiting.pop()
+        if held and len(token) > 1 and token.startswith(")") and set(token) <= OPERATORS:
+            waiting.append(token[1:])   # `)>` closes first
+            token = ")"
+        if token.startswith(PROCESS_OPENS) and set(token) <= OPERATORS and _closes([token[2:], *waiting[::-1]]) \
+                and not any(opening in ("<<", "<<-")
+                            for each in [redirects, *(step[1] for step in steps[begun:])] for opening, _ in each):
+            held.append((token[:2], words, redirects, here, operator, steps, begun, depth))
+            words, redirects, here, operator, steps, begun, depth = [], [], None, None, [], 0, 0
+            waiting.extend(token[2:][::-1])     # `<((cmd) )`: a subshell opening glued to it
+        elif operator is not None:
             if operator == "<<<":
                 here = token
             elif not operator.endswith("&"):
@@ -997,15 +1057,22 @@ def steps_of(tokens: Iterable[str]) -> Iterator[Step]:
             operator = None
         elif token in breaks or (token and set(token) <= set(";&|()")):
             for ended_by in glued(token):
-                yield words, redirects, here, labels.step(words, ended_by)
-                words, redirects, here = [], [], None
+                ended_by = labels.step(words, ended_by)
+                if held and ended_by == ")" and not depth:
+                    closed()
+                    continue
+                depth += (ended_by == "(") - (ended_by == ")")
+                ended(ended_by)
         elif token and set(token) <= set("<>&|") and set(token) & set("<>"):
             if words and words[-1].isdigit():   # the fd of `2>`
                 words.pop()
             operator = token
         else:
             words.append(token)
-    yield words, redirects, here, ""
+    while held:                         # one never closed: the line ends it
+        closed()
+    ended("")
+    yield from steps
 
 
 def simple_commands(line: str):
@@ -2395,7 +2462,8 @@ RECURSIVE_COPIES = {"cp", "rsync", "scp", "zip", "tar", "ditto"}
 # Options that take the next word as their value, by program: that word is no folder to read.
 VALUED = {
     "grep": {"-e", "-f", "-m", "-A", "-B", "-C", "-d", "-D", "--regexp", "--file", "--max-count",
-             "--after-context", "--before-context", "--context", "--directories", "--devices"},
+             "--after-context", "--before-context", "--context", "--directories", "--devices",
+             "--exclude", "--exclude-dir", "--exclude-from", "--include"},
     "rg": {"-e", "-f", "-g", "-t", "-T", "-m", "-A", "-B", "-C", "-j", "-M", "-E", "--regexp", "--file",
            "--glob", "--iglob", "--type", "--type-not", "--max-count", "--threads", "--encoding"},
     "find": set(),
