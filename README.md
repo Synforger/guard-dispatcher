@@ -61,7 +61,10 @@ each scanner, for stable paths) into
 doctor pass. It is idempotent.
 
 The guards run from the clone in place, so keep it on the branch you want to
-run and do work in progress elsewhere (a `git worktree`).
+run and do work in progress elsewhere (a `git worktree`). An updater that moves the clone by
+itself asks a new commit first: `bash scripts/self-test.sh`, run in a checkout of it, has that
+checkout's entry guard judge a table of sample calls on the machine's own settings (running none of
+them) and exits 1, naming the forms, when the guard raises, hangs or prints what is not JSON.
 
 To hold Claude Code to the same areas, name each of its settings files
 (one per config dir):
@@ -1923,7 +1926,8 @@ skills/             the plugin's skills (guard-settings), listed by
                     .claude-plugin/ (plugin.json and marketplace.json)
 scripts/            setting up and checking a machine: bootstrap-machine.sh,
                     install.sh, doctor.sh, pr-create.sh,
-                    weekly-audit.sh, install-weekly-audit.sh
+                    weekly-audit.sh, install-weekly-audit.sh, self-test.sh
+                    (whether a checkout's entry guard still judges calls)
 tests/              bats suite, the same tree as the parts it tests
   _internal/        helpers.bash, the fixtures every test loads
 docs/               documents for contributors: internals/verification.md
