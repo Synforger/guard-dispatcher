@@ -32,6 +32,15 @@ add_after() {
 
 HOOK="agent-hooks/claude-code/area-guard.py"
 
+@test "self-test: openings the guard does not read fail, without their words" {
+    printf '%s\n' '送って' > "${H}/.config/guard/orders.txt"
+    printf '%s\n' '>> h' '>Tab opened by the client for its tier' > "${H}/.config/guard/openings.txt"
+    GUARD_CONFIG_DIR="${H}/.config/guard" run bash "${COPY}/scripts/self-test.sh"
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"self-test: the openings of relayed messages: 1 line(s) of the openings are not read (order.py --openings names them)"* ]]
+    [[ "${output}" != *">> h"* ]]
+}
+
 @test "self-test: the guard as it is passes, and nothing is left behind" {
     export PWA_SID="ses_selftestfixture"
     run bash "${COPY}/scripts/self-test.sh"
