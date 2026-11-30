@@ -285,10 +285,107 @@ mk_clone_at() {
         run python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --where --dest "${url}"
         [ "$output" = "${client}" ] || { echo "${url} -> ${output}"; return 1; }
     done
-    for url in nas1:/srv/other.git build1:/srv/acme/x.git "${BATS_TEST_TMPDIR}/bare.git"; do
-        run python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --where --dest "${url}"
-        [ "$output" = "$(pwd -P)" ] || { echo "${url} -> ${output}"; return 1; }   # in no root: the sender
+    for url in nas1:/srv/other.git build1:/srv/acme/x.git; do
+        placed OUTSIDE "${url}" || return 1                 # in no root, on a host no line names
     done
+    printf 'host:build1 company\n' > "${GUARD_CONFIG_DIR}/destinations.txt"
+    placed "${work}" build1:/srv/acme/x.git                 # in no root: the host's line
+    checked client,company build1:/srv/acme/x.git           # and the sender, in no area, as before
+    placed "${client}" build1:~/acme/x.git                  # a root wins over the host's line
+    checked company build1:~/acme/x.git
+}
+
+# placed <area folder | OUTSIDE> <url> — where --where puts a push to <url>.
+placed() {
+    run python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --where --dest "$2"
+    [ "${lines[${#lines[@]}-1]}" = "$1" ] || { echo "$2 -> ${output}"; return 1; }
+}
+
+# checked <areas | _exempt> <url> — what --checked compares a push to <url> with.
+checked() {
+    run python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --checked --dest "$2"
+    [ "${lines[${#lines[@]}-1]}" = "$1" ] || { echo "$2 checked ${output}"; return 1; }
+}
+
+@test "corpus: a push to a host that is not GitHub and no line declares is outside every area, whatever its form" {
+    mk_repo_at "${CLIENT}/repos/pipeline"
+    local url
+    for url in forge.example:acme/x.git git@forge.example:acme/x.git ssh://git@forge.example:2222/acme/x.git \
+        https://forge.example/acme/x.git https://user:p@ss@forge.example:8443/x.git http://forge.example/x.git \
+        git://forge.example/x.git "git+ssh://forge.example/x.git" "ssh://[2001:db8::1]/x.git" "codecommit::region://x" \
+        https://github.example.com/acme/x.git ssh://forge.example; do
+        placed OUTSIDE "${url}" || return 1
+    done
+    # A path on this machine names no host: it stays where the sending repository lives.
+    for url in "${BATS_TEST_TMPDIR}/bare.git" "file://${BATS_TEST_TMPDIR}/bare.git" ./bare.git ../bare.git ./a:b.git; do
+        placed "$(pwd -P)" "${url}" || return 1
+    done
+    base="$(git rev-parse HEAD)"
+    commit_line "${CLIENT_TEXT}"
+    head="$(git rev-parse HEAD)"
+    for url in git@forge.example:acme/x.git https://forge.example/acme/x.git; do
+        run_pre_push_to "${url}" "refs/heads/feature/x ${head} refs/heads/feature/x ${base}"
+        [ "$status" -ne 0 ] || { echo "passed: ${url}"; return 1; }
+        [[ "$output" == *"client text"* ]]
+    done
+}
+
+@test "corpus: a host: line adds its area to where a push is sent from, the machine's own lines before an area's" {
+    mk_repo_at "${CLIENT}/repos/pipeline"
+    local work client url
+    work="$(cd -P "${WORK}" && pwd)" client="$(cd -P "${CLIENT}" && pwd)"
+    printf '%s\n' 'host:Forge.example client' 'host:*.corp.example company' 'host:public.example outside' \
+        'host:shut.example block' '* company' > "${GUARD_CONFIG_DIR}/destinations.txt"
+    placed "${client}" git@forge.example:acme/x.git
+    placed "${client}" https://FORGE.example/acme/x.git
+    checked company git@forge.example:acme/x.git            # the sender's area and the line's agree
+    placed OUTSIDE ssh://git.corp.example/x.git             # they differ: no one folder stands for both
+    checked client,company ssh://git.corp.example/x.git
+    for url in public.example:x.git shut.example:x.git https://unnamed.example/x.git; do
+        placed OUTSIDE "${url}" || return 1                 # a line for every destination (`*`) names no host
+    done
+    mkdir -p "${GUARD_CONFIG_DIR}/areas/client"
+    printf '%s\n' 'host:unnamed.example client' 'host:public.example client' \
+        > "${GUARD_CONFIG_DIR}/areas/client/destinations.txt"
+    placed "${client}" https://unnamed.example/x.git
+    placed OUTSIDE public.example:x.git
+    base="$(git rev-parse HEAD)"
+    commit_line "${CLIENT_TEXT}"
+    head="$(git rev-parse HEAD)"
+    run_pre_push_to "git@forge.example:acme/x.git" "refs/heads/feature/x ${head} refs/heads/feature/x ${base}"
+    [ "$status" -eq 0 ]
+    run_pre_push_to "ssh://git.corp.example/x.git" "refs/heads/feature/x ${head} refs/heads/feature/x ${base}"
+    [ "$status" -ne 0 ]                                     # the client's text into the company's host
+    [[ "$output" == *"client text"* ]]
+}
+
+@test "corpus: a host: line never lifts a check the sending repository's place makes" {
+    printf '%s\n' 'host:forge.example client' 'host:corp.example company' > "${GUARD_CONFIG_DIR}/destinations.txt"
+    local work client url
+    work="$(cd -P "${WORK}" && pwd)" client="$(cd -P "${CLIENT}" && pwd)"
+    mk_repo_at "${WORK}/meetings/tool"                      # the company's repository, the client's host
+    placed OUTSIDE git@forge.example:acme/x.git
+    checked client,company git@forge.example:acme/x.git
+    base="$(git rev-parse HEAD)"
+    commit_line "${CLIENT_TEXT}"
+    head="$(git rev-parse HEAD)"
+    run_pre_push_to "git@forge.example:acme/x.git" "refs/heads/feature/x ${head} refs/heads/feature/x ${base}"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"client text"* ]]
+    mk_repo_at "${BATS_TEST_TMPDIR}/elsewhere/tool"         # a repository in no area
+    placed "${client}" git@forge.example:acme/x.git
+    placed "${work}" corp.example:x.git
+    checked client,company git@forge.example:acme/x.git
+    base="$(git rev-parse HEAD)"
+    commit_line "${CLIENT_TEXT}"
+    head="$(git rev-parse HEAD)"
+    run_pre_push_to "git@forge.example:acme/x.git" "refs/heads/feature/x ${head} refs/heads/feature/x ${base}"
+    [ "$status" -ne 0 ]
+    mk_repo_at "${BATS_TEST_TMPDIR}/private/notes"          # an _exempt one: only the line's area is left
+    placed "${client}" git@forge.example:acme/x.git
+    checked company git@forge.example:acme/x.git
+    checked client,company unnamed.example:x.git            # no line: outside, even from here
+    checked _exempt "${BATS_TEST_TMPDIR}/bare.git"          # a path here names no host
 }
 
 @test "corpus: a client's history pushed to the company's machine is judged as sent into the company" {
@@ -328,6 +425,42 @@ push_new_to() {
     push_new_to nas
     [ "$status" -ne 0 ]                                 # what no remote holds is scanned as before
     [[ "$output" == *"client text"* ]]
+}
+
+@test "corpus: what only a host no root places holds is scanned on its way to another destination" {
+    seed_visibility acme/pub public
+    mk_clone_at "${WORK}/repos/tool" acme/pub
+    git update-ref refs/remotes/origin/develop HEAD
+    git remote add forge https://forge.example/acme/x.git
+    commit_line "${COMPANY_TEXT}"                       # a commit only the unnamed host holds
+    git update-ref refs/remotes/forge/develop HEAD
+    push_new_to origin
+    [ "$status" -ne 0 ] || { echo "no line: ${output}"; return 1; }
+    [[ "$output" == *"company text"* ]]
+    printf 'host:forge.example client\n' > "${GUARD_CONFIG_DIR}/destinations.txt"
+    push_new_to origin                                  # a line: checked against both areas, still not the same
+    [ "$status" -ne 0 ] || { echo "a line: ${output}"; return 1; }
+    [[ "$output" == *"company text"* ]]
+}
+
+@test "corpus: a push to a host no root places leaves out only what a remote on that host holds" {
+    seed_visibility acme/kept private
+    printf 'repo:acme/kept outside\n' > "${GUARD_CONFIG_DIR}/destinations.txt"
+    mk_clone_at "${WORK}/repos/tool" acme/kept
+    git remote add forge https://forge.example/acme/x.git
+    git remote add other https://other.example/acme/x.git
+    git remote add twin ssh://git@forge.example/acme/y.git
+    commit_line "${CLIENT_TEXT}"
+    git update-ref refs/remotes/origin/develop HEAD     # checked against every area, as the host is
+    push_new_to forge
+    [ "$status" -ne 0 ] || { echo "origin holds it: ${output}"; return 1; }
+    [[ "$output" == *"client text"* ]]
+    git update-ref refs/remotes/other/develop HEAD      # another host no root places
+    push_new_to forge
+    [ "$status" -ne 0 ] || { echo "other holds it: ${output}"; return 1; }
+    git update-ref refs/remotes/twin/develop HEAD       # the same host holds it
+    push_new_to forge
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
 }
 
 @test "corpus: a push to a URL with no remote's name leaves out what a remote checked the same way holds" {
