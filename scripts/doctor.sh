@@ -93,7 +93,20 @@ check_global() {
         printf '  %s-%s no private areas (%s) — text copied from documents is NOT checked\n' "${DIM}" "${NC}" "${areas}"
     fi
 
+    check_areas_record
+
     check_agent "${areas}"
+}
+
+# What the entry guard read of the areas, against what is there: one removed since, or one that
+# cannot be read, makes it refuse what changes anything.
+check_areas_record() {
+    local line
+    line="$(python3 "${GUARD_ROOT}/agent-hooks/claude-code/areas_record.py" \
+        "${EXPECTED_HOOKS_DIR}/agent-hooks/claude-code/area-guard.py" 2>/dev/null)" && return 0
+    [ -n "${line}" ] || return 0
+    printf '  %s✗%s %s\n' "${RED}" "${NC}" "${line}"
+    findings=$((findings + 1))
 }
 
 # The copy of what the entry guard runs inside (install.sh lays it out of the clone). A clone that

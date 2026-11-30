@@ -77,11 +77,13 @@ area, starts with nothing but its task.
     area-guard.py child add --child TAB --parent TAB [--writes FILE]
     area-guard.py child check --parent TAB [--writes FILE] --text FILE
     area-guard.py marks SESSION
+    area-guard.py areas-record    # keep the areas.txt files as they are now (the operator's yes)
 
 A guard that cannot judge a call -- it raises, runs out of time, cannot be loaded, is gone, or
 finds an areas.txt it cannot read -- refuses the call unless the call only reads (fail_closed.py,
 read_only.py); an Edit or a Write of an areas.txt, the machine's or an area's own, is still judged,
-so it can be mended.
+so it can be mended. An areas.txt read before and gone is one it cannot read, and meanwhile a call
+that reads under a root read before is refused too (areas_record.py).
 
 Nothing is printed when a call passes, so nothing lands in the agent's context. A refusal is one
 line. Marks are kept in `<marks>/<session_id>.json` (`~/.cache/area-guard/`, or
@@ -120,6 +122,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "git-hooks" / "_internal"))
 import agent_roots  # noqa: E402
 import area_roles  # noqa: E402
+import areas_record  # noqa: E402
 import children  # noqa: E402
 import code_writes  # noqa: E402
 import credentials  # noqa: E402
@@ -446,37 +449,77 @@ def service_areas(tool: str, args: dict, cwd: str, tabs: dict) -> tuple[set[str]
 
 
 class AreasBroken(Exception):
-    """The areas.txt files are there and cannot be read, so where the boundaries are is not known."""
+    """The areas.txt files cannot be read, or one read before is gone, so where the boundaries are is
+    not known."""
 
-    hint = (f"{AREAS}, or an area's own areas.txt under {guard_places.setting('areas')}, cannot be read, so "
-            f"where the boundaries are is not known; an Edit or a Write of one of those files is still judged "
-            f"as a change of the guard's settings, so it can be mended")
+    hint = (f"{AREAS}, or an area's own areas.txt under {guard_places.setting('areas')}, cannot be read or is "
+            f"gone since the guard read it, so where the boundaries are is not known; an Edit or a Write of one "
+            f"of those files is still judged as a change of the guard's settings, so it can be mended (one "
+            f"removed on purpose: the operator's yes runs `area-guard.py {areas_record.SETTLE}`)")
 
 
-def load_areas() -> list[tuple[str, Path]]:
+def load_areas(*, anew: bool = False) -> list[tuple[str, Path]]:
     """(name, real path), longest path first so the innermost area wins. Empty with no areas.txt;
-    AreasBroken for one that cannot be read, which refuses every call that changes anything
-    (fail_closed.py)."""
-    if not (AREAS.exists() or AREAS.is_symlink()):
-        return []
+    AreasBroken for one that cannot be read, or that was read before and is gone, which refuses
+    every call that changes anything (fail_closed.py). What is read is kept (areas_record); with
+    `anew`, what is there now is kept whatever was there before."""
     try:
-        if not AREAS.is_file():
-            raise OSError(f"{AREAS} is not a file")
-        areas = corpus_module().load_areas(AREAS)
+        standing = areas_record.look(anew=anew)
+        areas = corpus_module().load_areas(AREAS) if standing.present else {}
         out = [(name, real(root)) for name, roots in areas.items() for root in roots]
     except Exception as error:
         raise AreasBroken from error
-    return sorted(out, key=lambda a: len(str(a[1])), reverse=True)
+    out.sort(key=lambda a: len(str(a[1])), reverse=True)
+    areas_record.keep(standing, out)
+    return out
+
+
+def is_areas_file(target: Path) -> bool:
+    """Whether a path is an areas.txt, the machine's or one an area keeps (`areas/<area>/areas.txt`)."""
+    parts = (settings_name(target) or "").split(os.sep)
+    return same_file(target, AREAS) or (len(parts) == 3 and parts[0] == "areas" and parts[2] == "areas.txt")
 
 
 def mends_areas(tool: str, args: dict, cwd: str) -> bool:
-    """Whether a call is an Edit or a Write of an areas.txt, the machine's or one an area keeps
-    (`areas/<area>/areas.txt`): the way left to mend a broken one."""
-    if tool not in ("Edit", "Write"):
-        return False
-    target = real(args.get("file_path") or "", cwd)
-    parts = (settings_name(target) or "").split(os.sep)
-    return same_file(target, AREAS) or (len(parts) == 3 and parts[0] == "areas" and parts[2] == "areas.txt")
+    """Whether a call is an Edit or a Write of an areas.txt: the way left to mend a broken one."""
+    return tool in ("Edit", "Write") and is_areas_file(real(args.get("file_path") or "", cwd))
+
+
+def reads_under(tool: str, args: dict, cwd: str, areas) -> bool:
+    """Whether a call that only reads reads inside one of these areas, as the marks would find it.
+    The Read of an areas.txt does not count: it comes before the Edit that mends it."""
+    if tool == "Bash":
+        paths = bash_marks(args.get("command", ""), cwd, areas)
+    else:
+        paths = [real(args[key], cwd) for key in ("file_path", "path", "notebook_path") if args.get(key)]
+        if tool == "Read" and paths and all(map(is_areas_file, paths)):
+            return False
+        paths = paths or [real(cwd)]
+        if tool == "Grep":
+            paths += roots_under([(paths[0], [])], areas)
+        if tool == "Glob" and str(pattern := args.get("pattern") or "").startswith(("/", "~")):
+            paths.append(real(pattern, cwd))
+    return any((name := area_of(path, areas)) and name != EXEMPT for path in paths)
+
+
+def lines_run(command: str, cwd: str) -> list[str]:
+    """A command line, and the command lines it runs from a shell script or from Python code."""
+    lines = [in_run_order(command)]
+    lines += [code for program, code, _ in ran_scripts(command, cwd) if SHELL_CODE.fullmatch(program)]
+    for program, code, _ in handed_code(command, cwd):
+        if script_files.kind_of(program) == "python":
+            lines += code_writes.python.commands_run(code)
+    return lines
+
+
+def broken_refusal(tool: str, args: dict, cwd: str, shown: dict, event: dict, broken: AreasBroken) -> str | None:
+    """What a call meets while the areas cannot be read, beyond the mending Edit: why it is refused
+    here, "" when it passes (`areas-record` on the operator's yes), or None to leave it to
+    fail_closed, which passes what only reads."""
+    if tool == "Bash" and areas_record.only_settles(args.get("command", ""), Path(__file__).resolve()):
+        why = approval(tool, shown, event, [real(cwd)], [])
+        return f"area-guard: {areas_record.SETTLE_WHY}: {why}" if why else ""
+    return areas_record.read_refusal(tool, args, cwd, broken.hint, reads_under)
 
 
 @functools.cache
@@ -3771,7 +3814,14 @@ def ask(argv: list[str]) -> int:
     session of `GUARD_WORK_FOLDER` may read (words_table). Exit 0.
 
     `reach`: the areas a session of `GUARD_WORK_FOLDER` may read inside, one name per line in name
-    order; nothing when no work folder is named. Exit 0."""
+    order; nothing when no work folder is named. Exit 0.
+
+    `areas-record`: the areas.txt files as they are now become the ones the guard has read, so one
+    removed on purpose no longer counts as gone. The hook asks the operator before an agent runs it."""
+    if argv == [areas_record.SETTLE]:
+        count = len({name for name, _ in load_areas(anew=True)})
+        print(f"area-guard: the record of the areas now holds what is there ({count} names)")
+        return 0
     if argv[:1] == ["words"]:
         print(words_table(), end="")
         return 0
@@ -3781,7 +3831,7 @@ def ask(argv: list[str]) -> int:
             print("\n".join(sorted(names)))
         return 0
     if len(argv) < 3 or argv[0] != "may-write" or not argv[1]:
-        print("usage: area-guard.py may-write <session_id> <path>... | reach | words", file=sys.stderr)
+        print("usage: area-guard.py may-write <session_id> <path>... | reach | words | areas-record", file=sys.stderr)
         return 2
     if OFF.exists():
         return 0
@@ -3949,9 +3999,13 @@ def main() -> int:
     mending = False
     try:
         areas = load_areas()
-    except AreasBroken:
+    except AreasBroken as broken:
         if not mends_areas(tool, args, cwd):
-            raise
+            if (why := broken_refusal(tool, args, cwd, shown, event, broken)) is None:
+                raise
+            if why:
+                deny(why)
+            return 0
         areas, mending = [], True   # judged as a change of the settings, with the session's marks
     tool, args = monitor_calls.as_shell(tool, args)
     if tool == "Bash":
@@ -3996,6 +4050,10 @@ def main() -> int:
 
     if tool == "Bash" and children.rules.runs_registration(in_run_order(args.get("command", ""))):
         deny("area-guard: an agent does not register a child: the client does, once it has opened the child's tab")
+        return 0
+    if tool == "Bash" and areas_record.runs_settle(lines_run(args.get("command", ""), cwd), children.rules.commands) \
+            and (why := approval(tool, shown, event, [real(cwd)], areas)):
+        deny(f"area-guard: {areas_record.SETTLE_WHY}: {why}")
         return 0
     written = str(real(args.get("file_path") or args.get("notebook_path") or "", cwd)) if tool in WRITES else ""
     if written.endswith("/agent-off") and (why := approval(tool, args, event, [Path(written)], areas)):

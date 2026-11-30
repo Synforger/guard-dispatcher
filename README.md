@@ -1010,6 +1010,18 @@ step earlier, before each tool call, from the same `areas.txt`:
   `areas.txt` is still judged, as any change of the guard's settings is (the
   operator's grant, or the operator's yes), so it can be mended. A machine with
   no `areas.txt` has no areas.
+- **A boundary that goes away is not no boundary.** The settings folder, its
+  `boundaries` and `areas` folders, and every `areas.txt` that is there must be
+  a folder the guard can list or a file it can read: a link that leads nowhere
+  or to itself, a file where a folder belongs, or no permission is a broken
+  `areas.txt` as above. Each time the guard reads the areas it keeps their roots
+  and which areas hold an `areas.txt` of their own in `areas-read.json` beside
+  the marks; one of those gone later is broken too. While the areas cannot be
+  read, a call that reads under a root kept there is refused as well (the Read of
+  an `areas.txt` passes). One removed on purpose: `area-guard.py areas-record`
+  keeps what is there now; an agent runs it only on the operator's yes, and
+  `doctor.sh` names it. With no record kept, a settings file or folder that is
+  simply absent reads as no areas.
 - **The operator's switch** is one file: while `$GUARD_CONFIG_DIR/agent-off`
   exists, the entry guard passes every call. Installing or updating the guard
   leaves it alone, so a guard switched off stays off until the file is
