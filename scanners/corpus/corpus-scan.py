@@ -103,9 +103,11 @@ a public repository leaves the client all the same:
                                      outside every area (fail-closed)
     another machine, in a root of areas.txt (`build1:/srv/acme/x.git`, `ssh://build1/srv/acme/x.git`)
                                      the area of the innermost root holding the path
-    any other host that is not GitHub, named by a `host:<host>` line of destinations.txt
-                                     where the first such line puts it
-    any other host that is not GitHub, named by no line
+    any other host that is not GitHub, whose first `host:<host>` line of destinations.txt
+    names an area
+                                     both where the sending repository lives and that area: checked
+                                     against what either would be
+    any other host that is not GitHub, with no such line (no line, or one saying outside / block)
                                      outside every area (fail-closed)
     a path on this machine           where the sending repository lives
 
@@ -116,7 +118,9 @@ a public repository leaves the client all the same:
                                           (pre-commit): it stays on this machine, so the areas a
                                           `_carries` line lets that repository hold are not checked
     corpus-scan.py --where [--dest <url> | --gh-argv <file>]
-                                          print where the destination lives, or OUTSIDE
+                                          print where the destination lives, or OUTSIDE (also when a
+                                          `host:` line and the sending repository sit in different areas:
+                                          no one folder stands for both)
     corpus-scan.py --force-order --dest <url>
                                           print `order` when a push that rewrites history to <url> needs
                                           the operator's approval (the first `repo:` line that fits it
@@ -925,6 +929,24 @@ def push_host(url: str) -> str | None:
         return m.group(1).lower()
     place = push_place(url)
     return place[0] if place else None
+
+
+def unrooted_host(url: str) -> str | None:
+    """The machine a push URL names when only a `host:` line, or nothing, says whose it is: not
+    GitHub, and its path in no `host:<host>:<path>` root of areas.txt. A `<helper>::<address>`
+    stands for itself, since only the helper reads where it leads. None for GitHub, for a root's
+    machine and for a path on this machine (dest-known.py reads this)."""
+    url = url.strip()
+    if github_repo(url) or not (host := push_host(url)):
+        return None
+    if REMOTE_HELPER.match(url):
+        return url
+    place = push_place(url)
+    try:
+        rooted = place is not None and remote_area(*place, load_remote_areas()) is not None
+    except ValueError:
+        rooted = False
+    return None if rooted else host
 
 
 def remote_area(host: str, path: str, remote: list[tuple[str, str, str]]) -> str | None:
@@ -2347,14 +2369,49 @@ def destination(slugs: set[str], sender: Path, areas: dict[str, list[Path]]) -> 
 
 
 def host_destination(host: str, areas: dict[str, list[Path]]) -> Path | None:
-    """Where a push to a machine lands when no `host:<host>:<path>` root of areas.txt holds its path:
-    in the area the first `host:` line that names the machine puts it; None = outside every area,
-    as the line says or with no line."""
+    """The area the first `host:` line that names a machine puts it in, for a push whose path no
+    `host:<host>:<path>` root of areas.txt holds; None = outside every area, as the line says or
+    with no line. A line adds its area to where the sending repository lives (see main)."""
     target = next((t for pattern, t, _ in destination_rules("host:") if fnmatch.fnmatchcase(host, pattern)), None)
     if target not in UNSCANNED and areas.get(target):
         return areas[target][0]
     say(f"destination host {host} is placed in no area by a `host:` line -- checked against every area")
     return None
+
+
+def standing_for_both(sender: Path, line: Path, areas: dict[str, list[Path]]) -> Path | None:
+    """The one folder --where prints for a send judged both at the sending repository and in the
+    area of a `host:` line, such that a session that has read inside may send there only when both
+    would let it: the line's folder when the sending repository is in no area (any session may send
+    there) or sits in the same areas; None (outside every area) when they differ."""
+    held = holding(sender, areas) - UNSCANNED
+    return line if not held or held == holding(line, areas) - UNSCANNED else None
+
+
+def own_areas(here: Path | None, also: list[Path], names: list[str],
+              areas: dict[str, list[Path]]) -> set[str] | None:
+    """The areas whose text is not checked in what is sent to `here` (None: outside every area) and
+    to the places in `also`, the other areas a session has read inside (`names`, all of them);
+    None when the place is never scanned (`_exempt` alone)."""
+    held = holding(here, areas) if here is not None else frozenset()
+    for place in also:
+        held |= holding(place, areas)
+    if held == {EXEMPT}:
+        return None
+    # A place carries its own areas' text; an area holding one of them (the company around a
+    # client) is still checked: what goes to a client does not take the company's own text.
+    # Each place's innermost areas, less an area that lies around another at any of the places (the
+    # company read beside its client): that area's text still does not go to the client.
+    places = ([here] if here is not None else []) + also
+    own = set().union(*(innermost(p, areas) for p in places))
+    own -= {n for p in places for n in holding(p, areas) - innermost(p, areas)}
+    own |= OWNERS & held
+    if names and len(own) > 1:
+        # Several areas that do not nest into one (two clients) are a session that has read inside
+        # each: it can write inside none of them, so no client takes what it is told, and the text
+        # of every area it has read (the company's too) is its own.
+        own |= set(names)
+    return own
 
 
 def cloned_place(slugs: set[str], sender: Path, areas: dict[str, list[Path]], say_why: bool = False) -> Path | None:
@@ -2677,6 +2734,7 @@ def main(argv: list[str] | None = None) -> int:
 
     sender = expand(str(args.repo or (sending_repo() if args.span else os.getcwd())))
     here: Path | None = sender
+    beside: Path | None = None  # a second place the send is judged in, on its own (a `host:` line)
     also: list[Path] = []
     names: list[str] = []
     if args.gh_argv:
@@ -2693,7 +2751,13 @@ def main(argv: list[str] | None = None) -> int:
             say(f"REFUSED — {error}")
             return 2
         # A folder on another machine has no text here: the area stands in by its folder here.
-        here = areas[area][0] if area is not None else host_destination(host, areas)
+        if area is not None:
+            here = areas[area][0]
+        else:
+            # A `host:` line says whose the machine is, not what may leave the sending repository:
+            # the send is judged in both. With no area named it is outside every area.
+            here = host_destination(host, areas)
+            beside = sender if here is not None else None
     elif args.dest_area:
         # A service has no folder: the area it sits in is declared, and stands in by its first
         # root. Several areas (`a,b`) are a session that has read in all.
@@ -2707,28 +2771,18 @@ def main(argv: list[str] | None = None) -> int:
             say(f"REFUSED — no area named {missing!r} (areas.txt)")
             return 2
     if args.where:
-        print(here or OUTSIDE)
+        print((here if beside is None else standing_for_both(beside, here, areas)) or OUTSIDE)
         return 0
-    held = holding(here, areas) if here is not None else frozenset()
-    for place in also:
-        held |= holding(place, areas)
-    if held == {EXEMPT}:
+    judged = [own_areas(here, also, names, areas)]
+    if beside is not None:
+        judged.append(own_areas(beside, [], names, areas))
+    scanned = [own for own in judged if own is not None]
+    if not scanned:
         if args.checked:
             print(EXEMPT)
         return 0
-    # A place carries its own areas' text; an area holding one of them (the company around a
-    # client) is still checked: what goes to a client does not take the company's own text.
-    # Each place's innermost areas, less an area that lies around another at any of the places (the
-    # company read beside its client): that area's text still does not go to the client.
-    places = ([here] if here is not None else []) + also
-    own = set().union(*(innermost(p, areas) for p in places))
-    own -= {n for p in places for n in holding(p, areas) - innermost(p, areas)}
-    own |= OWNERS & held
-    if names and len(own) > 1:
-        # Several areas that do not nest into one (two clients) are a session that has read inside
-        # each: it can write inside none of them, so no client takes what it is told, and the text
-        # of every area it has read (the company's too) is its own.
-        own |= set(names)
+    # An area is checked when any of the places the send is judged in is outside it.
+    own = set.intersection(*scanned)
     checked = [n for n in areas if n not in UNSCANNED and n not in own]
     if args.checked:
         print(",".join(sorted(checked)))
@@ -2785,7 +2839,8 @@ def main(argv: list[str] | None = None) -> int:
                 label = "shape" if what[0] == "shape" else "text"
                 found.append(f"{where}: {name} {label} {what[1]!r} in {normalize(line)[:80]!r}")
     if found:
-        say(f"this carries text from a private area that {here or 'the destination'} is outside of:")
+        places = " or ".join(str(p) for p in (here, beside) if p is not None) or "the destination"
+        say(f"this carries text from a private area that {places} is outside of:")
         for line in found:
             print(f"    {line}", file=sys.stderr)
         if could_hold:

@@ -605,8 +605,8 @@ the current folder's remote — never the folder the command was typed in:
 | private, cloned on this machine | where that clone lives |
 | private with no local clone, visibility unknown, or not determinable (a gist, `gh repo create`) | outside every area (fail-closed) |
 | another machine, in a `host:<host>:<path>` root of `areas.txt` | the area of the innermost root holding the path |
-| any other host that is not GitHub, named by a `host:<host>` line of `destinations.txt` | where the first such line puts it |
-| any other host that is not GitHub (a URL of any scheme, `host:path`, a `<helper>::` address), named by no line | outside every area (fail-closed) |
+| any other host that is not GitHub, whose first `host:<host>` line of `destinations.txt` names an area | both where the sending repository lives and that area: checked against what either would be, and a session that has read inside sends only where both would let it |
+| any other host that is not GitHub (a URL of any scheme, `host:path`, a `<helper>::` address), with no such line (no line, or one saying `outside` / `block`) | outside every area (fail-closed) |
 | a path on this machine | where the sending repository lives |
 
 Visibility is asked without credentials first (only a public repository
@@ -1181,7 +1181,8 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   `ssh` command whose command or standard input names a path in it, is a send
   into that area (`corpus-scan.py --where --dest <url>` names the area's folder
   here); a path in no root is
-  judged by the machine's own `host:<host>` line (a `git push` to a host no line
+  judged by the machine's own `host:<host>` line (a `git push` there is judged both by
+  the line and by where the sending repository lives, and one to a host no line
   names is checked against every area). Naming such a path marks an
   agent session as naming a folder here does.
   Every host a `curl` pattern stands for (`{a,b}`, `[1-3]`) is a destination, and
@@ -1693,7 +1694,9 @@ contract:
   when a push there is checked against the same areas
   (`corpus-scan.py --checked`): they have crossed every boundary this push
   crosses, so a company's history pushed for the first time to another
-  machine of the company is not scanned whole again. What a push sends is decided in
+  machine of the company is not scanned whole again. A host that is not GitHub
+  and sits in no root of `areas.txt` counts only for a push to that same host.
+  What a push sends is decided in
   one place, `scanners/destinations/dest-known.py`: which commits go out, whether the push
   rewrites history, and of a rewrite what the destination already holds. No
   check reads the history on its own. A rewritten history (a force push, or

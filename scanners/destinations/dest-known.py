@@ -10,7 +10,10 @@ rewrite they stopped it one after another, for the same reason.
                   history, is a rewrite. A new branch also leaves out what another remote holds
                   when a push there is checked against the same areas (corpus-scan --checked):
                   those commits have crossed every boundary this push crosses (a company's
-                  history pushed for the first time to another machine of the company)
+                  history pushed for the first time to another machine of the company). A host
+                  only a `host:` line, or nothing, places (corpus-scan's unrooted_host) counts
+                  only for a push to that same host: checking against more areas what is sent
+                  there says nothing about where what it holds has been
   of a rewrite    what the destination already holds is left out, compared by content: a rewrite
                   gives every commit a new hash, colleagues' too, and the destination has carried
                   them all along
@@ -45,6 +48,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import importlib.util
 import subprocess
 import sys
 from pathlib import Path
@@ -106,17 +110,29 @@ def checked_by(url: str) -> str | None:
     return lines[-1] if r.returncode == 0 and lines else None
 
 
+@functools.cache
+def corpus_scan():
+    """corpus-scan.py as a module, for how it reads a push URL."""
+    spec = importlib.util.spec_from_file_location("corpus_scan", CORPUS)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 @functools.lru_cache(maxsize=None)
 def same_boundary(remote: str) -> tuple[str, ...]:
     """The other remotes a push to `remote` is checked against the same areas as. What they hold has
-    already crossed every boundary this push crosses, so it carries nothing new across one.
+    already crossed every boundary this push crosses, so it carries nothing new across one. Where
+    either end is a host nothing but a `host:` line places, both must be that host.
     `remote` is a remote's name, or the URL itself when the push names one (`git push host:/x.git`)."""
     names = git("remote").split()
     url = {name: git("remote", "get-url", "--push", name).strip() for name in names}
     this = checked_by(url.get(remote, remote))
     if this is None:
         return ()
-    return tuple(name for name in names if name != remote and checked_by(url[name]) == this)
+    host = corpus_scan().unrooted_host(url.get(remote, remote))
+    return tuple(name for name in names if name != remote
+                 and corpus_scan().unrooted_host(url[name]) == host and checked_by(url[name]) == this)
 
 
 def push_range(remote: str, local: str, remote_sha: str, scanned: list[str]) -> tuple[bool, str] | None:
