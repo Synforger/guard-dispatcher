@@ -1571,7 +1571,8 @@ may_write() { run bash -c 'cd "$1" && shift && python3 "$@"' _ "${H}" "${HOOK}" 
     may_write s1 "${COMPANY_REPO}/a.md"; [ "${status}" -eq 0 ]
     rm "${GUARD_CONFIG_DIR}/agent-off"
     may_write s1 "${COMPANY_REPO}/a.md"; [ "${status}" -eq 1 ]
-    rm "${GUARD_CONFIG_DIR}/areas.txt"
+    # a machine with no areas: no areas.txt, and none read before
+    rm "${GUARD_CONFIG_DIR}/areas.txt" "${AREA_GUARD_STATE}/areas-read.json"
     may_write s1 "${COMPANY_REPO}/a.md"; [ "${status}" -eq 0 ]
 }
 

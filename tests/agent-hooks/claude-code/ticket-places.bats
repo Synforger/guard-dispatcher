@@ -84,7 +84,8 @@ says_tabs() { [[ "${output}" == *'a ticket is written with `tabs ticket`'* ]]; }
     ln -s "${OUTSIDE_PLACE}" "${H}/repos/tool/tix"
     call Write "$(jq -n --arg f "${H}/repos/tool/tix/t-1.jsonl" '{file_path: $f, content: "{}"}')"
     denied
-    rm "${GUARD_CONFIG_DIR}/areas.txt"
+    # a machine with no areas: no areas.txt, and none read before
+    rm "${GUARD_CONFIG_DIR}/areas.txt" "${AREA_GUARD_STATE}/areas-read.json"
     call Write "$(jq -n --arg f "${OUTSIDE_PLACE}/t-2.jsonl" '{file_path: $f, content: "{}"}')"
     denied; says_tabs
     call Write "$(jq -n --arg f "${H}/repos/tool/notes.md" '{file_path: $f, content: "x"}')"

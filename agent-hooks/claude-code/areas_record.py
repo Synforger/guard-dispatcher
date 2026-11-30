@@ -16,7 +16,6 @@ import json
 import os
 import stat
 import sys
-import tempfile
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import NamedTuple
@@ -24,7 +23,6 @@ from typing import NamedTuple
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 
 import guard_places  # noqa: E402
-import read_only  # noqa: E402
 
 RECORD_NAME = "areas-read.json"
 #: The word after the hook's file that makes the record hold what is there now.
@@ -80,12 +78,11 @@ def keep(standing: Standing, areas: Areas) -> None:
         return
     record[key] = entry
     path = _record()
+    beside = path.with_name(f".{RECORD_NAME}.{os.getpid()}")    # whole before it takes the name
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        handle, name = tempfile.mkstemp(prefix=f".{RECORD_NAME}.", dir=path.parent)
-        with os.fdopen(handle, "w", encoding="utf-8") as written:
-            json.dump(record, written)
-        os.replace(name, path)
+        beside.write_text(json.dumps(record), encoding="utf-8")
+        os.replace(beside, path)
     except OSError:
         pass
 
@@ -100,6 +97,7 @@ def read_refusal(tool: str, args: dict, cwd: str, hint: str,
                  reads_under: Callable[[str, dict, str, Areas], bool]) -> str | None:
     """While the areas cannot be read: why a call that only reads is refused, or None. It is refused
     when it reads under a root the record holds, or when that cannot be told."""
+    import read_only    # here and below: a broken one leaves the guard judging while the areas read
     areas = kept_areas()
     if not areas or not read_only.reads_only(tool, args):
         return None
@@ -120,6 +118,7 @@ def runs_settle(lines: Iterable[str], commands: Callable[[str], list[list[str]]]
 
 def only_settles(command: str, hook: Path) -> bool:
     """Whether a command line is the `areas-record` of the hook at `hook` and nothing else."""
+    import read_only
     found = read_only.simple_commands(command)
     if found is None or len(found) != 1 or any(word.open for word in found[0]):
         return False
