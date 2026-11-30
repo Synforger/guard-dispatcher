@@ -96,6 +96,18 @@ check_global() {
     check_agent "${areas}"
 }
 
+# The copy of what the entry guard runs inside (install.sh lays it out of the clone). A clone that
+# has moved on since the install leaves the copy behind: told in one line, and no finding, since the
+# guard judges all the same.
+check_copy() {
+    local part differ=""
+    for part in fail_closed.py read_only.py; do
+        cmp -s "${GUARD_ROOT}/agent-hooks/claude-code/${part}" "${EXPECTED_HOOKS_DIR}/fail-closed/${part}" \
+            || differ="${differ} ${part}"
+    done
+    [ -z "${differ}" ] || printf '  %s!%s the fail-closed copy in %s is missing or differs from the clone (%s) — re-run install.sh\n' "${YEL}" "${NC}" "${EXPECTED_HOOKS_DIR}/fail-closed" "${differ# }"
+}
+
 # The agent-side entry guard: installed with the hooks, registered per Claude
 # Code config dir. Unregistered is a gap only where there are areas to leave.
 check_agent() {
@@ -111,11 +123,13 @@ check_agent() {
         findings=$((findings + 1))
     fi
 
+    check_copy
+
     local settings found=0
     for settings in ${CLAUDE_CONFIG_DIR:+"${CLAUDE_CONFIG_DIR}/settings.json"} "${HOME}"/.claude*/settings.json; do
         [ -f "${settings}" ] || continue
         found=1
-        if python3 - "${settings}" <<'PY'
+        python3 - "${settings}" <<'PY'
 import json
 import sys
 
@@ -129,19 +143,31 @@ groups = [g for g in settings.get("hooks", {}).get("PreToolUse", [])
 if not groups:
     sys.exit(1)
 # Registered for a list of tools only: a send through any other tool is never asked about.
-sys.exit(0 if any(g.get("matcher") in ("*", "", None) for g in groups) else 3)
+every = [g for g in groups if g.get("matcher") in ("*", "", None)]
+if not every:
+    sys.exit(3)
+# An entry that names the hook without the copy it runs inside (install.sh's fail-closed folder), or
+# runs the copy without looking for the mark of a whole file (fail_closed.COMPLETE_MARK).
+commands = [h.get("command", "") for g in every for h in g.get("hooks", [])]
+sys.exit(0 if any(".git-hooks/fail-closed/fail_closed.py" in c and "# fail-closed: complete" in c
+                  for c in commands) else 4)
 PY
-        then
-            printf '  %s✓%s agent entry guard registered (%s)\n' "${GRN}" "${NC}" "${settings}"
-        elif [ "$?" -eq 3 ]; then
-            printf '  %s✗%s agent entry guard registered for some tools only (%s) — sends through the others are not judged; run install.sh --claude-settings %s\n' "${RED}" "${NC}" "${settings}" "${settings}"
-            findings=$((findings + 1))
-        elif [ -f "${areas}" ]; then
-            printf '  %s✗%s agent entry guard not registered (%s) — an agent can carry area text out; run install.sh --claude-settings %s\n' "${RED}" "${NC}" "${settings}" "${settings}"
-            findings=$((findings + 1))
-        else
-            printf '  %s-%s agent entry guard not registered (%s) — no areas to keep it inside\n' "${DIM}" "${NC}" "${settings}"
-        fi
+        local registered=$?
+        case "${registered}" in
+            0 | 4)
+                printf '  %s✓%s agent entry guard registered (%s)\n' "${GRN}" "${NC}" "${settings}"
+                [ "${registered}" -eq 0 ] || printf '  %s!%s the entry in %s does not run the guard inside a fail-closed copy it checks is whole: a hook or a copy that is gone or half written can let calls run; run install.sh --claude-settings %s\n' "${YEL}" "${NC}" "${settings}" "${settings}" ;;
+            3)
+                printf '  %s✗%s agent entry guard registered for some tools only (%s) — sends through the others are not judged; run install.sh --claude-settings %s\n' "${RED}" "${NC}" "${settings}" "${settings}"
+                findings=$((findings + 1)) ;;
+            *)
+                if [ -f "${areas}" ]; then
+                    printf '  %s✗%s agent entry guard not registered (%s) — an agent can carry area text out; run install.sh --claude-settings %s\n' "${RED}" "${NC}" "${settings}" "${settings}"
+                    findings=$((findings + 1))
+                else
+                    printf '  %s-%s agent entry guard not registered (%s) — no areas to keep it inside\n' "${DIM}" "${NC}" "${settings}"
+                fi ;;
+        esac
     done
     if [ "${found}" -eq 0 ]; then
         printf '  %s-%s no Claude Code settings found — agent entry guard not registered\n' "${DIM}" "${NC}"

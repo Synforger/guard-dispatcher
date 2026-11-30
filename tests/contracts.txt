@@ -30,6 +30,7 @@ _common/shell_commands.py                   | tests/_common/shell_commands.bats 
 
 # --- the agent's entry guard ---
 agent-hooks/claude-code/area-guard.py       | tests/agent-hooks/claude-code/area-guard.bats               | A session that read inside an area writes, commits, pushes and sends only where that area may go, and no session switches the guards off or around.
+agent-hooks/claude-code/fail_closed.py      | tests/agent-hooks/claude-code/fail-closed.bats              | A guard that cannot judge a call (it raises, runs out of time, is half written or gone, or cannot read areas.txt) refuses it unless the call only reads, and areas.txt can still be mended.
 agent-hooks/claude-code/order.py            | tests/agent-hooks/claude-code/approval.bats                 | A change the guard keeps for the operator passes once, on the operator's yes to the very call shown, from a session that may read where it acts.
 agent-hooks/claude-code/area_roles.py       | tests/agent-hooks/claude-code/area-roles.bats               | A refused read names the role of the area that may read it and how to ask it, and a client is shown only the roles of the areas it reads.
 agent-hooks/claude-code/area-guard.py       | tests/agent-hooks/claude-code/area-settings.bats            | An area's own settings work inside that area only; a line reaching outside is not read and is named.
@@ -74,3 +75,4 @@ scanners/words                              | tests/scanners/words/scanners.bats
 scripts/client-checks.sh                    | tests/scripts/client-checks.bats                            | Each judgement of the guard missing from the client's configuration is printed on a line of its own.
 scripts/doctor.sh                           | tests/scripts/doctor.bats                                   | `doctor.sh --machine` names every repository the guard does not check, to a session only for the areas it reads.
 scripts/install.sh                          | tests/scripts/install.bats                                  | install.sh and bootstrap-machine.sh lay the guard's links and folders on a machine, and doctor.sh finds them in place.
+scripts/self-test.sh                        | tests/scripts/self-test.bats                                | self-test.sh exits 1, naming the call form, when the checkout's entry guard raises, hangs or answers with what is not JSON, and leaves no mark.
