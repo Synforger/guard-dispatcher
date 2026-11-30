@@ -1786,6 +1786,20 @@ write_text() {
     bash_in "${H}" "grep -n someword ${PERSONAL}/README.md"; passed
 }
 
+@test "area-guard: the value grep takes after --exclude-dir and its kind is no folder the walk reads" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    # `org` holds the areas. It stands as a value of an option, or as the search term after one.
+    local command
+    for command in "grep -rn someword --exclude-dir org ${PERSONAL}" \
+                   "grep -rn --exclude org -e someword ${PERSONAL}" \
+                   "grep -rn --include '*.md' org ${PERSONAL}" \
+                   "grep -rn --exclude-from skip.txt org ${PERSONAL}"; do
+        bash_in "${H}" "${command}"; passed || { echo "refused: ${command}"; return 1; }
+    done
+    # the folders the walk is given are read as before
+    bash_in "${H}" "grep -rn --exclude-dir node_modules someword org"; denied
+}
+
 @test "area-guard: a recursive read of a relative folder reads where the command stands after a cd" {
     export GUARD_WORK_FOLDER="${PERSONAL}"
     # from the folder that holds the areas, a walk of `.` after a cd into a folder without areas reads nothing
