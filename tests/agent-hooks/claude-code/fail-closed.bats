@@ -181,6 +181,73 @@ for asked in (None, "5", "100000", "-1", "x"):
     writes_file; passed
 }
 
+# --- a copy that is broken ------------------------------------------------------
+
+# a_refusal_of_the_guard — a call the working guard refuses: a write of one of its settings.
+refused_by_the_guard() {
+    call Write file_path "${GUARD_CONFIG_DIR}/destinations.txt"
+    refused_for "an agent does not write or remove the guard's settings"
+}
+
+# cut <copy> <awk program> — keep the lines of a copy the program prints.
+cut_copy() {
+    local copy="${H}/.git-hooks/fail-closed/$1"
+    awk "$2" "${copy}" > "${copy}.cut"
+    mv "${copy}.cut" "${copy}"
+}
+
+@test "fail-closed: with the copy's read_only.py gone, half written or failing, the hook runs as it is" {
+    local part="${H}/.git-hooks/fail-closed/read_only.py"
+    rm "${part}"
+    refused_by_the_guard
+    writes_file; passed
+    bash "${CLONE}/scripts/install.sh" >/dev/null
+    cut_copy read_only.py 'NR <= 40'
+    refused_by_the_guard
+    printf 'def half(\n# fail-closed: complete\n' > "${part}"
+    refused_by_the_guard
+    printf 'raise RuntimeError("broken")\n# fail-closed: complete\n' > "${part}"
+    refused_by_the_guard
+    # the hook run as it is still refuses what changes anything when it cannot judge
+    raising agent-hooks/claude-code/order.py
+    writes_file; refused_for "RuntimeError at agent-hooks/claude-code/order.py:"
+    reads_file; passed
+}
+
+@test "fail-closed: a copy of fail_closed.py cut where it still parses is passed over for the hook" {
+    # cut before its last lines: python would run it and say nothing
+    cut_copy fail_closed.py '/^if __name__ == "__main__":/ { exit } { print }'
+    refused_by_the_guard
+    writes_file; passed
+    : > "${H}/.git-hooks/fail-closed/fail_closed.py"
+    refused_by_the_guard
+    bash "${CLONE}/scripts/install.sh" >/dev/null
+    printf '%s' "$(cat "${H}/.git-hooks/fail-closed/fail_closed.py")" > "${H}/cut"
+    head -c "$(($(wc -c < "${H}/cut") - 4))" "${H}/cut" > "${H}/.git-hooks/fail-closed/fail_closed.py"
+    refused_by_the_guard
+}
+
+@test "fail-closed: with the clone's read_only.py broken too, a guard that cannot judge refuses every call" {
+    cut_copy read_only.py 'NR <= 40'
+    printf 'def half(\n' > "${CLONE}/agent-hooks/claude-code/read_only.py"
+    refused_by_the_guard
+    raising agent-hooks/claude-code/order.py
+    writes_file; refused_for "RuntimeError at agent-hooks/claude-code/order.py:"
+    call Bash command "ls"; denied
+}
+
+@test "fail-closed: the mark that ends a complete file is one and the same everywhere" {
+    local mark part
+    mark="$(python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import fail_closed; print(fail_closed.COMPLETE_MARK)' \
+        "${CLONE}/agent-hooks/claude-code")"
+    [ "$(sed -n "s/^FAIL_CLOSED_MARK='\(.*\)'$/\1/p" "${CLONE}/scripts/install.sh")" = "${mark}" ]
+    [[ "${COMMAND}" == *"[ \"\$l\" = \"${mark}\" ]"* ]]
+    for part in fail_closed.py read_only.py; do
+        [ "$(tail -n 1 "${CLONE}/agent-hooks/claude-code/${part}")" = "${mark}" ]
+        [ "$(tail -n 1 "${H}/.git-hooks/fail-closed/${part}")" = "${mark}" ]
+    done
+}
+
 # --- the operator's switch ------------------------------------------------------
 
 @test "fail-closed: the operator's switch passes every call, with the hook broken or gone" {
@@ -335,9 +402,9 @@ changes_nothing() {
     for form in "${forms[@]}"; do changes_nothing bash "${form}"; done
 }
 
-@test "fail-closed: a command that changes something is refused, in the shapes the real shell runs one" {
-    # Each of these leaves a file named M... when bash runs it.
-    local forms=(
+# Each of these leaves a file named M... when bash runs it.
+changing_forms() {
+    forms=(
         'touch M' 'ls; touch M' 'ls && touch M' 'false || touch M' 'ls | tee M' 'ls & touch M' $'ls\ntouch M'
         'ls > M' 'ls >> M' 'ls >M' 'ls 2>M' 'ls &> M' 'ls >& M' 'ls >| M' 'ls > /dev/null > M' 'ls >/dev/null/../x; touch M'
         'echo $(touch M)' 'echo "$(touch M)"' 'echo `touch M`' 'echo "`touch M`"' 'cat <(touch M)' '(touch M)'
@@ -348,11 +415,23 @@ changes_nothing() {
         'git -C repo branch M' 'git -C repo tag M; touch M' 'git -c alias.log="!touch M" -C repo log; touch M'
         'o=--output=../M; git -C repo log $o' 'git -C repo log "$(printf -- --output=../M)"'
         'cd sub && touch ../M' '\touch M' '"touch" M' 't=touch; $t M' 'ls;touch M' 'ls>M' 'echo x|dd of=M')
+}
+
+@test "fail-closed: a command that changes something is refused, in the shapes the real shell runs one" {
+    local forms
+    changing_forms
     run judged "${forms[@]}"
     [ "${status}" -eq 0 ]
     local want=""
     for form in "${forms[@]}"; do want+="deny ${form}"$'\n'; done
     diff <(printf '%s' "${want}") <(printf '%s\n' "${output}")
+}
+
+@test "fail-closed: the real shell changes its folder by every shape refused as changing" {
+    local forms
+    # the throwaway home's global hooks come from the clone: gone, they judge none of the shell's commits
+    rm -rf "${CLONE}"
+    changing_forms
     for form in "${forms[@]}"; do
         if changes_nothing bash "${form}"; then echo "bash changes nothing by: ${form}"; return 1; fi
     done
