@@ -242,6 +242,7 @@ cut_copy() {
         "${CLONE}/agent-hooks/claude-code")"
     [ "$(sed -n "s/^FAIL_CLOSED_MARK='\(.*\)'$/\1/p" "${CLONE}/scripts/install.sh")" = "${mark}" ]
     [[ "${COMMAND}" == *"[ \"\$l\" = \"${mark}\" ]"* ]]
+    grep -qF "\"${mark}\" in c" "${CLONE}/scripts/doctor.sh"
     for part in fail_closed.py read_only.py; do
         [ "$(tail -n 1 "${CLONE}/agent-hooks/claude-code/${part}")" = "${mark}" ]
         [ "$(tail -n 1 "${H}/.git-hooks/fail-closed/${part}")" = "${mark}" ]

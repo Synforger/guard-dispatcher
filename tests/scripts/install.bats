@@ -411,8 +411,17 @@ JSON
     run bash "${H}/.git-hooks/doctor.sh"
     [ "${status}" -eq 0 ]
     [ "$(printf '%s\n' "${output}" | grep -c 'fail-closed')" -eq 1 ]
-    [[ "${output}" == *"the entry in ${H}/.claude/settings.json does not run the guard inside its fail-closed copy"* ]]
+    [[ "${output}" == *"the entry in ${H}/.claude/settings.json does not run the guard inside a fail-closed copy"* ]]
     [[ "${output}" == *"agent entry guard registered (${H}/.claude/settings.json)"* ]]
+
+    # an entry that runs the copy without looking for its mark
+    cat > "${H}/.claude/settings.json" <<'JSON'
+{"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command",
+  "command": "f=\"$HOME/.git-hooks/agent-hooks/claude-code/area-guard.py\"; s=\"$HOME/.git-hooks/fail-closed/fail_closed.py\"; [ -f \"$s\" ] && exec python3 \"$s\" \"$f\"; exec python3 \"$f\""}]}]}}
+JSON
+    run bash "${H}/.git-hooks/doctor.sh"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"does not run the guard inside a fail-closed copy"* ]]
 }
 
 @test "doctor: without areas, an unregistered agent guard is only noted" {
