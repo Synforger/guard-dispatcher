@@ -338,23 +338,109 @@ for d in ROOTS: list(os.walk(d))' \
     done
 }
 
-@test "code walks: the folder the code runs in, walked by itself, is not counted" {
-    # Run from the home folder, which holds the area.
+@test "code walks: the folder the code runs in, walked by itself, is read under" {
+    # Run from the home folder, which holds the area. (A committed script of an agent's tools is
+    # left out: agent-tooling.bats.)
     local line
     for line in 'list(os.walk("."))' 'list(os.walk("./"))' 'list(Path(".").rglob("*"))' 'list(Path().rglob("*"))' \
                 'list(Path.cwd().rglob("*"))' 'list(os.walk(os.getcwd()))' 'list(os.walk(os.path.abspath(".")))' \
                 '[open(n) for n in os.listdir()]' 'list(glob.glob("**", recursive=True))' \
                 '[p.read_text() for p in Path(".").glob("**/journal/*.md")]'; do
         walks "${line}"
-        bash_in "python3 ${WORK}/s.py" "${H}"; passed || { echo "counted: ${line}"; return 1; }
+        bash_in "python3 ${WORK}/s.py" "${H}"; refused || { echo "not counted: ${line}"; return 1; }
+        bash_in "python3 s.py"; passed || { echo "counted where no area is: ${line}"; return 1; }
     done
-    # A folder below it, a folder moved to, and the folder handed to the code as a word count as before.
+    # A folder below it, a folder moved to, and the folder handed to the code as a word count too.
     walks 'list(os.walk("./org"))'
     bash_in "python3 ${WORK}/s.py" "${H}"; refused
     walks 'NAMED = Path.home() / "org"' 'os.chdir(NAMED); list(os.walk("."))'
     bash_in "python3 ${WORK}/s.py" "${H}"; refused
     walks 'list(os.walk(sys.argv[1]))'
     bash_in "python3 ${WORK}/s.py ." "${H}"; refused
+}
+
+# --- going down one level at a time, and the calls that open a document -------
+
+@test "code walks: a listing pointed at what a listing gave walks, whatever the code does with it" {
+    local line
+    for line in '[openpyxl.load_workbook(f) for d in Path(A).iterdir() for s in d.iterdir() for f in s.iterdir()]' \
+                'for d in Path(A).iterdir(): print([p.name for p in d.iterdir()])' \
+                'for d in os.listdir(A): print(os.listdir(os.path.join(A, d)))' \
+                'tops = sorted(Path(A).iterdir())
+for top in tops: print(list(top.glob("*")))' \
+                'with os.scandir(A) as entries:
+    for entry in entries: print(os.listdir(entry.path))' \
+                'def look(d):
+    for p in d.iterdir(): look(p)
+look(Path(A))' \
+                'todo = [Path(A)]
+while todo:
+    for p in todo.pop().iterdir(): todo.append(p)' \
+                'def below(d): return list(d.iterdir())
+for d in below(Path(A)): print(list(d.iterdir()))' \
+                'print(list(map(os.listdir, [os.path.join(A, d) for d in os.listdir(A)])))' \
+                'for d in glob.glob(A + "/*"): print(glob.glob(d + "/*"))'; do
+        walks 'A = str(Path.home() / "org")' "${line}"
+        bash_in "python3 s.py"; refused || { echo "not counted: ${line}"; return 1; }
+    done
+    bash_in "python3 -c \"from pathlib import Path; [openpyxl.load_workbook(f) for d in Path('org').iterdir() for s in d.iterdir() for f in s.iterdir()]\"" "${H}"
+    refused
+}
+
+@test "code walks: names listed one level at a time, from folders the code names, walk nothing" {
+    local line
+    for line in 'print([p.name for p in Path(A).iterdir()])' \
+                'print(os.listdir(A), os.listdir(os.path.join(A, "agents")))' \
+                'names = os.listdir(A)
+print(sorted(names), [n.upper() for n in names])' \
+                'for d in ["x", "y"]: print(glob.glob(os.path.join(A, d, "*")))'; do
+        walks 'A = str(Path.home() / "org")' "${line}"
+        bash_in "python3 s.py"; passed || { echo "counted: ${line}"; return 1; }
+    done
+    bash_in "python3 -c \"from pathlib import Path; print([p.name for p in Path('org').iterdir()])\"" "${H}"; passed
+}
+
+@test "code walks: a listing of one level walks when the code opens documents or starts a program" {
+    local line
+    for line in 'import openpyxl
+[openpyxl.load_workbook(p) for p in Path(A).iterdir()]' \
+                'from openpyxl import load_workbook
+[load_workbook(p) for p in Path(A).iterdir()]' \
+                'from pptx import Presentation
+[Presentation(p) for p in Path(A).iterdir()]' \
+                'import docx
+[docx.Document(p) for p in Path(A).iterdir()]' \
+                'import pandas as pd
+[pd.read_excel(p) for p in Path(A).iterdir()]' \
+                'import sqlite3
+[sqlite3.connect(p) for p in Path(A).iterdir()]' \
+                'import json
+[json.load(p) for p in Path(A).iterdir()]' \
+                'import csv
+[csv.reader(p) for p in Path(A).iterdir()]' \
+                'from csv import DictReader
+[DictReader(p) for p in Path(A).iterdir()]' \
+                'from PIL import Image
+[Image.open(p) for p in Path(A).iterdir()]' \
+                'import fitz
+[fitz.open(p) for p in Path(A).iterdir()]' \
+                'import pdfplumber
+[pdfplumber.open(p) for p in Path(A).iterdir()]' \
+                'from pypdf import PdfReader
+[PdfReader(p) for p in Path(A).iterdir()]' \
+                'import zipfile
+[zipfile.ZipFile(p) for p in Path(A).iterdir()]' \
+                'import tarfile
+[tarfile.open(p) for p in Path(A).iterdir()]' \
+                '[shutil.copyfile(p, "x") for p in Path(A).iterdir()]' \
+                'import subprocess
+[subprocess.run(["cat", p]) for p in Path(A).iterdir()]' \
+                'import subprocess
+subprocess.check_output(["cat", *Path(A).iterdir()])' \
+                '[os.system(f"cat {p}") for p in Path(A).iterdir()]'; do
+        walks 'A = Path.home() / "org"' "${line}"
+        bash_in "python3 s.py"; refused || { echo "not counted: ${line}"; return 1; }
+    done
 }
 
 # --- a glob that matches more than is looked at ------------------------------
