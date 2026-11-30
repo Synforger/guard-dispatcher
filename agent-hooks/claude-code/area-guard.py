@@ -1197,6 +1197,9 @@ WORD, STRING_OF_CODE, FED_LINE = "word", "string", "line"
 #: Options whose value is held against the names a walk meets (`--exclude-dir=x`, `--include x`), and
 #: those of `find` (`-name x`, `-path x`): nothing is read by such a value as a name.
 MATCHED_AGAINST = frozenset({"--exclude", "--exclude-dir", "--include"})
+#: Subcommands whose arguments name a tier of an agent, not a file: `tabs open projects/<tier>` reads
+#: nothing, though from the agent's root the tier's name is spelled as the relative path of its folder.
+TIER_NAMES = {"tabs": frozenset({"open"})}
 FIND_MATCHED_AGAINST = frozenset({"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex",
                                   "-iregex"})
 
@@ -1258,12 +1261,13 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
         # A command that begins with a dash is what a `\\(` of a find's expression cut off.
         find = tool == "find" or tool.startswith("-")
         matched = MATCHED_AGAINST | (FIND_MATCHED_AGAINST if find else frozenset())
+        tiers = len(rest) > 1 and rest[1] in TIER_NAMES.get(tool, frozenset())
         for at, word in enumerate(words):
             if code:                            # the code after `-c` / `-e`: read as what it is
                 yield from handed(tool, word, here)
             else:
                 pattern = word.split("=", 1)[0] in matched or (at > 0 and words[at - 1] in matched)
-                yield Said(word, here, None if pattern or at >= labels else WORD)
+                yield Said(word, here, None if pattern or at >= labels or (tiers and at >= first) else WORD)
                 for m in SUBSTITUTION.finditer(word) if depth < NESTED else []:
                     yield from said(m.group(1) or m.group(2) or "", here, depth + 1)
             code = not code and at >= first and (word in flags or (shell and bool(re.fullmatch(r"-[A-Za-z]*c", word))))

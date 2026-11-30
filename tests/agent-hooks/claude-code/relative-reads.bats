@@ -63,6 +63,11 @@ all() {
         'git show HEAD:projects/acme/plan.txt' 'git -C projects/acme log -1'
 }
 
+@test "relative reads: a tier named to tabs open is a tier, not a file, and a file handed to tabs is read" {
+    all passed 'tabs open projects/acme' 'tabs open projects/acme/subprojects/x'
+    all refused 'tabs send someone projects/acme/plan.txt' 'tabs new title projects/acme/plan.txt'
+}
+
 @test "relative reads: a relative name is read from where the command stands when it reaches the word" {
     all refused 'cd projects; cat acme/plan.txt' '(cd projects; cat acme/plan.txt)' \
         'cd projects && grep -r client acme' 'bash -c "cd projects && cat acme/plan.txt"' \
