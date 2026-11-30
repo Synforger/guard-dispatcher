@@ -2515,8 +2515,7 @@ RECURSIVE_COPIES = {"cp", "rsync", "scp", "zip", "tar", "ditto"}
 # Options that take the next word as their value, by program: that word is no folder to read.
 VALUED = {
     "grep": {"-e", "-f", "-m", "-A", "-B", "-C", "-d", "-D", "--regexp", "--file", "--max-count",
-             "--after-context", "--before-context", "--context", "--directories", "--devices",
-             "--exclude", "--exclude-dir", "--exclude-from", "--include"},
+             "--after-context", "--before-context", "--context", "--directories", "--devices"},
     "rg": {"-e", "-f", "-g", "-t", "-T", "-m", "-A", "-B", "-C", "-j", "-M", "-E", "--regexp", "--file",
            "--glob", "--iglob", "--type", "--type-not", "--max-count", "--threads", "--encoding"},
     "find": set(),
