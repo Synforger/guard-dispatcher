@@ -120,8 +120,18 @@ hooks_path_is_set || git config --global core.hooksPath "${TARGET_DIR}"
 # what changes anything, while the clone is being updated or after it is gone. A copy that already
 # reads as the clone's is left as it is; another is written beside its place and renamed over it, so no
 # session reads it half written. read_only.py goes first: fail_closed.py imports it.
+# A whole file ends with the mark (fail_closed.COMPLETE_MARK); one that does not (a clone caught half
+# way through an update) is not copied, and the copies in place stay.
+FAIL_CLOSED_MARK='# fail-closed: complete'
 FALLBACK_DIR="${TARGET_DIR}/fail-closed"
 mkdir -p "${FALLBACK_DIR}"
+for part in read_only.py fail_closed.py; do
+    src="${GUARD_ROOT}/agent-hooks/claude-code/${part}"
+    if [ "$(tail -n 1 "${src}")" != "${FAIL_CLOSED_MARK}" ]; then
+        echo "error: ${src} is not complete (its last line is not '${FAIL_CLOSED_MARK}'); run install.sh again" >&2
+        exit 1
+    fi
+done
 for part in read_only.py fail_closed.py; do
     src="${GUARD_ROOT}/agent-hooks/claude-code/${part}"
     dst="${FALLBACK_DIR}/${part}"
@@ -148,11 +158,13 @@ MSG
 # valid whichever clone was installed last. It runs inside the copy of
 # fail_closed.py, which refuses what changes anything when the hook cannot judge
 # a call, is half written, or is missing (the checkout was removed, or predates
-# agent-hooks/). With no copy (a machine this installer has not run on) the entry
-# runs the hook as it is, and passes silently when that is missing too: Claude
-# Code reads a failing hook's exit 2 as a refusal, which would stop every tool
-# call. doctor.sh reports the missing hook.
-AGENT_HOOK_COMMAND='f="$HOME/.git-hooks/agent-hooks/claude-code/area-guard.py"; s="$HOME/.git-hooks/fail-closed/fail_closed.py"; [ -f "$s" ] && exec python3 "$s" "$f"; [ -f "$f" ] || exit 0; exec python3 "$f"'
+# agent-hooks/). The copy runs only when its last line is the mark of a whole
+# file, read with the shell's own commands, so a copy cut short is passed over.
+# With no whole copy (a machine this installer has not run on) the entry runs the
+# hook as it is, and passes silently when that is missing too: Claude Code reads a
+# failing hook's exit 2 as a refusal, which would stop every tool call. doctor.sh
+# reports the missing hook and a copy that differs.
+AGENT_HOOK_COMMAND='f="$HOME/.git-hooks/agent-hooks/claude-code/area-guard.py"; s="$HOME/.git-hooks/fail-closed/fail_closed.py"; l=; if [ -f "$s" ]; then while IFS= read -r line; do l=$line; done < "$s"; fi; [ "$l" = "'"${FAIL_CLOSED_MARK}"'" ] && exec python3 "$s" "$f"; [ -f "$f" ] || exit 0; exec python3 "$f"'
 # The files a call leaves for the operator to hand to people are judged after it, whether it
 # succeeded or failed (agent-hooks/claude-code/handed.py).
 AFTER_CALL_COMMAND='f="$HOME/.git-hooks/agent-hooks/claude-code/handed.py"; [ -f "$f" ] || exit 0; exec python3 "$f"'

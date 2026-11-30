@@ -3,6 +3,9 @@
 fail_closed.py asks it. Pure: it reads no file and imports no other part of the guard, so it answers
 when those are broken or gone, and install.sh copies it outside the clone as it is.
 
+The last line is the mark of a complete file (fail_closed.COMPLETE_MARK): what comes before it is
+all there. Keep it last.
+
 It knows a short list and nothing else. A call, a word or a piece of shell syntax it does not know
 makes the answer no: a read refused here is asked again once the guard is mended, a write passed
 here is never judged.
@@ -242,3 +245,4 @@ def _writes_or_runs(word: str) -> bool:
     name = word.split("=", 1)[0]
     return len(name) >= SHORTEST_CUT_OPTION and name.startswith("--") and \
         any(option.startswith(name) for option in GIT_OPTIONS_REFUSED)
+# fail-closed: complete
