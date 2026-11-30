@@ -1,6 +1,7 @@
 """Whether code a command runs is a script an agent keeps among its tools, as that agent committed
-it, for the entry guard (`area-guard.py`, left_out): the walk such a script makes of the folder it
-is run in is not counted as a read of it.
+it, for the entry guard (`area-guard.py`): such a script looks over where it is run, so neither the
+walk its Python code makes of that folder (left_out) nor the relative names its shell code writes
+(named_stretches) are counted as reads.
 
 Such a script is a file under `<agents folder>/<agent>/.tooling/`, in the agent's own git
 repository, and the code is what the repository's HEAD holds for it. A file changed since, one the

@@ -119,3 +119,51 @@ python3 .tooling/x.py"; refused
     bash_in 'python3 .tooling/z.py projects'; refused
     bash_in 'python3 .tooling/z.py rules'; passed
 }
+
+# --- the relative names a shell script of the tools writes -------------------
+
+LOOKS='for d in projects/*/; do [ -f "$d/_README.md" ] || echo "no readme: $d"; done'
+
+# looks_script — commit `.tooling/x.sh`, which looks over the projects of the folder it is run in.
+looks_script() {
+    printf '%s\n' "${LOOKS}" > "${AGENT}/.tooling/x.sh"
+    commit_tools "${AGENT}"
+}
+
+@test "agent tooling: a committed shell script of an agent's tools names files from where it is run" {
+    looks_script
+    local command
+    for command in 'bash .tooling/x.sh' "bash ${AGENT}/.tooling/x.sh" 'source .tooling/x.sh' \
+                   'bash < .tooling/x.sh' "cd ${AGENT} && bash .tooling/x.sh"; do
+        bash_in "${command}"; passed || { echo "counted: ${command}"; return 1; }
+    done
+}
+
+@test "agent tooling: those names count once the script is changed, written to, or not the agent's" {
+    looks_script
+    bash_in "cat >> .tooling/x.sh <<'EOF'
+echo done
+EOF
+bash .tooling/x.sh"; refused
+    cp "${AGENT}/.tooling/x.sh" "${AGENT}/_scratch/y.sh"
+    bash_in 'bash _scratch/y.sh'; refused
+    printf 'echo done\n' >> "${AGENT}/.tooling/x.sh"
+    bash_in 'bash .tooling/x.sh'; refused
+}
+
+@test "agent tooling: the same line written into the command is counted" {
+    bash_in "${LOOKS}"; refused
+    bash_in "bash -c '${LOOKS}'"; refused
+    bash_in "bash <<'EOF'
+${LOOKS}
+EOF"; refused
+}
+
+@test "agent tooling: a committed shell script is held to the paths it spells whole, and to what it runs" {
+    printf 'cat ~/platform/agents/helper/projects/acme/plan.txt\n' > "${AGENT}/.tooling/whole.sh"
+    printf 'bash _scratch/y.sh\n' > "${AGENT}/.tooling/runs.sh"
+    commit_tools "${AGENT}"
+    printf '%s\n' "${LOOKS}" > "${AGENT}/_scratch/y.sh"
+    bash_in 'bash .tooling/whole.sh'; refused
+    bash_in 'bash .tooling/runs.sh'; refused
+}

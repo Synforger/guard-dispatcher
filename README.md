@@ -670,9 +670,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   code written into the command or of the shell code it runs, and a line fed
   to a program. It counts only where it names something that is there now, so a
   word that is no path names nothing. What a walk holds the names it meets
-  against (`--exclude`, `--include`, `find -name` / `-path`) is no name, and
-  neither is a relative string of a script file in another language than the
-  shell's.
+  against (`--exclude`, `--include`, `find -name` / `-path`, a `case`
+  label) is no name, and neither is a relative string of a script file in
+  another language than the shell's, or a relative name in the shell code of a
+  script of an agent's own tools as committed (below).
 
   A path inside a sentence is text, and names nothing: a commit message, a
   line of a note being written, a replacement string (`"the format is kept in
@@ -716,8 +717,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   command names is. The folder the code runs in, walked by itself (`.`,
   `Path.cwd()`), counts as any other, but for a script of an agent's own tools:
   a file under `<platform>/agents/<agent>/.tooling/` whose code is what the
-  agent's repository holds for it at `HEAD` (such a script looks over where it
-  is run). A script changed since, one the repository does not hold, one the
+  agent's repository holds for it at `HEAD`. Such a script looks over where it
+  is run: the walk its Python code makes of that folder is not counted, nor are
+  the relative names its shell code writes (an absolute or home path it names
+  counts). A script changed since, one the repository does not hold, one the
   same command writes to and code written into the command are no such script,
   and a folder the command hands the code counts either way. Where a
   folder walked cannot be put together (`sys.argv`, `__file__`, what a call

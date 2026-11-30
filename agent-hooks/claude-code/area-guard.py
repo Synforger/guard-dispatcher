@@ -1296,15 +1296,20 @@ def mentioned_paths(command: str, areas, cwd: str) -> list[Path]:
 
 
 @functools.lru_cache(maxsize=None)
-def named_stretches(command: str, cwd: str, depth: int = 0) -> tuple[Said, ...]:
+def named_stretches(command: str, cwd: str, depth: int = 0, relative: bool = True) -> tuple[Said, ...]:
     """Each stretch that can name a file, of a Bash command (said) and of the code of a file it runs
     (ran_scripts): a shell script's as a command's, other code's as code written into the command,
     but for its relative strings, which name a file only where its calls reach (walked_reads).
-    A call of the hook reads each command line from each folder once, and gives each stretch once."""
-    stretches = list(said(command, cwd))
-    for program, code, here in ran_scripts(command, cwd) if depth < NESTED else []:
+    Without `relative`, nothing the command itself writes names a file by a relative name: the code
+    of a script of an agent's tools as that agent committed it (agent_tooling), which looks over
+    where it is run. A file such a script runs is held to its own. A call of the hook reads each
+    command line from each folder once, and gives each stretch once."""
+    stretches = [each if relative else each._replace(kind=None) for each in said(command, cwd)]
+    for program, code, here, _, file in ran_scripts_with_arguments(command, cwd) if depth < NESTED else []:
         if SHELL_CODE.fullmatch(program):
-            stretches += named_stretches(code, here, depth + 1)
+            committed = file is not None \
+                and agent_tooling.is_committed_script(file, code, guard_places.agents_folder())
+            stretches += named_stretches(code, here, depth + 1, not committed)
         else:
             stretches += [Said(stretch, here) for stretch, _ in literals(code, globs=True)]
     return tuple(dict.fromkeys(stretches))
@@ -2070,15 +2075,22 @@ def ran_scripts(command: str, cwd: str, depth: int = 0, *, fed_only: bool = Fals
     return [found[:3] for found in ran_scripts_with_arguments(command, cwd, depth, fed_only=fed_only)]
 
 
+#: A file of code a command runs, as ran_scripts_with_arguments gives it: (the program the code is
+#: read as, the code, the folder it runs in, the words it is handed, the file it was read from --
+#: None for code read from several).
+Ran = tuple[str, str, str, list[str], Path | None]
+
+
 @functools.lru_cache(maxsize=None)
 def ran_scripts_with_arguments(command: str, cwd: str, depth: int = 0, *,
-                               fed_only: bool = False) -> tuple[tuple[str, str, str, list[str]], ...]:
-    """ran_scripts, and the words the command hands each file as its arguments. A call of the hook
-    reads each command line from each folder once, and names each file run the same way once."""
+                               fed_only: bool = False) -> tuple[Ran, ...]:
+    """ran_scripts, and the words the command hands each file as its arguments and the file the code
+    was read from. A call of the hook reads each command line from each folder once, and names each
+    file run the same way once."""
     written = spell_home(in_run_order(command))
     line, _ = split_heredocs(written)
     steps = read_steps(line, written=written)
-    found: list[tuple[str, str, str, list[str]]] = []
+    found: list[Ran] = []
     standing = Standing(cwd)
     for index, (words, redirects, _, ended_by) in enumerate(steps):
         rest, lines, nested = program_words(words)
@@ -2089,8 +2101,9 @@ def ran_scripts_with_arguments(command: str, cwd: str, depth: int = 0, *,
             fed = fed_files(redirects, steps[index - 1] if index else None)
             # `fed_only` keeps the code a program reads from files: it is handed none by its words.
             if not fed_only or (fed and script_files.ran_from_disk(rest, here) is None):
-                found += [(*script[:2], here, script[2])
-                          for script in script_files.ran_with_arguments(rest, here, fed)]
+                readings = script_files.ran_with_arguments(rest, here, fed)
+                file = script_files.file_of(rest, here, fed) if readings else None
+                found += [(*script[:2], here, script[2], file) for script in readings]
             if script_files.ran_from_disk(rest, here, fed) is None and depth < NESTED and SHELL_CODE.fullmatch(tool):
                 codes = [rest[at + 1] for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
                 for code in codes:
@@ -2364,7 +2377,7 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
             paths.append(resolved)
             orders.append(FolderOrder(resolved, written, RECORDS))
 
-    for program, code, here, words in ran_scripts_with_arguments(command, cwd):
+    for program, code, here, words, _ in ran_scripts_with_arguments(command, cwd):
         if not any(guarded(word, here) for word in script_arguments.candidates(words)):
             continue
         if SHELL_CODE.fullmatch(program):
