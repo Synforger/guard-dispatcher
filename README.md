@@ -606,6 +606,12 @@ the current folder's remote — never the folder the command was typed in:
 | private with no local clone, visibility unknown, or not determinable (a gist, `gh repo create`) | outside every area (fail-closed) |
 | not on GitHub (a local path, another host) | where the sending repository lives |
 
+A URL is GitHub's when its host is `github.com` or `ssh.github.com`, or, over
+ssh, an alias that `ssh -G` resolves to one of them (over https only
+`github.com`). Any other host, however it is spelled
+(`github.evil.example`), is not GitHub, and neither is an alias ssh cannot
+resolve.
+
 Visibility is asked without credentials first (only a public repository
 answers), then as each account `gh` holds, and remembered for ten minutes.
 
