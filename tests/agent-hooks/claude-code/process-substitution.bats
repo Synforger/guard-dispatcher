@@ -62,6 +62,18 @@ denied() {
     bash_in "cat < <(cat ${CASE}/plan.txt)"; denied "reads inside client"
 }
 
+@test "process substitution: the commands inside it read from the folder a cd inside it moves them to" {
+    # `agents`, from the folder above the agent's, holds the client's folder.
+    local command
+    for command in "diff <(cd ${H}/org && grep -rn client agents) rules/always.md" \
+                   "diff <((cd ${H}/org; grep -rn client agents)) rules/always.md" \
+                   "cat < <(cd ${H}/org && grep -rn client agents)"; do
+        bash_in "${command}"; denied "reads inside client" || { echo "not refused: ${command}"; return 1; }
+    done
+    # past the `)`, the command stands where it stood: `agents` is nothing there
+    bash_in "diff <(cd ${H}/org && true) rules/always.md; grep -rn client agents"; passed
+}
+
 @test "process substitution: what follows it is still judged as what its command does" {
     # The destination of a copy stands after the substitution: here a setting of the guard.
     bash_in 'cp <(cat rules/always.md) ~/.config/guard/areas.txt'; denied "does not write or remove"
