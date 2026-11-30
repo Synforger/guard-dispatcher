@@ -662,12 +662,25 @@ step earlier, before each tool call, from the same `areas.txt`:
   - a line of a heredoc or here-string fed to anything else, which may list
     files (`xargs cat`, `while read f`).
 
+  A relative name counts as the absolute one does, read from the folder the
+  command stands in when it reaches the word (`cd`, `pushd` / `popd` move it;
+  a `( … )` subshell and a process substitution `<( … )` / `>( … )` give the
+  place back): a word, what follows an option, a variable or an upload in a
+  word (`--file=a`, `-d @a`, `rev:a`), a brace or a glob, a whole string of
+  code written into the command or of the shell code it runs, and a line fed
+  to a program. It counts only where it names something that is there now, so a
+  word that is no path names nothing. What a walk holds the names it meets
+  against (`--exclude`, `--include`, `find -name` / `-path`) is no name, and
+  neither is a relative string of a script file in another language than the
+  shell's.
+
   A path inside a sentence is text, and names nothing: a commit message, a
   line of a note being written, a replacement string (`"the format is kept in
   <path> now"`). Nothing opens it, so writing about an area is not reading it.
 
-  A read that walks a folder reads inside every area whose root lies under
-  it: a recursive `grep` (`-r`, `-R`, `--recursive`), `rg` / `ag` / `ack`, a
+  A read that walks a folder reads inside the areas the folder lies in and
+  every area whose root lies under it: a recursive `grep` (`-r`, `-R`,
+  `--recursive`), `rg` / `ag` / `ack`, a
   `find` that runs a command on what it finds (`-exec`, `-ok`, or `| xargs`),
   a recursive copy (`cp -R`, `rsync`, `tar`, `zip -r`), and a `Grep` call,
   each on the folders it is given or on its working directory. A relative
@@ -687,8 +700,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   here-string fed to Python). It walks when it goes down into folders (`os.walk`,
   `os.fwalk`, a path's `walk` or `rglob`, `shutil.copytree`, `shutil.make_archive`,
   a glob with `**` or `recursive=True`), or lists one level (`os.listdir`,
-  `os.scandir`, `iterdir`) or globs and also reads what files hold (`open`,
-  `read_text`, `read_bytes`, `shutil.copy`): a listing of names alone reads no
+  `os.scandir`, `iterdir`) or globs and then either goes down with it, pointing
+  a listing at what a listing gave, or also reads what files hold (`open`,
+  `read_text`, `read_bytes`, a copy of a file, a call that opens a document, a
+  table or an archive such as `openpyxl.load_workbook`, `pandas.read_*` or
+  `zipfile.ZipFile`, or one that starts a program, `subprocess.run`): a listing
+  of names alone, one level from folders the code names, reads no
   area. The folders are those the walking calls are pointed at, put together from
   what the code holds (strings, the home folder, `Path(...)`, `os.path.join`,
   `joinpath`, `/`, the default behind an environment variable, and the values its
@@ -697,7 +714,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   code only builds other paths from is not one. A glob that goes down counts the
   folder it starts in; one that does not is matched against the files, as a glob a
   command names is. The folder the code runs in, walked by itself (`.`,
-  `Path.cwd()`), is not counted, unless the command hands it to the code. Where a
+  `Path.cwd()`), counts as any other, but for a script of an agent's own tools:
+  a file under `<platform>/agents/<agent>/.tooling/` whose code is what the
+  agent's repository holds for it at `HEAD` (such a script looks over where it
+  is run). A script changed since, one the repository does not hold, one the
+  same command writes to and code written into the command are no such script,
+  and a folder the command hands the code counts either way. Where a
   folder walked cannot be put together (`sys.argv`, `__file__`, what a call
   returns), every folder the code names standing by itself counts too (not in a
   comment or a docstring). Not read: what a module the code imports walks, and code
