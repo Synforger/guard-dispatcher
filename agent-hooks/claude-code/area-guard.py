@@ -511,12 +511,9 @@ def inside(path: Path, name: str, areas) -> bool:
 def repo_root(path: Path) -> Path | None:
     """The git repository `path` lies in, or None when it lies in none; path_checks.Unjudged when the
     file system cannot say, as no repository is the answer under which anything may be written."""
-    try:
-        d = path if path.is_dir() else path.parent
-        while not d.exists() and d != d.parent:
-            d = d.parent
-    except (OSError, ValueError) as error:
-        raise path_checks.Unjudged from error
+    d = path if path_checks.kind(path) == path_checks.FOLDER else path.parent
+    while path_checks.kind(d) is None and d != d.parent:
+        d = d.parent
     import subprocess   # loaded where it is used, here and below: most calls ask git nothing
     r = subprocess.run(["git", "-C", str(d), "rev-parse", "--show-toplevel"],
                        capture_output=True, text=True)
@@ -3633,9 +3630,9 @@ def handoff_commit_refusal(repo: Path, areas, scope: commit_scope.CommitScope | 
             tracked = subprocess.run(["git", "-C", str(top), "ls-files", "--error-unmatch", str(path)],
                                      capture_output=True).returncode == 0
             try:
-                if path.is_file() and not tracked:
+                if path_checks.kind(path) == path_checks.FILE and not tracked:
                     text += "\n" + path.read_text(encoding="utf-8", errors="replace")
-            except (OSError, ValueError):
+            except (path_checks.Unjudged, OSError, ValueError):
                 return f"{path} cannot be read, so what it holds cannot be scanned"
         if why := handoff_refusal(folder, text, areas):
             return why

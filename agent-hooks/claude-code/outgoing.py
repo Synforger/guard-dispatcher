@@ -800,12 +800,13 @@ def local_payload(ref: str, cwd: str, send_scan: Path) -> tuple[str, list[tuple[
     path = Path(os.path.expanduser(ref))
     path = path if path.is_absolute() else Path(cwd) / path
     try:
-        if path.is_dir():
-            return "", [(path, "a folder")]
-        if not path.is_file():
-            return "", []
-    except (OSError, ValueError):
+        found = path_checks.kind(path)
+    except path_checks.Unjudged:
         return "", [(path, "a path that cannot be read")]
+    if found == path_checks.FOLDER:
+        return "", [(path, "a folder")]
+    if found != path_checks.FILE:
+        return "", []
     text, why = file_text(path, send_scan)
     return (text, []) if text is not None else ("", [(path, why)])
 
