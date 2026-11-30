@@ -1587,7 +1587,10 @@ names (which takes added openings with no grant) and taking away a folder that
 holds one. Anything but a `>`, `>>` or `include` line there is not read, so it
 never orders or approves. `include <file>` there reads the `>` and `>>` lines of another file,
 one level deep: a client keeps the openings of everything it types in its own
-repository and adds one with no hand on the machine.
+repository and adds one with no hand on the machine. An include is read only
+when it names a regular file that reads as text, and a `>` or `>>` line only
+when its opening holds at least 12 characters; adding a line that would not be
+read needs the yes.
 
 ```
 # openings.txt
