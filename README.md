@@ -681,6 +681,33 @@ step earlier, before each tool call, from the same `areas.txt`:
   code the command hands to a program is read as that code written into the
   command (see *A script in a file* below).
 
+  Python code walks folders itself, so the folders it walks are read the same way:
+  the areas whose roots lie under them, and the transcripts under them (below). The
+  code is the one the command runs (a script file, `python3 -c`, a heredoc or a
+  here-string fed to Python). It walks when it goes down into folders (`os.walk`,
+  `os.fwalk`, a path's `walk` or `rglob`, `shutil.copytree`, `shutil.make_archive`,
+  a glob with `**` or `recursive=True`), or lists one level (`os.listdir`,
+  `os.scandir`, `iterdir`) or globs and also reads what files hold (`open`,
+  `read_text`, `read_bytes`, `shutil.copy`): a listing of names alone reads no
+  area. The folders are those the walking calls are pointed at, put together from
+  what the code holds (strings, the home folder, `Path(...)`, `os.path.join`,
+  `joinpath`, `/`, the default behind an environment variable, and the values its
+  names are given; a relative one is read from where the command stands), and those
+  among the words the command hands the code (`python3 walk.py a`). A folder the
+  code only builds other paths from is not one. A glob that goes down counts the
+  folder it starts in; one that does not is matched against the files, as a glob a
+  command names is. The folder the code runs in, walked by itself (`.`,
+  `Path.cwd()`), is not counted, unless the command hands it to the code. Where a
+  folder walked cannot be put together (`sys.argv`, `__file__`, what a call
+  returns), every folder the code names standing by itself counts too (not in a
+  comment or a docstring). Not read: what a module the code imports walks, and code
+  of another language.
+
+  A glob names the first 64 files it matches; one that matches more, in a command or
+  in code, also reads everything under the folder it starts in (`~/a` for
+  `~/a/*/*.md`). A pattern globbed from the home folder in code
+  (`Path.home().glob("*/a.md")`) is such a glob.
+
   A command that only checks the paths it names marks nothing either: `test`,
   `[ … ]`, `stat`, `realpath`, `readlink` or `ls -d` run on its own, every
   argument literal (no second command, pipe, redirect, substitution, glob or

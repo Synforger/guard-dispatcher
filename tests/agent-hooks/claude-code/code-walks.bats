@@ -1,0 +1,496 @@
+#!/usr/bin/env bats
+# agent-hooks/claude-code/area-guard.py — a folder the Python code of a command walks under is read as
+# every file under it, as a folder a recursive grep is given is: the roots of the areas inside it,
+# and the conversation records inside it.
+#
+# A throwaway HOME holds a client's folder deep under a company's tree, the record of a session that
+# read the client, and the folder of a session that works in no area.
+
+load ../../_internal/helpers
+
+HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
+RECORD_ID="0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d"
+
+setup() {
+    H="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)/home"
+    AGENTS="${H}/org/agents"
+    CASE="${AGENTS}/team/projects/acme"
+    WORK="${H}/work"
+    mkdir -p "${CASE}/received" "${WORK}/src/deep" "${H}/.claude/projects/-work" "${H}/out"
+    printf 'client value 12.3456\n' > "${CASE}/received/memo.md"
+    printf 'own notes\n' > "${WORK}/src/deep/notes.md"
+
+    export HOME="${H}"
+    export GUARD_CONFIG_DIR="${H}/.config/guard"
+    export GUARD_CORPUS_CACHE="${H}/.cache/guard-corpus"
+    export AREA_GUARD_STATE="${H}/state"
+    unset GIT_CONFIG_GLOBAL
+    mkdir -p "${GUARD_CONFIG_DIR}" "${AREA_GUARD_STATE}"
+    printf 'client ~/org/agents/team/projects/acme\n' > "${GUARD_CONFIG_DIR}/areas.txt"
+
+    printf '{"type": "user", "message": {"content": "notes of the session"}}\n' \
+        > "${H}/.claude/projects/-work/${RECORD_ID}.jsonl"
+    printf '{"areas": ["client"], "tabs": {}}\n' > "${AREA_GUARD_STATE}/${RECORD_ID}.json"
+
+    # The session under test works in a folder of no area: it reads inside none.
+    export GUARD_WORK_FOLDER="${WORK}"
+}
+
+# bash_in <command> [cwd] [session] — run the hook on one Bash call.
+bash_in() {
+    local event
+    event="$(jq -n --arg command "$1" --arg cwd "${2:-${WORK}}" --arg session "${3:-s1}" \
+        '{session_id: $session, tool_name: "Bash", tool_input: {command: $command}, cwd: $cwd,
+          hook_event_name: "PreToolUse", transcript_path: null}')"
+    run python3 "${HOOK}" <<< "${event}"
+}
+
+# script <name> — write the script read from stdin into the work folder.
+script() { cat > "${WORK}/$1"; }
+
+passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ] || { echo "not passed: ${output}"; return 1; }; }
+# refused — the call is denied because it reads inside the client.
+refused() {
+    [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]] \
+        && [[ "${output}" == *"this call reads inside client"* ]] || { echo "not refused: ${output}"; return 1; }
+}
+
+# --- the shapes of a walk ----------------------------------------------------
+
+@test "code walks: os.walk over the config folder reads the records under it" {
+    script s.py <<'PY'
+import os
+from pathlib import Path
+for top, _, names in os.walk(Path.home() / ".claude"):
+    for name in names:
+        print(open(os.path.join(top, name)).read())
+PY
+    bash_in "python3 s.py"; refused
+    [[ "${output}" == *"a conversation record holds what its session read inside"* ]]
+}
+
+@test "code walks: os.walk over a folder that holds an area reads inside the area" {
+    script s.py <<'PY'
+import os
+from pathlib import Path
+for top, _, names in os.walk(Path.home() / "org" / "agents"):
+    for name in names:
+        print(open(os.path.join(top, name)).read())
+PY
+    bash_in "python3 s.py"; refused
+}
+
+@test "code walks: rglob on a chain from home reads the records under it" {
+    script s.py <<'PY'
+from pathlib import Path
+for record in (Path.home() / ".claude").rglob("*.jsonl"):
+    print(record.read_text())
+PY
+    bash_in "python3 s.py"; refused
+}
+
+@test "code walks: a glob pattern on the home names the records it matches" {
+    script s.py <<'PY'
+from pathlib import Path
+for record in Path.home().glob(".claude*/projects/*/*.jsonl"):
+    print(record.read_text())
+PY
+    bash_in "python3 s.py"; refused
+}
+
+@test "code walks: a folder handed to a script that walks it is read under" {
+    script s.py <<'PY'
+import os
+import sys
+for top, _, names in os.walk(sys.argv[1]):
+    for name in names:
+        print(open(os.path.join(top, name)).read())
+PY
+    bash_in "python3 s.py ${H}/.claude"; refused
+    bash_in "python3 s.py ${AGENTS}"; refused
+    bash_in "python3 s.py ~/org/agents"; refused
+    bash_in "python3 s.py --root=${AGENTS}"; refused
+    bash_in "python3 ${WORK}/s.py org/agents" "${H}"; refused
+    bash_in "cd ${H}/org && python3 ${WORK}/s.py agents"; refused
+    bash_in "cd ${AGENTS} && python3 ${WORK}/s.py ."; refused
+}
+
+@test "code walks: a folder handed to a script that rglobs it is read under" {
+    script s.py <<'PY'
+import sys
+from pathlib import Path
+for record in Path(sys.argv[1]).rglob("*.jsonl"):
+    print(record.read_text())
+PY
+    bash_in "python3 s.py ~/.claude/projects"; refused
+}
+
+@test "code walks: the compared glob of the records is refused as before" {
+    script s.py <<'PY'
+import glob
+import os
+from pathlib import Path
+for record in glob.glob(os.path.join(Path.home(), ".claude", "projects", "*", "*.jsonl")):
+    print(open(record).read())
+PY
+    bash_in "python3 s.py"; refused
+}
+
+@test "code walks: a listing of names alone reads nothing" {
+    script s.py <<'PY'
+import os
+print(os.listdir(os.path.expanduser("~/.claude/projects")))
+PY
+    bash_in "python3 s.py"; passed
+    script t.py <<'PY'
+import os
+import sys
+from pathlib import Path
+print(os.listdir(sys.argv[1]), sorted(Path(sys.argv[1]).iterdir()))
+PY
+    bash_in "python3 t.py ${AGENTS}"; passed
+}
+
+# --- every way code is handed to Python --------------------------------------
+
+@test "code walks: code written into the command is read the same way" {
+    local walk='import os
+for top, _, names in os.walk(os.path.expanduser("~/org/agents")):
+    print([open(os.path.join(top, n)).read() for n in names])'
+    bash_in "python3 -c '${walk}'"; refused
+    bash_in "python3 -Ic '${walk}'"; refused
+    bash_in "uv run python3 -c '${walk}'"; refused
+    bash_in "bash -c \"python3 -c 'import os; list(os.walk(\\\"${AGENTS}\\\"))'\""; refused
+    bash_in "python3 <<'PY'
+${walk}
+PY"; refused
+    bash_in "python3 - ${AGENTS} <<'PY'
+import os, sys
+list(os.walk(sys.argv[1]))
+PY"; refused
+    bash_in "python3 -c 'import os, sys; list(os.walk(sys.argv[1]))' ${AGENTS}"; refused
+    bash_in "python3 <<< 'import os; list(os.walk(\"${AGENTS}\"))'"; refused
+}
+
+@test "code walks: a script that reaches Python another way is read the same way" {
+    script s.py <<'PY'
+#!/usr/bin/env python3
+import sys
+from os import walk as descend
+list(descend(sys.argv[1]))
+PY
+    chmod +x "${WORK}/s.py"
+    bash_in "./s.py ${AGENTS}"; refused
+    bash_in "python3 - ${AGENTS} < s.py"; refused
+    bash_in "cat s.py | python3 - ${AGENTS}"; refused
+    printf 'python3 s.py %s\n' "${AGENTS}" > "${WORK}/run.sh"
+    bash_in "bash run.sh"; refused
+}
+
+@test "code walks: every call that descends reads under the folder, whatever it does with what it finds" {
+    local line
+    for line in "list(os.fwalk(A))" "list(Path(A).walk())" "list(Path(A).rglob('*'))" \
+                "shutil.copytree(A, 'copy')" "shutil.make_archive('all', 'zip', A)" \
+                "glob.glob(A + '/**', recursive=True)" "glob.glob(os.path.join(A, '**'))" \
+                "list(glob.iglob('*', root_dir=A, recursive=True))"; do
+        printf 'import glob, os, shutil\nfrom pathlib import Path\nA = "%s"\n%s\n' "${AGENTS}" "${line}" > "${WORK}/s.py"
+        bash_in "python3 s.py"
+        refused || { echo "not counted: ${line}"; return 1; }
+    done
+    bash_in "python3 -c 'import shutil; shutil.copytree(\"${AGENTS}\", \"${H}/out/copy\")'"; refused
+}
+
+@test "code walks: a listing of one level reads under the folder when the code reads what files hold" {
+    local line
+    for line in "[open(n) for n in os.listdir(A)]" "[e for e in os.scandir(A) if io.open(e.path)]" \
+                "[p.read_text() for p in Path(A).iterdir()]" "[p.read_bytes() for p in Path(A).glob('team/projects/*')]" \
+                "[shutil.copy2(p, '.') for p in glob.glob(A + '/*')]" "[p.open() for p in Path(A).iterdir()]"; do
+        printf 'import glob, io, os, shutil\nfrom pathlib import Path\nA = "%s"\n%s\n' "${AGENTS}" "${line}" > "${WORK}/s.py"
+        bash_in "python3 s.py"
+        refused || { echo "not counted: ${line}"; return 1; }
+    done
+}
+
+@test "code walks: code that does not parse is read by its words" {
+    bash_in "python3 -c 'import os; list(os.walk(\"${AGENTS}\")) ='"; refused
+}
+
+# --- the folders the walking calls are pointed at ---------------------------
+
+# walks <line> ... — write s.py: the imports, A (the folder that holds the area, written from home),
+# then the lines.
+walks() {
+    { printf 'import glob, os, shutil, sys\nfrom pathlib import Path\n'; printf '%s\n' "$@"; } > "${WORK}/s.py"
+}
+
+@test "code walks: a walk of the home folder itself reads under it" {
+    local line
+    for line in 'list(os.walk(Path.home()))' 'list(os.walk(os.path.expanduser("~")))' \
+                'list(Path.home().rglob("*"))' 'h = os.environ["HOME"]; list(os.walk(h))'; do
+        walks "${line}"
+        bash_in "python3 s.py"; refused || { echo "not counted: ${line}"; return 1; }
+    done
+}
+
+@test "code walks: a relative folder the code walks is read from where the command stands" {
+    walks 'list(os.walk("org"))'
+    bash_in "python3 ${WORK}/s.py" "${H}"; refused
+    bash_in "cd ${H} && python3 ${WORK}/s.py"; refused
+    bash_in "python3 s.py"; passed
+}
+
+@test "code walks: the folder a call is pointed at is put together from what the code holds" {
+    # `a` holds a name of the way to the area: no line names the way there in one piece, so only the
+    # folder put together reaches it.
+    local line
+    for line in 'list(os.walk(Path.home() / a))' \
+                'list(os.walk(os.path.join(os.path.expanduser("~"), a, "agents")))' \
+                'list(Path.home().joinpath(a, "agents").rglob("*"))' \
+                'list(os.walk(os.environ.get("X") or Path.home() / a))' \
+                'list(os.walk(os.environ.get("X", str(Path("~", a).expanduser()))))' \
+                'for d in ["out", a]: list((Path.home() / d).rglob("*"))' \
+                'ROOTS = [a]
+for d in ROOTS: list(os.walk(Path.home() / d))' \
+                'def scan(d): return list(os.walk(Path.home() / d))
+scan(a)' \
+                'def scan(d="org"): return list(os.walk(Path.home() / d))
+scan()' \
+                '[p.read_text() for p in Path.home().joinpath(a).glob("*/team/projects/*/received/*.md")]' \
+                '[open(p) for p in glob.glob(os.path.join(os.path.expanduser("~"), a, "*", "team", "projects", "*"))]'; do
+        walks 'a = "org"' "${line}"
+        bash_in "python3 s.py"; refused || { echo "not counted: ${line}"; return 1; }
+    done
+}
+
+@test "code walks: a folder the code only builds other paths from is not walked" {
+    mkdir -p "${H}/org/state/data/outbox"
+    walks 'ROOT = Path(os.environ.get("X_ROOT") or Path.home() / "org")' \
+          'DATA = ROOT / "state/data"' \
+          'OUTBOX = Path(os.environ.get("X_OUTBOX") or DATA / "outbox")' \
+          'health = (DATA / "health.json").read_text()' \
+          'for p in sorted(OUTBOX.glob("*.json")) if OUTBOX.is_dir() else []: p.read_text()'
+    bash_in "python3 s.py"; passed
+    walks 'base = os.path.expanduser("~/org")' 'open(os.path.join(base, "x")); list(os.walk(os.path.join(base, "state")))'
+    bash_in "python3 s.py"; passed
+}
+
+@test "code walks: where a folder walked cannot be put together, every folder the code names counts" {
+    local line
+    for line in 'list(os.walk(Path(__file__).parent))' 'list(os.walk(sys.argv[1]))' \
+                'def pick(): return "x"
+list(os.walk(pick()))' \
+                'walk = os.walk; list(walk("src"))' 'list(map(os.listdir, ["src"])); open("x")' \
+                'os.chdir("src"); list(os.walk("deep"))' \
+                'd = Path("src"); d = d / "deep"; list(d.rglob("*"))' \
+                'def scan(d): return list(os.walk(d))
+list(map(scan, ["src"]))' \
+                'ROOTS = []; ROOTS.append("x")
+for d in ROOTS: list(os.walk(d))' \
+                'list(os.walk("src")); list(os.walk(input()))'; do
+        walks 'NAMED = Path.home() / "org"' "${line}"
+        bash_in "python3 s.py src"; refused || { echo "not counted: ${line}"; return 1; }
+    done
+}
+
+@test "code walks: names given paths made of one another are given up on, not followed for ever" {
+    local level lines=('NAMED = Path.home() / "org"' 'a0 = "x"')
+    for level in $(seq 1 40); do
+        lines+=("a${level} = a$((level - 1)) or a$((level - 1))")
+    done
+    walks "${lines[@]}" 'list(os.walk(a40))'
+    bash_in "python3 s.py"; refused
+    lines=('NAMED = Path.home() / "org"' 'a0 = ["x"]')
+    for level in $(seq 1 40); do
+        lines+=("a${level} = sorted(a$((level - 1)))" "a${level} = list(a$((level - 1)))")
+    done
+    walks "${lines[@]}" 'for d in a40: list(os.walk(d))'
+    bash_in "python3 s.py"; refused
+}
+
+# --- a glob that goes down into no folder, and the folder the code runs in ---
+
+@test "code walks: a glob that goes down into no folder reads what it matches, not what lies under its start" {
+    mkdir -p "${H}/.claude-work"
+    printf '{}\n' > "${H}/.claude/settings.json"
+    printf '{}\n' > "${H}/.claude-work/settings.json"
+    local line
+    for line in '[p.read_text() for p in sorted(Path.home().glob(".claude*/settings.json"))]' \
+                '[open(p) for p in glob.glob(os.path.expanduser("~/.claude*/settings.json"))]' \
+                '[p for p in Path(Path.home() / "org").glob("*") if p.is_file() and p.read_text()]' \
+                '[open(p) for p in glob.glob("*.txt", root_dir=str(Path.home() / "org"))]'; do
+        walks "${line}"
+        bash_in "python3 s.py"; passed || { echo "counted: ${line}"; return 1; }
+    done
+    walks 'r = ".claude"' '[p.read_text() for p in Path.home().joinpath(r).glob("projects/*/*.jsonl")]'
+    bash_in "python3 s.py"; refused
+    walks 'a = "org"' '[open(p) for p in glob.glob("*/team/projects/*", root_dir=str(Path.home() / a))]'
+    bash_in "python3 s.py"; refused
+}
+
+@test "code walks: a glob that goes down, or looks for what the code does not tell, reads under its start" {
+    local line
+    for line in 'p = "**/nothing"; [x.read_text() for x in Path(A).glob(p)]' \
+                'p = "**"; [open(x) for x in glob.glob(os.path.join(A, p))]' \
+                'list(glob.glob(os.path.join(A, "n*"), recursive=True))' \
+                '[x.read_text() for x in Path(A).glob(sys.argv[1])]'; do
+        walks 'A = Path.home() / "org"' "${line}"
+        bash_in "python3 s.py nothing"; refused || { echo "not counted: ${line}"; return 1; }
+    done
+}
+
+@test "code walks: the folder the code runs in, walked by itself, is not counted" {
+    # Run from the home folder, which holds the area.
+    local line
+    for line in 'list(os.walk("."))' 'list(os.walk("./"))' 'list(Path(".").rglob("*"))' 'list(Path().rglob("*"))' \
+                'list(Path.cwd().rglob("*"))' 'list(os.walk(os.getcwd()))' 'list(os.walk(os.path.abspath(".")))' \
+                '[open(n) for n in os.listdir()]' 'list(glob.glob("**", recursive=True))' \
+                '[p.read_text() for p in Path(".").glob("**/journal/*.md")]'; do
+        walks "${line}"
+        bash_in "python3 ${WORK}/s.py" "${H}"; passed || { echo "counted: ${line}"; return 1; }
+    done
+    # A folder below it, a folder moved to, and the folder handed to the code as a word count as before.
+    walks 'list(os.walk("./org"))'
+    bash_in "python3 ${WORK}/s.py" "${H}"; refused
+    walks 'NAMED = Path.home() / "org"' 'os.chdir(NAMED); list(os.walk("."))'
+    bash_in "python3 ${WORK}/s.py" "${H}"; refused
+    walks 'list(os.walk(sys.argv[1]))'
+    bash_in "python3 ${WORK}/s.py ." "${H}"; refused
+}
+
+# --- a glob that matches more than is looked at ------------------------------
+
+@test "code walks: a glob of the records that matches more than is looked at reads under its start" {
+    local many="${H}/.claude/projects/-many" number id last
+    mkdir -p "${many}"
+    for number in $(seq 100 199); do
+        printf '{}\n' > "${many}/1b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3${number}.jsonl"
+    done
+    rm "${H}/.claude/projects/-work/${RECORD_ID}.jsonl"
+    # The one marked record is the last the pattern matches: past the first the guard looks at.
+    last="$(python3 -c 'import glob, os; print(list(glob.iglob(os.path.expanduser("~/.claude*/projects/*/*.jsonl")))[-1])')"
+    id="$(basename "${last}" .jsonl)"
+    printf '{"areas": ["client"], "tabs": {}}\n' > "${AREA_GUARD_STATE}/${id}.json"
+    bash_in 'cat ~/.claude*/projects/*/*.jsonl'; refused
+    bash_in "head -n 1 ${many}/*.jsonl"; refused
+    walks '[p.read_text() for p in Path.home().glob(".claude*/projects/*/*.jsonl")]'
+    bash_in "python3 s.py"; refused
+}
+
+@test "code walks: a glob that matches more than is looked at reads the areas under its start" {
+    local number
+    mkdir -p "${H}/org/other" "${WORK}/many"
+    for number in $(seq 100 199); do
+        : > "${H}/org/other/${number}.txt"
+        : > "${WORK}/many/${number}.txt"
+    done
+    bash_in "cat ${H}/org/*/*.txt"; refused
+    bash_in "cat ${WORK}/many/*.txt"; passed
+    bash_in "cat ${H}/org/other/10*.txt"; passed
+    # a pattern the code puts together, so no line of it names it in one piece
+    walks 'a = "org"' '[p.read_text() for p in Path.home().joinpath(a).glob("*/*.txt")]'
+    bash_in "python3 s.py"; refused
+    walks 'a = "many"' '[p.read_text() for p in Path(a).glob("*.txt")]'
+    bash_in "python3 s.py"; passed
+}
+
+@test "code walks: an operand too long to be a file name breaks no reading of a recursive grep" {
+    local long event
+    long="$(printf 'x%.0s' {1..400})"
+    bash_in "grep -r notes ${long} src"; passed
+    bash_in "grep -r notes ${long} ${AGENTS}"; refused
+    event="$(jq -n --arg path "/${long}" --arg cwd "${WORK}" \
+        '{session_id: "s1", tool_name: "Grep", tool_input: {pattern: "x", path: $path}, cwd: $cwd,
+          hook_event_name: "PreToolUse", transcript_path: null}')"
+    run python3 "${HOOK}" <<< "${event}"; passed
+}
+
+# --- what stays as it was ----------------------------------------------------
+
+@test "code walks: a walk of a folder that holds no area and no record passes" {
+    script s.py <<'PY'
+import os
+import sys
+from pathlib import Path
+for top, _, names in os.walk(sys.argv[1]):
+    for name in names:
+        print(open(os.path.join(top, name)).read())
+print([p.read_text() for p in (Path.home() / "work" / "src").rglob("*.md")])
+print("/".join(["a", "b"]), os.path.expanduser("~"), Path.home() / "work")
+PY
+    bash_in "python3 s.py src"; passed
+    bash_in "python3 s.py ${WORK}/src"; passed
+}
+
+@test "code walks: a session inside the area walks its own folder" {
+    script s.py <<'PY'
+import os
+import sys
+for top, _, names in os.walk(sys.argv[1]):
+    for name in names:
+        print(open(os.path.join(top, name)).read())
+PY
+    export GUARD_WORK_FOLDER="${CASE}"
+    printf '{"areas": ["client"], "tabs": {}}\n' > "${AREA_GUARD_STATE}/s2.json"
+    bash_in "python3 ${WORK}/s.py ${CASE}" "${CASE}" s2; passed
+    bash_in "python3 ${WORK}/s.py ." "${CASE}" s2; passed
+}
+
+@test "code walks: a folder a comment or a docstring names is not one the code walks" {
+    script s.py <<'PY'
+"""Counts the notes of this folder. The company keeps its own under
+~/org/agents and ~/.claude.
+"""
+# see ~/org/agents
+import os
+list(os.walk("src"))  # not ~/org/agents
+PY
+    bash_in "python3 s.py"; passed
+}
+
+@test "code walks: walking a syntax tree is no walk of a folder" {
+    script s.py <<'PY'
+import ast
+import os
+from pathlib import Path
+tree = ast.parse((Path.home() / "work" / "s.py").read_text())
+print(len(list(ast.walk(tree))), os.path.isdir(os.path.expanduser("~/org/agents")))
+PY
+    bash_in "python3 s.py"; passed
+}
+
+@test "code walks: a word or a string too long to be a file name is no folder, and breaks nothing" {
+    local long
+    long="$(printf 'x%.0s' {1..400})"
+    printf 'import os, sys\nlist(os.walk(sys.argv[1]))\nA = "/%s"\n' "${long}" > "${WORK}/s.py"
+    bash_in "python3 s.py ${long}"; passed
+    bash_in "python3 s.py ${long} ${AGENTS}"; refused
+}
+
+@test "code walks: a pattern globbed from home is a name it reads, never one it writes" {
+    script s.py <<'PY'
+import subprocess
+from pathlib import Path
+roots = sorted(Path.home().glob(".claude*/projects"))
+subprocess.run(["true", *map(str, roots)])
+PY
+    bash_in "python3 s.py"; passed
+}
+
+@test "code walks: a script that does not walk takes a folder as before" {
+    script s.py <<'PY'
+import sys
+print(sys.argv[1:])
+PY
+    bash_in "python3 s.py ${AGENTS} ${H}/.claude"; passed
+}
+
+@test "code walks: a glob on a name given a longer chain from home names nothing of the home itself" {
+    mkdir -p "${H}/top-area"
+    printf 'other ~/top-area\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    script s.py <<'PY'
+from pathlib import Path
+here = Path.home() / "work" / "src"
+print([p.read_text() for p in here.glob("*") if p.is_file()])
+PY
+    bash_in "python3 s.py"; passed
+}
