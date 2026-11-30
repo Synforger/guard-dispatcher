@@ -7,6 +7,8 @@ checkout's `area-guard.py` as a PreToolUse input; nothing it names is run. A for
 guard raises, ends with a status other than 0, prints something that is not a JSON object, says its
 send check raised, or takes longer than TIMEOUT_S. Whether a call passes or is refused is not
 judged: that depends on the machine's settings.
+It fails too when the checkout's order.py leaves out a line of the machine's openings: a
+relayed message that opens with that line would count as the operator's.
 
 The settings are the machine's own. The session is a made-up one with no tab and no transcript, its
 marks go to a temporary folder, and a scan starts no walk of the private documents for the age of
@@ -40,6 +42,11 @@ import guard_places  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 HOOK = ROOT / "agent-hooks/claude-code/area-guard.py"
 WRAPPER = ROOT / "agent-hooks/claude-code/fail_closed.py"
+ORDER = ROOT / "agent-hooks/claude-code/order.py"
+#: How `order.py --openings` begins each line it did not read, on stderr.
+UNREAD_LINE = "not read: "
+#: The name the check of the openings fails by.
+OPENINGS_LABEL = "the openings of relayed messages"
 #: The seconds one form is given.
 TIMEOUT_S = 20.0
 #: Shortens that time (the tests); it never lengthens it.
@@ -172,6 +179,21 @@ def fault_of(command: list[str], event: dict, environment: dict[str, str], scrat
     return None
 
 
+def unread_openings(environment: dict[str, str]) -> str | None:
+    """None when the checkout's order.py reads every line of the machine's openings, else how many it
+    leaves out. A line left out takes a relayed message's opening away, and that message then counts as
+    the operator's: a checkout that reads the settings so is not taken. The lines are not repeated."""
+    try:
+        done = subprocess.run([sys.executable, str(ORDER), "--openings"], cwd=ROOT, env=environment,
+                              capture_output=True, text=True, timeout=timeout_s())
+    except subprocess.TimeoutExpired:
+        return f"did not finish within {timeout_s():g} s"
+    if done.returncode != 0:
+        return f"exit {done.returncode}"
+    unread = sum(line.startswith(UNREAD_LINE) for line in done.stderr.splitlines())
+    return f"{unread} line(s) of the openings are not read (order.py --openings names them)" if unread else None
+
+
 def load(hook: Path) -> ModuleType:
     spec = importlib.util.spec_from_file_location("area_guard", hook)
     module = importlib.util.module_from_spec(spec)
@@ -226,6 +248,9 @@ def main(argv: list[str]) -> int:
             if fault := fault_of(command, event_of(name), environment, scratch):
                 failed.append(label)
                 print(f"self-test: {label}: {fault}", flush=True)
+        if fault := unread_openings(environment):
+            failed.append(OPENINGS_LABEL)
+            print(f"self-test: {OPENINGS_LABEL}: {fault}", flush=True)
     took = time.monotonic() - began
     if failed:
         print(f"self-test: {len(failed)} of {len(runs)} failed ({took:.1f} s)")
