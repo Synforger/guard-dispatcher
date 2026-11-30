@@ -103,12 +103,30 @@ JSON
     for part in fail_closed.py read_only.py; do
         [ ! -L "${copies}/${part}" ]
         cmp "${copies}/${part}" "${H}/src/agent-hooks/claude-code/${part}"
-        printf '# edited\n' >> "${H}/src/agent-hooks/claude-code/${part}"
+        add_line "${H}/src/agent-hooks/claude-code/${part}" '# edited'
         ! grep -q '# edited' "${copies}/${part}"
     done
     bash "${H}/src/scripts/install.sh" > /dev/null
     grep -q '# edited' "${copies}/read_only.py"
     [ -z "$(find "${copies}" -name '.*.new-*')" ]
+}
+
+@test "install: a file of the fail-closed copy that is not complete is not copied, and the copy in place stays" {
+    clone_to "${H}/src"
+    bash "${H}/src/scripts/install.sh" > /dev/null
+    local copy="${H}/.git-hooks/fail-closed/read_only.py" part="${H}/src/agent-hooks/claude-code/read_only.py"
+    cp "${copy}" "${H}/kept"
+    head -n 40 "${H}/kept" > "${part}"
+    run bash "${H}/src/scripts/install.sh"
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"${part} is not complete"* ]]
+    cmp "${copy}" "${H}/kept"
+}
+
+# add_line <file> <line> — a line put before a file's last, which marks it whole.
+add_line() {
+    awk -v add="$2" 'NR > 1 { print last } { last = $0 } END { print add; print last }' "$1" > "$1.new"
+    mv "$1.new" "$1"
 }
 
 # installed_links <folder>: the inode and path of every link the install laid there.
@@ -374,7 +392,7 @@ JSON
     [ "${status}" -eq 0 ]
     [[ "${output}" != *"fail-closed"* ]]
 
-    printf '# moved on\n' >> "${H}/src/agent-hooks/claude-code/read_only.py"
+    add_line "${H}/src/agent-hooks/claude-code/read_only.py" '# moved on'
     run bash "${H}/.git-hooks/doctor.sh"
     [ "${status}" -eq 0 ]
     [ "$(printf '%s\n' "${output}" | grep -c 'fail-closed')" -eq 1 ]
@@ -393,8 +411,17 @@ JSON
     run bash "${H}/.git-hooks/doctor.sh"
     [ "${status}" -eq 0 ]
     [ "$(printf '%s\n' "${output}" | grep -c 'fail-closed')" -eq 1 ]
-    [[ "${output}" == *"the entry in ${H}/.claude/settings.json does not run the guard inside its fail-closed copy"* ]]
+    [[ "${output}" == *"the entry in ${H}/.claude/settings.json does not run the guard inside a fail-closed copy"* ]]
     [[ "${output}" == *"agent entry guard registered (${H}/.claude/settings.json)"* ]]
+
+    # an entry that runs the copy without looking for its mark
+    cat > "${H}/.claude/settings.json" <<'JSON'
+{"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command",
+  "command": "f=\"$HOME/.git-hooks/agent-hooks/claude-code/area-guard.py\"; s=\"$HOME/.git-hooks/fail-closed/fail_closed.py\"; [ -f \"$s\" ] && exec python3 \"$s\" \"$f\"; exec python3 \"$f\""}]}]}}
+JSON
+    run bash "${H}/.git-hooks/doctor.sh"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"does not run the guard inside a fail-closed copy"* ]]
 }
 
 @test "doctor: without areas, an unregistered agent guard is only noted" {

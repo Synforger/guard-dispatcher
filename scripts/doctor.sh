@@ -146,15 +146,17 @@ if not groups:
 every = [g for g in groups if g.get("matcher") in ("*", "", None)]
 if not every:
     sys.exit(3)
-# An entry that names the hook without the copy it runs inside (install.sh's fail-closed folder).
+# An entry that names the hook without the copy it runs inside (install.sh's fail-closed folder), or
+# runs the copy without looking for the mark of a whole file (fail_closed.COMPLETE_MARK).
 commands = [h.get("command", "") for g in every for h in g.get("hooks", [])]
-sys.exit(0 if any(".git-hooks/fail-closed/fail_closed.py" in c for c in commands) else 4)
+sys.exit(0 if any(".git-hooks/fail-closed/fail_closed.py" in c and "# fail-closed: complete" in c
+                  for c in commands) else 4)
 PY
         local registered=$?
         case "${registered}" in
             0 | 4)
                 printf '  %s✓%s agent entry guard registered (%s)\n' "${GRN}" "${NC}" "${settings}"
-                [ "${registered}" -eq 0 ] || printf '  %s!%s the entry in %s does not run the guard inside its fail-closed copy: a hook that is gone or half written lets calls run; run install.sh --claude-settings %s\n' "${YEL}" "${NC}" "${settings}" "${settings}" ;;
+                [ "${registered}" -eq 0 ] || printf '  %s!%s the entry in %s does not run the guard inside a fail-closed copy it checks is whole: a hook or a copy that is gone or half written can let calls run; run install.sh --claude-settings %s\n' "${YEL}" "${NC}" "${settings}" "${settings}" ;;
             3)
                 printf '  %s✗%s agent entry guard registered for some tools only (%s) — sends through the others are not judged; run install.sh --claude-settings %s\n' "${RED}" "${NC}" "${settings}" "${settings}"
                 findings=$((findings + 1)) ;;

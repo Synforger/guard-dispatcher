@@ -996,8 +996,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   makes the line one that does not only read). The refusal names the kind of
   failure and the file and line it happened at. The installer copies those two
   files out of the clone (`~/.git-hooks/fail-closed/`), so they judge even
-  with the clone gone; a copy follows the clone at the next install. A machine
-  with no copy runs the hook as it is, and passes calls when the hook is not
+  with the clone gone; a copy follows the clone at the next install. Each file
+  ends with a mark of a whole file, and one cut short is not copied; the entry
+  runs the copy only when its last line is that mark, and the copy uses
+  `read_only.py` only when that one ends with it and loads. A machine with no
+  whole copy runs the hook as it is, and passes calls when the hook is not
   there. `doctor.sh` tells in a line when a copy differs from the clone, or a
   settings entry does not run the hook inside it. The operator's switch (below)
   passes every call all the same.
@@ -1876,6 +1879,9 @@ What the guard is for is in *What it watches*; these lie outside it.
   the agent (a script in another language) is left to the git hooks.
 - While the guard cannot judge, the calls that only read pass unjudged: they
   mark nothing, and the folder a session works in does not hold them back.
+- While the guard cannot judge, `tabs send` and `tabs report` are refused too,
+  so sessions cannot tell one another; what reaches the operator is a session's
+  reply in its chat.
 - A hook whose process is killed from outside, or a machine with no `python3`
   on `PATH`, ends the hook without an answer, and the call runs.
 
