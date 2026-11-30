@@ -131,6 +131,7 @@ import word_table  # noqa: E402
 import force_push  # noqa: E402
 import guard_places  # noqa: E402
 import monitor_calls  # noqa: E402
+import path_checks  # noqa: E402
 import push_options  # noqa: E402
 import records  # noqa: E402
 import script_arguments  # noqa: E402
@@ -508,8 +509,10 @@ def inside(path: Path, name: str, areas) -> bool:
 
 
 def repo_root(path: Path) -> Path | None:
-    d = path if path.is_dir() else path.parent
-    while not d.exists() and d != d.parent:
+    """The git repository `path` lies in, or None when it lies in none; path_checks.Unjudged when the
+    file system cannot say, as no repository is the answer under which anything may be written."""
+    d = path if path_checks.kind(path) == path_checks.FOLDER else path.parent
+    while path_checks.kind(d) is None and d != d.parent:
         d = d.parent
     import subprocess   # loaded where it is used, here and below: most calls ask git nothing
     r = subprocess.run(["git", "-C", str(d), "rev-parse", "--show-toplevel"],
@@ -1621,13 +1624,15 @@ def code_paths(code: str, cwd: str, *, relative: bool = True, known_writes: str 
             found += [path for path in standing(text) if path.strip("/.")]
             if hinted:
                 found += [path for m in PATH_PIECES.finditer(text)
-                          if (path := os.path.join(str(Path.home()), m.group(1))) and Path(path).parent.is_dir()]
+                          if (path := os.path.join(str(Path.home()), m.group(1)))
+                          and path_checks.is_dir(Path(path).parent, untold=True)]
             if not counts_relative or not whole or text.startswith("/") or "://" in text or not text.strip("/.") \
                     or not CODE_WORD.fullmatch(text):
                 continue
-            if MEDIA_TYPE.fullmatch(text) and not (Path(cwd) / text.split("/")[0]).is_dir():
+            if MEDIA_TYPE.fullmatch(text) \
+                    and not path_checks.is_dir(Path(cwd) / text.split("/")[0], untold=True):
                 continue
-            if "/" in text or re.search(r"\.\w{1,8}$", text) or (Path(cwd) / text).exists():
+            if "/" in text or re.search(r"\.\w{1,8}$", text) or path_checks.exists(Path(cwd) / text, untold=True):
                 found.append(text)
     return list(dict.fromkeys(found))
 
@@ -1801,7 +1806,10 @@ def downloaded(tool: str, args: list[str]) -> list[str]:
     base = folder or "."
     if server:
         return [base]
-    names = [os.path.basename(urllib.parse.urlparse(word).path) or fallback for word in args if URL.fullmatch(word)]
+    try:
+        names = [os.path.basename(urllib.parse.urlparse(word).path) or fallback for word in args if URL.fullmatch(word)]
+    except ValueError:      # an address that cannot be read may end in any name
+        return [base]
     return [os.path.join(base, name) for name in names if name]
 
 
@@ -1969,7 +1977,7 @@ def named_with_folders(command: str, cwd: str,
             removed.extend((p, here) for p in paths)
             folder_orders.extend((p, here, ABOVE_HOME) for p in operands)
         elif tool in IN_PLACE and any(a.startswith(("-i", "--in-place")) for a in args):
-            written.extend((p, here) for p in paths if Path(real(p, here)).is_file())
+            written.extend((p, here) for p in paths if path_checks.is_file(Path(real(p, here)), untold=True))
         elif tool == "dd":
             written.extend((a[3:], here) for a in args if a.startswith("of="))
         written.extend((value, here) for value in [*output_options(tool, args), *downloaded(tool, args)])
@@ -2343,9 +2351,10 @@ def holds_transcripts(path: Path, reach: str) -> bool:
         if not parts[0].startswith(".claude"):
             continue
         if len(parts) == 1:
-            if reach != RECORDS and not path.is_file():
+            if reach != RECORDS and not path_checks.is_file(path, untold=False):
                 return True
-        elif parts[1] == "projects" and parts[3:4] != ("memory",) and (len(parts) == 2 or not path.is_file()):
+        elif parts[1] == "projects" and parts[3:4] != ("memory",) \
+                and (len(parts) == 2 or not path_checks.is_file(path, untold=False)):
             return True
     return False
 
@@ -3413,7 +3422,8 @@ def put_words(words: list[str], head: list[str], here: str, *, errors_redirected
         return lead + [head[0]] + [word if word.startswith("-") else os.path.basename(word.rstrip("/"))
                                    for word in head[1:]]
     if tool in WRITES_CONTENT | WRITES_CONTENT_OF_ONE and not errors_redirected:
-        files = [word for word in head[1:] if not word.startswith("-") and Path(real(word, here)).is_file()]
+        files = [word for word in head[1:]
+                 if not word.startswith("-") and path_checks.is_file(Path(real(word, here)), untold=False)]
         names = tool == "sed" and any("F" in word for word in head[1:] if word not in files)
         if not names and (tool in WRITES_CONTENT
                           or (len(files) == 1 and not any(NAMES_FILES.fullmatch(word) for word in head[1:]))):
@@ -3619,8 +3629,11 @@ def handoff_commit_refusal(repo: Path, areas, scope: commit_scope.CommitScope | 
         for path in changed:
             tracked = subprocess.run(["git", "-C", str(top), "ls-files", "--error-unmatch", str(path)],
                                      capture_output=True).returncode == 0
-            if path.is_file() and not tracked:
-                text += "\n" + path.read_text(encoding="utf-8", errors="replace")
+            try:
+                if path_checks.kind(path) == path_checks.FILE and not tracked:
+                    text += "\n" + path.read_text(encoding="utf-8", errors="replace")
+            except (path_checks.Unjudged, OSError, ValueError):
+                return f"{path} cannot be read, so what it holds cannot be scanned"
         if why := handoff_refusal(folder, text, areas):
             return why
     return None
@@ -4219,6 +4232,24 @@ def deny(reason: str) -> None:
         "permissionDecisionReason": reason}}, ensure_ascii=False))
 
 
+#: What a refusal says of path_checks.Unjudged. No path is named: it may carry the name of an area.
+UNJUDGED = ("area-guard: this call names a place the file system cannot answer for (a name too long, or a "
+            "folder that may not be looked into), so where it writes cannot be told: name a place that can be read")
+
+
+def refusing_unjudged(judge: Callable[[], int]) -> Callable[[], int]:
+    """`judge`, the hook's own judgement, with a call whose places cannot be told refused."""
+    @functools.wraps(judge)
+    def refusing() -> int:
+        try:
+            return judge()
+        except path_checks.Unjudged:
+            deny(UNJUDGED)
+            return 0
+    return refusing
+
+
+@refusing_unjudged
 def main() -> int:
     if len(sys.argv) > 1:
         try:
@@ -4227,6 +4258,9 @@ def main() -> int:
             return ask(sys.argv[1:])
         except AreasBroken as broken:
             print(f"area-guard: {broken.hint}", file=sys.stderr)
+            return 1
+        except path_checks.Unjudged:
+            print(UNJUDGED, file=sys.stderr)
             return 1
     event = json.load(sys.stdin)
     if OFF.exists():

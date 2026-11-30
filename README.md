@@ -1056,6 +1056,14 @@ step earlier, before each tool call, from the same `areas.txt`:
   there. `doctor.sh` tells in a line when a copy differs from the clone, or a
   settings entry does not run the hook inside it. The operator's switch (below)
   passes every call all the same.
+- **A path nobody can answer for** (a name longer than the file system holds, a
+  folder that may not be looked into) is no failure of the guard: each judgement
+  that asks about it takes the answer that holds the call to more
+  (`path_checks.py`). A write or a commit whose repository cannot be told is
+  refused, and so is `may-write` of it; a file to send counts as one that cannot
+  be scanned; a word that may name it stays held to the word lists. A command
+  that only reads it is judged as before. A browser call whose address cannot be
+  read is refused, whatever the destinations declare.
 - **An `areas.txt` that cannot be read**, the machine's or one an area keeps
   (`areas/<area>/areas.txt`), is such a failure: where the boundaries are is
   not known, so only reading calls pass. An `Edit` or a `Write` of an
