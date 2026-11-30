@@ -114,7 +114,8 @@ for asked in (None, "5", "100000", "-1", "x"):
 # --- a hook that cannot be loaded ---------------------------------------------
 
 @test "fail-closed: a hook half written refuses what changes something" {
-    head -n 2000 "${HOOK}" > "${HOOK}.part"
+    # cut between two functions, so the error is the half line's and not a block's left without a body
+    sed -n '1,/^def bash_marks(/p' "${HOOK}" | sed '$d' > "${HOOK}.part"
     printf 'def half(\n' >> "${HOOK}.part"
     mv "${HOOK}.part" "${HOOK}"
     writes_file; refused_for "SyntaxError at agent-hooks/claude-code/area-guard.py:"

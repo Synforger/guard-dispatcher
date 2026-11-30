@@ -880,6 +880,29 @@ class CaseLabels:
         return ended_by
 
 
+def labels_from(steps: list) -> list[int]:
+    """For each command of a line, as stepped_commands gives them, where in its words the labels of
+    a `case` begin (the number of its words where it holds none): the patterns a word is held
+    against, up to the `)` that stepping reads as the end of the command."""
+    found: list[int] = []
+    depth, expecting = 0, False
+    for words, _, _, ended_by in steps:
+        lead = list(itertools.dropwhile(lambda word: word in KEYWORDS, words))
+        first = len(words)
+        if lead[:1] == ["case"] and "in" in words:
+            depth += 1
+            first = words.index("in") + 1
+            expecting = first == len(words) or ended_by == "|"
+        elif lead[:1] == ["esac"]:
+            depth, expecting = max(depth - 1, 0), False
+        elif expecting and words:
+            first, expecting = 0, ended_by == "|"
+        if depth and ended_by in (";;", ";&", ";;&"):
+            expecting = True
+        found.append(first)
+    return found
+
+
 def distinct(found: list) -> tuple:
     """Each thing found once, in the order it was first found: a line written once more ahead of what
     holds it, or a script reached by several ways, names the same thing again."""
@@ -1224,7 +1247,7 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
         yield from (Said(word, standing.here, WORD) for word in re.split(r"""[\s'"`]+""", line))
         commands = []
     waiting = list(fed)         # a heredoc's body is read where the command it feeds stands
-    for words, redirects, here_string, ended_by in commands:
+    for (words, redirects, here_string, ended_by), labels in zip(commands, labels_from(commands)):
         here = standing.here
         yield from (Said(target, here, WORD) for _, target in redirects)
         rest, lines, nested = program_words(words)
@@ -1232,13 +1255,15 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
         shell, flags = bool(SHELL_CODE.fullmatch(tool)), code_flags(tool)
         first = len(words) - len(rest) + 1      # where the tool's own arguments begin
         code = False
-        matched = MATCHED_AGAINST | (FIND_MATCHED_AGAINST if tool == "find" else frozenset())
+        # A command that begins with a dash is what a `\\(` of a find's expression cut off.
+        find = tool == "find" or tool.startswith("-")
+        matched = MATCHED_AGAINST | (FIND_MATCHED_AGAINST if find else frozenset())
         for at, word in enumerate(words):
             if code:                            # the code after `-c` / `-e`: read as what it is
                 yield from handed(tool, word, here)
             else:
                 pattern = word.split("=", 1)[0] in matched or (at > 0 and words[at - 1] in matched)
-                yield Said(word, here, None if pattern else WORD)
+                yield Said(word, here, None if pattern or at >= labels else WORD)
                 for m in SUBSTITUTION.finditer(word) if depth < NESTED else []:
                     yield from said(m.group(1) or m.group(2) or "", here, depth + 1)
             code = not code and at >= first and (word in flags or (shell and bool(re.fullmatch(r"-[A-Za-z]*c", word))))

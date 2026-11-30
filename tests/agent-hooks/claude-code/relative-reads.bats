@@ -111,6 +111,23 @@ EOF"
         'find projects -name acme' 'cd projects && find . -not -path acme'
 }
 
+@test "relative reads: a pattern a word is only held against names nothing" {
+    # A case's labels and what find holds names against, as the shell code of a script writes them.
+    all passed 'case "$x" in *//*|*/./*|*/.git/*) false ;; esac' \
+        'case "$x" in
+          */* | . | ..) x="" ;;
+          (projects/acme) false ;;
+        esac' \
+        'find rules -type f \( -name acme -o -path "./projects/*/plan.txt" \) -print'
+    # What a label's branch does is read as any command.
+    all refused 'case "$x" in a|b) cat projects/acme/plan.txt ;; esac' \
+        'case "$x" in
+          *) cd projects && cat acme/plan.txt ;;
+        esac' \
+        'case "$x" in a) true ;; esac; cat projects/*/plan.txt' \
+        'find rules \( -name x \) -exec cat projects/acme/plan.txt {} +'
+}
+
 @test "relative reads: a long word of data holding many joints is judged in time" {
     local word
     word="$(jq -cn '[range(2000) | {("k\(.)"): {a: 1, b: 2}}] | add')"
