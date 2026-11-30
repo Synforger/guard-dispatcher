@@ -518,7 +518,7 @@ def repo_root(path: Path) -> Path | None:
     except (OSError, ValueError) as error:
         raise path_checks.Unjudged from error
     import subprocess   # loaded where it is used, here and below: most calls ask git nothing
-    r =subprocess.run(["git", "-C", str(d), "rev-parse", "--show-toplevel"],
+    r = subprocess.run(["git", "-C", str(d), "rev-parse", "--show-toplevel"],
                        capture_output=True, text=True)
     return real(r.stdout.strip()) if r.returncode == 0 else None
 
