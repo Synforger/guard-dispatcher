@@ -13,6 +13,11 @@ they stand while the clone is being updated or after it is gone, and the setting
 
 with the call on stdin. area-guard.py also runs its own `main` through `run`, for an entry that
 names it directly. Standard library and read_only.py only: nothing else of the guard is imported.
+
+Each of the two files ends with COMPLETE_MARK, which tells a whole file from one cut short, even
+where the cut file still parses. The settings entry runs this copy only when its last line is the
+mark, and the hook itself otherwise; this file uses read_only.py only when that one ends with the
+mark and loads, and runs the hook itself otherwise. Keep the mark last.
 """
 
 from __future__ import annotations
@@ -28,8 +33,11 @@ import time
 import traceback
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import ModuleType
 
-import read_only
+#: The last line of this file and of read_only.py. install.sh copies a file only when it ends with
+#: it, and spells it into the settings entry.
+COMPLETE_MARK = "# fail-closed: complete"
 
 #: The seconds the guard is given for one call. Claude Code gives a command hook 600 s and lets the
 #: call run when they are over, so the guard stops itself at nine tenths of them.
@@ -80,6 +88,12 @@ def main(argv: list[str]) -> int:
         print("usage: fail_closed.py <the entry guard's file>", file=sys.stderr)
         return 2
     hook = Path(argv[0])
+    if _reader() is None:
+        # This copy cannot tell a read: the hook runs as an entry that names it runs it, in this
+        # process's place, with the call still on stdin. A hook that is not there passes the call.
+        if _appears(hook):
+            os.execv(sys.executable, [sys.executable, str(hook)])
+        return 0
     if not _appears(hook):
         _refuse_unless_read(sys.stdin.read(), f"the guard's hook file is missing ({hook}; its install.sh restores it)")
         return 0
@@ -93,6 +107,17 @@ def _load(hook: Path) -> object:
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def _reader() -> ModuleType | None:
+    """read_only.py beside this file, or None when it is not complete or cannot be loaded."""
+    try:
+        if Path(__file__).with_name("read_only.py").read_text(encoding="utf-8").splitlines()[-1] != COMPLETE_MARK:
+            return None
+        import read_only
+    except Exception:  # noqa: BLE001 — gone, cut short or broken: this file cannot use it
+        return None
+    return read_only
 
 
 def _appears(hook: Path) -> bool:
@@ -160,8 +185,8 @@ def _shown(filename: str, clone: Path) -> str:
 
 def _refuse_unless_read(text: str, why: str) -> None:
     try:
-        event = json.loads(text)
-        if read_only.reads_only(event.get("tool_name"), event.get("tool_input")):
+        event, reader = json.loads(text), _reader()
+        if reader is not None and reader.reads_only(event.get("tool_name"), event.get("tool_input")):
             return
     except Exception:  # noqa: BLE001 — a call that cannot be read is not known to only read
         pass
@@ -184,3 +209,4 @@ def _switch() -> Path:
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
+# fail-closed: complete

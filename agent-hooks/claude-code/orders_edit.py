@@ -43,6 +43,13 @@ def text_after(tool: str, arguments: dict, before: str) -> str | None:
     return text
 
 
+def added_lines(before: str, after: str) -> list[str]:
+    """The lines of `after` that are not lines of `before` kept in their place."""
+    old, new = before.splitlines(), after.splitlines()
+    return [line for kind, _, _, start, end in difflib.SequenceMatcher(a=old, b=new, autojunk=False).get_opcodes()
+            if kind != "equal" for line in new[start:end]]
+
+
 def only_adds_relay_lines(before: str, after: str, *, may_include: bool = False) -> bool:
     """Every line of `before` stays, in its place, and every line added is an opening of a relayed
     message, a comment or blank, or with `may_include` an `include` line."""

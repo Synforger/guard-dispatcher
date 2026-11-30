@@ -61,7 +61,10 @@ each scanner, for stable paths) into
 doctor pass. It is idempotent.
 
 The guards run from the clone in place, so keep it on the branch you want to
-run and do work in progress elsewhere (a `git worktree`).
+run and do work in progress elsewhere (a `git worktree`). An updater that moves the clone by
+itself asks a new commit first: `bash scripts/self-test.sh`, run in a checkout of it, has that
+checkout's entry guard judge a table of sample calls on the machine's own settings (running none of
+them) and exits 1, naming the forms, when the guard raises, hangs or prints what is not JSON.
 
 To hold Claude Code to the same areas, name each of its settings files
 (one per config dir):
@@ -1020,8 +1023,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   makes the line one that does not only read). The refusal names the kind of
   failure and the file and line it happened at. The installer copies those two
   files out of the clone (`~/.git-hooks/fail-closed/`), so they judge even
-  with the clone gone; a copy follows the clone at the next install. A machine
-  with no copy runs the hook as it is, and passes calls when the hook is not
+  with the clone gone; a copy follows the clone at the next install. Each file
+  ends with a mark of a whole file, and one cut short is not copied; the entry
+  runs the copy only when its last line is that mark, and the copy uses
+  `read_only.py` only when that one ends with it and loads. A machine with no
+  whole copy runs the hook as it is, and passes calls when the hook is not
   there. `doctor.sh` tells in a line when a copy differs from the clone, or a
   settings entry does not run the hook inside it. The operator's switch (below)
   passes every call all the same.
@@ -1602,7 +1608,10 @@ names (which takes added openings with no grant) and taking away a folder that
 holds one. Anything but a `>`, `>>` or `include` line there is not read, so it
 never orders or approves. `include <file>` there reads the `>` and `>>` lines of another file,
 one level deep: a client keeps the openings of everything it types in its own
-repository and adds one with no hand on the machine.
+repository and adds one with no hand on the machine. An include is read only
+when it names a regular file that reads as text, and a `>` or `>>` line only
+when its opening holds at least 12 characters; adding a line that would not be
+read needs the yes.
 
 ```
 # openings.txt
@@ -1897,6 +1906,9 @@ What the guard is for is in *What it watches*; these lie outside it.
   the agent (a script in another language) is left to the git hooks.
 - While the guard cannot judge, the calls that only read pass unjudged: they
   mark nothing, and the folder a session works in does not hold them back.
+- While the guard cannot judge, `tabs send` and `tabs report` are refused too,
+  so sessions cannot tell one another; what reaches the operator is a session's
+  reply in its chat.
 - A hook whose process is killed from outside, or a machine with no `python3`
   on `PATH`, ends the hook without an answer, and the call runs.
 
@@ -1950,7 +1962,8 @@ skills/             the plugin's skills (guard-settings), listed by
                     .claude-plugin/ (plugin.json and marketplace.json)
 scripts/            setting up and checking a machine: bootstrap-machine.sh,
                     install.sh, doctor.sh, pr-create.sh,
-                    weekly-audit.sh, install-weekly-audit.sh
+                    weekly-audit.sh, install-weekly-audit.sh, self-test.sh
+                    (whether a checkout's entry guard still judges calls)
 tests/              bats suite, the same tree as the parts it tests
   _internal/        helpers.bash, the fixtures every test loads
 docs/               documents for contributors: internals/verification.md
