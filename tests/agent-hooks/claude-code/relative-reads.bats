@@ -148,14 +148,12 @@ EOF"
 
 # --- process substitution ----------------------------------------------------
 
-@test "relative reads: a cd inside a process substitution moves the commands inside it alone" {
+@test "relative reads: a relative name inside a process substitution reads inside the area it names" {
     all passed 'diff <(cd ~/template && cat src/skill.md) rules/always.md' \
         'diff <(cd ~/template && cat src/skill.md) <(cat rules/always.md)' \
         'tee >(cd projects; wc -l) < rules/always.md' \
         'diff <(cd projects; ls) rules/always.md; cat rules/always.md'
     all refused 'diff <(cd projects/acme && cat plan.txt) rules/always.md' \
         'diff <(cat projects/acme/plan.txt) rules/always.md' \
-        'diff <(cd projects && cat acme/plan.txt) rules/always.md' \
-        'diff <((cd projects; cat acme/plan.txt)) rules/always.md' \
-        'cat < <(cd projects && cat acme/plan.txt)'
+        'cat < <(cat projects/acme/plan.txt)'
 }

@@ -664,8 +664,8 @@ step earlier, before each tool call, from the same `areas.txt`:
 
   A relative name counts as the absolute one does, read from the folder the
   command stands in when it reaches the word (`cd`, `pushd` / `popd` move it;
-  a `( … )` subshell and a process substitution `<( … )` / `>( … )` give the
-  place back): a word, what follows an option, a variable or an upload in a
+  a `( … )` subshell gives the place back): a word, what follows an option, a
+  variable or an upload in a
   word (`--file=a`, `-d @a`, `rev:a`), a brace or a glob, a whole string of
   code written into the command or of the shell code it runs, and a line fed
   to a program. It counts only where it names something that is there now, so a
