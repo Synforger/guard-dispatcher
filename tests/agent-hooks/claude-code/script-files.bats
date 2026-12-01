@@ -757,3 +757,15 @@ unchecked_scripts() {
     bash_call "python3 -c \"import os; p = os.path.join('${PLACE}', 'a.jsonl'); print(os.readlink(p))\""; passed
     bash_call "python3 -c \"import os; p = os.path.join('${PLACE}', 'a.jsonl'); os.symlink('/tmp/x', p)\""; denied
 }
+
+@test "script files: the files an array is set to are not run, and what runs inside the list is still read" {
+    script docs/notes.md "echo x > ${PLACE}/a.jsonl"
+    for command in 'P=(docs/notes.md); echo ok' $'P=(\n  docs/notes.md\n)\necho ok' 'P=(docs/notes.md); git commit -q -m x -- "${P[@]}"' \
+                   'local P=(docs/notes.md)' 'declare -a P=(docs/notes.md)'; do
+        bash_call "${command}"
+        passed || { echo "refused: ${command}"; return 1; }
+    done
+    bash_call 'P=($(bash docs/notes.md))'; denied
+    bash_call 'P=(<(bash docs/notes.md))'; denied
+    bash_call 'P=(x) && bash docs/notes.md'; denied
+}

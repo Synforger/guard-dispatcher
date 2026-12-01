@@ -1066,9 +1066,34 @@ def split_steps(line: str) -> list[Step]:
     really left open)."""
     readers = (reread_tokens, line_tokens) if ANSI_C_OPENING in line else (line_tokens, reread_tokens)
     try:
-        return list(steps_of(readers[0](line)))
+        return elements_emptied(list(steps_of(readers[0](line))))
     except ValueError:
-        return list(steps_of(readers[1](line)))
+        return elements_emptied(list(steps_of(readers[1](line))))
+
+
+def elements_emptied(steps: list[Step]) -> list[Step]:
+    """`steps` with the words of an array's list taken out (`F=(a.md b.md)`, one element a line
+    too): shlex reads the list as commands of a subshell, and its elements run nothing. What runs
+    inside the list (a substitution, which stands there in a group of its own) is kept."""
+    out: list[Step] = []
+    listing, depth = False, 0
+    for words, redirects, here, ended_by in steps:
+        if not listing:
+            out.append((words, redirects, here, ended_by))
+            listing = ended_by == "(" and bool(words) and bool(ARRAY_SET.fullmatch(words[-1]))
+            continue
+        if depth:
+            out.append((words, redirects, here, ended_by))
+        else:
+            out.append(([], redirects, here, ended_by))
+        if ended_by == "(":
+            depth += 1
+        elif ended_by == ")":
+            if depth:
+                depth -= 1
+            else:
+                listing = False
+    return out
 
 
 def read_steps(line: str, *, written: str, rough_line: str | None = None) -> list[Step]:
@@ -3107,13 +3132,21 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
 
     current: list[str] = []
     labels = CaseLabels()
+    listing, inside = False, 0          # in an array's list, and how deep in a group inside it (elements_emptied)
     for w in [p for word in words for p in pieces(word)] + [";"]:
         if w not in breaks:
             current.append(w)
             continue
-        run(current)
+        if not listing or inside:
+            run(current)
+        opens_list = not listing and w == "(" and bool(current) and bool(ARRAY_SET.fullmatch(current[-1]))
         w = labels.step(current, w)
         current = []
+        if listing and w == "(":
+            inside += 1
+        elif listing and w == ")":
+            listing, inside = (True, inside - 1) if inside else (False, 0)
+        listing = listing or opens_list
         if w == "(":
             standing.open(lost)
         elif w == ")" and standing.inside():
