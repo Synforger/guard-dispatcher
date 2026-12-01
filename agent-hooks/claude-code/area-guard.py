@@ -1080,7 +1080,7 @@ def elements_emptied(steps: list[Step]) -> list[Step]:
     for words, redirects, here, ended_by in steps:
         if not listing:
             out.append((words, redirects, here, ended_by))
-            listing = ended_by == "(" and bool(words) and bool(ARRAY_SET.fullmatch(words[-1]))
+            listing = ended_by == "(" and opens_array_list(words)
             continue
         if depth:
             out.append((words, redirects, here, ended_by))
@@ -1094,6 +1094,17 @@ def elements_emptied(steps: list[Step]) -> list[Step]:
             else:
                 listing = False
     return out
+
+
+def opens_array_list(words: list[str]) -> bool:
+    """Whether the `(` after `words` opens the list an array is set to (`F=(`, `X=1 F=(`,
+    `local -a F=(`): the words before the name are assignments, or a declaring command and its
+    options. After any other word the `(` is code that runs (`function F= ( ... )` is a body)."""
+    if not words or not ARRAY_SET.fullmatch(words[-1]):
+        return False
+    declared = words[0] in DECLARES and len(words) > 1
+    before = words[1:-1] if declared else words[:-1]
+    return all(ARRAY_SET.match(w) or (declared and w[:1] in ("-", "+")) for w in before)
 
 
 def read_steps(line: str, *, written: str, rough_line: str | None = None) -> list[Step]:
@@ -3139,7 +3150,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             continue
         if not listing or inside:
             run(current)
-        opens_list = not listing and w == "(" and bool(current) and bool(ARRAY_SET.fullmatch(current[-1]))
+        opens_list = not listing and w == "(" and opens_array_list(current)
         w = labels.step(current, w)
         current = []
         if listing and w == "(":

@@ -768,4 +768,5 @@ unchecked_scripts() {
     bash_call 'P=($(bash docs/notes.md))'; denied
     bash_call 'P=(<(bash docs/notes.md))'; denied
     bash_call 'P=(x) && bash docs/notes.md'; denied
+    bash_call 'function P= ( bash docs/notes.md ); "P="'; denied
 }
