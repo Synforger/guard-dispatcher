@@ -174,6 +174,13 @@ def is_written_by_command(file: Path | None, code: str) -> bool:
     return file is not None and _disk_text(file) != code
 
 
+def named_file(words: list[str], here: str) -> str | None:
+    """The file `words` hand to the program that runs it, as the command line writes it (a variable or
+    a substitution in it as it stands), or None when they hand none."""
+    found = _file_run(words, here)
+    return None if found is None else found[1]
+
+
 def kind_of(program: str) -> str | None:
     """The kind of code a program runs (a key of VALUED), from its name or path, or None."""
     name = os.path.basename(program)
