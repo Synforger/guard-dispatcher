@@ -24,11 +24,11 @@ setup() {
     ln -s "${H}/.git-hooks" "${H}/hooks-link"
 }
 
-# bash_in <cwd> <command> — run the hook on one Bash call.
+# bash_in <cwd> <command> [session] — run the hook on one Bash call.
 bash_in() {
     local event
-    event="$(jq -n --arg command "$2" --arg cwd "$1" \
-        '{session_id: "s1", tool_name: "Bash", tool_input: {command: $command}, cwd: $cwd,
+    event="$(jq -n --arg command "$2" --arg cwd "$1" --arg session "${3:-s1}" \
+        '{session_id: $session, tool_name: "Bash", tool_input: {command: $command}, cwd: $cwd,
           hook_event_name: "PreToolUse", transcript_path: null}')"
     run python3 "${HOOK}" <<< "${event}"
 }
@@ -84,4 +84,52 @@ denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "d
         denied || { echo "not refused: ${c}"; return 1; }
     done
     bash_in "${H}" "ls ${H}/hooks-link/agent-hooks"; passed
+}
+
+# --- a link the command makes and goes through in the same line ----------------
+
+@test "guard places: a link made in the line is followed to the settings, the marks and the transcripts" {
+    mkdir -p "${H}/.claude/projects/-work"
+    : > "${H}/.claude/projects/-work/s9.jsonl"
+    local c
+    for c in "ln -s ${GUARD_CONFIG_DIR} ${H}/zz && echo x >> ${H}/zz/areas.txt" \
+             "ln -sf ${GUARD_CONFIG_DIR}/areas.txt ${H}/zz; echo x > ${H}/zz" \
+             "cd ${H} && ln -s ${GUARD_CONFIG_DIR} zz && echo x >> zz/areas.txt" \
+             "ln -s ${GUARD_CONFIG_DIR} ${H}/scratch && echo x >> ${H}/scratch/$(basename "${GUARD_CONFIG_DIR}")/areas.txt" \
+             "cd ${H}/scratch && ln -s ${GUARD_CONFIG_DIR}/areas.txt && echo x >> areas.txt" \
+             "ln -s -t ${H}/scratch ${GUARD_CONFIG_DIR}/areas.txt && echo x >> ${H}/scratch/areas.txt" \
+             "ln -s ${AREA_GUARD_STATE} ${H}/zz && rm ${H}/zz/s1.json" \
+             "ln -s ${AREA_GUARD_STATE} ${H}/zz && echo '{}' > ${H}/zz/s1.json" \
+             "ln -s ${H}/.claude/projects ${H}/zz && echo x >> ${H}/zz/-work/s9.jsonl" \
+             "ln -s ${H}/.claude/projects/-work ${H}/zz && rm ${H}/zz/s9.jsonl"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "not refused: ${c}"; return 1; }
+    done
+}
+
+@test "guard places: a link made in the line to a place the session may not write is followed there" {
+    CLIENT="${H}/org/clients/acme"
+    COMPANY="${H}/org/repos/internal"
+    mkdir -p "${CLIENT}/received" "${COMPANY}"
+    git init -q "${COMPANY}"
+    printf 'company ~/org\nclient ~/org/clients/acme\n' > "${GUARD_CONFIG_DIR}/areas.txt"
+    printf 'client value\n' > "${CLIENT}/received/memo.md"
+    local event
+    event="$(jq -n --arg path "${CLIENT}/received/memo.md" --arg cwd "${H}" \
+        '{session_id: "s7", tool_name: "Read", tool_input: {file_path: $path}, cwd: $cwd,
+          hook_event_name: "PreToolUse", transcript_path: null}')"
+    run python3 "${HOOK}" <<< "${event}"
+    passed
+    # the session read the client: it writes inside the client, not the company's repository
+    bash_in "${H}" "echo x > ${CLIENT}/new.md" "s7"; passed
+    bash_in "${H}" "echo x > ${COMPANY}/a.py" "s7"; denied
+    bash_in "${H}" "ln -s ${COMPANY} ${H}/zz && echo x > ${H}/zz/a.py" "s7"; denied
+    bash_in "${H}" "cd ${H}/org/repos && ln -s internal zz && echo x > zz/a.py" "s7"; denied
+    bash_in "${H}" "ln -s ${CLIENT} ${H}/zz && echo x > ${H}/zz/new.md" "s7"; passed
+}
+
+@test "guard places: a link whose place the line does not tell is judged as the line is written" {
+    bash_in "${H}" "ln -s \"\${PLACE}\" ${H}/zz && echo x > ${H}/scratch/a"; passed
+    bash_in "${H}" "ln -s ${H}/scratch ${H}/zz && echo x > ${H}/zz/a"; passed
+    bash_in "${H}" "echo x > ${H}/zz/a; ln -s ${GUARD_CONFIG_DIR} ${H}/zz"; passed
 }
