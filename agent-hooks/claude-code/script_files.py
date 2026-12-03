@@ -167,6 +167,23 @@ def file_of(words: list[str], here: str, fed: list[str] | None = None) -> Path |
     return _resolved(name, here)
 
 
+def reads_as_code(path: str) -> bool:
+    """Whether the file at the absolute `path` is read as code when a command runs it: it is text the
+    readers can open (what the disk holds, or what the command line being judged writes there)."""
+    return _text(path, "/") is not None
+
+
+def file_position(program: str, args: list[str]) -> int | None:
+    """Where in `args`, the words after `program`, stands the file `program` runs as code, or None when
+    it is not handed one in them: the code comes in a word (`-c`), by a module's name, on standard input,
+    or `program` is not an interpreter (kind_of). The words that stand before the file are the options."""
+    kind = kind_of(program)
+    found = _after_options(kind, args) if kind is not None else None
+    if found is None or found[1] == STDIN:
+        return None
+    return len(args) - len(found[2]) - 1
+
+
 def kind_of(program: str) -> str | None:
     """The kind of code a program runs (a key of VALUED), from its name or path, or None."""
     name = os.path.basename(program)

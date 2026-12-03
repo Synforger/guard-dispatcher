@@ -136,6 +136,7 @@ import path_checks  # noqa: E402
 import push_options  # noqa: E402
 import records  # noqa: E402
 import script_arguments  # noqa: E402
+import command_variables  # noqa: E402
 import script_files  # noqa: E402
 import search_call  # noqa: E402
 from path_forms import resolved  # noqa: E402
@@ -1883,8 +1884,8 @@ def named(command: str, cwd: str, depth: int = 0) -> tuple[list[Path], list[Path
 
 
 @functools.lru_cache(maxsize=None)
-def named_with_folders(command: str, cwd: str,
-                       depth: int = 0) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
+def named_with_folders(command: str, cwd: str, depth: int = 0, variables: frozenset[str] = frozenset(),
+                       ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """(paths a Bash command names as a place it writes, paths it names as removed, the orders that
     replace, empty or fill a folder: see FolderOrder).
 
@@ -1907,7 +1908,10 @@ def named_with_folders(command: str, cwd: str,
     a literal before (`D=/a/b; echo x > $D/out`) is written out. Where neither can be read (`cd $X`,
     a value from a substitution), the name is judged as it was written, from where the command stood.
 
-    A call of the hook reads each command line from each folder once, and names each path once."""
+    A call of the hook reads each command line from each folder once, and names each path once.
+    `variables` are the variables the command lines around this one set; the Python code it runs is read
+    with those and the ones this line sets (command_variables)."""
+    variables = variables | command_variables.set_in(command)
     written_line = spell_home(in_run_order(command))
     line, fed = split_heredocs(written_line)
     commands = read_steps(line, written=written_line)
@@ -1936,20 +1940,21 @@ def named_with_folders(command: str, cwd: str,
         if SHELL_CODE.fullmatch(tool):
             if depth >= NESTED:
                 return
-            inner = named_with_folders(code, base, depth + 1)
+            inner = named_with_folders(code, base, depth + 1, variables)
             found[0].extend(inner[0])
             found[1].extend(inner[1])
             found[2].extend(inner[2])
         elif code_flags(tool):
             is_python = tool.startswith("python")
-            parts = code_writes.python.written_code(code) if is_python else code
-            known = code_writes.python.written_code(code, known_writes_only=True) if from_file and is_python else ""
+            parts = code_writes.python.written_code(code, set_variables=variables) if is_python else code
+            known = code_writes.python.written_code(code, known_writes_only=True, set_variables=variables) \
+                if from_file and is_python else ""
             for path in code_paths(parts, base, relative=not from_file, known_writes=known):
                 written.append((path, base))
                 # code that only looks the config folders up (`glob(home / ".claude*")`) changes none of them
                 folder_orders.append((path, base, RECORDS))
-            for line in code_command_lines(tool, code) if depth < NESTED else []:
-                inner = named_with_folders(line, base, depth + 1)
+            for line in code_command_lines(tool, code, variables) if depth < NESTED else []:
+                inner = named_with_folders(line, base, depth + 1, variables)
                 found[0].extend(inner[0])
                 found[1].extend(inner[1])
                 found[2].extend(inner[2])
@@ -2093,14 +2098,14 @@ RUNS_SHELL_IN_CODE = {
 }
 
 
-def code_command_lines(program: str, code: str) -> list[str]:
+def code_command_lines(program: str, code: str, variables: frozenset[str] = frozenset()) -> list[str]:
     """The command lines code of an interpreter hands to a shell: for Python those its calls that run
     a command run (`os.system("…")`, `shell=True`, `["sh", "-c", "…"]`); for another language that
     calls a shell (RUNS_SHELL_IN_CODE), every whole string of the code, since which one reaches the
     shell is not read."""
     kind = script_files.kind_of(program)
     if kind == "python":
-        return code_writes.python.commands_run(code)
+        return code_writes.python.commands_run(code, variables)
     runs = RUNS_SHELL_IN_CODE.get(kind or "")
     return [text for text, whole in literals(code) if whole] if runs and runs.search(code) else []
 
