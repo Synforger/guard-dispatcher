@@ -110,11 +110,15 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
 
 @test "handed: a file changed before the call is not the call's, and one that is not text carries no words" {
     printf 'old %s\n' "${SENTINEL}" > "${H}/out/old.md"
-    touch -t 202001010000 "${H}/out/old.md"
+    sleep 0.3
+    # a file's change time cannot be set back: the call is taken to have begun 0.1 s ago, with no slack
+    GUARD_CALL_SLACK_S=0 after 100
+    passed
+    # ... and this one is not text, and this is hidden
     printf '\0\1\2 %s' "${SENTINEL}" > "${H}/out/image.png"
     mkdir -p "${H}/out/.cache"
     printf '%s\n' "${SENTINEL}" > "${H}/out/.cache/x.md"
-    after
+    GUARD_CALL_SLACK_S=0 after 100
     passed
 }
 
@@ -133,8 +137,7 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
     after
     passed
     # Settled and still unreadable: the next call looks at it again, though it changed before that call.
-    touch -t 202601010000 "${H}/out/big.log"
-    after
+    GUARD_HANDED_SETTLE_S=0 after
     reported
     [[ "${output}" == *"file:~/out/big.log cannot be scanned (larger than 8 MB)"* ]]
     after
@@ -147,9 +150,8 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
     after
     passed
     printf 'meeting at ten\n' > "${H}/out/notes.log"
-    touch -t 202601010000 "${H}/out/notes.log"
     rm "${H}/out/gone.log"
-    after
+    GUARD_HANDED_SETTLE_S=0 after
     passed
     [ "$(cat "${AREA_GUARD_STATE}/handed/held.json")" = "[]" ]
 }

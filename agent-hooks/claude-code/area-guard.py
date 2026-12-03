@@ -3604,41 +3604,95 @@ def area_words_refusal(tool: str, args: dict, cwd: str, areas) -> str | None:
     return None
 
 
+#: Programs that hand the files they are given to the program after them: the file such a program
+#: hands on is not in the line, so it is not read (`echo run.py | xargs python3`).
+HANDS_FILES_ON = frozenset({"xargs", "parallel"})
+
+
+def unread_interpreter(words: list[str], here: str, handed_on: bool) -> bool:
+    """Whether `words` run an interpreter's code that was not read (ran_scripts): a module run by its
+    name (`python3 -m pkg`), or code in a file that a program before it hands on (`handed_on`)."""
+    tool = os.path.basename(words[0]) if words else ""
+    if script_files.kind_of(tool) in (None, "shell") or script_files.ran_with_arguments(words, here):
+        return False
+    if any(flag in words[1:] for flag in code_flags(tool)):
+        return False        # the code is in the line: handed_code reads it
+    return handed_on or any(word.startswith("-m") for word in words[1:])
+
+
+def runs_unread_code(command: str, cwd: str, depth: int = 0) -> bool:
+    """Whether a command runs code of an interpreter that the guard could not read before the call: a
+    module run by its name (`python3 -m pkg`), a file `xargs` or `find -exec` hands to it. Where such
+    code writes cannot be told."""
+    written = spell_home(in_run_order(command))
+    line, _ = split_heredocs(written)
+    standing = Standing(cwd)
+    for words, _, _, ended_by in read_steps(line, written=written):
+        rest, lines, nested = program_words(words)
+        inside = [*lines, *map(shlex.join, nested)]
+        if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
+            here = standing.here
+            if unread_interpreter(rest, here, os.path.basename(words[0]) in HANDS_FILES_ON) \
+                    or any(unread_interpreter(inner, here, True) for inner in nested):
+                return True
+            if SHELL_CODE.fullmatch(os.path.basename(rest[0])):
+                inside += [rest[at + 1] for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
+        if depth < NESTED and any(runs_unread_code(code, standing.here, depth + 1) for code in inside):
+            return True
+        if ended_by == "(":
+            standing.open()
+        elif ended_by == ")":
+            standing.close()
+    return False
+
+
 def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]:
-    """The folders of areas that keep a word list of their own that code this command runs may write
-    text into, for the check after the call (area_after): the words such code writes are made when it
-    runs and are in no line the guard reads before. A command that runs no code leaves none. The
-    folders are those that hold a path the command names as written (write_targets), or a script
-    writes where its arguments say (script_argument_orders), and, when code writes where it does not
-    say (`open(os.environ["DEST"], "w")`, another language's code), those that hold this session's
-    work folder. A path in an agent's own folder, its notes, is none of them."""
+    """The folders of areas that keep a word list of their own that this command may write text into,
+    for the check after the call (area_after): what code writes is made when it runs, and what a copy
+    writes is in a file the line only names, so the words are in no line the guard reads before. The
+    folders are those that hold a path the command names as written (write_targets), or a script writes
+    where its arguments say (script_argument_orders), and, when code writes where it does not say
+    (`open(os.environ["DEST"], "w")`, another language's code, code the guard did not read, a path made
+    of a shell variable), those that hold this session's work folder. A path in an agent's own folder,
+    its notes, is none of them. Where code is run, the folder of a file it names is looked at in full:
+    the code may write below it; for a copy only the folder it names. A folder of an area the session
+    may not read, inside one it reads, is not looked at (`skips`): what changes there is not named to
+    a session that may not read it."""
     ran = ran_scripts_with_arguments(command, cwd)
     run_codes = {code for _, code, _, _, _ in ran}
     inline = [(program, code) for program, code, _ in handed_code(command, cwd) if code not in run_codes]
-    if not ran and not inline:
-        return []
+    unread = runs_unread_code(command, cwd)
+    runs_code = bool(ran or inline or unread)
     lists = guard_places.words_folder()
     agents = guard_places.agents_folder()
     # what the code writes where the words handed to it say is a target too (`python3 fix.py <path>`)
-    said, _ = script_argument_orders(command, cwd, None, refuses=lambda path: bool(area_word_lists([path], areas)))
+    said = script_argument_orders(command, cwd, None, refuses=lambda path: bool(area_word_lists([path], areas)))[0] \
+        if ran else []
     targets = [target for target in [*write_targets(command, cwd), *said]
                if agents is None or not (target == agents or agents in target.parents)]
-    unknown = any(not SHELL_CODE.fullmatch(program) and (
-        code_writes.python.writes_where_unknown(code, words) if program.startswith("python") else True)
-        for program, code, _, words, _ in ran) \
+    unknown = unread \
+        or any(not SHELL_CODE.fullmatch(program) and (
+            code_writes.python.writes_where_unknown(code, words) if program.startswith("python") else True)
+            for program, code, _, words, _ in ran) \
         or any(code_writes.python.writes_where_unknown(code) if program.startswith("python") else True
-               for program, code in inline)
+               for program, code in inline) \
+        or any(UNKNOWN.search(word) for _, _, _, words, _ in ran for word in words)
+    if not targets and not unknown:
+        return []
     home = work_folder() if unknown else None
+    reachable = reach(areas)
     marks = []
     for name, folder in areas:
         if not (words := lists / f"{name}.txt").is_file():
             continue
-        walks = [(target, True) if path_checks.is_dir(target, untold=True) else (target.parent, False)
+        walks = [(target, True) if path_checks.is_dir(target, untold=True) else (target.parent, runs_code)
                  for target in targets if target == folder or folder in target.parents]
         if home is not None and (home == folder or folder in home.parents):
             walks.append((home, True))
         if walks:
-            marks.append(area_marks.AreaMark(name, str(folder), str(words), walks))
+            skips = tuple(inner for other, inner in areas if inner != folder and folder in inner.parents
+                          and reachable is not None and other not in reachable and other not in (EXEMPT, NO_AREA))
+            marks.append(area_marks.AreaMark(name, str(folder), str(words), walks, skips))
     return marks
 
 

@@ -5,7 +5,8 @@
 #
 # A throwaway HOME holds a company area (`org/`, with its own word list), a work folder inside it,
 # and a tool folder outside it with a script that builds a settings file from the agent's notes.
-# The notes hold the made-up word, the script holds none.
+# The notes hold the made-up word, the script holds none. A client area (`org/clients/acme`) lies inside
+# the company's folder, for the session that does not read inside it.
 
 load ../../_internal/helpers
 
@@ -49,6 +50,63 @@ from pathlib import Path
 notes = Path("notes-dirty.txt").read_text()
 Path(os.environ["DEST"]).write_text("settings\n" + notes)
 PY
+    cp "${TOOL}/build-to-org.py" "${TOOL}/buildmod.py"
+    cat > "${TOOL}/helper.py" <<'PY'
+from pathlib import Path
+
+
+def write():
+    Path("~/org/team/helped.txt").expanduser().write_text(Path("notes-dirty.txt").read_text())
+
+
+class Writer:
+    def save(self, where):
+        Path(where).expanduser().write_text(Path("notes-dirty.txt").read_text())
+PY
+    printf 'import helper\nhelper.write()\n' > "${TOOL}/usehelper.py"
+    printf 'from helper import Writer\nWriter().save("~/org/team/saved.txt")\n' > "${TOOL}/usesaver.py"
+    cat > "${TOOL}/oslevel.py" <<'PY'
+import os
+
+fd = os.open(os.environ["DEST"], os.O_WRONLY | os.O_CREAT)
+os.write(fd, open("notes-dirty.txt", "rb").read())
+os.close(fd)
+PY
+    cat > "${TOOL}/build-sub.py" <<'PY'
+import sys
+from pathlib import Path
+
+sub = Path(sys.argv[1]).parent / "sub"
+sub.mkdir(exist_ok=True)
+(sub / "page.txt").write_text(Path("notes-dirty.txt").read_text())
+Path(sys.argv[1]).write_text("clean\n")
+PY
+    cat > "${TOOL}/move.py" <<'PY'
+import os
+
+os.rename("prepared.txt", os.path.expanduser("~/org/team/moved.txt"))
+PY
+    cat > "${TOOL}/copy2.py" <<'PY'
+import os
+import shutil
+
+shutil.copy2("prepared2.txt", os.path.expanduser("~/org/team/copied.txt"))
+PY
+    cat > "${TOOL}/utime.py" <<'PY'
+import os
+from pathlib import Path
+
+dest = Path("~/org/team/old-time.txt").expanduser()
+dest.write_text(Path("notes-dirty.txt").read_text())
+os.utime(dest, (1577804400, 1577804400))
+PY
+}
+
+# a client area inside the company's folder, which a session working in the company's folder does not read
+with_client() {
+    mkdir -p "${H}/org/clients/acme"
+    printf 'client ~/org/clients/acme\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    printf '%s\n' "${SENTINEL}" > "${H}/.config/anon-words/client.txt"
 }
 
 # before <command> [call id] — the entry guard on a Bash call, before it runs.
@@ -166,15 +224,16 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
 
 @test "after-call: a file the call did not change is not reported" {
     printf 'settings %s\n' "${SENTINEL}" > "${H}/org/team/earlier.txt"
-    touch -t 202001010000 "${H}/org/team/earlier.txt"
+    # a file's change time cannot be set back: the file is older than the call by the time it ends
+    sleep 0.3
     command="python3 build.py ${H}/org/team/settings.txt notes-clean.txt"
     before "${command}"
     ran "${command}"
-    after
+    GUARD_CALL_SLACK_S=0 after toolu_1 100
     passed
 }
 
-@test "after-call: a path the command names narrows the look to its folder, and not to the whole area" {
+@test "after-call: a file the command names narrows the look to its folder and all below it, and not to the whole area" {
     command="python3 build.py ${H}/org/team/settings.txt notes-clean.txt"
     before "${command}"
     passed
@@ -186,7 +245,7 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
     after
     reported
     [[ "${output}" == *"org/team/beside.txt"* ]]
-    [[ "${output}" != *"below.txt"* ]]
+    [[ "${output}" == *"org/team/sub/below.txt"* ]]
     [[ "${output}" != *"elsewhere.txt"* ]]
 }
 
@@ -228,4 +287,130 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
     ran "${command}"
     after toolu_2
     passed
+}
+
+@test "after-call: a file in an area the session may not read, inside the area it works in, is not named" {
+    with_client
+    export GUARD_WORK_FOLDER="${H}/org"
+    export DEST="${H}/org/team/from-env.txt"
+    before "python3 build-from-env.py"
+    passed
+    # another hand writes into the client's folder during the call
+    ran "python3 build-from-env.py; printf 'x %s\n' '${SENTINEL}' > ${H}/org/clients/acme/secret-plan.txt"
+    after
+    reported
+    [[ "${output}" == *"org/team/from-env.txt"* ]]
+    [[ "${output}" != *"secret-plan"* ]]
+    [[ "${output}" != *"acme"* ]]
+    [[ "${output}" != *"client.txt"* ]]
+}
+
+@test "after-call: the client's folder is not looked at, and a file named there is not told, when it is all that changed" {
+    with_client
+    export GUARD_WORK_FOLDER="${H}/org"
+    export DEST="${H}/org/clients/acme/from-env.txt"
+    before "python3 build-from-env.py"
+    ran "python3 build-from-env.py"
+    after
+    passed
+}
+
+@test "after-call: a file moved in with its old time, copied with it, or set back to it is reported" {
+    printf 'prepared: %s\n' "${SENTINEL}" > "${TOOL}/prepared.txt"
+    touch -t 202001010000 "${TOOL}/prepared.txt"
+    cp -p "${TOOL}/prepared.txt" "${TOOL}/prepared2.txt"
+    for script in move copy2 utime; do
+        before "python3 ${script}.py" "toolu_${script}"
+        passed
+        ran "python3 ${script}.py"
+        after "toolu_${script}"
+        reported
+    done
+}
+
+@test "after-call: a module run by its name, and a file handed on by xargs or find, are code that writes where it does not say" {
+    export GUARD_WORK_FOLDER="${H}/org/team"
+    for command in "python3 -m buildmod" "echo build-to-org.py | xargs python3" \
+                   "find . -name build-to-org.py -exec python3 {} +"; do
+        rm -f "${H}/org/team/settings.txt"
+        before "${command}"
+        passed
+        ran "${command}"
+        after
+        reported
+        [[ "${output}" == *"org/team/settings.txt"* ]]
+    done
+}
+
+@test "after-call: a path made of a shell variable is a destination the line does not say" {
+    export GUARD_WORK_FOLDER="${H}/org/team"
+    command="D=${H}/org/team; python3 build.py \$D/v.txt notes-dirty.txt"
+    before "${command}"
+    passed
+    ran "${command}"
+    after
+    reported
+    [[ "${output}" == *"org/team/v.txt"* ]]
+}
+
+@test "after-call: code that writes through a module of the folder, or through a file descriptor, is code that writes where it does not say" {
+    export GUARD_WORK_FOLDER="${H}/org/team"
+    export DEST="${H}/org/team/oslevel.txt"
+    for command in "python3 usehelper.py" "python3 usesaver.py" "python3 oslevel.py"; do
+        before "${command}"
+        passed
+        ran "${command}"
+        after
+        reported
+    done
+}
+
+@test "after-call: code that uses the standard library alone and names where it writes is looked at there only" {
+    export GUARD_WORK_FOLDER="${H}/org"
+    before "python3 build-to-org.py"
+    passed
+    mkdir -p "${H}/org/other"
+    ran "python3 build-to-org.py; printf 'x %s\n' '${SENTINEL}' > ${H}/org/other/elsewhere.txt"
+    after
+    reported
+    [[ "${output}" == *"org/team/settings.txt"* ]]
+    [[ "${output}" != *"elsewhere.txt"* ]]
+}
+
+@test "after-call: code that writes below the folder of the file it is handed is looked at there" {
+    command="python3 build-sub.py ${H}/org/team/settings.txt"
+    before "${command}"
+    passed
+    ran "${command}"
+    after
+    reported
+    [[ "${output}" == *"org/team/sub/page.txt"* ]]
+}
+
+@test "after-call: a copy of a file with a word of the list into the area is reported, and only the folder it names is looked at" {
+    mkdir -p "${H}/org/team/sub"
+    for command in "cat notes-dirty.txt > ${H}/org/team/s.txt" "cp notes-dirty.txt ${H}/org/team/s.txt" \
+                   "cat notes-dirty.txt | tee ${H}/org/team/s.txt"; do
+        rm -f "${H}/org/team/s.txt"
+        before "${command}"
+        passed
+        ran "${command}; printf 'x %s\n' '${SENTINEL}' > ${H}/org/team/sub/below.txt"
+        after
+        reported
+        [[ "${output}" == *"org/team/s.txt"* ]]
+        [[ "${output}" != *"below.txt"* ]]
+        rm -f "${H}/org/team/sub/below.txt"
+    done
+}
+
+@test "after-call: the notice says that files changed during the call, and does not say that its code wrote them" {
+    before "python3 build.py ${H}/org/team/settings.txt notes-dirty.txt"
+    ran "python3 build.py ${H}/org/team/settings.txt notes-dirty.txt
+         printf 'x %s\n' '${SENTINEL}' > ${H}/org/team/by-another-hand.txt"
+    after
+    reported
+    [[ "${output}" == *"during this call files changed in"* ]]
+    [[ "${output}" == *"another hand"* ]]
+    [[ "${output}" == *"by-another-hand.txt"* ]]
+    [[ "${output}" != *"code this call ran wrote"* ]]
 }

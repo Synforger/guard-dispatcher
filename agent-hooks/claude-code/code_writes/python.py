@@ -34,6 +34,7 @@ import functools
 import importlib
 import re
 import shlex
+import sys
 import types
 import warnings
 
@@ -119,13 +120,17 @@ MODULE_VALUES = frozenset({
     *(f"typing.{name}" for name in ("Any", "Optional", "Union", "List", "Dict", "Tuple", "Set", "FrozenSet",
                                     "Iterable", "Iterator", "Callable", "Sequence", "Mapping", "Literal")),
 })
-#: Methods that write no file: a string's, a mapping's or a sequence's, a path's that read, a match's,
-#: an open file's (what it writes was opened for writing, which the `open` already gives).
 #: What hands a program text it did not hold when it was written: the environment, standard input,
 #: and (by method name) what a file or a stream holds.
 READ_IN_VALUES = frozenset({"os.environ", "sys.stdin", "sys.argv"})
 READ_IN_CALLS = frozenset({"os.getenv", "input"})
 READ_IN_METHODS = frozenset({"read", "read_text", "read_bytes", "readline", "readlines", "get_text"})
+#: Calls that write through a file descriptor, where no file is named at the write, and calls that
+#: bring in or run code by a name the code builds: what they do is not in the code that was read.
+BEYOND_THE_CODE_CALLS = frozenset({"os.open", "os.write", "__import__", "importlib.import_module",
+                                   "runpy.run_path", "runpy.run_module", "exec", "eval"})
+#: Methods that write no file: a string's, a mapping's or a sequence's, a path's that read, a match's,
+#: an open file's (what it writes was opened for writing, which the `open` already gives).
 PURE_METHODS = frozenset({
     "replace", "split", "rsplit", "join", "strip", "lstrip", "rstrip", "startswith", "endswith", "format",
     "format_map", "lower", "upper", "encode", "decode", "splitlines", "partition", "rpartition", "find",
@@ -245,13 +250,14 @@ def writes_where_unknown(code: str, words: list[str] | None = None) -> bool:
     takes every word it is handed for a part): a target made of what it does not hold, or a function
     that writes handed on, or a target made of a value the program takes in as it runs (the
     environment, standard input, what a file holds). `words` are the arguments of a file of code, read
-    as `sys.argv`. Code that does not parse counts: where it writes cannot be told."""
+    as `sys.argv`. Code that does not parse counts: where it writes cannot be told. So does code that
+    hands its writing to what was not read (`writes_beyond_the_code`)."""
     try:
         filled = code if words is None else with_arguments(code, words)
         reader = _Reader(filled, ast.parse(filled))
     except (SyntaxError, ValueError, RecursionError):
         return True
-    return reader.writes_where_unknown() or reader.writes_where_read()
+    return reader.writes_where_unknown() or reader.writes_where_read() or reader.writes_beyond_the_code()
 
 
 def commands_run(code: str) -> list[str]:
@@ -353,6 +359,21 @@ class _Reader:
         `_held` takes `os.environ` for one of its own values."""
         return any(self._reads_in(target, frozenset()) for node in ast.walk(self._tree)
                    if isinstance(node, ast.Call) for target in self._targets(node))
+
+    def writes_beyond_the_code(self) -> bool:
+        """Whether the code may write through what this reading did not read: it brings in a module
+        that is not of the standard library (a file of the folder, an installed package: what its
+        functions write is in a file that was not read), or calls what writes through a file
+        descriptor or runs code it builds (BEYOND_THE_CODE_CALLS). Code that uses the standard library
+        alone and names where it writes is not."""
+        for node in ast.walk(self._tree):
+            if isinstance(node, ast.Import) and any(_outside_standard_library(alias.name) for alias in node.names):
+                return True
+            if isinstance(node, ast.ImportFrom) and (node.level or _outside_standard_library(node.module or "")):
+                return True
+            if isinstance(node, ast.Call) and self._dotted(node.func) in BEYOND_THE_CODE_CALLS:
+                return True
+        return False
 
     def _reads_in(self, node: ast.AST, active: frozenset[str]) -> bool:
         for part in ast.walk(node):
@@ -818,6 +839,11 @@ class _Arguments(ast.NodeTransformer):
             return node.id in self._names
         return (isinstance(node, ast.Attribute) and node.attr == "argv"
                 and isinstance(node.value, ast.Name) and node.value.id in self._modules)
+
+
+def _outside_standard_library(module: str) -> bool:
+    """Whether a module's name is none of the standard library's: a file beside the code or a package."""
+    return module.split(".")[0] not in sys.stdlib_module_names
 
 
 @functools.lru_cache(maxsize=None)

@@ -7,6 +7,10 @@ what to do with a changed file is theirs to decide.
 During the call means since the call began (its duration, given by Claude Code, back from now), or
 since this session's last call ended if that is earlier: a command left running in the
 background writes after its own call has ended.
+
+A file changed when its content or its inode changed (`change_ns`): a file renamed in, or copied
+with its old modification time kept, or set back to an old one after it was written, still has a
+change time of the call. A program cannot set that one.
 """
 
 from __future__ import annotations
@@ -21,8 +25,10 @@ import guard_places  # noqa: E402
 
 STATE = guard_places.marks_folder()
 # A file's modification time is kept to the second on some file systems, and the hook starts a
-# little after the call ends: the call is taken to have begun this much earlier.
-SLACK_S = 2.0
+# little after the call ends: the call is taken to have begun this much earlier. The variable
+# shortens it for the tests: a file's change time cannot be set back, so a file that changed
+# before the call is one that is older than the call by more than this.
+SLACK_S = float(os.environ.get("GUARD_CALL_SLACK_S", "2"))
 # A call whose duration Claude Code does not give is taken to have run this long.
 UNTIMED_CALL_S = 600.0
 # The only folder `hidden=True` passes over: a repository's own store, which holds nobody's writing
@@ -30,23 +36,34 @@ UNTIMED_CALL_S = 600.0
 REPOSITORY_STORE = ".git"
 
 
+def change_ns(stat: os.stat_result) -> int:
+    """When a file last changed, in ns: its modification time or its change time, the later."""
+    return max(stat.st_mtime_ns, stat.st_ctime_ns)
+
+
 def changed_files(folders: list[Path], since: float, *, hidden: bool = False) -> list[tuple[Path, int]]:
-    """(file, modification time in ns) of every file under the folders changed since `since`.
+    """(file, change time in ns) of every file under the folders changed since `since`.
     Hidden folders and files are passed over, or with `hidden` only a repository's own store is."""
     found, _ = changed_files_within([(folder, True) for folder in folders], since, hidden=hidden, deadline=None)
     return found
 
 
 def changed_files_within(places: list[tuple[Path, bool]], since: float, *, hidden: bool = False,
-                         deadline: float | None) -> tuple[list[tuple[Path, int]], bool]:
+                         deadline: float | None, skipping: tuple[Path, ...] = ()
+                         ) -> tuple[list[tuple[Path, int]], bool]:
     """(the changed files as changed_files gives them, whether every place was looked at in full).
     A place is (folder, deep): the files under the folder, or with `deep` False only those in it.
     A place another holds is looked at once. Nothing more is looked at once `time.monotonic()`
-    passes `deadline`; None looks at everything."""
+    passes `deadline`; None looks at everything. A folder of `skipping`, and what is under it, is
+    not entered."""
     found = []
+    barred = {str(folder) for folder in skipping}
     for folder, deep in _outermost(places):
+        if _barred(folder, barred):
+            continue
         for here, dirs, files in os.walk(folder):
-            dirs[:] = [d for d in dirs if deep and d != REPOSITORY_STORE and (hidden or not d.startswith("."))]
+            dirs[:] = [d for d in dirs if deep and d != REPOSITORY_STORE and (hidden or not d.startswith("."))
+                       and os.path.join(here, d) not in barred]
             for name in files:
                 if deadline is not None and time.monotonic() > deadline:
                     return found, False
@@ -57,8 +74,8 @@ def changed_files_within(places: list[tuple[Path, bool]], since: float, *, hidde
                     stat = path.stat()
                 except OSError:
                     continue
-                if stat.st_mtime >= since:
-                    found.append((path, stat.st_mtime_ns))
+                if change_ns(stat) / 1e9 >= since:
+                    found.append((path, change_ns(stat)))
     return found, True
 
 
@@ -79,6 +96,10 @@ def call_began(event: dict, session: str) -> float:
     except OSError:
         pass
     return began
+
+
+def _barred(folder: Path, barred: set[str]) -> bool:
+    return str(folder) in barred or any(str(parent) in barred for parent in folder.parents)
 
 
 def _outermost(places: list[tuple[Path, bool]]) -> list[tuple[Path, bool]]:

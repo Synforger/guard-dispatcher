@@ -33,9 +33,10 @@ STALE_S = 24 * 3600.0
 UNNAMED_CALL = "unnamed"
 
 #: What to look at after a call, for one area: its name, its folder, the path of the word list its
-#: readers are held to (`<area>.txt`), and the places in the folder to look at: (path, deep) pairs, a
-#: folder looked at in full or only the files in it. The first three are strings.
-AreaMark = namedtuple("AreaMark", ["area", "folder", "words", "walks"])
+#: readers are held to (`<area>.txt`), the places in the folder to look at: (path, deep) pairs, a
+#: folder looked at in full or only the files in it, and the folders inside it that the session may
+#: not read (areas of their own), which are not looked at. The first three are strings.
+AreaMark = namedtuple("AreaMark", ["area", "folder", "words", "walks", "skips"])
 
 
 def leave(session: str, call: str | None, marks: list[AreaMark]) -> None:
@@ -46,8 +47,8 @@ def leave(session: str, call: str | None, marks: list[AreaMark]) -> None:
     try:
         record.parent.mkdir(parents=True, exist_ok=True)
         _remove_stale(record.parent)
-        record.write_text(json.dumps([{**mark._asdict(), "walks": [[str(path), deep] for path, deep in mark.walks]}
-                                       for mark in marks]))
+        record.write_text(json.dumps([{**mark._asdict(), "walks": [[str(path), deep] for path, deep in mark.walks],
+                                       "skips": [str(path) for path in mark.skips]} for mark in marks]))
     except OSError:
         pass
 
@@ -58,26 +59,26 @@ def take(session: str, call: str | None) -> list[AreaMark]:
     try:
         found = json.loads(record.read_text())
         record.unlink(missing_ok=True)
-        return [AreaMark(item["area"], item["folder"], item["words"], [(Path(p), bool(deep)) for p, deep in item["walks"]])
-                for item in found]
+        return [AreaMark(item["area"], item["folder"], item["words"], [(Path(p), bool(deep)) for p, deep in item["walks"]],
+                         tuple(Path(p) for p in item["skips"])) for item in found]
     except (OSError, ValueError, TypeError, KeyError):
         return []
 
 
-def judged_before(area: str, path: Path, mtime_ns: int) -> bool:
+def judged_before(area: str, path: Path, changed_ns: int) -> bool:
     """Whether this change of the file was judged for the area already."""
     try:
-        return _judged_file(area, path).read_text() == f"{path}\n{mtime_ns}\n"
+        return _judged_file(area, path).read_text() == f"{path}\n{changed_ns}\n"
     except OSError:
         return False
 
 
-def remember(area: str, path: Path, mtime_ns: int) -> None:
+def remember(area: str, path: Path, changed_ns: int) -> None:
     """Keep that this change of the file was judged for the area."""
     record = _judged_file(area, path)
     try:
         record.parent.mkdir(parents=True, exist_ok=True)
-        record.write_text(f"{path}\n{mtime_ns}\n")
+        record.write_text(f"{path}\n{changed_ns}\n")
     except OSError:
         pass
 
