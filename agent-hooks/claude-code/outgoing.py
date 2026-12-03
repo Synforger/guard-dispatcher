@@ -1183,7 +1183,9 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
     sends to the applications it names, and an interpreter's file is read as its `-c` code. A
     relative file is looked for in every folder the command may stand in after the `cd`s before it
     that are written out (CommandFolder), and each file found is read; a file run by a relative
-    name after a `cd` to a folder only known as it runs is refused, as it cannot be looked for.
+    name after a `cd` to a folder only known as it runs is read in the folders known, and refused
+    when none of them holds it. A file of that name in the folder the `cd` goes to, with other
+    contents, is not read.
     A command line handed to a shell or to ssh's own commands is read in those folders."""
     try:
         commands = simple_commands(command)
@@ -1199,10 +1201,13 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
             forms = []
             for here in folder.paths:
                 forms += [form for form in script_files.ran(list(words), here, fed) if form not in forms]
+            on_disk = [script_files.ran_from_disk(list(words), here, fed) for here in folder.paths]
             # The words are read as they are typed unless the disk holds the file they run in every folder.
-            if any(script_files.ran_from_disk(list(words), here, fed) is None for here in folder.paths):
+            if None in on_disk:
                 forms.append(None)
-            if folder.is_unknown and runs_relative_file(words, fed):
+            # After a `cd` to a folder only known as it runs, a file run by a relative name is read in the
+            # folders known; where none of them holds it, nothing of it is read, and that is refused.
+            if folder.is_unknown and all(reading is None for reading in on_disk) and runs_relative_file(words, fed):
                 heard.append(Send(UNREAD, "", [], FOLDER_UNKNOWN, remedy=FOLDER_REMEDY))
         for script in forms:
             # A send two readings of one file both find is one send.

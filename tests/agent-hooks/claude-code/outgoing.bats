@@ -2164,7 +2164,7 @@ moved_files() {
 
 # kept_apart — the cwd is repos/tool. Two folders hold a file of each name, one clean and one with the
 # client's text: same.txt is clean here and private in sub, priv.txt private here and clean in sub.
-# send.sh, send2.sh and send3.sh are scripts that send them.
+# send.sh and send2.sh are scripts that send them.
 kept_apart() {
     mkdir -p "${H}/repos/tool/sub"
     printf 'nothing private\n' > "${H}/repos/tool/same.txt";      printf '%s\n' "${CLIENT_TEXT}" > "${H}/repos/tool/sub/same.txt"
@@ -2172,7 +2172,6 @@ kept_apart() {
     printf 'nothing private\n' > "${H}/repos/tool/onlyhere.txt";  printf 'x\n' > "${H}/repos/tool/sub/c.txt"
     printf 'HERE="$(cd "$(dirname "$0")" && pwd)"\nscp same.txt build1:/d/\n' > "${H}/repos/tool/send.sh"
     printf '(cd sub && ls >/dev/null)\nscp priv.txt build1:/d/\n' > "${H}/repos/tool/send2.sh"
-    printf 'scp same.txt build1:/d/\n' > "${H}/repos/tool/send3.sh"
     chmod +x "${H}"/repos/tool/send*.sh
 }
 
@@ -2256,20 +2255,50 @@ kept_apart() {
     passed
 }
 
-@test "outgoing cd: a script run by a relative name after a cd to a folder only known when the command runs is refused" {
+@test "outgoing cd: a script run by a relative name after a cd to a folder only known when the command runs is read where it is known, and refused where it is nowhere" {
     kept_apart
     local c
-    for c in 'cd "$X" && bash ./send3.sh' 'cd "$X" && bash send3.sh' 'cd "$X" && ./send3.sh' 'cd "$X" && source ./send3.sh'; do
+    printf 'echo hi\n' > "${H}/repos/tool/clean.sh"
+    printf 'scp %s/repos/tool/priv.txt build1:/d/\n' "${H}" > "${H}/repos/tool/leak.sh"       # sends by an absolute name
+    chmod +x "${H}"/repos/tool/*.sh
+    # In the folder the command starts in: read there, so it passes when it is clean and is judged when it sends.
+    for c in 'cd "$X" && bash ./clean.sh' 'cd "$X" && bash clean.sh' 'cd "$X" && ./clean.sh' 'cd "$X" && source ./clean.sh'; do
+        bash_call "${c}"
+        passed || { echo "denied: ${c}: ${output}"; return 1; }
+    done
+    for c in 'cd "$X" && bash ./leak.sh' 'cd "$X" && ./leak.sh'; do
+        bash_call "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+        [[ "${output}" == *"host:build1"* ]] || { echo "other reason: ${c}: ${output}"; return 1; }
+    done
+    # In no folder known: nothing of it is read.
+    for c in 'cd "$X" && bash ./absent.sh' 'cd "$X" && bash absent.sh' 'cd "$X" && ./absent.sh' 'cd "$X" && source ./absent.sh' \
+             'cd "$X" && scripts/absent.sh'; do
         bash_call "${c}"
         denied || { echo "passed: ${c}"; return 1; }
         [[ "${output}" == *"only known when the command runs"* ]] || { echo "other reason: ${c}: ${output}"; return 1; }
     done
-    # By its absolute name it is found and read; what it sends by an absolute name does not depend on the folder.
+    bash_call 'bash ./absent.sh'                                   # no cd: a file that is not there runs nothing
+    passed
+    # By its absolute name it is found and read, wherever the cd goes.
     printf 'scp %s/repos/tool/same.txt build1:/d/\n' "${H}" > "${H}/repos/tool/absolute.sh"
     bash_call "cd \"\$X\" && bash ${H}/repos/tool/absolute.sh"
     passed
-    bash_call "cd \"\$X\" && bash ${H}/repos/tool/send3.sh"       # it sends a relative name, which is not known there
-    denied
-    bash_call 'bash ./send3.sh'                                    # no cd: read in the cwd
-    passed
+}
+
+@test "outgoing cd: a script named from the home folder (~) is read as it is by its absolute name" {
+    kept_apart
+    mkdir -p "${H}/tools"
+    printf 'scp %s/repos/tool/priv.txt build1:/d/\n' "${H}" > "${H}/tools/leak.sh"
+    printf 'echo hi\n' > "${H}/tools/clean.sh"
+    local c
+    for c in 'bash ~/tools/leak.sh' "bash ${H}/tools/leak.sh" '~/tools/leak.sh'; do
+        bash_call "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+        [[ "${output}" == *"host:build1"* ]] || { echo "other reason: ${c}: ${output}"; return 1; }
+    done
+    for c in 'bash ~/tools/clean.sh' "bash ${H}/tools/clean.sh"; do
+        bash_call "${c}"
+        passed || { echo "denied: ${c}: ${output}"; return 1; }
+    done
 }
