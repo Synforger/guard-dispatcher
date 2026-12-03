@@ -84,12 +84,13 @@ def _judged(session: str, mark: AreaMark, changed: list[tuple[Path, int]], walke
     were looked at (the walk did not reach them all, `walked` False, or `time.monotonic()` passed
     `deadline` before they were all held to the list), or None."""
     agents = guard_places.agents_folder()
-    carried = _carried(session, mark, agents)
+    carried, unchanged = _carried(session, mark, agents)
     # A file an earlier look left that has not changed since is that call's, though it changed close
-    # enough to this call's start to fall in its window.
+    # enough to this call's start to fall in its window; one that has changed since is this call's when
+    # its walk found it, and stays carried when it did not.
     mine = {path: changed_ns for path, changed_ns in changed
             if _in_places(path, mark) and not (agents is not None and agents in path.parents)
-            and path not in carried and not judged_before(mark.area, path, changed_ns)}
+            and path not in unchanged and not judged_before(mark.area, path, changed_ns)}
     counts, unread, left = _scan(mark, _in_order(mark, mine, carried), deadline) if mine or carried else ({}, set(), set())
     every = {**carried, **mine}
     for path, changed_ns in every.items():
@@ -120,20 +121,22 @@ def _judged(session: str, mark: AreaMark, changed: list[tuple[Path, int]], walke
     return "\n".join(part for part in (found, cut) if part) or None
 
 
-def _carried(session: str, mark: AreaMark, agents: Path | None) -> dict[Path, int]:
-    """The files an earlier look of the session in this area did not reach that are still there as it
-    found them (one changed since is this call's to judge), still in a folder the session may read and
-    not judged since, with their change time."""
-    carried = {}
+def _carried(session: str, mark: AreaMark, agents: Path | None) -> tuple[dict[Path, int], set[Path]]:
+    """The files an earlier look of the session in this area did not reach that are still there, still in
+    a folder the session may read and not judged since, with their change time now; and which of them
+    have not changed since that look found them."""
+    carried, unchanged = {}, set()
     for path, kept_ns in take_unlooked(session, mark.area).items():
         try:
             changed_ns = call_changes.change_ns(path.stat())
         except OSError:
             continue
-        if (kept_ns is None or kept_ns == changed_ns) and not any(skipped in path.parents for skipped in mark.skips) \
+        if not any(skipped in path.parents for skipped in mark.skips) \
                 and not (agents is not None and agents in path.parents) and not judged_before(mark.area, path, changed_ns):
             carried[path] = changed_ns
-    return carried
+            if kept_ns is None or kept_ns == changed_ns:
+                unchanged.add(path)
+    return carried, unchanged
 
 
 def _in_order(mark: AreaMark, mine: dict[Path, int], carried: dict[Path, int]) -> list[Path]:

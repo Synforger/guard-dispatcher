@@ -526,7 +526,7 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
     done
 }
 
-@test "after-call: a file a scan did not reach is looked at first by the session's next marked call in the area" {
+@test "after-call: a file a scan did not reach is looked at by the session's next marked call in the area" {
     many_files "${H}/org/team/gen" 600
     before "${command}" toolu_1
     # the oldest file of the call, which the newest-first scan reaches last
@@ -564,4 +564,23 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
     ran "${command}"
     GUARD_AREA_CHECK_LIMIT_S=1 after toolu_2 300
     passed
+}
+
+@test "after-call: a file a scan did not reach that changes later is still looked at by a call that walks elsewhere" {
+    many_files "${H}/org/team/gen" 600
+    before "${command}" toolu_1
+    # the oldest file of the call, which the newest-first scan reaches last
+    ran "printf 'x %s\n' '${SENTINEL}' > ${H}/org/team/gen/left-behind.txt; ${command}"
+    GUARD_AREA_CHECK_LIMIT_S=1 after toolu_1
+    reported
+    [[ "${output}" != *"left-behind.txt"* ]]
+    # another hand moves its change time, and the next call writes into another folder of the area
+    chmod 600 "${H}/org/team/gen/left-behind.txt"
+    sleep 1
+    many_files "${H}/org/team/other" 1
+    before "${command}" toolu_2
+    ran "${command}"
+    GUARD_AREA_CHECK_LIMIT_S=120 after toolu_2 300
+    reported
+    [[ "${output}" == *"gen/left-behind.txt"* ]]
 }
