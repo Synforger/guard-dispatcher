@@ -850,7 +850,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   link to the folder of marks, to the switch or to the folder of the installed hooks, and a name
   relative to the folder the command stands in (its working folder, a `cd`, `env -C`), written,
   copied over or removed, count as the full path does. A link a command makes and then goes
-  through in the same line is not followed.
+  through in the same line (`ln -s <folder> zz && echo x >> zz/a`, with `-f`, a name left out, a
+  folder or `-t`) is judged as well by the place it leads to: the rest of the line is read once as
+  written and once with each such name written as its target, and either reading refuses. This holds
+  for every refusal of the entry guard, the settings and the transcripts among them. A target only
+  known as the command runs (`ln -s "$X" zz`) is not followed.
   A command line that Python code runs (code written into the command or handed to it in a
   file: `subprocess`, `os.system`, `os.exec*`, `os.spawn*`, with the variables an `env=` mapping
   sets) is held to the same. So is a call that runs a command (or one made by name: `exec`,

@@ -100,10 +100,12 @@ nothing.
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import functools
 import glob
 import importlib.util
+import io
 import itertools
 import json
 import os
@@ -131,6 +133,7 @@ import commit_scope  # noqa: E402
 import word_table  # noqa: E402
 import force_push  # noqa: E402
 import guard_places  # noqa: E402
+import linked_names  # noqa: E402
 import monitor_calls  # noqa: E402
 import path_checks  # noqa: E402
 import push_options  # noqa: E402
@@ -4432,6 +4435,44 @@ def main() -> int:
             print(UNJUDGED, file=sys.stderr)
             return 1
     event = json.load(sys.stdin)
+    command = (event.get("tool_input") or {}).get("command")
+    if event.get("tool_name") == "Bash" and isinstance(command, str):
+        # A link the command makes and goes through is judged by the place it leads to as well.
+        linked = command_through_links(command, event.get("cwd", os.getcwd()))
+        if linked != command:
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                judged = judge({**event, "tool_input": {**event["tool_input"], "command": linked}})
+            if printed.getvalue():
+                sys.stdout.write(printed.getvalue())
+                return judged
+    return judge(event)
+
+
+def command_through_links(command: str, cwd: str) -> str:
+    """The command with each name it links to a place (`ln -s T L`, see linked_names) written as that
+    place from where it links it on, or the command itself when it links none. A link that is not there
+    when the line is read leads nowhere to the readers, which follow the links that are."""
+    written = spell_home(in_run_order(command))
+    line, _ = split_heredocs(written)
+    made: list[linked_names.Link] = []
+    standing = Standing(cwd)
+    for words, _, _, ended_by in read_steps(line, written=written):
+        rest = program_words(words)[0]
+        if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
+            made += linked_names.links_of(rest, standing.here)
+        if ended_by == "(":
+            standing.open()
+        elif ended_by == ")":
+            standing.close()
+    spelled = spell_home(command)
+    through = linked_names.through(spelled, made)
+    return through if through != spelled else command
+
+
+def judge(event: dict) -> int:
+    """The hook's judgement of one tool call (the event Claude Code sends): 0, with a refusal printed
+    when the call may not run."""
     if OFF.exists():
         return 0
     tool, args, cwd = event.get("tool_name", ""), event.get("tool_input", {}), event.get("cwd", os.getcwd())
