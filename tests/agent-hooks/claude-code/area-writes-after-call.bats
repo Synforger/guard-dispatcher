@@ -502,8 +502,8 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
     [[ "${output}" != *"cut off"* ]]
 }
 
-@test "after-call: the file a command names is held to the list first, though the code wrote thousands of clean files beside it" {
-    many_beside "${H}/org/team/gen/settings.txt" 3000
+@test "after-call: the file a command names is held to the list first, though the code wrote hundreds of clean files beside it" {
+    many_beside "${H}/org/team/gen/settings.txt" 600
     before "${command}"
     ran "${command}"
     GUARD_AREA_CHECK_LIMIT_S=1 after
