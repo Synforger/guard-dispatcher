@@ -1242,7 +1242,12 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   files `find -exec` is handed, or what the shell writes to `/dev/tcp/<host>/<port>` —
   cannot be scanned and is
   refused when it goes to a declared destination; write it to a file and send the file
-  instead. A `$` inside single quotes is sent as written (the remote shell fills it in),
+  instead. A relative file name, in `curl` and in every command below, is the file at that name
+  in the folder the command stands in after the `cd`, `pushd` and subshell `cd` before it in the
+  command line (`cd sub && scp a.tar host:/x/` sends `sub/a.tar`); after a `cd` to a folder only
+  known when the command runs (`cd "$X"`, `cd $(…)`, `cd -`, `popd`) or not there yet, a relative
+  name is a file that cannot be scanned, and so is a local file that is not there. A `$` inside
+  single quotes is sent as written (the remote shell fills it in),
   and a variable the command line set to a literal before (`S=/a; ssh h < $S/x`) is
   written out. The command line is read as Bash runs it (`_common/shell_commands.py`):
   a send inside a loop, a condition, a `{ … }` group, a function, a `coproc`, a `$(…)` or
@@ -1252,8 +1257,8 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   or in a command ssh runs on this machine (`-o ProxyCommand=…`, `LocalCommand`, rsync's
   `-e`) is read like one standing alone.
   Other network commands are read the same way: `scp` / `rsync` (the local
-  files copied to a remote host; a folder counts as a file that cannot be
-  scanned), `ssh` / `nc` (the remote command and standard input), `mail` /
+  files copied to a remote host, a host in brackets (`[host]:path`) read as the host; a folder
+  counts as a file that cannot be scanned), `ssh` / `nc` (the remote command and standard input), `mail` /
   `mailx` / `sendmail` (subject, body and attachments, named `mail:<domain>`),
   HTTPie (`http` / `https` / `xh`: request items and uploaded files),
   `websocat` / `wscat` (standard input and the message given to send),
