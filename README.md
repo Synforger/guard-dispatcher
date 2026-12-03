@@ -948,11 +948,14 @@ step earlier, before each tool call, from the same `areas.txt`:
   it found, takes at most four seconds (the walk two of them); a call that wrote more files than the
   scan holds in that time is told how many of the files that changed were held to the list and that
   the rest were not looked at, rather than that it was clean. The scan takes the files in this order:
-  those the command names as written, then those an earlier look of the session did not reach, then the
-  rest, the newest first. A walk that was cut off is told once to a session for the same places; a
-  scan that was cut off is told at every call it happens in, with its numbers. The files a scan did
-  not reach are kept for the session and the area, and the session's next call that leaves a mark on
-  that area looks at them first (20,000 files at most, the newest kept). A word found in a file is
+  those the command names as written, then the rest of the files the call changed, the newest first,
+  then those an earlier look of the session did not reach. A walk that was cut off is told once to a
+  session for the same places; a scan that was cut off before the call's own files were all held is
+  told at every call it happens in, with its numbers. The files a scan did not reach are kept for the
+  session and the area (20,000 files at most, the newest kept), and the session's next call that
+  leaves a mark on that area holds them in the time its own files leave: a word found in one is told,
+  and running out of time before them is not. A kept file that has changed since is held as that
+  call's own when that call's walk finds it, and stays kept when it does not. A word found in a file is
   told each time. Each change of a file is told once. What a command leaves running
   (`python3 slow.py &`) writes after its own call has ended: it is not seen by that call, nor by a
   call that looks at no such place, but by the next call that leaves a mark on the same place.
