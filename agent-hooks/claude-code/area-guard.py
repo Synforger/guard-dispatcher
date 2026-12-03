@@ -120,6 +120,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "git-hooks" / "_internal"))
 import agent_roots  # noqa: E402
 import agent_tooling  # noqa: E402
+import area_marks  # noqa: E402
 import area_roles  # noqa: E402
 import children  # noqa: E402
 import code_walks  # noqa: E402
@@ -3603,6 +3604,41 @@ def area_words_refusal(tool: str, args: dict, cwd: str, areas) -> str | None:
     return None
 
 
+def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]:
+    """The folders of areas that keep a word list of their own that code this command runs may write
+    text into, for the check after the call (area_after): the words such code writes are made when it
+    runs and are in no line the guard reads before. A command that runs no code leaves none. The
+    folders are those that hold a path the command names as written (write_targets), or a script
+    writes where its arguments say (script_argument_orders), and, when code writes where it does not
+    say (`open(os.environ["DEST"], "w")`, another language's code), those that hold this session's
+    work folder. A path in an agent's own folder, its notes, is none of them."""
+    ran = ran_scripts_with_arguments(command, cwd)
+    run_codes = {code for _, code, _, _, _ in ran}
+    inline = [(program, code) for program, code, _ in handed_code(command, cwd) if code not in run_codes]
+    if not ran and not inline:
+        return []
+    lists = guard_places.words_folder()
+    agents = guard_places.agents_folder()
+    # what the code writes where the words handed to it say is a target too (`python3 fix.py <path>`)
+    said, _ = script_argument_orders(command, cwd, None, refuses=lambda path: bool(area_word_lists([path], areas)))
+    targets = [target for target in [*write_targets(command, cwd), *said]
+               if agents is None or not (target == agents or agents in target.parents)]
+    unknown = any(not SHELL_CODE.fullmatch(program) and (
+        code_writes.python.writes_where_unknown(code, words) if program.startswith("python") else True)
+        for program, code, _, words, _ in ran) \
+        or any(code_writes.python.writes_where_unknown(code) if program.startswith("python") else True
+               for program, code in inline)
+    home = work_folder() if unknown else None
+    marks = []
+    for name, folder in areas:
+        if not (words := lists / f"{name}.txt").is_file():
+            continue
+        if any(target == folder or folder in target.parents for target in targets) \
+                or (home is not None and (home == folder or folder in home.parents)):
+            marks.append(area_marks.AreaMark(name, str(folder), str(words)))
+    return marks
+
+
 def has_head(repo: Path) -> bool:
     import subprocess
     return subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "-q", "HEAD"],
@@ -4428,6 +4464,8 @@ def main() -> int:
     if areas and (why := area_words_refusal(tool, args, cwd, areas)):
         deny(why)
         return 0
+    if areas and tool == "Bash":
+        area_marks.leave(session, event.get("tool_use_id"), code_write_marks(args.get("command", ""), cwd, areas))
 
     if tool == "Bash" and ticket_places.lists_every_place(args.get("command", "")):
         deny("area-guard: `peers.py --places` without `--session` prints the folder of every area's tickets, "

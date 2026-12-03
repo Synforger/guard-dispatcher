@@ -121,6 +121,11 @@ MODULE_VALUES = frozenset({
 })
 #: Methods that write no file: a string's, a mapping's or a sequence's, a path's that read, a match's,
 #: an open file's (what it writes was opened for writing, which the `open` already gives).
+#: What hands a program text it did not hold when it was written: the environment, standard input,
+#: and (by method name) what a file or a stream holds.
+READ_IN_VALUES = frozenset({"os.environ", "sys.stdin", "sys.argv"})
+READ_IN_CALLS = frozenset({"os.getenv", "input"})
+READ_IN_METHODS = frozenset({"read", "read_text", "read_bytes", "readline", "readlines", "get_text"})
 PURE_METHODS = frozenset({
     "replace", "split", "rsplit", "join", "strip", "lstrip", "rstrip", "startswith", "endswith", "format",
     "format_map", "lower", "upper", "encode", "decode", "splitlines", "partition", "rpartition", "find",
@@ -235,6 +240,20 @@ def written_with_arguments(code: str, words: list[str]) -> str:
     return f"{parts}\n{quoted}" if reader.writes_where_unknown() else parts
 
 
+def writes_where_unknown(code: str, words: list[str] | None = None) -> bool:
+    """Whether `code` writes somewhere the code alone does not say (`written_with_arguments` then
+    takes every word it is handed for a part): a target made of what it does not hold, or a function
+    that writes handed on, or a target made of a value the program takes in as it runs (the
+    environment, standard input, what a file holds). `words` are the arguments of a file of code, read
+    as `sys.argv`. Code that does not parse counts: where it writes cannot be told."""
+    try:
+        filled = code if words is None else with_arguments(code, words)
+        reader = _Reader(filled, ast.parse(filled))
+    except (SyntaxError, ValueError, RecursionError):
+        return True
+    return reader.writes_where_unknown() or reader.writes_where_read()
+
+
 def commands_run(code: str) -> list[str]:
     """The command lines `code` runs through a call that runs a command (RUNS_COMMAND): a list of words
     joined as a shell would read them (`subprocess.run(["git", "push", "--no-verify"])`), a string the
@@ -327,6 +346,24 @@ class _Reader:
             return True
         return any(not self._held(target, frozenset()) for node in ast.walk(self._tree)
                    if isinstance(node, ast.Call) for target in self._targets(node))
+
+    def writes_where_read(self) -> bool:
+        """Whether a call writes a target made of a value the program takes in as it runs (the
+        environment, standard input, what a file holds): the code holds the target as a name, and
+        `_held` takes `os.environ` for one of its own values."""
+        return any(self._reads_in(target, frozenset()) for node in ast.walk(self._tree)
+                   if isinstance(node, ast.Call) for target in self._targets(node))
+
+    def _reads_in(self, node: ast.AST, active: frozenset[str]) -> bool:
+        for part in ast.walk(node):
+            if isinstance(part, ast.Name):
+                if part.id == "input" or (part.id not in active and any(
+                        self._reads_in(value, active | {part.id}) for value in self._values.get(part.id, ()))):
+                    return True
+            elif isinstance(part, ast.Attribute) and (part.attr in READ_IN_METHODS
+                                                      or self._dotted(part) in READ_IN_VALUES | READ_IN_CALLS):
+                return True
+        return False
 
     def _held(self, node: ast.AST, active: frozenset[str]) -> bool:
         """Whether `node` is made of what the code holds: constants, names it gives a held value,
