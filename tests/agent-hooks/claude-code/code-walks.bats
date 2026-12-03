@@ -580,3 +580,69 @@ print([p.read_text() for p in here.glob("*") if p.is_file()])
 PY
     bash_in "python3 s.py"; passed
 }
+
+# --- a run whose code cannot be read walks the folder it runs in ---------------
+
+@test "code walks: a script named by a variable or a substitution walks the folder it runs in" {
+    # The code is in ${WORK}; the command stands in the home folder, which holds the area.
+    walks 'list(os.walk("."))'
+    local name
+    for name in 'D=${WORK}; python3 "$D/s.py"' 'python3 "${WORK}/$(echo s.py)"' 'python3 $(echo ${WORK}/s.py)' \
+                'python3 ${UNSET_NAME}/s.py' 'python3 ./$(echo s.py)'; do
+        bash_in "${name}" "${H}"; refused || { echo "not counted: ${name}"; return 1; }
+        bash_in "${name}"; passed || { echo "counted where no area is: ${name}"; return 1; }
+    done
+}
+
+@test "code walks: a script named by a variable is counted though it does not walk" {
+    walks 'print("hello")'
+    bash_in 'D=${WORK}; python3 "$D/s.py"' "${H}"; refused
+    # the same code, named as it is, is read and walks nothing
+    bash_in "python3 ${WORK}/s.py" "${H}"; passed
+}
+
+@test "code walks: a script named by a variable that is not Python is not counted" {
+    printf 'echo hello\n' > "${WORK}/s.sh"
+    bash_in 'D=${WORK}; bash "$D/s.sh"' "${H}"; passed
+}
+
+@test "code walks: env -C runs the script in the folder it names" {
+    walks 'list(os.walk("."))'
+    # The command stands in the work folder, which holds no area; env moves it to the home folder.
+    local line
+    for line in "env -C ${H} python3 ${WORK}/s.py" "env --chdir=${H} python3 ${WORK}/s.py" \
+                "env -C ${H} A=1 python3 ${WORK}/s.py" "env -u X -C ${H} python3 ${WORK}/s.py" \
+                "env -C ${H} bash -c 'python3 ${WORK}/s.py'"; do
+        bash_in "${line}"; refused || { echo "not counted: ${line}"; return 1; }
+    done
+    # Standing in the home folder, env -C to a folder with no area walks none.
+    bash_in "env -C ${WORK} python3 ${WORK}/s.py" "${H}"; passed
+    bash_in "env -C ${WORK} python3 s.py" "${H}"; passed
+}
+
+@test "code walks: env -C reads a relative script from the folder it names" {
+    walks 'list(os.walk("."))'
+    cp "${WORK}/s.py" "${AGENTS}/s.py"
+    bash_in "env -C ${AGENTS} python3 s.py" "${WORK}"; refused
+    # the work folder's own s.py is not the one that runs
+    walks 'print("hello")'
+    bash_in "env -C ${AGENTS} python3 s.py" "${WORK}"; refused
+    bash_in "python3 s.py" "${WORK}"; passed
+}
+
+@test "code walks: a script written by the command and run walks the folder it runs in" {
+    local body
+    body=$'import os\nlist(os.walk("."))'
+    bash_in "cat > w.py <<'EOF'
+${body}
+EOF
+python3 w.py" "${H}"; refused
+    bash_in "cat > w.py <<'EOF'
+${body}
+EOF
+python3 w.py"; passed
+    bash_in "cat > w.py <<'EOF'
+print(1)
+EOF
+python3 w.py" "${H}"; passed
+}
