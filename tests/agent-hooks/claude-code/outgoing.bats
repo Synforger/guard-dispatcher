@@ -2280,6 +2280,11 @@ kept_apart() {
     done
     bash_call 'bash ./absent.sh'                                   # no cd: a file that is not there runs nothing
     passed
+    # A name the shell fills in is not a relative one (`source "$ROOT/lib.sh"` is how a script reaches its own files).
+    for c in 'cd "$X" && source "$ROOT/lib.sh"' 'cd "$X" && bash "$ROOT/run.sh"' 'cd "$X" && bash $HOME/run.sh' 'cd "$X" && $ROOT/run.sh'; do
+        bash_call "${c}"
+        passed || { echo "denied: ${c}: ${output}"; return 1; }
+    done
     # By its absolute name it is found and read, wherever the cd goes.
     printf 'scp %s/repos/tool/same.txt build1:/d/\n' "${H}" > "${H}/repos/tool/absolute.sh"
     bash_call "cd \"\$X\" && bash ${H}/repos/tool/absolute.sh"

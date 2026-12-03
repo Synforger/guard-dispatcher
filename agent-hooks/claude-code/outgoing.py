@@ -574,6 +574,8 @@ FILE_ABSENT = "a file that is not there before the command runs"
 FOLDER_REMEDY = "Write the folder out in the command (`cd /path/to/folder`), or run the file by its absolute path"
 # A folder nothing is in: a file the words run is relative when it is looked for there.
 NOWHERE = "/nonexistent-guard-folder"
+# What the shell fills in: a name holding it is not known until the command runs.
+EXPANDED = re.compile(r"[$`]")
 # Bash's own sockets: a redirection to /dev/tcp/<host>/<port> (or udp) writes to that host.
 DEV_SOCKET = re.compile(r"""[<>]&?\s*["']?/dev/(?:tcp|udp)/([^/\s"']+)/\d+""")
 
@@ -1185,7 +1187,7 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
     that are written out (CommandFolder), and each file found is read; a file run by a relative
     name after a `cd` to a folder only known as it runs is read in the folders known, and refused
     when none of them holds it. A file of that name in the folder the `cd` goes to, with other
-    contents, is not read.
+    contents, is not read, and a name the shell fills in (`"$ROOT/lib.sh"`) is not taken as relative.
     A command line handed to a shell or to ssh's own commands is read in those folders."""
     try:
         commands = simple_commands(command)
@@ -1219,12 +1221,13 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
 
 def runs_relative_file(words: list[str], fed: list[str] | None) -> bool:
     """Whether the words run a file of code (script_files) by a relative name: `bash run.sh`,
-    `source env.sh`, `./run.sh`, `scripts/run.sh`."""
+    `source env.sh`, `./run.sh`, `scripts/run.sh`. A name the shell expands (`"$ROOT/lib.sh"`) is not
+    one: it is as likely to be absolute, and no folder can be searched for it."""
     file = script_files.file_of(list(words), NOWHERE, fed)
     if file is not None and file.is_relative_to(NOWHERE):
-        return True
+        return not EXPANDED.search(str(file))
     program = os.path.expanduser(words[0])
-    return "/" in program and not os.path.isabs(program)
+    return "/" in program and not os.path.isabs(program) and not EXPANDED.search(program)
 
 
 def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bodies: list[str],

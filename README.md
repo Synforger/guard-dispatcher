@@ -1258,8 +1258,8 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   by a relative name (`bash run.sh`, `python3 tool.py`, `source env.sh`, or a program named by a path from
   the folder, as in a `./` or a `scripts/` path) is read in the folders known before that `cd`, and is
   refused when none of them holds it, as it may be in the folder the `cd` goes to; run it by its absolute
-  path or write the folder out. A file of the same name in the folder the `cd` goes to, with other
-  contents, is not read. The files are
+  path or write the folder out. A name the shell fills in (`"$ROOT/lib.sh"`) is not taken for a relative
+  one, and a file of the same name in the folder the `cd` goes to, with other contents, is not read. The files are
   read as they are before the line runs, so a file the line writes and then sends is the one already
   at that name: `cd sub && cp a.txt new.txt && scp new.txt host:/x/` scans only a `new.txt` the start
   folder holds from before, and passes when that one is clean. A `$` inside
