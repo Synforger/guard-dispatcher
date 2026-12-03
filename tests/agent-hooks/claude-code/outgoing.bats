@@ -2285,6 +2285,11 @@ kept_apart() {
         bash_call "${c}"
         passed || { echo "denied: ${c}: ${output}"; return 1; }
     done
+    # Nor is text the reader took for a command: a word with a space, a colon or a star in it names no file to run.
+    for c in "cd \"\$X\" && 'layout: undeclared projects/*'" "cd \"\$X\" && ':!rules/words.txt'"; do
+        bash_call "${c}"
+        passed || { echo "denied: ${c}: ${output}"; return 1; }
+    done
     # By its absolute name it is found and read, wherever the cd goes.
     printf 'scp %s/repos/tool/same.txt build1:/d/\n' "${H}" > "${H}/repos/tool/absolute.sh"
     bash_call "cd \"\$X\" && bash ${H}/repos/tool/absolute.sh"

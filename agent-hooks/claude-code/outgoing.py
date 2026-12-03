@@ -576,6 +576,9 @@ FOLDER_REMEDY = "Write the folder out in the command (`cd /path/to/folder`), or 
 NOWHERE = "/nonexistent-guard-folder"
 # What the shell fills in: a name holding it is not known until the command runs.
 EXPANDED = re.compile(r"[$`]")
+# A program named by a path from the folder: plain names joined by slashes (a word with a space, a colon or a
+# star in it is text the reader took for a command, not a file to run).
+RELATIVE_PROGRAM = re.compile(r"[\w.+@-]+(?:/[\w.+@-]+)+")
 # Bash's own sockets: a redirection to /dev/tcp/<host>/<port> (or udp) writes to that host.
 DEV_SOCKET = re.compile(r"""[<>]&?\s*["']?/dev/(?:tcp|udp)/([^/\s"']+)/\d+""")
 
@@ -1226,8 +1229,7 @@ def runs_relative_file(words: list[str], fed: list[str] | None) -> bool:
     file = script_files.file_of(list(words), NOWHERE, fed)
     if file is not None and file.is_relative_to(NOWHERE):
         return not EXPANDED.search(str(file))
-    program = os.path.expanduser(words[0])
-    return "/" in program and not os.path.isabs(program) and not EXPANDED.search(program)
+    return RELATIVE_PROGRAM.fullmatch(os.path.expanduser(words[0])) is not None
 
 
 def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bodies: list[str],
