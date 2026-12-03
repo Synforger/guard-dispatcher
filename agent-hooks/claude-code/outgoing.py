@@ -571,6 +571,9 @@ EXPANDED_NAME = "a file name the shell expands"
 # runs, or the file is not there until the command line makes it.
 FOLDER_UNKNOWN = "a file named from a folder only known when the command runs"
 FILE_ABSENT = "a file that is not there before the command runs"
+FOLDER_REMEDY = "Write the folder out in the command (`cd /path/to/folder`), or run the file by its absolute path"
+# A folder nothing is in: a file the words run is relative when it is looked for there.
+NOWHERE = "/nonexistent-guard-folder"
 # Bash's own sockets: a redirection to /dev/tcp/<host>/<port> (or udp) writes to that host.
 DEV_SOCKET = re.compile(r"""[<>]&?\s*["']?/dev/(?:tcp|udp)/([^/\s"']+)/\d+""")
 
@@ -1179,8 +1182,8 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
     (script_files) is that code: a shell script is a command line of its own, an osascript file
     sends to the applications it names, and an interpreter's file is read as its `-c` code. A
     relative file is looked for in every folder the command may stand in after the `cd`s before it
-    that are written out (CommandFolder), and each file found is read; after a `cd` to a folder only
-    known as it runs, it is looked for in the folders known before that `cd`.
+    that are written out (CommandFolder), and each file found is read; a file run by a relative
+    name after a `cd` to a folder only known as it runs is refused, as it cannot be looked for.
     A command line handed to a shell or to ssh's own commands is read in those folders."""
     try:
         commands = simple_commands(command)
@@ -1199,12 +1202,24 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
             # The words are read as they are typed unless the disk holds the file they run in every folder.
             if any(script_files.ran_from_disk(list(words), here, fed) is None for here in folder.paths):
                 forms.append(None)
+            if folder.is_unknown and runs_relative_file(words, fed):
+                heard.append(Send(UNREAD, "", [], FOLDER_UNKNOWN, remedy=FOLDER_REMEDY))
         for script in forms:
             # A send two readings of one file both find is one send.
             heard += [send for send in _code_form_sends(words, stdin, script, bodies, folder, send_scan, depth)
                       if send not in heard]
         out += heard
     return out
+
+
+def runs_relative_file(words: list[str], fed: list[str] | None) -> bool:
+    """Whether the words run a file of code (script_files) by a relative name: `bash run.sh`,
+    `source env.sh`, `./run.sh`, `scripts/run.sh`."""
+    file = script_files.file_of(list(words), NOWHERE, fed)
+    if file is not None and file.is_relative_to(NOWHERE):
+        return True
+    program = os.path.expanduser(words[0])
+    return "/" in program and not os.path.isabs(program)
 
 
 def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bodies: list[str],
