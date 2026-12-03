@@ -352,11 +352,24 @@ bare() {
         bare "${word}" "${ID_BOTH}" "${ID_CLIENT}"
         [ "${status}" -eq 1 ]
     done
-    # with no word in orders.txt nothing is a bare yes
+    # with no orders.txt nothing is a bare yes
     rm "${GUARD_CONFIG_DIR}/orders.txt"
     bare "はい" "${ID_BOTH}" "${ID_CLIENT}"
     [ "${status}" -eq 1 ]
     [[ "${output}" == *"read inside company goes only"* ]]
+}
+
+@test "peers.py: an orders.txt with no + line takes the built-in approving phrases as a bare yes" {
+    # an empty file, or one of order phrases only, still approves with order.APPROVALS
+    : > "${GUARD_CONFIG_DIR}/orders.txt"
+    bare "どうぞ" "${ID_BOTH}" "${ID_CLIENT}"
+    [ "${status}" -eq 0 ]
+    [ -z "${output}" ]
+    printf '%s\n' '送信して' > "${GUARD_CONFIG_DIR}/orders.txt"
+    bare "どうぞ。" "${ID_BOTH}" "${ID_CLIENT}"
+    [ "${status}" -eq 0 ]
+    bare "どうぞ、X も" "${ID_BOTH}" "${ID_CLIENT}"
+    [ "${status}" -eq 1 ]
 }
 
 @test "peers.py: a bare yes is still scanned like any message" {
