@@ -8,9 +8,10 @@ During the call means since the call began (its duration, given by Claude Code, 
 since this session's last call ended if that is earlier: a command left running in the
 background writes after its own call has ended.
 
-A file changed when its content or its inode changed (`change_ns`): a file renamed in, or copied
-with its old modification time kept, or set back to an old one after it was written, still has a
-change time of the call. A program cannot set that one.
+A file changed when its content changed (`content_ns`, its modification time): the operator who opens
+a file, renames it or gives it another mode has not written it. A check that must also see a file
+renamed in, copied with its old modification time kept, or set back to an old one after it was
+written asks for `change_ns` (its change time, which a program cannot set).
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from __future__ import annotations
 import os
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
@@ -35,21 +37,32 @@ UNTIMED_CALL_S = 600.0
 # and is large.
 REPOSITORY_STORE = ".git"
 
+#: When a file changed, in ns, from its stat.
+Stamp = Callable[[os.stat_result], int]
+
+
+def content_ns(stat: os.stat_result) -> int:
+    """When a file's content last changed, in ns: its modification time."""
+    return stat.st_mtime_ns
+
 
 def change_ns(stat: os.stat_result) -> int:
-    """When a file last changed, in ns: its modification time or its change time, the later."""
+    """When a file last changed in any way, in ns: its modification time or its change time, the later.
+    Opening, renaming or giving a file another mode moves the change time alone."""
     return max(stat.st_mtime_ns, stat.st_ctime_ns)
 
 
-def changed_files(folders: list[Path], since: float, *, hidden: bool = False) -> list[tuple[Path, int]]:
-    """(file, change time in ns) of every file under the folders changed since `since`.
+def changed_files(folders: list[Path], since: float, *, hidden: bool = False,
+                  stamp: Stamp = content_ns) -> list[tuple[Path, int]]:
+    """(file, its time in ns by `stamp`) of every file under the folders changed since `since`.
     Hidden folders and files are passed over, or with `hidden` only a repository's own store is."""
-    found, _ = changed_files_within([(folder, True) for folder in folders], since, hidden=hidden, deadline=None)
+    found, _ = changed_files_within([(folder, True) for folder in folders], since, hidden=hidden, deadline=None,
+                                    stamp=stamp)
     return found
 
 
 def changed_files_within(places: list[tuple[Path, bool]], since: float, *, hidden: bool = False,
-                         deadline: float | None, skipping: tuple[Path, ...] = ()
+                         deadline: float | None, skipping: tuple[Path, ...] = (), stamp: Stamp = content_ns
                          ) -> tuple[list[tuple[Path, int]], bool]:
     """(the changed files as changed_files gives them, whether every place was looked at in full).
     A place is (folder, deep): the files under the folder, or with `deep` False only those in it.
@@ -74,8 +87,8 @@ def changed_files_within(places: list[tuple[Path, bool]], since: float, *, hidde
                     stat = path.stat()
                 except OSError:
                     continue
-                if change_ns(stat) / 1e9 >= since:
-                    found.append((path, change_ns(stat)))
+                if stamp(stat) / 1e9 >= since:
+                    found.append((path, stamp(stat)))
     return found, True
 
 

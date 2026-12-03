@@ -2,7 +2,9 @@
 
 Called by area-guard.py before a call (`leave`: this call runs code that may write into these
 areas' folders) and by area_after.py after it (`take`: which folders to look at; `judged_before`
-and `remember`: each change of a file is judged once per area, by the first session to see it).
+and `remember`: each change of a file is judged once per area, by the first session to see it;
+`cut_off_told` and `remember_cut_off`: a look that was cut off is told once to a session for the same
+places).
 A call with no mark is not looked at after it: the check never walks a folder for it.
 
 A mark is one file per call under `<marks folder>/area-writes/marks/`, named by the session and the
@@ -81,6 +83,36 @@ def remember(area: str, path: Path, changed_ns: int) -> None:
         record.write_text(f"{path}\n{changed_ns}\n")
     except OSError:
         pass
+
+
+def cut_off_told(session: str, mark: AreaMark) -> bool:
+    """Whether the session was told already that looking at this mark's places was cut off."""
+    try:
+        return _cut_off_file(session, mark).read_text() == _cut_off_key(session, mark)
+    except OSError:
+        return False
+
+
+def remember_cut_off(session: str, mark: AreaMark) -> None:
+    """Keep that the session was told that looking at this mark's places was cut off."""
+    record = _cut_off_file(session, mark)
+    try:
+        record.parent.mkdir(parents=True, exist_ok=True)
+        _remove_stale(record.parent)
+        record.write_text(_cut_off_key(session, mark))
+    except OSError:
+        pass
+
+
+def _cut_off_key(session: str, mark: AreaMark) -> str:
+    """The session, the area and the places of the mark, one line each."""
+    return "\n".join([session, mark.area, *sorted(f"{path} {deep}" for path, deep in mark.walks)]) + "\n"
+
+
+def _cut_off_file(session: str, mark: AreaMark) -> Path:
+    """The file that keeps that the session was told. It holds the key too, so two keys that share a
+    checksum only make the guard tell the other again."""
+    return STATE / "cut-off" / f"{zlib.crc32(_cut_off_key(session, mark).encode()):08x}"
 
 
 def _mark_file(session: str, call: str | None) -> Path:

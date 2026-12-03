@@ -97,25 +97,25 @@ def record_of(path: Path) -> Path:
     return STATE / "handed" / hashlib.sha256(str(path).encode()).hexdigest()[:24]
 
 
-def judged_before(path: Path, changed_ns: int) -> bool:
+def judged_before(path: Path, mtime_ns: int) -> bool:
     """Whether this change of the file was judged already."""
     try:
-        return record_of(path).read_text().strip() == str(changed_ns)
+        return record_of(path).read_text().strip() == str(mtime_ns)
     except OSError:
         return False
 
 
-def remember(path: Path, changed_ns: int) -> None:
+def remember(path: Path, mtime_ns: int) -> None:
     """Keep that this change of the file was judged."""
     record = record_of(path)
     try:
         record.parent.mkdir(parents=True, exist_ok=True)
-        record.write_text(f"{changed_ns}\n")
+        record.write_text(f"{mtime_ns}\n")
     except OSError:
         pass
 
 
-def arrived_unchanged(path: Path, changed_ns: int) -> bool:
+def arrived_unchanged(path: Path, mtime_ns: int) -> bool:
     """Whether the file carries an application's quarantine mark (`flags;<hex seconds>;app;id`) and
     has not changed since it arrived. No mark, or one that cannot be read, is False."""
     try:
@@ -123,7 +123,7 @@ def arrived_unchanged(path: Path, changed_ns: int) -> bool:
         marked_s = int(r.stdout.split(";")[1], 16) if r.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired, IndexError, ValueError):
         return False
-    return marked_s is not None and changed_ns / 1e9 <= marked_s + ARRIVING_S
+    return marked_s is not None and mtime_ns / 1e9 <= marked_s + ARRIVING_S
 
 
 class Unsettled(Exception):
@@ -147,17 +147,17 @@ def keep_held(paths: list[Path]) -> None:
         pass
 
 
-def refusal(name: str, path: Path, changed_ns: int, outgoing: ModuleType) -> str | None:
+def refusal(name: str, path: Path, mtime_ns: int, outgoing: ModuleType) -> str | None:
     """Why the file may not be handed on, or None. A file that arrived from outside as it is, and a
     file that is not text (an image, an archive), carry no words to judge and pass. Raises
     Unsettled for a file that cannot be read and changed within SETTLE_S."""
-    if arrived_unchanged(path, changed_ns):
+    if arrived_unchanged(path, mtime_ns):
         return None
     text, why = outgoing.file_text(path, SEND_SCAN)
     if text is None:
         if why == "not a text file":
             return None
-        if time.time() - changed_ns / 1e9 < SETTLE_S:
+        if time.time() - mtime_ns / 1e9 < SETTLE_S:
             raise Unsettled
         return f"{name} cannot be scanned ({why})"
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8",
@@ -187,22 +187,22 @@ def handed_reasons(began: Callable[[], float]) -> list[str]:
     candidates = dict(call_changes.changed_files(roots(patterns), began()))
     for path in held:
         try:
-            candidates.setdefault(path, call_changes.change_ns(path.stat()))
+            candidates.setdefault(path, call_changes.content_ns(path.stat()))
         except OSError:
             continue
-    for path, changed_ns in candidates.items():
+    for path, mtime_ns in candidates.items():
         name = judged.file_name(path)
-        if not judged.file_matches(name, patterns) or judged_before(path, changed_ns):
+        if not judged.file_matches(name, patterns) or judged_before(path, mtime_ns):
             continue
         outgoing = outgoing or load(OUTGOING, "outgoing")
         try:
-            why = refusal(name, path, changed_ns, outgoing)
+            why = refusal(name, path, mtime_ns, outgoing)
         except Unsettled:
             still.append(path)
             continue
         if why:
             found.append(why)
-        remember(path, changed_ns)
+        remember(path, mtime_ns)
     if held or still:
         keep_held(still)
     if not found:

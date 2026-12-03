@@ -930,9 +930,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   may have written to, for the words of that area's list, and tells the agent which files hold them
   and in which list (the words themselves are not printed). The files stay where they are. The
   notice says that files changed during the call, not that its code wrote them: another hand may
-  have changed them at the same time. A file has changed when its modification time or its change
+  have changed them at the same time. Here a file has changed when its modification time or its change
   time lies in the call, so a file renamed in, copied with its old time kept, or set back to an old
-  one is told as well. The places are the folder a path the command names as written (or a script is
+  one is told as well (a file left for the operator is judged by its modification time alone: the
+  operator who opens, renames or gives another mode to a file they were handed has not written it).
+  The places are the folder a path the command names as written (or a script is
   handed as its destination) is, in full; the folder of a file it names, with all that is under it
   where code runs and only the files in it for a copy; and, when the code writes where it does not
   say (`open(os.environ["DEST"], "w")`, a path it reads from a file, another language's code), or
@@ -942,9 +944,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   folder. Code that uses the standard library alone and names where it writes is looked at there
   only. A folder of an area the session may not read, inside an area it reads, is never looked at,
   and none of its files is named. A call with no such code and no such path leaves no mark and costs
-  nothing after it: no folder is walked. Looking takes at most two seconds; a folder too large for
-  that is cut off, and the agent is told that not all of it was held to the list rather than that it
-  was clean. Each change of a file is told once. What a command leaves running (`python3 slow.py &`)
+  nothing after it: no folder is walked. The whole look, the walk of the places and the scan of what
+  it found, takes at most four seconds (the walk two of them); a call that wrote more files than the
+  scan holds in that time is told how many of the files that changed were held to the list and that
+  the rest were not looked at, rather than that it was clean. That a look was cut off is told once
+  to a session for the same places; a word found in a file is told each time. Each change of a file
+  is told once. What a command leaves running (`python3 slow.py &`)
   writes after its own call has ended: it is not seen by that call, nor by a call that looks at no
   such place, but by the next call that leaves a mark on the same place.
 - On every machine too, the agent writes nothing in the guard's settings folder

@@ -109,19 +109,19 @@ with_client() {
     printf '%s\n' "${SENTINEL}" > "${H}/.config/anon-words/client.txt"
 }
 
-# before <command> [call id] — the entry guard on a Bash call, before it runs.
+# before <command> [call id] — the entry guard on a Bash call, before it runs (in the session SESSION, s1 if unset).
 before() {
     local event
-    event="$(jq -n --arg c "$1" --arg d "${TOOL}" --arg id "${2:-toolu_1}" \
-        '{session_id: "s1", tool_name: "Bash", tool_input: {command: $c}, cwd: $d,
+    event="$(jq -n --arg c "$1" --arg d "${TOOL}" --arg id "${2:-toolu_1}" --arg s "${SESSION:-s1}" \
+        '{session_id: $s, tool_name: "Bash", tool_input: {command: $c}, cwd: $d,
           tool_use_id: $id, hook_event_name: "PreToolUse"}')"
     run python3 "${HOOK}" <<< "${event}"
 }
 # after [call id] [duration ms] — the check after the call that has run.
 after() {
     local event
-    event="$(jq -n --arg id "${1:-toolu_1}" --argjson d "${2:-1000}" \
-        '{session_id: "s1", tool_name: "Bash", tool_input: {command: "x"}, tool_response: {},
+    event="$(jq -n --arg id "${1:-toolu_1}" --argjson d "${2:-1000}" --arg s "${SESSION:-s1}" \
+        '{session_id: $s, tool_name: "Bash", tool_input: {command: "x"}, tool_response: {},
           tool_use_id: $id, cwd: "/", hook_event_name: "PostToolUse", duration_ms: $d}')"
     run python3 "${AFTER}" <<< "${event}"
 }
@@ -413,4 +413,75 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
     [[ "${output}" == *"another hand"* ]]
     [[ "${output}" == *"by-another-hand.txt"* ]]
     [[ "${output}" != *"code this call ran wrote"* ]]
+}
+
+# many_files <folder> <count> — set `command` to code that writes that many small clean files into the folder.
+many_files() {
+    cat > "${TOOL}/gen.py" <<'PY'
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+for n in range(int(sys.argv[2])):
+    if n % 200 == 0:
+        folder = root / f"d{n // 200}"
+        folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"f{n}.txt").write_text("a clean line of text\n" * 20)
+PY
+    mkdir -p "$1"
+    command="python3 gen.py $1 $2"
+}
+# now_ms — the time in milliseconds.
+now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
+
+@test "after-call: a call that writes thousands of files is held to a time limit, and told how many were looked at" {
+    many_files "${H}/org/team/gen" 2000
+    before "${command}"
+    ran "${command}"
+    local start end
+    start="$(now_ms)"
+    GUARD_AREA_CHECK_LIMIT_S=1 after toolu_1 3000
+    end="$(now_ms)"
+    reported
+    # without a limit the same look takes some nine seconds
+    [ "$((end - start))" -lt 4000 ]
+    [[ "${output}" =~ of\ the\ 2000\ files\ that\ changed\ there\ ([0-9]+)\ were\ held ]]
+    [ "${BASH_REMATCH[1]}" -gt 0 ] && [ "${BASH_REMATCH[1]}" -lt 2000 ]
+    [[ "${output}" == *"the rest were not looked at"* ]]
+    [[ "${output}" != *"${SENTINEL}"* ]]
+}
+
+@test "after-call: a look that is cut off at a place is told once to a session, and a word found there every time" {
+    local command="python3 build.py ${H}/org/team/settings.txt notes-clean.txt"
+    for id in toolu_1 toolu_2 toolu_3; do
+        before "${command}" "${id}"
+        ran "${command}"
+        GUARD_AREA_WALK_LIMIT_S=0 after "${id}"
+        if [ "${id}" = toolu_1 ]; then
+            reported
+            [[ "${output}" == *"cut off"* ]]
+        else
+            passed
+        fi
+    done
+    # a cut-off look at another place, and one in another session, are told again
+    before "python3 build.py ${H}/org/team/other/settings.txt notes-clean.txt" toolu_4
+    mkdir -p "${H}/org/team/other"
+    ran "python3 build.py ${H}/org/team/other/settings.txt notes-clean.txt"
+    GUARD_AREA_WALK_LIMIT_S=0 after toolu_4
+    reported
+    [[ "${output}" == *"cut off"* ]]
+    SESSION=s2 before "${command}" toolu_5
+    ran "${command}"
+    SESSION=s2 GUARD_AREA_WALK_LIMIT_S=0 after toolu_5
+    reported
+    [[ "${output}" == *"cut off"* ]]
+    # a word found in a look that is not cut off is told, with no cut-off in it, whatever was told before
+    command="python3 build.py ${H}/org/team/settings.txt notes-dirty.txt"
+    before "${command}" toolu_6
+    ran "${command}"
+    after toolu_6
+    reported
+    [[ "${output}" == *"settings.txt"* ]]
+    [[ "${output}" != *"cut off"* ]]
 }

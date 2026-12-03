@@ -15,9 +15,11 @@ own list (`<area>.txt`, the words that area's readers must not meet), and the ag
 files hold such words and in which list. The words themselves are not printed. The files stay where they are:
 the guard only observes, and the agent rewrites or removes them.
 
-Looking takes at most WALK_LIMIT_S. A folder too large to look at in that time is not called clean:
-the agent is told that not all of it was looked at. What a command left running writes after its
-call has ended is seen by the next call that looks at the same place.
+Looking takes at most CHECK_LIMIT_S, the walk of the folders at most WALK_LIMIT_S of it. A folder too
+large to look at in that time is not called clean: the agent is told that not all of it was looked at
+(of the files that changed, how many were). That a look was cut off is told once to a session for the
+same places (area_marks.cut_off_told): the next call there would only say it again. What a command
+left running writes after its call has ended is seen by the next call that looks at the same place.
 
 A file in an agent's own folder (`<platform root>/agents/`) is the agent's notes and is not held to
 the list, as before a write. Each change of a file is judged once per area (area_marks).
@@ -35,16 +37,25 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import call_changes  # noqa: E402
 import guard_places  # noqa: E402
-from area_marks import AreaMark, UNNAMED_CALL, judged_before, remember, take  # noqa: E402
+from area_marks import (AreaMark, UNNAMED_CALL, cut_off_told, judged_before, remember, remember_cut_off,  # noqa: E402
+                        take)
 
 ANON_SCAN = Path(__file__).resolve().parents[2] / "scanners/words/anon-scan.sh"
-SCAN_TIMEOUT_S = 60
 # The names of the files one scan is given ride in an environment variable, which the system holds to
 # about a megabyte together with the rest of the environment.
 SCAN_BATCH_CHARS = 100_000
+# One scan starts a process and loads the word list (about 0.1 s) and then reads each file (about
+# 4.5 ms: 2,000 small files took 9.2 s). A batch this size takes under half a second, so a look that
+# runs out of time wastes at most that much of work in the batch it stops in.
+SCAN_BATCH_FILES = 100
 SHOWN_FILES = 8
-# How long the places of a call's marks may be looked at. The variable shortens it for the tests.
+# How long the places of a call's marks may be walked, and how long the whole look (the walk and the
+# scan of what it found) may take. The agent waits for the look after every call that left a mark, so
+# it is kept short: 2 s for the walk (30,000 files take 0.3 s, so only a far larger folder reaches
+# it) and 2 s more for the scan, which holds some 400 files. A call returns within about 0.3 s of
+# the whole limit (the hook's start and the last scan's stop). The variables shorten them for the tests.
 WALK_LIMIT_S = float(os.environ.get("GUARD_AREA_WALK_LIMIT_S", "2"))
+CHECK_LIMIT_S = float(os.environ.get("GUARD_AREA_CHECK_LIMIT_S", "4"))
 
 
 def reasons(event: dict, session: str, began: Callable[[], float]) -> list[str]:
@@ -56,26 +67,29 @@ def reasons(event: dict, session: str, began: Callable[[], float]) -> list[str]:
     if not marks or not ANON_SCAN.is_file():
         return []
     since = began()
-    deadline = time.monotonic() + WALK_LIMIT_S
+    started = time.monotonic()
+    walk_deadline, check_deadline = started + WALK_LIMIT_S, started + CHECK_LIMIT_S
     paragraphs = []
     for mark in marks:
-        changed, complete = call_changes.changed_files_within(
-            mark.walks, since, hidden=True, deadline=deadline, skipping=mark.skips)
-        if paragraph := _judged(mark, changed, complete):
+        changed, walked = call_changes.changed_files_within(
+            mark.walks, since, hidden=True, deadline=walk_deadline, skipping=mark.skips, stamp=call_changes.change_ns)
+        if paragraph := _judged(session, mark, changed, walked, check_deadline):
             paragraphs.append(paragraph)
     return paragraphs
 
 
-def _judged(mark: AreaMark, changed: list[tuple[Path, int]], complete: bool) -> str | None:
-    """Why the files of `changed` in the mark's places may not stay there (and that not all of them
-    were looked at, when `complete` is False), or None."""
+def _judged(session: str, mark: AreaMark, changed: list[tuple[Path, int]], walked: bool, deadline: float
+            ) -> str | None:
+    """Why the files of `changed` in the mark's places may not stay there, and that not all of them
+    were looked at (the walk did not reach them all, `walked` False, or `time.monotonic()` passed
+    `deadline` before they were all held to the list), or None."""
     agents = guard_places.agents_folder()
     mine = {path: changed_ns for path, changed_ns in changed
             if _in_places(path, mark) and not (agents is not None and agents in path.parents)
             and not judged_before(mark.area, path, changed_ns)}
-    counts, unread = _scan(mark, list(mine)) if mine else ({}, set())
+    counts, unread, left = _scan(mark, list(mine), deadline) if mine else ({}, set(), set())
     for path, changed_ns in mine.items():
-        if path not in unread:
+        if path not in unread and path not in left:
             remember(mark.area, path, changed_ns)
     name = Path(mark.words).name
     lines = [f"{path}: {count} place{'s' if count > 1 else ''} hold a word of {name}"
@@ -86,11 +100,25 @@ def _judged(mark: AreaMark, changed: list[tuple[Path, int]], complete: bool) -> 
              f"{mark.area}'s readers must not meet ({name}); this call may have written them, or another hand "
              f"changed them at the same time. The file stays where it is until it "
              f"is rewritten or removed:" + "".join(f"\n  {line}" for line in shown)) if lines else ""
-    cut = (f"area-guard: this call may have changed files in {mark.folder}, in {mark.area}, but looking at "
-           f"what changed there took longer than {WALK_LIMIT_S:g}s and was cut off: not all of it was held to "
-           f"{name}. Check the files it wrote there yourself, or write fewer files into a smaller folder."
-           ) if not complete else ""
+    cut = ""
+    if (not walked or left) and not cut_off_told(session, mark):
+        remember_cut_off(session, mark)
+        cut = _cut_off_notice(mark, name, walked=walked, found_count=len(mine), looked_count=len(mine) - len(left))
     return "\n".join(part for part in (found, cut) if part) or None
+
+
+def _cut_off_notice(mark: AreaMark, name: str, *, walked: bool, found_count: int, looked_count: int) -> str:
+    """The paragraph that says looking at the mark's places was cut off, and how many of the files
+    found were held to the list."""
+    where = f"area-guard: this call may have changed files in {mark.folder}, in {mark.area}, but "
+    advice = "Check the files it wrote there yourself, or write fewer files into a smaller folder."
+    if looked_count == found_count:
+        return (f"{where}looking at what changed there took longer than {WALK_LIMIT_S:g}s and was cut off: "
+                f"not all of it was held to {name}. {advice}")
+    more = "" if walked else ", and looking for the changed files was cut off too, so there may be more"
+    return (f"{where}holding what changed there to {name} took longer than {CHECK_LIMIT_S:g}s and was cut off: "
+            f"of the {found_count} files that changed there {looked_count} were held to it, the rest were not "
+            f"looked at{more}. {advice}")
 
 
 def _in_places(path: Path, mark: AreaMark) -> bool:
@@ -100,23 +128,28 @@ def _in_places(path: Path, mark: AreaMark) -> bool:
         and not any(skipped in path.parents for skipped in mark.skips)
 
 
-def _scan(mark: AreaMark, files: list[Path]) -> tuple[dict[Path, int], set[Path]]:
-    """(how many places of each file hold a word of the list, the files that could not be read)."""
+def _scan(mark: AreaMark, files: list[Path], deadline: float) -> tuple[dict[Path, int], set[Path], set[Path]]:
+    """(how many places of each file hold a word of the list, the files that could not be read, the
+    files not looked at because `time.monotonic()` passed `deadline`)."""
     hits: dict[Path, int] = {}
     unread: set[Path] = set()
-    for batch in _batches(files):
-        found, missed = _scan_batch(mark, batch)
+    batches = _batches(files)
+    for at, batch in enumerate(batches):
+        scanned = _scan_batch(mark, batch, deadline - time.monotonic())
+        if scanned is None:
+            return hits, unread, {path for rest in batches[at:] for path in rest}
+        found, missed = scanned
         hits.update(found)
         unread |= missed
-    return hits, unread
+    return hits, unread, set()
 
 
 def _batches(files: list[Path]) -> list[list[Path]]:
-    """The files in groups whose names fit one scan's environment variable."""
+    """The files in groups of SCAN_BATCH_FILES at most, whose names fit one scan's environment variable."""
     batches: list[list[Path]] = [[]]
     size = 0
     for path in files:
-        if size and size + len(str(path)) > SCAN_BATCH_CHARS:
+        if batches[-1] and (len(batches[-1]) >= SCAN_BATCH_FILES or size + len(str(path)) > SCAN_BATCH_CHARS):
             batches.append([])
             size = 0
         batches[-1].append(path)
@@ -124,12 +157,18 @@ def _batches(files: list[Path]) -> list[list[Path]]:
     return batches
 
 
-def _scan_batch(mark: AreaMark, files: list[Path]) -> tuple[dict[Path, int], set[Path]]:
+def _scan_batch(mark: AreaMark, files: list[Path], timeout_s: float) -> tuple[dict[Path, int], set[Path]] | None:
+    """(how many places of each file hold a word, the files that could not be read), or None when the
+    scan did not finish within `timeout_s`."""
+    if timeout_s <= 0:
+        return None
     try:
-        r = subprocess.run(["bash", str(ANON_SCAN)], capture_output=True, text=True, timeout=SCAN_TIMEOUT_S,
+        r = subprocess.run(["bash", str(ANON_SCAN)], capture_output=True, text=True, timeout=timeout_s,
                            env={**os.environ, "ANON_WORDS_FILE": mark.words, "ANON_SHOW_MATCH": "1",
                                 "ANON_SCAN_PATHS": "\n".join(map(str, files))})
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        return None
+    except OSError:
         return {}, set(files)
     if r.returncode == 0:
         return {}, set()
