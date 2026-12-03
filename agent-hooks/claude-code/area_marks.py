@@ -110,30 +110,35 @@ def remember_cut_off(session: str, mark: AreaMark) -> None:
         pass
 
 
-def keep_unlooked(session: str, area: str, paths: list[Path]) -> None:
-    """Keep the files a look in the area did not reach, newest last, for the session's next marked call
-    there. An empty list forgets those kept before."""
+def keep_unlooked(session: str, area: str, files: list[tuple[Path, int]]) -> None:
+    """Keep the files a look in the area did not reach, each with the change time it was found with,
+    newest last, for the session's next marked call there. An empty list forgets those kept before."""
     record = _unlooked_file(session, area)
     try:
-        if not paths:
+        if not files:
             record.unlink(missing_ok=True)
             return
         record.parent.mkdir(parents=True, exist_ok=True)
         _remove_stale(record.parent)
-        record.write_text(json.dumps([session, area, [str(path) for path in paths[-UNLOOKED_KEPT:]]]))
+        record.write_text(json.dumps([session, area, [[str(path), ns] for path, ns in files[-UNLOOKED_KEPT:]]]))
     except OSError:
         pass
 
 
-def take_unlooked(session: str, area: str) -> list[Path]:
-    """The files the session's earlier looks in the area did not reach, removed; empty when there are none."""
+def take_unlooked(session: str, area: str) -> dict[Path, int | None]:
+    """The files the session's earlier looks in the area did not reach, with the change time each was
+    found with (None when kept without one), removed; empty when there are none."""
     record = _unlooked_file(session, area)
     try:
-        kept_session, kept_area, paths = json.loads(record.read_text())
+        kept_session, kept_area, files = json.loads(record.read_text())
         record.unlink(missing_ok=True)
+        if (kept_session, kept_area) != (session, area):
+            return {}
+        if all(isinstance(item, str) for item in files):        # kept by a version that kept names alone
+            return {Path(item): None for item in files}
+        return {Path(path): int(ns) for path, ns in files}
     except (OSError, ValueError, TypeError):
-        return []
-    return [Path(path) for path in paths] if (kept_session, kept_area) == (session, area) else []
+        return {}
 
 
 def _unlooked_file(session: str, area: str) -> Path:
