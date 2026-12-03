@@ -1244,7 +1244,7 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   refused when it goes to a declared destination; write it to a file and send the file
   instead. A relative file name, in `curl` and in every command below, is the file at that name
   in the folder the command stands in after the `cd`, `pushd` and subshell `cd` before it in the
-  command line (`cd sub && scp a.tar host:/x/` sends `sub/a.tar`); after a `cd` to a folder only
+  command line (`cd sub && scp a.tar host:/x/` sends the `a.tar` in `sub`); after a `cd` to a folder only
   known when the command runs (`cd "$X"`, `cd $(…)`, `cd -`, `popd`) or not there yet, a relative
   name is a file that cannot be scanned, and so is a local file that is not there. A `$` inside
   single quotes is sent as written (the remote shell fills it in),
