@@ -58,6 +58,9 @@ MOVING = frozenset({"os.chdir", "contextlib.chdir"})
 #: what it walks when it is handed none).
 FOLDER_ARGUMENT = {"os.walk": (0, "top", None), "os.fwalk": (0, "top", "."), "shutil.copytree": (0, "src", None),
                    "os.listdir": (0, "path", "."), "os.scandir": (0, "path", ".")}
+#: The code a run of Python stands for when its file is named by a variable or a substitution, so
+#: that what it holds cannot be read: it is taken to walk the folder it runs in.
+UNREAD = "import os\nos.walk('.')\n"
 GLOB_CHARACTER = re.compile(r"[*?\[]")
 #: A call in code that does not parse: the dot of a method, and the name as it stands.
 CALLED = re.compile(r"(\.?)\b([A-Za-z_][\w.]*)\s*\(")

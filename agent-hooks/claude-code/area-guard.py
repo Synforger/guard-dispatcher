@@ -2789,10 +2789,11 @@ def python_runs(command: str, cwd: str, depth: int = 0,
         given = [next(bodies, "") for operator, _ in redirects if operator == "<<"]
         given += [here_string] if here_string is not None else []
         rest, lines, nested = program_words(words)
+        stood = env_folder(words[:len(words) - len(rest)], standing.here)
         for code in [*lines, *map(shlex.join, nested)]:
-            yield from python_runs(code, standing.here, depth + 1, source)
+            yield from python_runs(code, stood, depth + 1, source)
         if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
-            here = standing.here
+            here = stood
             if os.path.basename(rest[0]) == "uv":      # `uv run [options] python3 ...`
                 rest = rest[next((at for at, word in enumerate(rest) if script_files.kind_of(word) == "python"), 0):]
             files = fed_files(redirects, steps[index - 1] if index else None)
@@ -2814,6 +2815,8 @@ def python_runs(command: str, cwd: str, depth: int = 0,
                     yield rest[flag + 1], rest[flag + 2:], here, source
                 for code in given:
                     yield code, rest[1:], here, source
+                if not flag and not given and UNKNOWN.search(script_files.named_file(rest, here) or ""):
+                    yield code_walks.UNREAD, rest[1:], here, source
         if ended_by == "(":
             standing.open()
         elif ended_by == ")":
@@ -2871,6 +2874,27 @@ WRAPPER_VALUED = {
 }
 ENV_CHDIR = {"-C", "--chdir"}
 ENV_SPLIT = {"-S", "--split-string"}
+
+
+def env_folder(leading: list[str], here: str) -> str:
+    """The folder a command runs in, given the words that stand before its program: `env -C DIR` /
+    `env --chdir[=]DIR` runs it in DIR (read from `here`), as `( cd DIR; cmd )` does. `here` when none
+    names one, and when the folder is only known as the command runs (`env -C "$D"`)."""
+    words = iter(leading)
+    for word in words:
+        if os.path.basename(word) != "env":
+            continue
+        for option in words:
+            flag, eq, value = option.partition("=")
+            if not option.startswith("-") or option == "-":
+                break
+            if flag in ENV_CHDIR:
+                value = value if eq else next(words, "")
+                return here if not value or UNKNOWN.search(value) else str(real(value, here))
+            if flag in WRAPPER_VALUED["env"] and not eq:
+                next(words, None)
+        break
+    return here
 
 
 def sends_of(command: str, cwd: str) -> list[tuple[Path, list[str]]]:

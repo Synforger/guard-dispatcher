@@ -722,7 +722,14 @@ step earlier, before each tool call, from the same `areas.txt`:
   the relative names its shell code writes (an absolute or home path it names
   counts). A script changed since, one the repository does not hold, one the
   same command writes to and code written into the command are no such script,
-  and a folder the command hands the code counts either way. Where a
+  and a folder the command hands the code counts either way. A Python file named by a
+  variable or a substitution (`python3 "$D/walk.py"`, `python3 $(echo walk.py)`) is not
+  read, so it is taken to walk the folder it runs in, whether or not it does (left out, as
+  any walk of that folder is, inside a script of an agent's own tools as committed). `env -C <dir>` (or
+  `--chdir`) runs the code in `<dir>`: a relative script is read from there, and the
+  folder the code runs in is `<dir>`; a `<dir>` only known as the command runs
+  (`env -C "$D"`) is the folder the command stands in. A script the command writes and then
+  runs is read as what it has written. Where a
   folder walked cannot be put together (`sys.argv`, `__file__`, what a call
   returns), every folder the code names standing by itself counts too (not in a
   comment or a docstring). Not read: what a module the code imports walks, and code
