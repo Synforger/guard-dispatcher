@@ -526,13 +526,20 @@ def tool_send(tool: str, args: dict, cwd: str, send_scan: Path, tabs: dict | Non
 def body_text(tool: str, flag: str, value: str, folder: CommandFolder,
               send_scan: Path) -> tuple[str, list[tuple[Path, str]], str | None]:
     """(text, unreadable, unknown) of what one body option sends: its text, or the contents of the
-    file it points at, read from the folder the command stands in (with the file itself when its
-    text cannot be taken out; a relative name in a folder only known as the command runs is unknown)."""
+    file it points at, read from each folder the command may stand in that holds it (with the file
+    itself when its text cannot be taken out; a relative name when the folders are not all known is
+    unknown)."""
     def contents(ref: str) -> tuple[str, list[tuple[Path, str]], str | None]:
-        if (path := folder.path_of(ref)) is None:
+        if (paths := folder.paths_of(ref)) is None:
             return "", [], FOLDER_UNKNOWN
-        text, why = file_text(path, send_scan)
-        return (text, [], None) if text is not None else ("", [(path, why)], None)
+        texts, unreadable = [], []
+        for path in [path for path in paths if path_checks.exists(path, untold=True)] or paths:
+            text, why = file_text(path, send_scan)
+            if text is not None:
+                texts.append(text)
+            else:
+                unreadable.append((path, why))
+        return "\n".join(texts), unreadable, None
     if (tool, flag) in {("curl", "-T"), ("curl", "--upload-file"), ("wget", "--post-file"), ("wget", "--body-file")}:
         return contents(value)
     if flag == "--data-raw" or tool == "wget":
@@ -812,28 +819,42 @@ def remote_paths(command: str, cwd: str, send_scan: Path) -> list[tuple[str, str
 
 def local_payload(ref: str, folder: CommandFolder,
                   send_scan: Path) -> tuple[str, list[tuple[Path, str]], str | None]:
-    """(text, unreadable, unknown) of sending a local path, a relative one read from the folder the
-    command stands in: a file's text, or the path itself when it cannot be scanned (a folder, or a file
-    whose text cannot be taken out). A path that is not there, or that a folder only known when the
-    command runs puts out of reach, is a body that is only known when it runs: the command line may
-    make the file before it sends it."""
-    if (path := folder.path_of(ref)) is None:
+    """(text, unreadable, unknown) of sending a local path, a relative one read from each folder the
+    command may stand in: a file's text, or the path itself when it cannot be scanned (a folder, or a
+    file whose text cannot be taken out). A path that is not there in any of them, or that folders not
+    all known put out of reach, is a body that is only known when it runs: the command line may make
+    the file before it sends it."""
+    if (paths := folder.paths_of(ref)) is None:
         return "", [], FOLDER_UNKNOWN
-    try:
-        found = path_checks.kind(path)
-    except path_checks.Unjudged:
-        return "", [(path, "a path that cannot be read")], None
-    if found == path_checks.FOLDER:
-        return "", [(path, "a folder")], None
-    if found != path_checks.FILE:
+    return paths_payload(paths, send_scan)
+
+
+def paths_payload(paths: list[Path], send_scan: Path) -> tuple[str, list[tuple[Path, str]], str | None]:
+    """(text, unreadable, unknown) of sending every one of `paths` that is there; FILE_ABSENT when none is."""
+    texts: list[str] = []
+    unreadable: list[tuple[Path, str]] = []
+    for path in paths:
+        try:
+            found = path_checks.kind(path)
+        except path_checks.Unjudged:
+            unreadable.append((path, "a path that cannot be read"))
+            continue
+        if found == path_checks.FOLDER:
+            unreadable.append((path, "a folder"))
+        elif found == path_checks.FILE:
+            text, why = file_text(path, send_scan)
+            if text is not None:
+                texts.append(text)
+            else:
+                unreadable.append((path, why))
+    if not texts and not unreadable:
         return "", [], FILE_ABSENT
-    text, why = file_text(path, send_scan)
-    return (text, [], None) if text is not None else ("", [(path, why)], None)
+    return "\n".join(texts), unreadable, None
 
 
 def stdin_payload(stdin, folder: CommandFolder, send_scan: Path) -> tuple[str, list[tuple[Path, str]], str | None]:
-    """(text, unreadable, unknown) for a command's standard input, a file's name read from the folder
-    the command stands in."""
+    """(text, unreadable, unknown) for a command's standard input, a file's name read from each folder
+    the command may stand in."""
     if stdin is None:
         return "", [], None
     kind, source = stdin
@@ -841,12 +862,10 @@ def stdin_payload(stdin, folder: CommandFolder, send_scan: Path) -> tuple[str, l
         return "", [], source
     if kind == "text":
         return source, [], None
-    if (path := folder.path_of(source)) is None:
+    if (paths := folder.paths_of(source)) is None:
         return "", [], FOLDER_UNKNOWN
-    if not path_checks.exists(path, untold=False):
-        # The shell cannot open it, unless the command line makes it before this command runs.
-        return "", [], FILE_ABSENT
-    return local_payload(source, folder, send_scan)
+    # The shell cannot open a file that is not there, unless the command line makes it before this command runs.
+    return paths_payload([path for path in paths if path_checks.exists(path, untold=False)], send_scan)
 
 
 def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Path, values: dict[str, str]) -> list[Send]:
@@ -1159,9 +1178,10 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
     unless it is Python that stays on this machine. A file of code the command hands to a program
     (script_files) is that code: a shell script is a command line of its own, an osascript file
     sends to the applications it names, and an interpreter's file is read as its `-c` code. A
-    relative file is looked for where the command stands after the `cd`s before it that are written
-    out (CommandFolder; a `cd` to a folder only known as it runs leaves it where it was), and a
-    command line handed to a shell or to ssh's own commands is read in that folder."""
+    relative file is looked for in every folder the command may stand in after the `cd`s before it
+    that are written out (CommandFolder), and each file found is read; after a `cd` to a folder only
+    known as it runs, it is looked for in the folders known before that `cd`.
+    A command line handed to a shell or to ssh's own commands is read in those folders."""
     try:
         commands = simple_commands(command)
     except ValueError:
@@ -1169,15 +1189,16 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
     bodies = [m.group(3) for m in HEREDOC.finditer(command)]
     out = []
     for index, ((words, stdin), folder) in enumerate(zip(commands, CommandFolder.along(commands, cwd))):
-        here = folder.path
         forms: list[tuple[str, str] | None] = [None]
+        heard: list[Send] = []
         if depth < NESTED:
             fed = fed_files(stdin, commands[index - 1] if index else None)
-            forms = list(script_files.ran(list(words), here, fed))
-            # The words are read as they are typed unless the disk holds the file they run.
-            if script_files.ran_from_disk(list(words), here, fed) is None:
+            forms = []
+            for here in folder.paths:
+                forms += [form for form in script_files.ran(list(words), here, fed) if form not in forms]
+            # The words are read as they are typed unless the disk holds the file they run in every folder.
+            if any(script_files.ran_from_disk(list(words), here, fed) is None for here in folder.paths):
                 forms.append(None)
-        heard: list[Send] = []
         for script in forms:
             # A send two readings of one file both find is one send.
             heard += [send for send in _code_form_sends(words, stdin, script, bodies, folder, send_scan, depth)

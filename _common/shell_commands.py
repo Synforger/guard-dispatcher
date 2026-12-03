@@ -118,9 +118,23 @@ class Word(str):
         return word
 
 
-class Command(NamedTuple):
+class _CommandFields(NamedTuple):
     words: list[Word]
     stdin: tuple[str, str] | None   # ("file", path) / ("text", text) / ("unknown", why)
+
+
+class Command(_CommandFields):
+    """A simple command: its words and its standard input (a pair, as a reader that only needs those
+    unpacks it), and whether it stands inside a substitution (`$( ... )`, backticks, `<( ... )`,
+    `>( ... )`), which runs in a shell of its own: what it changes (a `cd`) is not seen by the line
+    around it. What `eval` or `env -S` inside the substitution runs is inside it too."""
+
+    in_substitution: bool
+
+    def __new__(cls, words: list[Word], stdin: tuple[str, str] | None, *, in_substitution: bool = False) -> Command:
+        command = super().__new__(cls, words, stdin)
+        command.in_substitution = in_substitution
+        return command
 
 
 def expands(word: str) -> bool:
@@ -135,10 +149,12 @@ def globs(word: str) -> bool:
     return word.globs if isinstance(word, Word) else bool(GLOB.search(word))
 
 
-def simple_commands(line: str, depth: int = 0, values: dict[str, str] | None = None) -> list[Command]:
+def simple_commands(line: str, depth: int = 0, values: dict[str, str] | None = None,
+                    *, in_substitution: bool = False) -> list[Command]:
     """Every simple command the line runs, each command line inside it (a substitution, `eval`,
     `env -S`) read in turn, each starting at its program. `values` are the variables the line
-    around this one set to a literal before it. Raises ValueError on an unclosed quote or
+    around this one set to a literal before it; `in_substitution` is whether the line is itself
+    inside a substitution (Command.in_substitution). Raises ValueError on an unclosed quote or
     substitution, as the shell refuses to run the line."""
     if depth > NESTED:
         return []
@@ -149,7 +165,7 @@ def simple_commands(line: str, depth: int = 0, values: dict[str, str] | None = N
     values = dict(values or {})
     for words, stdin, inner in _commands(tokens):
         for code in inner:
-            out += simple_commands(code, depth + 1, values)
+            out += simple_commands(code, depth + 1, values, in_substitution=True)
         if words and all(ASSIGNMENT.fullmatch(w) for w in words):
             for word in words:
                 name, _, value = word.partition("=")
@@ -162,7 +178,7 @@ def simple_commands(line: str, depth: int = 0, values: dict[str, str] | None = N
             stdin = ("unknown", "a file named as the command runs") if RUNTIME.search(path) else ("file", path)
         if stdin and stdin[0] == "file" and stdin[1] in written:
             stdin = ("unknown", "a file the command line writes")
-        out += _run(words, stdin, depth, values)
+        out += _run(words, stdin, depth, values, in_substitution)
     return out
 
 
@@ -186,16 +202,17 @@ def with_inner_first(line: str, depth: int = 0) -> str:
     return "".join(out) + line[done:]
 
 
-def _run(words: list[Word], stdin: tuple[str, str] | None, depth: int, values: dict[str, str]) -> list[Command]:
+def _run(words: list[Word], stdin: tuple[str, str] | None, depth: int, values: dict[str, str],
+         in_substitution: bool) -> list[Command]:
     """The command these words run, after the command lines and the commands its leading words hand on."""
     program, lines, nested = program_of(words)
     out: list[Command] = []
     for code in lines:
-        out += simple_commands(code, depth + 1, values)
+        out += simple_commands(code, depth + 1, values, in_substitution=in_substitution)
     for inner_words in nested if depth < NESTED else []:
-        out += _run(inner_words, None, depth + 1, values)
+        out += _run(inner_words, None, depth + 1, values, in_substitution)
     if program:
-        out.append(Command(program, stdin))
+        out.append(Command(program, stdin, in_substitution=in_substitution))
     return out
 
 
@@ -622,4 +639,5 @@ if __name__ == "__main__":
     import json
     for command in simple_commands(sys.argv[1]):
         print(json.dumps({"words": list(command.words), "expands": [w.expands for w in command.words],
-                          "globs": [w.globs for w in command.words], "stdin": command.stdin}, ensure_ascii=False))
+                          "globs": [w.globs for w in command.words], "stdin": command.stdin,
+                          "in_substitution": command.in_substitution}, ensure_ascii=False))

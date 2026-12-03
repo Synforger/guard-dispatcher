@@ -1242,11 +1242,23 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   files `find -exec` is handed, or what the shell writes to `/dev/tcp/<host>/<port>` —
   cannot be scanned and is
   refused when it goes to a declared destination; write it to a file and send the file
-  instead. A relative file name, in `curl` and in every command below, is the file at that name
-  in the folder the command stands in after the `cd`, `pushd` and subshell `cd` before it in the
-  command line (`cd sub && scp a.tar host:/x/` sends the `a.tar` in `sub`); after a `cd` to a folder only
-  known when the command runs (`cd "$X"`, `cd $(…)`, `cd -`, `popd`) or not there yet, a relative
-  name is a file that cannot be scanned, and so is a local file that is not there. A `$` inside
+  instead. A relative file name, in `curl` and in every command below, is looked for in
+  every folder the command may stand in: the folder the line starts in, and the folder of each `cd` and
+  `pushd` written before it (`_common/command_folder.py`). A `cd` in a subshell, a pipeline, the
+  background, a function that is not called, or one that fails or does not run does not move the
+  shell that goes on, and the reader does not tell those from one that does, so the folders it has not
+  followed stay in the set. Every file found at that name is scanned, in each of the folders:
+  `cd sub && scp a.tar host:/x/` scans the `a.tar` in `sub` and the one in the start folder, and a
+  line that keeps two files of a name apart by a `cd` is refused when either is private. A name that
+  is in none of them is a file that is not there, and cannot be scanned. A `cd` inside a `$(…)`,
+  backtick or process substitution runs in a shell of its own and moves nothing outside it
+  (`HERE="$(cd "$(dirname "$0")" && pwd)"; scp a.tar host:/x/` sends the start folder's `a.tar`);
+  the commands inside it see it. After a `cd` to a folder only known when the command runs (`cd "$X"`,
+  `cd $(…)`, `cd -`, `popd`) or not there yet, a relative name cannot be scanned; a file of code run by
+  a relative name (`bash run.sh`) is still read in the folders known before that `cd`. The files are
+  read as they are before the line runs, so a file the line writes and then sends is the one already
+  at that name: `cd sub && cp a.txt new.txt && scp new.txt host:/x/` scans only a `new.txt` the start
+  folder holds from before, and passes when that one is clean. A `$` inside
   single quotes is sent as written (the remote shell fills it in),
   and a variable the command line set to a literal before (`S=/a; ssh h < $S/x`) is
   written out. The command line is read as Bash runs it (`_common/shell_commands.py`):
