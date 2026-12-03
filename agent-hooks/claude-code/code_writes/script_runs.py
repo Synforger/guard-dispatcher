@@ -27,6 +27,7 @@ import shlex
 from collections.abc import Callable
 from typing import NamedTuple
 
+import command_variables
 import script_files
 
 #: The calls of `subprocess` handed the words of one program in a list: the first word is the program, the rest
@@ -49,6 +50,11 @@ EVALUATES = re.compile(r"\beval\b")
 HOME_FOLDER = frozenset({"pathlib.Path.home", "Path.home"})
 #: How many names and operators deep a path is followed to the strings it is made of.
 MAX_PATH_DEPTH = 8
+#: The calls that read a variable of the environment, with a default as their second argument.
+ENVIRONMENT_LOOKUPS = frozenset({"os.environ.get", "os.getenv"})
+#: The calls that change the environment of the program that makes them, and which argument names the variable.
+ENVIRONMENT_CHANGES = {"os.putenv": 0, "os.unsetenv": 0, "os.environ.setdefault": 0, "os.environ.pop": 0,
+                       "os.environ.update": None, "os.environ.clear": None, "os.environ.popitem": None}
 #: What stands in the word list for a word the code does not hold, where an option's place is told.
 UNKNOWN_WORD = "\0"
 
@@ -64,14 +70,19 @@ class _ScriptRun(NamedTuple):
 class ScriptRuns:
     """Reads the calls of one piece of Python code for the files they run as code. The reader of the code
     (python.py) hands in how it names things: the dotted name of a call's function, the values each name was
-    given and the tree, whose parameters stand for what their callers give."""
+    given and the tree, whose parameters stand for what their callers give. `set_variables` are the variables
+    the command line that runs the code sets (command_variables): a path the code builds from one of them is
+    not the one the guard's own environment gives."""
 
     def __init__(self, dotted: Callable[[ast.AST], str | None], values: dict[str, list[ast.AST]],
-                 tree: ast.AST, path_makers: frozenset[str]) -> None:
+                 tree: ast.AST, path_makers: frozenset[str], set_variables: frozenset[str] = frozenset()) -> None:
         self._dotted = dotted
         self._values = values
         self._parameters = {node.arg for node in ast.walk(tree) if isinstance(node, ast.arg)}
         self._path_makers = path_makers
+        self._tree = tree
+        self._set_variables = set_variables
+        self._changed: frozenset[str] | None = None      # read on first use: the reader binds names after this
 
     def words_read_as_code(self, call: ast.Call) -> list[ast.expr]:
         """The words of `call` that name a file the program it starts reads as code, not one it writes:
@@ -83,22 +94,21 @@ class ScriptRuns:
     def command_words(self, call: ast.Call, line: ast.List | ast.Tuple, words: list[str]) -> list[str]:
         """`words`, the command line `call` runs as commands_run writes it, with what it reads as code
         written in: the file an interpreter runs in the place of its word (`python3 /abs/file.py`), and in a
-        shell's code the path of each word it sources in the place of `"$1"` (`bash -c '. /abs/file && f'`), so
-        that the readers of a command line read the file as they read one typed there. A word the code does
-        not put together as a path stays as it is."""
+        shell's code the path of each file it sources in the place of `"$1"` (`bash -c '. /abs/file && f'`),
+        so that the readers of a command line read the file as they read one typed there."""
         if not call.args or line is not call.args[0]:
             return words
         if (run := self.script_run(call)) is not None:
             words[0], words[line.elts.index(run.word)] = run.program, run.path
-        elif self.sourced_words(call):
-            words[2] = SOURCED_WORD.sub(lambda m: self._sourced_path(m, line.elts), words[2])
+        elif files := self.sourced_files(call):
+            words[2] = SOURCED_WORD.sub(lambda sourced: self._with_path(sourced, files), words[2])
         return words
 
-    def _sourced_path(self, sourced: re.Match[str], words: list[ast.expr]) -> str:
-        """`sourced`, a `. "$N"` of the shell's code, with the word `$N` stands for written in as a quoted path,
-        or as it is when the code does not hold that word as a path."""
-        position = 3 + int(re.search(r"\d", sourced["word"])[0])       # words: shell, -c, code, then $0, $1, ...
-        path = self._path(words[position]) if position < len(words) else None
+    @staticmethod
+    def _with_path(sourced: re.Match[str], files: dict[int, str]) -> str:
+        """`sourced`, a `. "$N"` of the shell's code, with the quoted path of the file `$N` stands for in the
+        place of `"$N"`, or as it is when that word is not one of `files`."""
+        path = files.get(3 + int(re.search(r"\d", sourced["word"])[0]))
         if path is None:
             return sourced[0]
         before, after = sourced.start("word") - sourced.start(), sourced.end("word") - sourced.start()
@@ -119,20 +129,35 @@ class ScriptRuns:
         if at is None or None in arguments[:at]:
             return None
         path = self._path(words[1 + at])
-        return _ScriptRun(words[1 + at], program, path) if path is not None else None
+        readable = path is not None and script_files.reads_as_code(path)
+        return _ScriptRun(words[1 + at], program, path) if readable and path is not None else None
 
     def sourced_words(self, call: ast.Call) -> list[ast.expr]:
-        """The words after the code of `[sh, "-c", code, ...]` when the code uses none of them but to
-        source them (`. "$1"`): a shell reads a file it sources and writes nothing to it. Empty when
-        the code writes through a word (`> "$1"`), hands them on (`"$@"`), or evaluates text."""
+        """The words after the code of `[sh, "-c", code, ...]` that the code sources and the readers read as
+        code (sourced_files)."""
+        words = self._listed_words(call) or []
+        return [words[position] for position in self.sourced_files(call)]
+
+    def sourced_files(self, call: ast.Call) -> dict[int, str]:
+        """The files a shell's code sources from the words after it (`[sh, "-c", ". \"$1\"", "_", file]`),
+        by the word's place in the list, each the absolute path the code puts together and a file the readers
+        read as code. Empty when the code uses a word otherwise (`> "$1"`, `"$@"`, `eval`): then every word
+        counts as a place the code writes, as does a word whose file is not read."""
         words = self._listed_words(call)
         if words is None or len(words) < 4 or script_files.kind_of(self._interpreter(words[0]) or "") != "shell":
-            return []
+            return {}
         flag, code = self._text(words[1]), self._text(words[2])
         if flag is None or code is None or not SHELL_CODE_FLAG.fullmatch(flag):
-            return []
-        sourcing_only = not POSITIONAL_WORD.search(SOURCED_WORD.sub("", code)) and not EVALUATES.search(code)
-        return words[3:] if sourcing_only else []
+            return {}
+        if POSITIONAL_WORD.search(SOURCED_WORD.sub("", code)) or EVALUATES.search(code):
+            return {}
+        files: dict[int, str] = {}
+        for sourced in SOURCED_WORD.finditer(code):
+            position = 3 + int(re.search(r"\d", sourced["word"])[0])       # words: shell, -c, code, then $0, $1, ...
+            path = self._path(words[position]) if position < len(words) else None
+            if path is not None and script_files.reads_as_code(path):
+                files[position] = path
+        return files
 
     def _listed_words(self, call: ast.Call) -> list[ast.expr] | None:
         """The words of the list a `subprocess` call is handed as its first argument, written out in the
@@ -172,6 +197,10 @@ class ScriptRuns:
             return None
         if isinstance(node, ast.Constant):
             return node.value if isinstance(node.value, str) else None
+        if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
+            return self._first_set(node.values, depth)
+        if isinstance(node, ast.Subscript) and self._dotted(node.value) == "os.environ":
+            return self._variable(node.slice, None)
         if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Div, ast.Add)):
             left, right = self._joined(node.left, depth + 1), self._joined(node.right, depth + 1)
             if left is None or right is None:
@@ -183,6 +212,9 @@ class ScriptRuns:
             base = self._joined(node.func.value, depth + 1)
             return None if base is None else os.path.expanduser(base)
         name = self._dotted(node.func)
+        if name in ENVIRONMENT_LOOKUPS and 1 <= len(node.args) <= 2:
+            default = self._joined(node.args[1], depth + 1) if len(node.args) == 2 else ""
+            return self._variable(node.args[0], default)
         if name in HOME_FOLDER and not node.args:
             return os.path.expanduser("~")
         parts = [self._joined(arg, depth + 1) for arg in node.args]
@@ -193,6 +225,43 @@ class ScriptRuns:
         if len(parts) == 1 and name in ("str", "os.fspath"):
             return parts[0]
         return os.path.expanduser(parts[0]) if len(parts) == 1 and name == "posixpath.expanduser" else None
+
+    def _first_set(self, values: list[ast.expr], depth: int) -> str | None:
+        """What `a or b or c` is when the code holds each part: the first part that is not empty (an unset
+        variable read without a default is empty), or the last part."""
+        for value in values[:-1]:
+            text = self._joined(value, depth + 1)
+            if text is None or text:
+                return text
+        return self._joined(values[-1], depth + 1)
+
+    def _variable(self, key: ast.expr, default: str | None) -> str | None:
+        """The value of the environment variable named `key` in the environment the guard runs in, which is
+        the session's, or `default` when it is not set there (None when there is none); None as well when
+        the command line or the code sets the variable, so the program sees another value."""
+        name = self._text(key)
+        if self._changed is None:
+            self._changed = self._variables_changed()
+        if name is None or {name, command_variables.ALL} & (self._set_variables | self._changed):
+            return None
+        return os.environ.get(name, default)
+
+    def _variables_changed(self) -> frozenset[str]:
+        """The variables the code changes in its own environment (`os.environ[K] = v`, `os.putenv`, `update`),
+        or ALL when it changes one it does not name."""
+        changed: set[str] = set()
+        for node in ast.walk(self._tree):
+            if isinstance(node, ast.Subscript) and not isinstance(node.ctx, ast.Load):
+                if self._dotted(node.value) == "os.environ":
+                    changed.add(self._text(node.slice) or command_variables.ALL)
+            elif isinstance(node, ast.Attribute) and not isinstance(node.ctx, ast.Load):
+                if self._dotted(node) == "os.environ":
+                    changed.add(command_variables.ALL)
+            elif isinstance(node, ast.Call) and (name := self._dotted(node.func)) in ENVIRONMENT_CHANGES:
+                at = ENVIRONMENT_CHANGES[name]
+                key = self._text(node.args[at]) if at is not None and len(node.args) > at else None
+                changed.add(key or command_variables.ALL)
+        return frozenset(changed)
 
     def _known_value(self, node: ast.expr) -> ast.expr:
         """`node`, or the one value a name standing for it was given; a parameter stands for what its

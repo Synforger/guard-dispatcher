@@ -208,7 +208,7 @@ DYNAMIC = frozenset({"eval", "exec", "compile", "getattr", "setattr", "delattr",
                      "breakpoint", "help"})
 
 
-def written_code(code: str, *, known_writes_only: bool = False) -> str:
+def written_code(code: str, *, known_writes_only: bool = False, set_variables: frozenset[str] = frozenset()) -> str:
     """The source of every part of `code` that can name a file it writes, one part a line, or the
     whole code when it does not parse. With `known_writes_only`, only the names a call known to
     write the file it is given (an `open` in a writing mode, a path's method that writes, one of
@@ -217,12 +217,13 @@ def written_code(code: str, *, known_writes_only: bool = False) -> str:
     to only turn values into others (`os.path.join("d", "a")`, `Path("d", "a")`, `d + "/" + n`), and
     a path made of strings joined by `/` as one name too (`Path("d") / "a"` is also `d/a`). A string
     handed to a call this module does not know is that call's to place (`setting("areas.txt")` may
-    join it to a folder of its own), even inside a target (`open(setting("state.json"), "w")`)."""
+    join it to a folder of its own), even inside a target (`open(setting("state.json"), "w")`).
+    `set_variables` are the variables the command line that runs the code sets (command_variables)."""
     try:
         tree = ast.parse(code)
     except (SyntaxError, ValueError):
         return code
-    return _Reader(code, tree).written(known_writes_only=known_writes_only)
+    return _Reader(code, tree, set_variables).written(known_writes_only=known_writes_only)
 
 
 def with_arguments(code: str, words: list[str]) -> str:
@@ -265,17 +266,18 @@ def writes_where_unknown(code: str, words: list[str] | None = None) -> bool:
     return reader.writes_where_unknown() or reader.writes_where_read() or reader.writes_beyond_the_code()
 
 
-def commands_run(code: str) -> list[str]:
+def commands_run(code: str, set_variables: frozenset[str] = frozenset()) -> list[str]:
     """The command lines `code` runs through a call that runs a command (RUNS_COMMAND): a list of words
     joined as a shell would read them (`subprocess.run(["git", "push", "--no-verify"])`), a string the
     shell runs as it stands (`os.system("git push -n")`, `shell=True`), and the variables an `env=`
     mapping sets written before it (`GIT_CONFIG_COUNT=1 git push`). A word made of what the code holds
-    is written out; one it does not hold is `_`. Code that does not parse runs nothing it can tell."""
+    is written out; one it does not hold is `_`. Code that does not parse runs nothing it can tell.
+    `set_variables` are the variables the command line that runs the code sets (command_variables)."""
     try:
         tree = ast.parse(code)
     except (SyntaxError, ValueError):
         return []
-    return _Reader(code, tree).commands_run()
+    return _Reader(code, tree, set_variables).commands_run()
 
 
 def git_skip(code: str) -> str | None:
@@ -314,7 +316,7 @@ def reaches_out(code: str) -> str | None:
 
 
 class _Reader:
-    def __init__(self, code: str, tree: ast.Module) -> None:
+    def __init__(self, code: str, tree: ast.Module, set_variables: frozenset[str] = frozenset()) -> None:
         self._code = code
         self._tree = tree
         self._modules: dict[str, str] = {}       # a name bound by an import -> the dotted name it stands for
@@ -323,7 +325,7 @@ class _Reader:
         self._rebound: set[str] = set()          # names something other than one def or one import binds
         self._aliases: dict[str, ast.expr] = {}  # a name one plain assignment alone binds -> what it is given
         self._resolving: set[str] = set()        # the aliases being followed, so a cycle stops
-        self._runs = ScriptRuns(self._dotted, self._values, tree, PATH_MAKERS)
+        self._runs = ScriptRuns(self._dotted, self._values, tree, PATH_MAKERS, set_variables)
         self._read_bindings()
         self._called = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
 
