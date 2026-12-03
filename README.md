@@ -1480,6 +1480,11 @@ python3 ~/.git-hooks/agent-hooks/claude-code/peers.py --to <receiver> --text <fi
 # passes only to a session that has read inside each of those areas; scanned like any message besides
 ```
 
+Words that only answer carry no area. A message that is one approving phrase
+or one order phrase of `orders.txt` and nothing else (`はい`, `はい。`, but not
+`はい?` or `はい、ついでに…`) says nothing of the documents, so it passes
+whatever the receiver has read; it is still scanned like any message.
+
 #### Tickets: where a request between sessions is kept
 
 A client that carries a request from session to session can keep it as a
@@ -1703,6 +1708,11 @@ The operator has still seen the call they answer, in the tab where they
 answered it, and the block is spent once, there or here. A message without
 the block, from a tab with no confirmed conversation, or from another machine
 takes no order and no yes.
+
+A bare yes is what makes this work between tabs that have read different
+boundaries: asked with `--typed-in`, a message that is only an approving or an
+order phrase is not held back for what the sending tab has read, so the
+client relays it with the operator's words.
 
 #### A message from another machine
 
