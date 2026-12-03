@@ -795,7 +795,24 @@ step earlier, before each tool call, from the same `areas.txt`:
   command (`subprocess.run`, `os.system`) counts what it is handed, as a program
   the guard does not know may write any path it is given, but for the program
   itself (the first word of a list) and the variables it sets (`env=`); its
-  command line is also read as one typed into Bash. What the command gave back
+  command line is also read as one typed into Bash. Two forms of a `subprocess`
+  call (`run`, `Popen`, `call`, `check_call`, `check_output`) handed its words
+  as a list written out in the call run code instead of writing a file. An
+  interpreter (`sys.executable`, `python3`, `bash`, `sh`, `zsh`, by name or by
+  path) followed, past its options, by a file the code puts together as an
+  absolute path (`str(Path.home() / "a/b.py")`) runs that file: the file is
+  not a place the code writes, and it is read as the code it holds, as
+  `python3 <file>` typed into Bash is. A shell given `-c <code>` reads `<code>` as a
+  command line, and the words after it are not written when the code only
+  sources them (`. "$1"`, `source "$1"`); a word it uses otherwise (`> "$1"`,
+  `"$@"`) or evaluates (`eval`) is written as before. Every other word such a
+  call is handed, a call that gives its words another way (a name, `args=`,
+  `shell=True`, `executable=`), and a file the code does not put together as
+  a path still count as a place the code writes; so does a list that reaches the
+  call through an argument of a function the code defines (`_ask([sys.executable, str(P)])`).
+  A name that stands where an `except` clause lists the classes it catches
+  (`except (OSError, subprocess.TimeoutExpired):`) is a class the code catches,
+  not a value it hands on, whatever it is called. What the command gave back
   (`.stdout`, `.returncode`) is a value and names no file. A name the code
   rebinds (loops over, takes as a parameter, binds twice) is a call the guard
   does not know, whatever it is spelled; a name one plain assignment alone

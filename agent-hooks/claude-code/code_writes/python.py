@@ -18,6 +18,8 @@ Code that hands on, other than by calling it, something of a module this module 
 (`key=shutil.copy`, `f = os.system`, `o = os`) or a method that writes its receiver (`key=p.write_text`)
 gives itself whole too: a known call may call what it is handed.
 
+A `subprocess` call handed a list of words may run a file as code rather than write it (script_runs.py).
+
 A file of code is handed words by the command that runs it. `written_with_arguments` reads it with
 those words as `sys.argv`: `sys.argv[n]` is the n-th word, as a string, wherever the code takes it. Code
 that takes them another way (`argparse`, a loop over `sys.argv`) and writes where it cannot be told from
@@ -37,6 +39,9 @@ import shlex
 import sys
 import types
 import warnings
+
+from code_writes.exception_types import named_in_except
+from code_writes.script_runs import ScriptRuns
 
 #: Standard modules whose import runs nothing but the module itself. Importing one names no function as
 #: known: a module is not pure as a whole, since a function that runs a command
@@ -318,6 +323,7 @@ class _Reader:
         self._rebound: set[str] = set()          # names something other than one def or one import binds
         self._aliases: dict[str, ast.expr] = {}  # a name one plain assignment alone binds -> what it is given
         self._resolving: set[str] = set()        # the aliases being followed, so a cycle stops
+        self._runs = ScriptRuns(self._dotted, self._values, tree, PATH_MAKERS)
         self._read_bindings()
         self._called = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
 
@@ -454,7 +460,7 @@ class _Reader:
         imported module that is not pure, a known value or a constant (`key=os.system`, `o = os`), an
         `open` (`functools.reduce(open, [path, "w"])` opens for writing), or a method that is neither
         pure nor data (`key=p.write_text`); None when there is none."""
-        called: set[int] = set()
+        called = named_in_except(self._tree)        # a class an `except` catches is no value handed on
         inner: set[int] = set()
         for node in ast.walk(self._tree):
             if isinstance(node, ast.Call):
@@ -463,6 +469,8 @@ class _Reader:
                     called.add(id(function))
                     function = function.value
                 called.add(id(function))
+                if self._runs.script_run(node) is not None:
+                    called.add(id(node.args[0].elts[0]))        # `sys.executable`, the program a file is run by
             elif isinstance(node, ast.Attribute):
                 inner.add(id(node.value))
         for node in ast.walk(self._tree):
@@ -605,7 +613,9 @@ class _Reader:
             first = call.args[0] if call.args else None
             words = first.elts[1:] if isinstance(first, (ast.List, ast.Tuple)) and first.elts \
                 else [first] if first is not None else []
-            return [*words, *call.args[1:], *(k.value for k in call.keywords if k.arg != "env")]
+            read = {id(word) for word in self._runs.words_read_as_code(call)}
+            return [*(word for word in words if id(word) not in read), *call.args[1:],
+                    *(k.value for k in call.keywords if k.arg != "env")]
         if known_writes_only and name not in LOCAL_WRITES | FOLDER_MOVES:
             return []
         return args
@@ -725,7 +735,10 @@ class _Reader:
             line = args[0] if args else None
         line = self._value(line)
         if isinstance(line, (ast.List, ast.Tuple)):
-            return " ".join(shlex.quote(self._word(word)) for word in line.elts)
+            words = [self._word(word) for word in line.elts]
+            if args and line is args[0] and (run := self._runs.script_run(call)) is not None:
+                words[0], words[line.elts.index(run.word)] = run.program, run.path
+            return " ".join(map(shlex.quote, words))
         if isinstance(line, ast.Constant) and isinstance(line.value, str):
             return line.value
         return None

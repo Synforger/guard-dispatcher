@@ -770,3 +770,167 @@ unchecked_scripts() {
     bash_call 'P=(x) && bash docs/notes.md'; denied
     bash_call 'function P= ( bash docs/notes.md ); "P="'; denied
 }
+
+# --- a file the code of a script starts, and a shell's code that sources a word --------------------------
+
+# starts <code> — a script of the tool repository that starts programs with `subprocess`; PLACE is a
+# file of the repository, put together from the home folder and written out in full. The repository
+# is public, so a session that has read inside the client cannot write it.
+starts() {
+    git -C "${TOOL}" remote remove origin 2>/dev/null || true
+    git -C "${TOOL}" remote add origin git@github.com:me/public-tool.git
+    seed_visibility me/public-tool public
+    script run.py "import os, subprocess, sys
+from pathlib import Path
+PLACE = Path.home() / \"repos/tool/lib/place.py\"
+PLACE_TEXT = \"${TOOL}/lib/place.py\"
+DATA = \"${TOOL}/lib/data.txt\"
+$1"
+}
+
+@test "script files: a file the code starts with an interpreter is code, not a place the code writes" {
+    script lib/place.py 'print("placed")'
+    bash_call "cat ~/org/clients/acme/received/memo.md"; passed
+    local body
+    for body in 'subprocess.run([sys.executable, str(PLACE), "x"])' \
+                 'subprocess.run([sys.executable, "-u", "-W", "ignore", str(PLACE)], check=True)' \
+                 'subprocess.check_output(["python3", PLACE_TEXT, "x"])' \
+                 'subprocess.Popen((sys.executable, str(Path.home() / "repos/tool/lib/place.py")))' \
+                 'subprocess.call(["/usr/bin/env", "x"]) or subprocess.check_call(["python", os.path.join(PLACE_TEXT)])'; do
+        starts "${body}"
+        bash_call "python3 run.py"
+        passed || { echo "refused: ${body}"; echo "${output}"; return 1; }
+    done
+    script lib/place.sh 'echo placed'
+    starts 'subprocess.run(["bash", "-e", "'"${TOOL}"'/lib/place.sh"])'
+    bash_call "python3 run.py"; passed
+}
+
+@test "script files: a file the code starts is read as the code it holds, and what that writes is judged" {
+    bash_call "cat ~/org/clients/acme/received/memo.md"; passed
+    script lib/place.py "open('${TOOL}/lib/out.txt', 'w').write('x')"
+    local body
+    for body in 'subprocess.run([sys.executable, str(PLACE), "x"])' \
+                'subprocess.run([sys.executable, "-u", str(PLACE)])' 'subprocess.check_output(["python3", PLACE_TEXT])'; do
+        starts "${body}"
+        bash_call "python3 run.py"
+        denied || { echo "not refused: ${body}"; return 1; }
+    done
+}
+
+@test "script files: a file the code starts outside the repository is read, and what it writes there is refused" {
+    mkdir -p "${H}/scratch"
+    printf '%s\n' "open('${TOOL}/lib/out.txt', 'w').write('x')" > "${H}/scratch/place.py"
+    printf '%s\n' "echo x > ${TOOL}/lib/out.txt" > "${H}/scratch/place.sh"
+    bash_call "cat ~/org/clients/acme/received/memo.md"; passed
+    local body
+    for body in 'subprocess.run([sys.executable, str(Path.home() / "scratch/place.py"), "x"])' \
+                'subprocess.check_output(["python3", "-u", os.path.join(os.path.expanduser("~"), "scratch", "place.py")])' \
+                'subprocess.run(["sh", "'"${H}"'/scratch/place.sh"])'; do
+        starts "${body}"
+        bash_call "python3 run.py"
+        denied || { echo "not refused: ${body}"; return 1; }
+        says "out.txt" || { echo "not the file the code writes: ${body}"; return 1; }
+    done
+    printf '%s\n' "print('read only')" > "${H}/scratch/place.py"
+    starts 'subprocess.run([sys.executable, str(Path.home() / "scratch/place.py"), "x"])'
+    bash_call "python3 run.py"; passed
+}
+
+@test "script files: a word that is not read as a file an interpreter runs stays a place the code writes" {
+    script lib/place.py 'print("placed")'
+    bash_call "cat ~/org/clients/acme/received/memo.md"; passed
+    local body
+    for body in 'subprocess.run(["mytool", str(PLACE)])' 'subprocess.run(["mytool", "--out", PLACE_TEXT])' \
+                 'subprocess.run(["python3", "-c", "pass", PLACE_TEXT])' 'subprocess.run(["python3", "-m", "mod", PLACE_TEXT])' \
+                 'subprocess.run(["cp", "/etc/hosts", PLACE_TEXT])' \
+                 'subprocess.run(f"python3 {PLACE_TEXT}", shell=True)' 'subprocess.run(["python3", PLACE_TEXT], shell=True)' \
+                 'subprocess.run([sys.executable, str(Path(os.environ["P"])), "x"])' \
+                 'subprocess.run([sys.executable, os.environ["PLACE"]])' \
+                 'subprocess.run([sys.executable, str(Path(__file__).parent / "lib/place.py")])' \
+                 'subprocess.run([sys.executable, PLACE_TEXT], executable="mytool")' \
+                 'words = [sys.executable, PLACE_TEXT]
+subprocess.run(words)' \
+                 'subprocess.run(args=[sys.executable, PLACE_TEXT])' \
+                 'subprocess.run([sys.executable, os.environ["OPTION"], PLACE_TEXT])' \
+                 'subprocess.run([*sys.argv[1:], PLACE_TEXT])' \
+                 'os.system("python3 " + PLACE_TEXT)' 'os.execv(sys.executable, [sys.executable, PLACE_TEXT])'; do
+        starts "${body}"
+        bash_call "python3 run.py"
+        denied || { echo "not refused: ${body}"; return 1; }
+        says "place.py" || { echo "not the file the code is handed: ${body}"; return 1; }
+    done
+}
+
+@test "script files: a shell's code that only sources the words after it writes none of them" {
+    script lib/place.sh 'echo placed'
+    bash_call "cat ~/org/clients/acme/received/memo.md"; passed
+    local body
+    for body in 'subprocess.run(["bash", "-c", ". \"$1\" && f", "_", PLACE_TEXT])' \
+                 'subprocess.run(["bash", "-c", "source \"$1\"; f", "_", str(PLACE)], check=True)' \
+                 'subprocess.run(["sh", "-ec", "cd /; . \"${1}\"", "_", PLACE_TEXT])' \
+                 'subprocess.run(["bash", "-c", "true", "_", PLACE_TEXT])'; do
+        starts "${body}"
+        bash_call "python3 run.py"
+        passed || { echo "refused: ${body}"; echo "${output}"; return 1; }
+    done
+}
+
+@test "script files: a shell's code that uses a word after it for more than sourcing writes it" {
+    bash_call "cat ~/org/clients/acme/received/memo.md"; passed
+    local body
+    for body in 'subprocess.run(["bash", "-c", "echo x > \"$1\"", "_", DATA])' \
+                 'subprocess.run(["bash", "-c", ". \"$1\" && echo x >> \"$1\"", "_", DATA])' \
+                 'subprocess.run(["sh", "-c", "cp /etc/hosts \"$@\"", "_", DATA])' \
+                 'subprocess.run(["bash", "-c", "cp /etc/hosts ${1}", "_", DATA])' \
+                 'subprocess.run(["bash", "-c", "echo x . \"$1\"", "_", DATA])' \
+                 'subprocess.run(["bash", "-c", "eval \"$1\"", "_", "echo x > " + DATA])' \
+                 'subprocess.run(["bash", "-c", "echo x > \"$0\"", DATA])' \
+                 'subprocess.run(["bash", "-c", "tee \"$*\"", "_", DATA])'; do
+        starts "${body}"
+        bash_call "python3 run.py"
+        denied || { echo "not refused: ${body}"; return 1; }
+        says "data.txt" || { echo "not the word the code is handed: ${body}"; return 1; }
+    done
+}
+
+# --- the classes an except clause names ----------------------------------------------------------------
+
+# catches <types> <body> — a script of the tool repository that runs <body> in a `try` and catches <types>.
+catches() {
+    starts "import mylib
+try:
+    ${2}
+except ${1}:
+    pass"
+}
+
+@test "script files: a class an except clause names is caught, not handed on, whatever it is spelled" {
+    script lib/place.py 'print("placed")'
+    bash_call "cat ~/org/clients/acme/received/memo.md"; passed
+    local types
+    for types in '(OSError, subprocess.TimeoutExpired)' 'subprocess.TimeoutExpired' 'KeyboardInterrupt' 'mylib.Custom' \
+                 '(mylib.Custom, mylib.sub.Other) as error' 'os.error'; do
+        catches "${types}" 'print(PLACE.read_text())'
+        bash_call "python3 run.py"
+        passed || { echo "refused: except ${types}"; echo "${output}"; return 1; }
+    done
+    if python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+        catches '* subprocess.TimeoutExpired' 'print(PLACE.read_text())'
+        bash_call "python3 run.py"; passed
+    fi
+}
+
+@test "script files: a script that catches a class still writes where its code writes" {
+    bash_call "cat ~/org/clients/acme/received/memo.md"; passed
+    local types
+    for types in '(OSError, subprocess.TimeoutExpired)' 'KeyboardInterrupt' 'mylib.Custom'; do
+        catches "${types}" 'PLACE.write_text("x")'
+        bash_call "python3 run.py"
+        denied || { echo "not refused: except ${types}"; return 1; }
+        says "place.py" || { echo "not the file the code writes: except ${types}"; return 1; }
+    done
+    # The same class named anywhere else is a value the code hands on: every path it holds counts.
+    catches 'OSError' 'print(PLACE.read_text(), subprocess.TimeoutExpired)'
+    bash_call "python3 run.py"; denied
+}
