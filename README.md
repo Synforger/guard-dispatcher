@@ -328,6 +328,13 @@ the company's notes name the same path. A relative path is read from the folder 
 file it is written in, and from your home folder. A path naming a place outside those
 areas, or one that does not exist, is compared as any other text.
 
+A commit or a push carries the name of every file of the history it sends, and nothing reads
+those names as text. A path that names a file or folder the sending repository holds, in its
+index or in the history that is sent, is therefore fine to send as well, whichever area's
+documents also name it: a session's index of the files it touched lists such paths, those of
+files since deleted too. A path naming a place the repository never held is compared as any
+other text.
+
 #### Settings an area keeps for itself
 
 An area can keep its own `areas.txt`, `destinations.txt`, `allow.txt`, `ignore.txt`,

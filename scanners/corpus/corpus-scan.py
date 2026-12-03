@@ -179,7 +179,7 @@ class later:
 bisect, hashlib, heapq, html = later("bisect"), later("hashlib"), later("heapq"), later("html")
 subprocess, tempfile = later("subprocess"), later("tempfile")
 unicodedata, zipfile = later("unicodedata"), later("zipfile")
-sqlite_text = later("sqlite_text")
+sqlite_text, repo_names = later("sqlite_text"), later("repo_names")
 # The word-list scan: what an outward role's name is checked with (outward_name_refusals).
 ANON_SCAN = Path(__file__).resolve().parents[1] / "words/anon-scan.sh"
 
@@ -2376,6 +2376,11 @@ def git(*args: str) -> str:
                           check=True).stdout
 
 
+def pushed_tip(span: str) -> str:
+    """The commit a push range ends at: `<from>..<to>`, or `<to> ^<from> ...` when it has several bases."""
+    return span.split()[0].rpartition("..")[2] or "HEAD"
+
+
 def written_from(group: str, sender: Path) -> Path:
     """The folder a scanned line is written from: that of its file for an added line
     (`<sha> <path>`, `staged <path>`), the sending repository for a commit message or a payload."""
@@ -2733,7 +2738,11 @@ def main(argv: list[str] | None = None) -> int:
     allowed = shared_places(areas) + [normalize(p) for p in read_lines(guard_places.setting("allow.txt"))]
     public = background_prints()
     own_roots = [root for n in own if n not in UNSCANNED for root in areas.get(n, [])]
-    compared = [without_own_paths(line, written_from(group, sender), own_roots) for group, _, line in lines]
+    # A commit and a push carry the names of the files of the history they send; a payload has no repository.
+    held = None
+    if args.commit or args.span:
+        held = repo_names.RepoNames(sender, pushed_tip(args.span) if args.span else "HEAD")
+    compared = [without_own_paths(line, written_from(group, sender), own_roots, held) for group, _, line in lines]
     found = []
     for name in checked:
         shapes = patterns(name, areas)
