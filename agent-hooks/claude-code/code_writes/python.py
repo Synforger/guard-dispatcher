@@ -735,10 +735,7 @@ class _Reader:
             line = args[0] if args else None
         line = self._value(line)
         if isinstance(line, (ast.List, ast.Tuple)):
-            words = [self._word(word) for word in line.elts]
-            if args and line is args[0] and (run := self._runs.script_run(call)) is not None:
-                words[0], words[line.elts.index(run.word)] = run.program, run.path
-            return " ".join(map(shlex.quote, words))
+            return " ".join(map(shlex.quote, self._runs.command_words(call, line, [self._word(w) for w in line.elts])))
         if isinstance(line, ast.Constant) and isinstance(line.value, str):
             return line.value
         return None

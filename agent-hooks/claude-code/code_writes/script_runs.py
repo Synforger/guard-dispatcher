@@ -23,6 +23,7 @@ import ast
 import os
 import posixpath
 import re
+import shlex
 from collections.abc import Callable
 from typing import NamedTuple
 
@@ -40,7 +41,8 @@ SHELL_CODE_FLAG = re.compile(r"-[A-Za-z]*c")
 POSITIONAL_WORD = re.compile(r"\$\{?[0-9@*!]")
 #: A word handed to the shell's own `.` or `source` at the start of a command: the shell reads the file it
 #: names as code and writes nothing to it.
-SOURCED_WORD = re.compile(r"(?:^|[;&|({\n]|\b(?:then|do|else))\s*(?:\.|source)\s+\"?\$(?:\d|\{\d\})\"?(?![\w$])", re.M)
+SOURCED_WORD = re.compile(
+    r"(?:^|[;&|({\n]|\b(?:then|do|else))\s*(?:\.|source)\s+(?P<word>\"?\$(?:\d|\{\d\})\"?)(?![\w$])", re.M)
 #: A shell's `eval`, which runs text the words may hold.
 EVALUATES = re.compile(r"\beval\b")
 #: `Path.home()`, as the code names it.
@@ -77,6 +79,30 @@ class ScriptRuns:
         (sourced_words)."""
         run = self.script_run(call)
         return [run.word] if run is not None else self.sourced_words(call)
+
+    def command_words(self, call: ast.Call, line: ast.List | ast.Tuple, words: list[str]) -> list[str]:
+        """`words`, the command line `call` runs as commands_run writes it, with what it reads as code
+        written in: the file an interpreter runs in the place of its word (`python3 /abs/file.py`), and in a
+        shell's code the path of each word it sources in the place of `"$1"` (`bash -c '. /abs/file && f'`), so
+        that the readers of a command line read the file as they read one typed there. A word the code does
+        not put together as a path stays as it is."""
+        if not call.args or line is not call.args[0]:
+            return words
+        if (run := self.script_run(call)) is not None:
+            words[0], words[line.elts.index(run.word)] = run.program, run.path
+        elif self.sourced_words(call):
+            words[2] = SOURCED_WORD.sub(lambda m: self._sourced_path(m, line.elts), words[2])
+        return words
+
+    def _sourced_path(self, sourced: re.Match[str], words: list[ast.expr]) -> str:
+        """`sourced`, a `. "$N"` of the shell's code, with the word `$N` stands for written in as a quoted path,
+        or as it is when the code does not hold that word as a path."""
+        position = 3 + int(re.search(r"\d", sourced["word"])[0])       # words: shell, -c, code, then $0, $1, ...
+        path = self._path(words[position]) if position < len(words) else None
+        if path is None:
+            return sourced[0]
+        before, after = sourced.start("word") - sourced.start(), sourced.end("word") - sourced.start()
+        return sourced[0][:before] + shlex.quote(path) + sourced[0][after:]
 
     def script_run(self, call: ast.Call) -> _ScriptRun | None:
         """The file `call` starts an interpreter on, or None: a `subprocess` call handed the words of a

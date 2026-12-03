@@ -804,7 +804,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   not a place the code writes, and it is read as the code it holds, as
   `python3 <file>` typed into Bash is. A shell given `-c <code>` reads `<code>` as a
   command line, and the words after it are not written when the code only
-  sources them (`. "$1"`, `source "$1"`); a word it uses otherwise (`> "$1"`,
+  sources them (`. "$1"`, `source "$1"`): a file the code puts together as an
+  absolute path is read as the code it holds, as `bash <file>` is; a word it uses otherwise (`> "$1"`,
   `"$@"`) or evaluates (`eval`) is written as before. Every other word such a
   call is handed, a call that gives its words another way (a name, `args=`,
   `shell=True`, `executable=`), and a file the code does not put together as

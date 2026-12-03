@@ -934,3 +934,24 @@ except ${1}:
     catches 'OSError' 'print(PLACE.read_text(), subprocess.TimeoutExpired)'
     bash_call "python3 run.py"; denied
 }
+
+@test "script files: a file a shell's code sources is read as the code it holds, and what that writes is judged" {
+    mkdir -p "${H}/scratch"
+    script lib/place.py "echo x > ${TOOL}/lib/out.txt"       # sourced, so read as shell code whatever its name
+    printf '%s\n' "echo x > ${TOOL}/lib/out.txt" > "${H}/scratch/place.sh"
+    bash_call "cat ~/org/clients/acme/received/memo.md"; passed
+    local body
+    for body in 'subprocess.run(["bash", "-c", ". \"$1\" && f", "_", PLACE_TEXT])' \
+                'subprocess.run(["bash", "-c", "source \"$1\"; f", "_", str(PLACE)], check=True)' \
+                'subprocess.run(["sh", "-ec", "cd /; . \"${2}\"", "_", "x", PLACE_TEXT])' \
+                'subprocess.run(["bash", "-c", ". \"$0\"", PLACE_TEXT])' \
+                'subprocess.run(["bash", "-c", ". \"$1\" && f", "_", str(Path.home() / "scratch/place.sh")])'; do
+        starts "${body}"
+        bash_call "python3 run.py"
+        denied || { echo "not refused: ${body}"; return 1; }
+        says "out.txt" || { echo "not the file the sourced code writes: ${body}"; return 1; }
+    done
+    # A file the code does not put together as a path is not read: only the word it sources is not written.
+    starts 'subprocess.run(["bash", "-c", ". \"$1\" && f", "_", os.environ["FILE"]])'
+    bash_call "python3 run.py"; passed
+}
