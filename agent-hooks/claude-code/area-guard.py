@@ -1343,7 +1343,8 @@ def mentioned_paths(command: str, areas, cwd: str) -> list[Path]:
 def named_stretches(command: str, cwd: str, depth: int = 0, relative: bool = True) -> tuple[Said, ...]:
     """Each stretch that can name a file, of a Bash command (said) and of the code of a file it runs
     (ran_scripts): a shell script's as a command's, other code's as code written into the command,
-    but for its relative strings, which name a file only where its calls reach (walked_reads).
+    but for its relative strings, which name a file only where its calls reach (walked_reads); a script
+    the command writes and runs is code written into the command, and its strings are as a `-c` string's.
     Without `relative`, nothing the command itself writes names a file by a relative name: the code
     of a script of an agent's tools as that agent committed it (agent_tooling), which looks over
     where it is run. A file such a script runs is held to its own. A call of the hook reads each
@@ -1355,7 +1356,9 @@ def named_stretches(command: str, cwd: str, depth: int = 0, relative: bool = Tru
                 and agent_tooling.is_committed_script(file, code, guard_places.agents_folder())
             stretches += named_stretches(code, here, depth + 1, not committed)
         else:
-            stretches += [Said(stretch, here) for stretch, _ in literals(code, globs=True)]
+            written = script_files.is_written_by_command(file, code)
+            stretches += [Said(stretch, here, STRING_OF_CODE if whole and written else None)
+                          for stretch, whole in literals(code, globs=True)]
     return tuple(dict.fromkeys(stretches))
 
 
