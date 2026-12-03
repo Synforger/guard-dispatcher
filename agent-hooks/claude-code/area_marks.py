@@ -3,8 +3,9 @@
 Called by area-guard.py before a call (`leave`: this call runs code that may write into these
 areas' folders) and by area_after.py after it (`take`: which folders to look at; `judged_before`
 and `remember`: each change of a file is judged once per area, by the first session to see it;
-`cut_off_told` and `remember_cut_off`: a look that was cut off is told once to a session for the same
-places).
+`cut_off_told` and `remember_cut_off`: a walk that was cut off is told once to a session for the same
+places; `keep_unlooked` and `take_unlooked`: the files a scan that ran out of time did not reach, looked
+at first by the session's next marked call in the same area).
 A call with no mark is not looked at after it: the check never walks a folder for it.
 
 A mark is one file per call under `<marks folder>/area-writes/marks/`, named by the session and the
@@ -33,12 +34,15 @@ STATE = guard_places.marks_folder() / "area-writes"
 STALE_S = 24 * 3600.0
 # What stands for the call of a hook event that carries no id.
 UNNAMED_CALL = "unnamed"
+# How many files a session's cut-off looks leave for its next call in an area, at most: the newest are kept.
+UNLOOKED_KEPT = 20_000
 
 #: What to look at after a call, for one area: its name, its folder, the path of the word list its
 #: readers are held to (`<area>.txt`), the places in the folder to look at: (path, deep) pairs, a
 #: folder looked at in full or only the files in it, and the folders inside it that the session may
-#: not read (areas of their own), which are not looked at. The first three are strings.
-AreaMark = namedtuple("AreaMark", ["area", "folder", "words", "walks", "skips"])
+#: not read (areas of their own), which are not looked at, and the files the command names as written
+#: there, which are held to the list first. The first three are strings.
+AreaMark = namedtuple("AreaMark", ["area", "folder", "words", "walks", "skips", "named"], defaults=((),))
 
 
 def leave(session: str, call: str | None, marks: list[AreaMark]) -> None:
@@ -50,7 +54,8 @@ def leave(session: str, call: str | None, marks: list[AreaMark]) -> None:
         record.parent.mkdir(parents=True, exist_ok=True)
         _remove_stale(record.parent)
         record.write_text(json.dumps([{**mark._asdict(), "walks": [[str(path), deep] for path, deep in mark.walks],
-                                       "skips": [str(path) for path in mark.skips]} for mark in marks]))
+                                       "skips": [str(path) for path in mark.skips],
+                                       "named": [str(path) for path in mark.named]} for mark in marks]))
     except OSError:
         pass
 
@@ -62,7 +67,8 @@ def take(session: str, call: str | None) -> list[AreaMark]:
         found = json.loads(record.read_text())
         record.unlink(missing_ok=True)
         return [AreaMark(item["area"], item["folder"], item["words"], [(Path(p), bool(deep)) for p, deep in item["walks"]],
-                         tuple(Path(p) for p in item["skips"])) for item in found]
+                         tuple(Path(p) for p in item["skips"]), tuple(Path(p) for p in item.get("named", [])))
+                for item in found]
     except (OSError, ValueError, TypeError, KeyError):
         return []
 
@@ -102,6 +108,37 @@ def remember_cut_off(session: str, mark: AreaMark) -> None:
         record.write_text(_cut_off_key(session, mark))
     except OSError:
         pass
+
+
+def keep_unlooked(session: str, area: str, paths: list[Path]) -> None:
+    """Keep the files a look in the area did not reach, newest last, for the session's next marked call
+    there. An empty list forgets those kept before."""
+    record = _unlooked_file(session, area)
+    try:
+        if not paths:
+            record.unlink(missing_ok=True)
+            return
+        record.parent.mkdir(parents=True, exist_ok=True)
+        _remove_stale(record.parent)
+        record.write_text(json.dumps([session, area, [str(path) for path in paths[-UNLOOKED_KEPT:]]]))
+    except OSError:
+        pass
+
+
+def take_unlooked(session: str, area: str) -> list[Path]:
+    """The files the session's earlier looks in the area did not reach, removed; empty when there are none."""
+    record = _unlooked_file(session, area)
+    try:
+        kept_session, kept_area, paths = json.loads(record.read_text())
+        record.unlink(missing_ok=True)
+    except (OSError, ValueError, TypeError):
+        return []
+    return [Path(path) for path in paths] if (kept_session, kept_area) == (session, area) else []
+
+
+def _unlooked_file(session: str, area: str) -> Path:
+    """The file that keeps the files not reached; it holds the session and the area too, as a checksum may be shared."""
+    return STATE / "unlooked" / f"{zlib.crc32(f'{session}:{area}'.encode()):08x}"
 
 
 def _cut_off_key(session: str, mark: AreaMark) -> str:

@@ -947,11 +947,15 @@ step earlier, before each tool call, from the same `areas.txt`:
   nothing after it: no folder is walked. The whole look, the walk of the places and the scan of what
   it found, takes at most four seconds (the walk two of them); a call that wrote more files than the
   scan holds in that time is told how many of the files that changed were held to the list and that
-  the rest were not looked at, rather than that it was clean. That a look was cut off is told once
-  to a session for the same places; a word found in a file is told each time. Each change of a file
-  is told once. What a command leaves running (`python3 slow.py &`)
-  writes after its own call has ended: it is not seen by that call, nor by a call that looks at no
-  such place, but by the next call that leaves a mark on the same place.
+  the rest were not looked at, rather than that it was clean. The scan takes the files in this order:
+  those the command names as written, then those an earlier look of the session did not reach, then the
+  rest, the newest first. A walk that was cut off is told once to a session for the same places; a
+  scan that was cut off is told at every call it happens in, with its numbers. The files a scan did
+  not reach are kept for the session and the area, and the session's next call that leaves a mark on
+  that area looks at them first (20,000 files at most, the newest kept). A word found in a file is
+  told each time. Each change of a file is told once. What a command leaves running
+  (`python3 slow.py &`) writes after its own call has ended: it is not seen by that call, nor by a
+  call that looks at no such place, but by the next call that leaves a mark on the same place.
 - On every machine too, the agent writes nothing in the guard's settings folder
   (`~/.config/guard/`: `areas.txt`, `allow.txt`, `background.txt`, `ignore.txt`,
   `patterns/`, `destinations.txt`, `orders.txt`, `handoff.txt`, and a file put there tomorrow),

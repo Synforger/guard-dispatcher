@@ -431,6 +431,22 @@ PY
     mkdir -p "$1"
     command="python3 gen.py $1 $2"
 }
+# many_beside <file> <count> — set `command` to code that writes that many small clean files beside <file>, and the
+# notes with a word of the list into <file> itself, as the last thing it does.
+many_beside() {
+    cat > "${TOOL}/gen-beside.py" <<'PY'
+import sys
+from pathlib import Path
+
+target = Path(sys.argv[1])
+for n in range(int(sys.argv[2])):
+    (target.parent / f"extra{n}.txt").write_text("a clean line of text\n" * 20)
+target.write_text(Path("notes-dirty.txt").read_text())
+PY
+    mkdir -p "$(dirname "$1")"
+    command="python3 gen-beside.py $1 $2"
+}
+
 # now_ms — the time in milliseconds.
 now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
 
@@ -484,4 +500,52 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
     reported
     [[ "${output}" == *"settings.txt"* ]]
     [[ "${output}" != *"cut off"* ]]
+}
+
+@test "after-call: the file a command names is held to the list first, though the code wrote thousands of clean files beside it" {
+    many_beside "${H}/org/team/gen/settings.txt" 3000
+    before "${command}"
+    ran "${command}"
+    GUARD_AREA_CHECK_LIMIT_S=1 after
+    reported
+    [[ "${output}" == *"gen/settings.txt"* ]]
+    [[ "${output}" == *"the rest were not looked at"* ]]
+    [[ "${output}" != *"${SENTINEL}"* ]]
+}
+
+@test "after-call: a scan that is cut off is told at each call of a session in the same place, with its numbers" {
+    many_files "${H}/org/team/gen" 600
+    for id in toolu_1 toolu_2; do
+        before "${command}" "${id}"
+        ran "${command}"
+        GUARD_AREA_CHECK_LIMIT_S=1 after "${id}"
+        reported
+        [[ "${output}" =~ of\ the\ ([0-9]+)\ files\ that\ changed\ there\ ([0-9]+)\ were\ held ]]
+        [ "${BASH_REMATCH[2]}" -lt "${BASH_REMATCH[1]}" ]
+        [[ "${output}" == *"the rest were not looked at"* ]]
+    done
+}
+
+@test "after-call: a file a scan did not reach is looked at first by the session's next marked call in the area" {
+    many_files "${H}/org/team/gen" 600
+    before "${command}" toolu_1
+    # the oldest file of the call, which the newest-first scan reaches last
+    ran "printf 'x %s\n' '${SENTINEL}' > ${H}/org/team/gen/left-behind.txt; ${command}"
+    GUARD_AREA_CHECK_LIMIT_S=1 after toolu_1
+    reported
+    [[ "${output}" == *"the rest were not looked at"* ]]
+    [[ "${output}" != *"left-behind.txt"* ]]
+    # the next call writes one file, and has time to look at all that was left
+    command="python3 gen.py ${H}/org/team/gen 1"
+    before "${command}" toolu_2
+    ran "${command}"
+    GUARD_AREA_CHECK_LIMIT_S=120 after toolu_2
+    reported
+    [[ "${output}" == *"gen/left-behind.txt"* ]]
+    [[ "${output}" != *"the rest were not looked at"* ]]
+    # and it is judged once: a third call does not tell it again
+    before "${command}" toolu_3
+    ran "${command}"
+    GUARD_AREA_CHECK_LIMIT_S=120 after toolu_3
+    passed
 }

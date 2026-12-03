@@ -3692,7 +3692,9 @@ def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]
         if walks:
             skips = tuple(inner for other, inner in areas if inner != folder and folder in inner.parents
                           and reachable is not None and other not in reachable and other not in (EXEMPT, NO_AREA))
-            marks.append(area_marks.AreaMark(name, str(folder), str(words), walks, skips))
+            named = tuple(target for target in targets if (target == folder or folder in target.parents)
+                          and not path_checks.is_dir(target, untold=True))
+            marks.append(area_marks.AreaMark(name, str(folder), str(words), walks, skips, named))
     return marks
 
 
