@@ -1256,10 +1256,14 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   the commands inside it see it. After a `cd` to a folder only known when the command runs (`cd "$X"`,
   `cd $(…)`, `cd -`, `popd`) or not there yet, a relative name cannot be scanned. A file of code run
   by a relative name (`bash run.sh`, `python3 tool.py`, `source env.sh`, or a program named by a path from
-  the folder, as in a `./` or a `scripts/` path) is read in the folders known before that `cd`, and is
+  the folder, as in a `./` or a `scripts/` path, whose name ends as a file of code does, such as `.sh` or
+  `.py`) is read in the folders known before that `cd`, and is
   refused when none of them holds it, as it may be in the folder the `cd` goes to; run it by its absolute
   path or write the folder out. A name the shell fills in (`"$ROOT/lib.sh"`) is not taken for a relative
-  one, and a file of the same name in the folder the `cd` goes to, with other contents, is not read.
+  one, and a file of the same name in the folder the `cd` goes to, with other contents, is not read. A
+  program named by a path with no such ending (a build's output, the `python` of a virtual
+  environment) is not refused: it may be machine code, which is not read wherever it is, and a script
+  without an ending found nowhere passes as before.
   Two things widen where a relative name is looked for, and refuse nothing more. A `cd` (or `pushd`) to
   `$(git rev-parse --show-toplevel)` goes to the root of the git repository each folder of the set is
   in, found by looking up for a `.git` folder or file (git is not run), so those roots join the set and

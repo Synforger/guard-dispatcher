@@ -2290,6 +2290,19 @@ kept_apart() {
         bash_call "${c}"
         passed || { echo "denied: ${c}: ${output}"; return 1; }
     done
+    # Nor is a program that may be machine code, which is not read wherever it is: an interpreter named by a
+    # path runs what it is handed, and a program with no ending of a file of code may be a build's output.
+    for c in 'cd "$X" && .venv/bin/python -c "print(1)"' $'cd "$X" && .venv/bin/python <<EOF\nprint(1)\nEOF' \
+             'cd "$X" && build/out/tool --run' 'cd "$X" && ./absent' $'cd "$X" && python3 <<PY\nprint(1)\nPY'; do
+        bash_call "${c}"
+        passed || { echo "denied: ${c}: ${output}"; return 1; }
+    done
+    # What such an interpreter is handed is a file of code, and so is a program whose name ends as one.
+    for c in 'cd "$X" && .venv/bin/python absent.py' 'cd "$X" && node scripts/absent.cjs' 'cd "$X" && tools/absent.py'; do
+        bash_call "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+        [[ "${output}" == *"only known when the command runs"* ]] || { echo "other reason: ${c}: ${output}"; return 1; }
+    done
     # By its absolute name it is found and read, wherever the cd goes.
     printf 'scp %s/repos/tool/same.txt build1:/d/\n' "${H}" > "${H}/repos/tool/absolute.sh"
     bash_call "cd \"\$X\" && bash ${H}/repos/tool/absolute.sh"

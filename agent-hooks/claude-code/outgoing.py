@@ -579,6 +579,10 @@ EXPANDED = re.compile(r"[$`]")
 # A program named by a path from the folder: plain names joined by slashes (a word with a space, a colon or a
 # star in it is text the reader took for a command, not a file to run).
 RELATIVE_PROGRAM = re.compile(r"[\w.+@-]+(?:/[\w.+@-]+)+")
+# The endings of a program's name that make it a file of code the reader would read when it is there; a
+# program with none (a build's output, a `.venv/bin/python`) may be machine code, which is never read.
+SCRIPT_SUFFIXES = frozenset({".sh", ".bash", ".zsh", ".command", ".py", ".rb", ".pl", ".php", ".js", ".cjs",
+                             ".mjs", ".ts", ".applescript", ".scpt"})
 # Bash's own sockets: a redirection to /dev/tcp/<host>/<port> (or udp) writes to that host.
 DEV_SOCKET = re.compile(r"""[<>]&?\s*["']?/dev/(?:tcp|udp)/([^/\s"']+)/\d+""")
 
@@ -1234,11 +1238,17 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
 def runs_relative_file(words: list[str], fed: list[str] | None) -> bool:
     """Whether the words run a file of code (script_files) by a relative name: `bash run.sh`,
     `source env.sh`, `./run.sh`, `scripts/run.sh`. A name the shell expands (`"$ROOT/lib.sh"`) is not
-    one: it is as likely to be absolute, and no folder can be searched for it."""
+    one: it is as likely to be absolute, and no folder can be searched for it. An interpreter named by a
+    path (`.venv/bin/python`) runs the file handed to it, not itself, and a program named by a path
+    counts only with the ending of a file of code (SCRIPT_SUFFIXES): one without may be machine code,
+    which is not read wherever it is."""
     file = script_files.file_of(list(words), NOWHERE, fed)
     if file is not None and file.is_relative_to(NOWHERE):
         return not EXPANDED.search(str(file))
-    return RELATIVE_PROGRAM.fullmatch(os.path.expanduser(words[0])) is not None
+    program = os.path.expanduser(words[0])
+    if script_files.kind_of(program) is not None:
+        return False
+    return RELATIVE_PROGRAM.fullmatch(program) is not None and Path(program).suffix in SCRIPT_SUFFIXES
 
 
 def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bodies: list[str],
