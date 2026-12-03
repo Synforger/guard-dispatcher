@@ -84,15 +84,19 @@ def _judged(session: str, mark: AreaMark, changed: list[tuple[Path, int]], walke
     were looked at (the walk did not reach them all, `walked` False, or `time.monotonic()` passed
     `deadline` before they were all held to the list), or None."""
     agents = guard_places.agents_folder()
+    carried = _carried(session, mark, agents)
+    # A file an earlier look left that has not changed since is that call's, though it changed close
+    # enough to this call's start to fall in its window.
     mine = {path: changed_ns for path, changed_ns in changed
             if _in_places(path, mark) and not (agents is not None and agents in path.parents)
-            and not judged_before(mark.area, path, changed_ns)}
-    carried = _carried(session, mark, agents)
+            and path not in carried and not judged_before(mark.area, path, changed_ns)}
     counts, unread, left = _scan(mark, _in_order(mark, mine, carried), deadline) if mine or carried else ({}, set(), set())
-    for path, changed_ns in {**carried, **mine}.items():
+    every = {**carried, **mine}
+    for path, changed_ns in every.items():
         if path not in unread and path not in left:
             remember(mark.area, path, changed_ns)
-    keep_unlooked(session, mark.area, [path for path in [*carried, *sorted(mine, key=mine.__getitem__)] if path in left])
+    keep_unlooked(session, mark.area, [(path, every[path]) for path in [*carried, *sorted(mine, key=mine.__getitem__)]
+                                       if path in left])
     name = Path(mark.words).name
     lines = [f"{path}: {count} place{'s' if count > 1 else ''} hold a word of {name}"
              for path, count in counts.items()]
@@ -103,27 +107,30 @@ def _judged(session: str, mark: AreaMark, changed: list[tuple[Path, int]], walke
              f"changed them at the same time. The file stays where it is until it "
              f"is rewritten or removed:" + "".join(f"\n  {line}" for line in shown)) if lines else ""
     # A walk cut off says the same of the same places at every call, so a session is told it once; a scan
-    # cut off leaves this call's own files unread, so it is told at every call it happens in.
+    # cut off before this call's own files were all held is told at every call it happens in. The files an
+    # earlier look left are held quietly in the time that remains: a word found in one is told, and
+    # running out of time before them is not.
     cut = ""
-    total = len({**carried, **mine})
-    if left:
-        cut = _cut_off_notice(mark, name, walked=walked, found_count=total, looked_count=total - len(left))
+    own_left = sum(1 for path in mine if path in left)
+    if own_left:
+        cut = _cut_off_notice(mark, name, walked=walked, found_count=len(mine), looked_count=len(mine) - own_left)
     elif not walked and not cut_off_told(session, mark):
         remember_cut_off(session, mark)
-        cut = _cut_off_notice(mark, name, walked=walked, found_count=total, looked_count=total)
+        cut = _cut_off_notice(mark, name, walked=walked, found_count=len(mine), looked_count=len(mine))
     return "\n".join(part for part in (found, cut) if part) or None
 
 
 def _carried(session: str, mark: AreaMark, agents: Path | None) -> dict[Path, int]:
-    """The files an earlier look of the session in this area did not reach that are still there, still in
-    a folder the session may read and not judged since, with their change time."""
+    """The files an earlier look of the session in this area did not reach that are still there as it
+    found them (one changed since is this call's to judge), still in a folder the session may read and
+    not judged since, with their change time."""
     carried = {}
-    for path in take_unlooked(session, mark.area):
+    for path, kept_ns in take_unlooked(session, mark.area).items():
         try:
             changed_ns = call_changes.change_ns(path.stat())
         except OSError:
             continue
-        if not any(skipped in path.parents for skipped in mark.skips) \
+        if (kept_ns is None or kept_ns == changed_ns) and not any(skipped in path.parents for skipped in mark.skips) \
                 and not (agents is not None and agents in path.parents) and not judged_before(mark.area, path, changed_ns):
             carried[path] = changed_ns
     return carried
@@ -131,10 +138,10 @@ def _carried(session: str, mark: AreaMark, agents: Path | None) -> dict[Path, in
 
 def _in_order(mark: AreaMark, mine: dict[Path, int], carried: dict[Path, int]) -> list[Path]:
     """The files to hold to the list, in the order a scan cut off by time should reach them: those the
-    command names as written, then those an earlier look left, then the rest, newest first."""
+    command names as written, then the rest of this call's, newest first, then those an earlier look left."""
     named = [path for path in mark.named if path in mine]
     rest = sorted((path for path in mine if path not in named), key=mine.__getitem__, reverse=True)
-    return list(dict.fromkeys([*named, *(path for path in carried if path not in mine), *rest]))
+    return list(dict.fromkeys([*named, *rest, *(path for path in carried if path not in mine)]))
 
 
 def _cut_off_notice(mark: AreaMark, name: str, *, walked: bool, found_count: int, looked_count: int) -> str:

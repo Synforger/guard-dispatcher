@@ -549,3 +549,19 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
     GUARD_AREA_CHECK_LIMIT_S=120 after toolu_3
     passed
 }
+
+@test "after-call: the files an earlier look left are held quietly, and time running out before them is not told" {
+    many_files "${H}/org/team/gen" 600
+    before "${command}" toolu_1
+    ran "${command}"
+    GUARD_AREA_CHECK_LIMIT_S=1 after toolu_1
+    reported
+    [[ "${output}" == *"the rest were not looked at"* ]]
+    # a later call writes one clean file, held first; the time left does not reach all that was left
+    sleep 1
+    command="python3 gen.py ${H}/org/team/gen 1"
+    before "${command}" toolu_2
+    ran "${command}"
+    GUARD_AREA_CHECK_LIMIT_S=1 after toolu_2 300
+    passed
+}
