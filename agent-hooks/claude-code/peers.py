@@ -30,7 +30,9 @@ What the operator typed in a session is judged apart from what an agent wrote. A
 are scanned: a paraphrase carries nothing of the documents. The operator's own words are not
 written with that care, and no scan knows what they say, so they are taken to carry every area
 the session they were typed in has read inside: they pass only to a session that has read inside
-each of those areas (and are scanned like any message besides).
+each of those areas (and are scanned like any message besides). A word that only answers (an
+approving phrase or an order phrase of `orders.txt`, alone in the message) carries no area: it says
+nothing of the documents, so it passes whatever the receiver has read, and is scanned like any message.
 
     peers.py --to SESSION --text FILE --typed-in SESSION    FILE is what the operator typed there
 
@@ -82,6 +84,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import area_roles  # noqa: E402
 import guard_places  # noqa: E402
+import order  # noqa: E402
 from path_forms import resolved  # noqa: E402
 import ticket_places  # noqa: E402
 import work_reads  # noqa: E402
@@ -92,6 +95,8 @@ SEND_SCAN = Path(__file__).resolve().parents[2] / "scanners/destinations/send-sc
 # ` [3fa9c1]` after a name tells two sessions of one name apart; the files do not hold it.
 REF = re.compile(r"\s*\[[0-9A-Za-z]+\]\s*$")
 SESSION_ID = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+# What may end a bare yes without making it a question.
+CLOSING_MARKS = "。、.!！"
 
 
 def config_dirs() -> list[Path]:
@@ -261,6 +266,14 @@ def typed_in(to: str, sender: str) -> tuple[int, str]:
                            [set(marks(s) if s else []) for s in receivers(to) or [None]])
 
 
+def answers_only(text: str) -> bool:
+    """Whether `text` is one approving phrase or one order phrase of orders.txt and nothing else, as a
+    bare yes is: it holds no word of any document. A closing mark (not `?`, which asks) and the spaces
+    around it do not count; with no phrase in orders.txt nothing matches."""
+    orders, _tails, _relays, _far, approvals = order.settings()
+    return text.strip().rstrip(CLOSING_MARKS).strip() in {*orders, *approvals} - {""}
+
+
 def place_boundaries(folder: Path) -> set[str]:
     """The areas a ticket folder lies in most closely, and those around them."""
     return ticket_places.boundaries(resolved(folder), area_pairs(corpus_module().load_areas()))
@@ -385,7 +398,8 @@ def main() -> int:
         return 0 if covers(args.to, args.covers) else 1
     if args.text is None:
         parser.error("give --text, or --covers")
-    status, why = typed_in(args.to, args.typed_in) if args.typed_in else (0, "")
+    carries = args.typed_in and not answers_only(args.text.read_text(encoding="utf-8", errors="replace"))
+    status, why = typed_in(args.to, args.typed_in) if carries else (0, "")
     if not status:
         status, why = judge(args.to, args.text)
     if why:
