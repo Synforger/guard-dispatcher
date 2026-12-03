@@ -1191,6 +1191,9 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
     name after a `cd` to a folder only known as it runs is read in the folders known, and refused
     when none of them holds it. A file of that name in the folder the `cd` goes to, with other
     contents, is not read, and a name the shell fills in (`"$ROOT/lib.sh"`) is not taken as relative.
+    A `cd` to the git root is a `cd` to the root of the repository the command stands in; in the code
+    of a file read, a `cd` only known as it runs may go to the folder of the file or one above it up to
+    its repository's root, so those folders are looked in too (CommandFolder.with_script_in).
     A command line handed to a shell or to ssh's own commands is read in those folders."""
     try:
         commands = simple_commands(command)
@@ -1201,6 +1204,7 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
     for index, ((words, stdin), folder) in enumerate(zip(commands, CommandFolder.along(commands, cwd))):
         forms: list[tuple[str, str] | None] = [None]
         heard: list[Send] = []
+        read_in = folder
         if depth < NESTED:
             fed = fed_files(stdin, commands[index - 1] if index else None)
             forms = []
@@ -1214,9 +1218,14 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
             # folders known; where none of them holds it, nothing of it is read, and that is refused.
             if folder.is_unknown and all(reading is None for reading in on_disk) and runs_relative_file(words, fed):
                 heard.append(Send(UNREAD, "", [], FOLDER_UNKNOWN, remedy=FOLDER_REMEDY))
+            # The code of a file found is read where it is: a `cd` in it that is only known as it runs may go
+            # to the folder of the file, or above it up to the root of its repository.
+            scripts = [file for here, reading in zip(folder.paths, on_disk) if reading is not None
+                       and (file := script_files.file_of(list(words), here, fed)) is not None]
+            read_in = folder.with_script_in(scripts) if scripts else folder
         for script in forms:
             # A send two readings of one file both find is one send.
-            heard += [send for send in _code_form_sends(words, stdin, script, bodies, folder, send_scan, depth)
+            heard += [send for send in _code_form_sends(words, stdin, script, bodies, read_in, send_scan, depth)
                       if send not in heard]
         out += heard
     return out

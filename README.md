@@ -1259,7 +1259,14 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   the folder, as in a `./` or a `scripts/` path) is read in the folders known before that `cd`, and is
   refused when none of them holds it, as it may be in the folder the `cd` goes to; run it by its absolute
   path or write the folder out. A name the shell fills in (`"$ROOT/lib.sh"`) is not taken for a relative
-  one, and a file of the same name in the folder the `cd` goes to, with other contents, is not read. The files are
+  one, and a file of the same name in the folder the `cd` goes to, with other contents, is not read.
+  Two things widen where a relative name is looked for, and refuse nothing more. A `cd` (or `pushd`) to
+  `$(git rev-parse --show-toplevel)` goes to the root of the git repository each folder of the set is
+  in, found by looking up for a `.git` folder or file (git is not run), so those roots join the set and
+  it stays known. In a file of code the guard reads, a `cd` only known as it runs may go to the folder
+  the file is in or any one above it up to the root of its repository (`ROOT="$(cd "$(dirname "$0")"/..
+  && pwd)"; cd "$ROOT"`), so a relative name there is looked for in those too, and every file found is
+  read; the command line itself is not given those folders. The files are
   read as they are before the line runs, so a file the line writes and then sends is the one already
   at that name: `cd sub && cp a.txt new.txt && scp new.txt host:/x/` scans only a `new.txt` the start
   folder holds from before, and passes when that one is clean. A `$` inside

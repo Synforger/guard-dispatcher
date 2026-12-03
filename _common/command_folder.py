@@ -24,6 +24,13 @@ that is not there yet, adds no folder: the set is marked unknown, and stays so. 
 refuses to name a relative one in an unknown set, since the file may be in the folder the `cd` goes to
 (`cd "$X" && scp priv.txt h:/`). An absolute name does not depend on the folder.
 
+Two things are told that make the set larger, not the refusal smaller. A `cd` to
+`$(git rev-parse --show-toplevel)` goes to the root of the git repository each folder of the set is
+in (found by looking up for `.git`, a folder or a file; git is not run), so those roots join the set
+and it stays known. The code of a file the reader reads is read with `with_script_in`: a `cd` only
+known as it runs, inside that file, may go to the folder the file is in or one above it up to the root
+of its repository (`cd "$(dirname "$0")/.."`), so those folders join the set when such a `cd` comes.
+
 What a substitution (`$( ... )`, backticks, `<( ... )`, `>( ... )`) runs is a shell of its own: its
 `cd` does not move the shell around it (`HERE="$(cd "$(dirname "$0")" && pwd)"; scp a.tar h:/`
 sends the file of the folder the line started in). The commands inside a substitution see the
@@ -35,6 +42,7 @@ one, it moves the folder as a `cd` written plain does.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import NamedTuple
 
@@ -48,6 +56,17 @@ MOVE_OPTIONS = frozenset({"-L", "-P", "-e", "-@", "--"})
 PUSHD_STAYS = "-n"
 # What stands for the previous folder, and a stack position (`pushd +1`): both known only as it runs.
 PREVIOUS = "-"
+# The root of the repository the command stands in, as a `cd` is given it.
+TOPLEVEL = re.compile(r"\$\(\s*git\s+rev-parse\s+--show-toplevel\s*\)|`\s*git\s+rev-parse\s+--show-toplevel\s*`")
+
+
+def git_root(folder: str | os.PathLike) -> Path | None:
+    """The folder `folder` is in, or one above it, that holds `.git` (a folder, or a file as a linked
+    worktree has), or None; git is not run."""
+    for candidate in (Path(folder), *Path(folder).parents):
+        if os.path.lexists(candidate / ".git"):
+            return candidate
+    return None
 
 
 class CommandFolder(NamedTuple):
@@ -56,6 +75,8 @@ class CommandFolder(NamedTuple):
 
     paths: tuple[str, ...]
     is_unknown: bool = False
+    # Folders a `cd` only known as it runs may go to, told by the file being read (see `with_script_in`).
+    unknown_targets: tuple[str, ...] = ()
 
     @classmethod
     def along(cls, commands: list[Command], start: str | CommandFolder) -> list[CommandFolder]:
@@ -81,6 +102,19 @@ class CommandFolder(NamedTuple):
             return [path]
         return None if self.is_unknown else [Path(folder) / path for folder in self.paths]
 
+    def with_script_in(self, scripts: list[Path]) -> CommandFolder:
+        """These folders for reading the code of `scripts`: a `cd` only known as it runs, in that code,
+        may go to the folder a script is in or one above it up to the root of its repository (the root
+        included; with no root, the folder alone). Where the folders are already unknown they join now."""
+        targets: list[str] = []
+        for script in scripts:
+            folder = resolved(script).parent
+            root = git_root(folder)
+            targets += [str(folder), *(str(above) for above in folder.parents if root and above.is_relative_to(root))]
+        known = tuple(dict.fromkeys((*self.unknown_targets, *targets)))
+        paths = tuple(dict.fromkeys((*self.paths, *known))) if self.is_unknown else self.paths
+        return CommandFolder(paths, self.is_unknown, known)
+
     def _after(self, words: list[str]) -> CommandFolder:
         """The folders after a command that may have moved them: these, and where it may have moved to."""
         program = os.path.basename(words[0])
@@ -95,6 +129,8 @@ class CommandFolder(NamedTuple):
             # `cd` goes home; `pushd` swaps the two top folders of a stack that is not read here.
             return self._moved_to("~") if program == "cd" else self._with_unknown()
         target = operands[0]
+        if TOPLEVEL.fullmatch(target):
+            return self._moved_to_root()
         if target == PREVIOUS or expands(target) or globs(target) or (program == "pushd" and target[:1] in ("+", "-")):
             return self._with_unknown()
         return self._moved_to(target)
@@ -107,11 +143,17 @@ class CommandFolder(NamedTuple):
                  if os.path.isdir(folder)]
         return self._with_paths(found) if found else self._with_unknown()
 
+    def _moved_to_root(self) -> CommandFolder:
+        """The folders with the git root of each of them; unknown when none of them is in a repository."""
+        roots = [str(resolved(root)) for base in self.paths if (root := git_root(base)) is not None]
+        return self._with_paths(roots) if roots else self._with_unknown()
+
     def _with_paths(self, found: list[str]) -> CommandFolder:
-        return CommandFolder(tuple(dict.fromkeys((*self.paths, *found))), self.is_unknown)
+        return CommandFolder(tuple(dict.fromkeys((*self.paths, *found))), self.is_unknown, self.unknown_targets)
 
     def _with_unknown(self) -> CommandFolder:
-        return CommandFolder(self.paths, is_unknown=True)
+        return CommandFolder(tuple(dict.fromkeys((*self.paths, *self.unknown_targets))), True, self.unknown_targets)
 
     def _joined(self, other: CommandFolder) -> CommandFolder:
-        return CommandFolder(tuple(dict.fromkeys((*self.paths, *other.paths))), self.is_unknown or other.is_unknown)
+        return CommandFolder(tuple(dict.fromkeys((*self.paths, *other.paths))), self.is_unknown or other.is_unknown,
+                             tuple(dict.fromkeys((*self.unknown_targets, *other.unknown_targets))))
