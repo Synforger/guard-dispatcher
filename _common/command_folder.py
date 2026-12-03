@@ -14,7 +14,8 @@ the folder the line starts in, and the folder of every `cd` written before the c
 `cd` is read from each folder of the set). A relative name is looked for in every folder of the set,
 and every file found is judged: `cd sub && scp same.txt h:/` is judged on `same.txt` of the start
 folder and on the one in `sub`, whichever the shell uses. A name that is in none of them is refused
-as a file that is not there, as it is for a line with no `cd`. This reads a command as standing in a
+as a file that is not there, as it is for a line with no `cd`. A file is read as it is before the
+line runs: one the line writes before it sends it is the file already at that name, if any. This reads a command as standing in a
 folder it does not stand in, so a line that keeps its files apart by `cd` (a clean `same.txt` in the
 start folder, a private one in `sub`) is refused too.
 

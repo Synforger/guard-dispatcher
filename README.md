@@ -1254,8 +1254,11 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   backtick or process substitution runs in a shell of its own and moves nothing outside it
   (`HERE="$(cd "$(dirname "$0")" && pwd)"; scp a.tar host:/x/` sends the start folder's `a.tar`);
   the commands inside it see it. After a `cd` to a folder only known when the command runs (`cd "$X"`,
-  `cd $(…)`, `cd -`, `popd`) or not there yet, a relative name cannot be scanned, nor can a file of
-  code run by a relative name (`bash run.sh`), as either may be in the folder it goes to. A `$` inside
+  `cd $(…)`, `cd -`, `popd`) or not there yet, a relative name cannot be scanned; a file of code run by
+  a relative name (`bash run.sh`) is still read in the folders known before that `cd`. The files are
+  read as they are before the line runs, so a file the line writes and then sends is the one already
+  at that name: `cd sub && cp a.txt new.txt && scp new.txt host:/x/` scans only a `new.txt` the start
+  folder holds from before, and passes when that one is clean. A `$` inside
   single quotes is sent as written (the remote shell fills it in),
   and a variable the command line set to a literal before (`S=/a; ssh h < $S/x`) is
   written out. The command line is read as Bash runs it (`_common/shell_commands.py`):
