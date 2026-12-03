@@ -722,7 +722,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   the relative names its shell code writes (an absolute or home path it names
   counts). A script changed since, one the repository does not hold, one the
   same command writes to and code written into the command are no such script,
-  and a folder the command hands the code counts either way. Where a
+  and a folder the command hands the code counts either way. A script the command writes and then
+  runs is read as what it has written, and its relative strings count as those of code written
+  into the command do (`cat > r.py <<'PY' … open('projects/a/plan.txt') … PY` and `python3 r.py`); one
+  already in a file is not, as said above. Where a
   folder walked cannot be put together (`sys.argv`, `__file__`, what a call
   returns), every folder the code names standing by itself counts too (not in a
   comment or a docstring). Not read: what a module the code imports walks, and code
@@ -843,6 +846,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   Clearing the marks, creating the off switch and removing the hooks are read one command at a
   time, a command line handed on (`eval`, a shell's `-c` string, a heredoc fed to a shell) as
   commands of its own; the text of a heredoc fed to anything else is none.
+  The three are also held by where a command's paths lead, not only by how it spells them: a
+  link to the folder of marks, to the switch or to the folder of the installed hooks, and a name
+  relative to the folder the command stands in (its working folder, a `cd`, `env -C`), written,
+  copied over or removed, count as the full path does. A link a command makes and then goes
+  through in the same line is not followed.
   A command line that Python code runs (code written into the command or handed to it in a
   file: `subprocess`, `os.system`, `os.exec*`, `os.spawn*`, with the variables an `env=` mapping
   sets) is held to the same. So is a call that runs a command (or one made by name: `exec`,
