@@ -3980,6 +3980,26 @@ def marks_names() -> set[str]:
 
 
 MARKS_REWRITE = "removes or rewrites the entry guard's marks"
+HOOKS_REMOVED = "removes the guards' installed hooks"
+
+
+def guards_reached(command: str, cwd: str) -> str | None:
+    """Which of the guard's own places a command writes or removes by where its paths lead, not by how
+    they are spelled: MARKS_REWRITE, the switch, or HOOKS_REMOVED; None when it reaches none. The
+    lines of `bypass` read the spelling; a link to the folder of marks, or a name relative to the
+    folder the command stands in, spells none of them (`named_with_folders` gives each path as it
+    leads). The spelled and the led-to path are both held against the place."""
+    written, removed, _ = named_with_folders(command, cwd)
+    folders = {*(Path(os.path.abspath(p)) for p in (STATE, GRANTS)), real(STATE), real(GRANTS)}
+    switches = {Path(os.path.abspath(OFF)), real(OFF)}
+    hooks = {real(Path.home() / ".git-hooks"), real(Path.home() / ".git-hooks" / "agent-hooks")}
+    for path in [*written, *removed]:
+        if path in folders or any(folder in path.parents for folder in folders):
+            return MARKS_REWRITE
+    for path in written:
+        if any(same_file(path, switch) for switch in switches):
+            return "switches the entry guard off"
+    return HOOKS_REMOVED if any(path in hooks for path in removed) else None
 
 
 def setting_area(path: Path) -> str | None:
@@ -4098,13 +4118,17 @@ def bypass(command: str, cwd: str, areas, depth: int = 0) -> str | None:
             return f"{program} code that runs git with {m.group(0)} (only Python's commands are read)"
     texts = command_texts(command)
     marks = "|".join(re.escape(name) for name in sorted(marks_names()))
-    if any(re.search(rf"\b(rm|mv|cp|truncate|tee|touch|ln)\b[^|;&]*(?:{marks})|>\s*\S*(?:{marks})", text)
-           for text in texts):
+    reached = guards_reached(command, cwd)
+    if reached == MARKS_REWRITE or any(
+            re.search(rf"\b(rm|mv|cp|truncate|tee|touch|ln)\b[^|;&]*(?:{marks})|>\s*\S*(?:{marks})", text)
+            for text in texts):
         return MARKS_REWRITE
-    if any(re.search(r"\b(mv|cp|tee|touch|ln|install)\b[^|;&]*agent-off|>\s*\S*agent-off", text) for text in texts):
+    if reached == "switches the entry guard off" or any(
+            re.search(r"\b(mv|cp|tee|touch|ln|install)\b[^|;&]*agent-off|>\s*\S*agent-off", text) for text in texts):
         return "switches the entry guard off"
-    if any(re.search(r"\b(rm|mv|unlink|ln)\b[^|;&]*\.git-hooks(/agent-hooks)?/?(\s|$|[;&|])", text) for text in texts):
-        return "removes the guards' installed hooks"
+    if reached == HOOKS_REMOVED or any(
+            re.search(r"\b(rm|mv|unlink|ln)\b[^|;&]*\.git-hooks(/agent-hooks)?/?(\s|$|[;&|])", text) for text in texts):
+        return HOOKS_REMOVED
     ordered_line = in_run_order(command)
     if config_writes_guard_key(ordered_line) and not writes_derived_scope(ordered_line, cwd):
         return "a git config that switches the hooks off"
