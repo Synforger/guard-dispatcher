@@ -140,6 +140,58 @@ commit_hook() {
     [[ "$output" == *"bravo text"* ]]
 }
 
+# A sentence of a deck of another area, written after a path the repository holds, with no space between.
+TAIL_SENTENCE="冬の試作では仮縫いの寸法を三回測り直してから型紙を起こし直すと決めたので裁断は来週の火曜に回すことにした"
+
+# commit_line_after <areas form> <line added to alpha's plan.md> — commit it with that sentence in bravo's deck.
+commit_line_after() {
+    write_areas "$1"
+    mk_office "${BRAVO}/received/notes.pptx" "${TAIL_SENTENCE}"
+    printf '%s\n' "$2" >> "${ALPHA}/plan.md"
+    git -C "${REPO}" add "${ALPHA}/plan.md"
+    commit_hook
+}
+
+@test "tier paths: the sentence alone is a hit" {
+    commit_line_after without-repo-area "${TAIL_SENTENCE}"
+    [ "$status" -eq 1 ]
+}
+
+@test "tier paths: a fragment after a path the repository holds is still compared" {
+    commit_line_after without-repo-area "./plan.md#${TAIL_SENTENCE}"
+    [ "$status" -eq 1 ]
+}
+
+@test "tier paths: a query after a long path the repository holds is still compared" {
+    commit_line_after without-repo-area "projects/aurora/subprojects/birch/plan.md?${TAIL_SENTENCE}"
+    [ "$status" -eq 1 ]
+}
+
+@test "tier paths: a fragment after a closed page's path is still compared" {
+    commit_line_after without-repo-area "${CLOSED_PAGE}/memo.md#${TAIL_SENTENCE}"
+    [ "$status" -eq 1 ]
+}
+
+@test "tier paths: a fragment inside a Markdown link is still compared" {
+    commit_line_after without-repo-area "[decided](./plan.md#${TAIL_SENTENCE})"
+    [ "$status" -eq 1 ]
+}
+
+@test "tier paths: a fragment after a path of the destination's own area is still compared" {
+    commit_line_after with-repo-area "./plan.md#${TAIL_SENTENCE}"
+    [ "$status" -eq 1 ]
+}
+
+@test "tier paths: a fragment after a path the repository never held is a hit" {
+    commit_line_after without-repo-area "./nothere.md#${TAIL_SENTENCE}"
+    [ "$status" -eq 1 ]
+}
+
+@test "tier paths: the sentence a space away from a held path is a hit" {
+    commit_line_after without-repo-area "./plan.md ${TAIL_SENTENCE}"
+    [ "$status" -eq 1 ]
+}
+
 # scan_range — what a push of the newest commit sends, judged where the repository lives.
 scan_range() {
     cd "${REPO}" || return 1

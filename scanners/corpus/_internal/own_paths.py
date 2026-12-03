@@ -33,11 +33,20 @@ def without_own_paths(line: str, base: Path, roots: list[Path], held: RepoNames 
     sending repository holds (`held`), replaced by a space. A relative path is read from `base`
     (the folder of the file the line is in) and from each folder above it (a tier's records name
     its pages from the tier's folder or the agent's, `pages/<tab>/index.html`), and from HOME (how
-    paths are written in notes); a link's percent-escapes are decoded."""
+    paths are written in notes); a link's percent-escapes are decoded. Only the path goes: a
+    fragment or a query after it (`./plan.md#<text>`) stays in the line and is compared."""
     if not (roots or held) or "/" not in line:
         return line
     real_roots = [root.resolve() for root in roots]
-    return PATH_WORD.sub(lambda m: " " if _names_own_place(m.group(0), base, real_roots, held) else m.group(0), line)
+
+    def kept(match: re.Match[str]) -> str:
+        word = match.group(0)
+        if not _names_own_place(word, base, real_roots, held):
+            return word
+        tail = LINK_TAIL.search(word)
+        return " " + (tail.group(0) if tail else "")
+
+    return PATH_WORD.sub(kept, line)
 
 
 def _names_own_place(word: str, base: Path, roots: list[Path], held: RepoNames | None) -> bool:

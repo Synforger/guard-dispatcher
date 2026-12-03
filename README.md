@@ -333,7 +333,8 @@ those names as text. A path that names a file or folder the sending repository h
 index or in the history that is sent, is therefore fine to send as well, whichever area's
 documents also name it: a session's index of the files it touched lists such paths, those of
 files since deleted too. A path naming a place the repository never held is compared as any
-other text.
+other text. Only the path itself is taken out, here and for the paths of your own areas: text
+joined to it after a `#` or a `?` stays in the line and is compared.
 
 #### Settings an area keeps for itself
 
