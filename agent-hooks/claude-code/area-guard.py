@@ -4018,8 +4018,11 @@ def guards_reached(command: str, cwd: str) -> str | None:
     they are spelled: MARKS_REWRITE, the switch, or HOOKS_REMOVED; None when it reaches none. The
     lines of `bypass` read the spelling; a link to the folder of marks, or a name relative to the
     folder the command stands in, spells none of them (`named_with_folders` gives each path as it
-    leads). The spelled and the led-to path are both held against the place."""
-    written, removed, _ = named_with_folders(command, cwd)
+    leads). The spelled and the led-to path are both held against the place. Only the command line is
+    read (at the depth where named_with_folders follows no file the line runs and no line inside it), as
+    the spellings are: every Bash call is judged so, and reading the code of each file a line runs costs
+    seconds for a large one."""
+    written, removed, _ = named_with_folders(command, cwd, NESTED)
     folders = {*(Path(os.path.abspath(p)) for p in (STATE, GRANTS)), real(STATE), real(GRANTS)}
     switches = {Path(os.path.abspath(OFF)), real(OFF)}
     hooks = {real(Path.home() / ".git-hooks"), real(Path.home() / ".git-hooks" / "agent-hooks")}
