@@ -2159,3 +2159,117 @@ moved_files() {
     denied
     [[ "${output}" == *"host:build1"* ]]
 }
+
+# --- a file named when a cd may not have moved the folder it is read from ---------------------------
+
+# kept_apart — the cwd is repos/tool. Two folders hold a file of each name, one clean and one with the
+# client's text: same.txt is clean here and private in sub, priv.txt private here and clean in sub.
+# send.sh, send2.sh and send3.sh are scripts that send them.
+kept_apart() {
+    mkdir -p "${H}/repos/tool/sub"
+    printf 'nothing private\n' > "${H}/repos/tool/same.txt";      printf '%s\n' "${CLIENT_TEXT}" > "${H}/repos/tool/sub/same.txt"
+    printf '%s\n' "${CLIENT_TEXT}" > "${H}/repos/tool/priv.txt";   printf 'nothing private\n' > "${H}/repos/tool/sub/priv.txt"
+    printf 'nothing private\n' > "${H}/repos/tool/onlyhere.txt";  printf 'x\n' > "${H}/repos/tool/sub/c.txt"
+    printf 'HERE="$(cd "$(dirname "$0")" && pwd)"\nscp same.txt build1:/d/\n' > "${H}/repos/tool/send.sh"
+    printf '(cd sub && ls >/dev/null)\nscp priv.txt build1:/d/\n' > "${H}/repos/tool/send2.sh"
+    printf 'scp same.txt build1:/d/\n' > "${H}/repos/tool/send3.sh"
+    chmod +x "${H}"/repos/tool/send*.sh
+}
+
+@test "outgoing cd: a cd the next command does not follow still counts, so the file in the cwd is read as well as the one in the folder it names" {
+    kept_apart
+    local c
+    # The shell sends the private priv.txt of the cwd in each: the cd runs in a shell of its own, in a
+    # pipeline, in the background, not at all, or fails.
+    for c in '(cd sub && ls >/dev/null); scp priv.txt build1:/d/' 'V=$(cd sub && pwd); scp priv.txt build1:/d/' \
+             'echo "$(cd sub && pwd)" >/dev/null; scp priv.txt build1:/d/' 'cd sub | cat; scp priv.txt build1:/d/' \
+             'cd sub & wait; scp priv.txt build1:/d/' "bash -c 'cd sub'; scp priv.txt build1:/d/" \
+             'f(){ cd sub; }; scp priv.txt build1:/d/' 'pushd -n sub >/dev/null; scp priv.txt build1:/d/' \
+             'cd sub extra 2>/dev/null; scp priv.txt build1:/d/' 'false && cd sub; scp priv.txt build1:/d/' \
+             'if (cd sub && test -f c.txt); then scp priv.txt build1:/d/; fi' '( cd sub ); scp priv.txt build1:/d/' \
+             'cd sub && cd .. && scp priv.txt build1:/d/' "echo 'cd sub' >/dev/null; scp priv.txt build1:/d/" \
+             'cat <(cd sub && cat c.txt) >/dev/null; scp priv.txt build1:/d/' 'cd sub && true & wait; scp priv.txt build1:/d/' \
+             'bash ./send2.sh'; do
+        bash_call "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+        [[ "${output}" == *"host:build1"* ]]
+    done
+}
+
+@test "outgoing cd: a name is read in every folder a cd may have left the command in, and a private file in any of them refuses it" {
+    kept_apart
+    local c
+    # The shell sends the clean file of one folder, the private one of the other, as the cd runs or not:
+    # kept apart by a cd, the line is refused (the reader does not follow which one the shell uses).
+    for c in 'cd sub && scp priv.txt build1:/d/' '(cd sub && scp priv.txt build1:/d/)' 'cd sub && cd .. && scp same.txt build1:/d/' \
+             '(cd sub && ls >/dev/null); scp same.txt build1:/d/' 'cd sub && scp same.txt build1:/d/'; do
+        bash_call "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+        [[ "${output}" == *"host:build1"* ]]
+    done
+    bash_call 'scp same.txt build1:/d/'                    # no cd: the cwd's file alone
+    passed
+    bash_call 'cd sub && scp c.txt build1:/d/'              # a name in one folder only: that file
+    passed
+}
+
+@test "outgoing cd: a name in none of the folders a cd may have left the command in is a file that is not there" {
+    kept_apart
+    bash_call '(cd sub && ls >/dev/null); scp absent.txt build1:/d/'
+    denied
+    [[ "${output}" == *"a file that is not there before the command runs"* ]]
+    bash_call '(cd sub && ls >/dev/null); scp onlyhere.txt build1:/d/'      # in the cwd only: read there
+    passed
+}
+
+@test "outgoing cd: a cd inside a substitution does not move the line around it, and the commands inside it see it" {
+    kept_apart
+    local c
+    # The shell sends the cwd's clean same.txt: the cd is in a shell of the substitution's own.
+    for c in 'V=$(cd sub && pwd); scp same.txt build1:/d/' 'D=$(cd "$(dirname "$0")" && pwd); scp same.txt build1:/d/' \
+             'cat <(cd sub && cat c.txt) >/dev/null; scp same.txt build1:/d/' 'bash ./send.sh'; do
+        bash_call "${c}"
+        passed || { echo "denied: ${c}: ${output}"; return 1; }
+    done
+    # A command inside the substitution stands where its own cd moved it, and where one of its folders
+    # is not told, that is refused.
+    bash_call 'echo $(cd sub && scp same.txt build1:/d/)'
+    denied
+    [[ "${output}" == *"host:build1"* ]]
+    bash_call 'echo $(cd "$X" && scp same.txt build1:/d/)'
+    denied
+    [[ "${output}" == *"only known when the command runs"* ]]
+    bash_call "eval 'cd sub' && scp same.txt build1:/d/"         # an eval outside a substitution moves it
+    denied
+    bash_call 'V=$(eval "cd sub"); scp same.txt build1:/d/'      # inside one, it does not
+    passed
+}
+
+@test "outgoing cd: a script run by a relative name after a cd to a folder only known when the command runs is refused" {
+    kept_apart
+    local c
+    for c in 'cd "$X" && bash ./send3.sh' 'cd "$X" && bash send3.sh' 'cd "$X" && ./send3.sh' 'cd "$X" && source ./send3.sh'; do
+        bash_call "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+        [[ "${output}" == *"only known when the command runs"* ]] || { echo "other reason: ${c}: ${output}"; return 1; }
+    done
+    # By its absolute name it is found and read; what it sends by an absolute name does not depend on the folder.
+    printf 'scp %s/repos/tool/same.txt build1:/d/\n' "${H}" > "${H}/repos/tool/absolute.sh"
+    bash_call "cd \"\$X\" && bash ${H}/repos/tool/absolute.sh"
+    passed
+    bash_call "cd \"\$X\" && bash ${H}/repos/tool/send3.sh"       # it sends a relative name, which is not known there
+    denied
+    bash_call 'bash ./send3.sh'                                    # no cd: read in the cwd
+    passed
+}
+
+@test "outgoing cd: a script is read in every folder a cd may have left the command in" {
+    kept_apart
+    printf 'scp priv.txt build1:/d/\n' > "${H}/repos/tool/sub/run.sh"        # in sub only: it sends sub's own priv.txt
+    printf 'scp same.txt build1:/d/\n' > "${H}/repos/tool/run.sh"            # in the cwd: the clean same.txt
+    bash_call 'cd sub && bash run.sh'                                     # both are read; the cwd's priv.txt is private
+    denied
+    [[ "${output}" == *"host:build1"* ]]
+    bash_call 'bash run.sh'
+    passed
+}

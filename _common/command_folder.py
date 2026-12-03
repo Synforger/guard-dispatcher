@@ -1,20 +1,34 @@
-"""The folder each command of a command line runs in, read from the `cd`s written before it.
+"""The folders a command of a command line may run in, read from the `cd`s written before it.
 
 A relative name in a command (`scp a.tar host:/x/`, `curl -T a.tar`, `< a.tar`) is the file at that
-name in the folder the command stands in, and a `cd`, a `pushd` or a subshell's `cd` before it moves
-that folder. outgoing.py reads the files a command sends and the code it runs from here, so that
-the three readers of a command line (curl, the other network commands, the code it hands on) look
-for a file in the same place.
+name in the folder the command stands in, and a `cd` or a `pushd` before it may move that folder.
+outgoing.py reads the files a command sends and the code it runs from here, so that the three
+readers of a command line (curl, the other network commands, the code it hands on) look for a file
+in the same places.
 
-A move to a folder only known as the command runs (`cd "$X"`, `cd $(...)`, `cd -`, `popd`), or to
-one that is not there yet, leaves the folder unknown: its last known path stays for a reader that
-only needs somewhere to look, and `is_known` is False, so a reader of a file refuses to name one
-relative to it. An absolute name does not depend on the folder, and a move to an absolute folder
-that is there makes it known again.
+The commands of one line come as a flat list, and the reader does not follow which of them the shell
+runs in which shell, or whether they run at all: a `cd` in a subshell, in a pipeline, in the
+background, in a function that is not called, one that fails (`false && cd a`) or one a branch skips
+does not move the shell that runs the next command. So a command stands in a set of folders, not one:
+the folder the line starts in, and the folder of every `cd` written before the command (a relative
+`cd` is read from each folder of the set). A relative name is looked for in every folder of the set,
+and every file found is judged: `cd sub && scp same.txt h:/` is judged on `same.txt` of the start
+folder and on the one in `sub`, whichever the shell uses. A name that is in none of them is refused
+as a file that is not there, as it is for a line with no `cd`. This reads a command as standing in a
+folder it does not stand in, so a line that keeps its files apart by `cd` (a clean `same.txt` in the
+start folder, a private one in `sub`) is refused too.
 
-The commands of one line come as a flat list: a subshell's `cd` is read as moving the folder for
-every command after it, `(cd a; true); scp b h:/` included. Hence a file named after one is looked
-for in the wrong folder, and the reader that does not find it refuses.
+A `cd` to a folder only known as the command runs (`cd "$X"`, `cd $(...)`, `cd -`, `popd`), or to one
+that is not there yet, adds no folder: the set is marked unknown, and stays so. A reader of a file
+refuses to name a relative one in an unknown set, since the file may be in the folder the `cd` goes to
+(`cd "$X" && scp priv.txt h:/`). An absolute name does not depend on the folder.
+
+What a substitution (`$( ... )`, backticks, `<( ... )`, `>( ... )`) runs is a shell of its own: its
+`cd` does not move the shell around it (`HERE="$(cd "$(dirname "$0")" && pwd)"; scp a.tar h:/`
+sends the file of the folder the line started in). The commands inside a substitution see the
+folders its `cd`s move to, and those of the commands that stand there before it; the line after it
+does not. What `eval`, `env -S` or `bash -c` runs inside a substitution is inside it too; outside
+one, it moves the folder as a `cd` written plain does.
 """
 
 from __future__ import annotations
@@ -36,33 +50,41 @@ PREVIOUS = "-"
 
 
 class CommandFolder(NamedTuple):
-    """Where a command stands: the folder's path, and whether the command line leaves it in no doubt."""
+    """The folders a command may stand in: their paths, and whether the command line also moves it to a
+    folder it does not tell."""
 
-    path: str
-    is_known: bool = True
+    paths: tuple[str, ...]
+    is_unknown: bool = False
 
     @classmethod
     def along(cls, commands: list[Command], start: str | CommandFolder) -> list[CommandFolder]:
-        """The folder each of the commands runs in, in order, beginning at `start`."""
-        folder = start if isinstance(start, cls) else cls(start)
+        """The folders each of the commands may run in, in order, beginning at `start`."""
+        here = start if isinstance(start, cls) else cls((start,))
+        outside = inside = here   # the line's own folders, and what a command in a substitution may see
         folders = []
         for command in commands:
-            folders.append(folder)
-            folder = folder._after(command.words)
+            if command.in_substitution:
+                folders.append(inside)
+                inside = inside._after(command.words)
+            else:
+                folders.append(outside)
+                outside = outside._after(command.words)
+                inside = inside._joined(outside)
         return folders
 
-    def path_of(self, name: str) -> Path | None:
-        """The path `name` names from here, or None when it is relative and the folder is not known."""
+    def paths_of(self, name: str) -> list[Path] | None:
+        """Where `name` is: one path for an absolute name, one per folder for a relative one, or None
+        when it is relative and the folders are not all known."""
         path = Path(os.path.expanduser(name))
         if path.is_absolute():
-            return path
-        return Path(self.path) / path if self.is_known else None
+            return [path]
+        return None if self.is_unknown else [Path(folder) / path for folder in self.paths]
 
     def _after(self, words: list[str]) -> CommandFolder:
-        """The folder after a command that may have moved it."""
+        """The folders after a command that may have moved them: these, and where it may have moved to."""
         program = os.path.basename(words[0])
         if program == "popd":
-            return self._unknown()
+            return self._with_unknown()
         if program not in MOVERS:
             return self
         operands = [word for word in words[1:] if word not in MOVE_OPTIONS]
@@ -70,19 +92,25 @@ class CommandFolder(NamedTuple):
             return self
         if not operands:
             # `cd` goes home; `pushd` swaps the two top folders of a stack that is not read here.
-            return self._moved_to("~") if program == "cd" else self._unknown()
+            return self._moved_to("~") if program == "cd" else self._with_unknown()
         target = operands[0]
         if target == PREVIOUS or expands(target) or globs(target) or (program == "pushd" and target[:1] in ("+", "-")):
-            return self._unknown()
+            return self._with_unknown()
         return self._moved_to(target)
 
     def _moved_to(self, target: str) -> CommandFolder:
-        """The folder `target` names from here; unknown when there is no such folder yet."""
+        """The folders with each folder `target` names from them that is there; unknown when none is
+        there yet (the command line may make it)."""
         path = Path(os.path.expanduser(target))
-        if not path.is_absolute() and not self.is_known:
-            return self
-        path = resolved(os.path.join(self.path, path))
-        return CommandFolder(str(path)) if os.path.isdir(path) else self._unknown()
+        found = [str(folder) for folder in (resolved(os.path.join(base, path)) for base in self.paths)
+                 if os.path.isdir(folder)]
+        return self._with_paths(found) if found else self._with_unknown()
 
-    def _unknown(self) -> CommandFolder:
-        return CommandFolder(self.path, is_known=False)
+    def _with_paths(self, found: list[str]) -> CommandFolder:
+        return CommandFolder(tuple(dict.fromkeys((*self.paths, *found))), self.is_unknown)
+
+    def _with_unknown(self) -> CommandFolder:
+        return CommandFolder(self.paths, is_unknown=True)
+
+    def _joined(self, other: CommandFolder) -> CommandFolder:
+        return CommandFolder(tuple(dict.fromkeys((*self.paths, *other.paths))), self.is_unknown or other.is_unknown)
