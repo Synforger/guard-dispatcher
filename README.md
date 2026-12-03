@@ -729,7 +729,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   `--chdir`) runs the code in `<dir>`: a relative script is read from there, and the
   folder the code runs in is `<dir>`; a `<dir>` only known as the command runs
   (`env -C "$D"`) is the folder the command stands in. A script the command writes and then
-  runs is read as what it has written. Where a
+  runs is read as what it has written, and its relative strings count as those of code written
+  into the command do (`cat > r.py <<'PY' … open('projects/a/plan.txt') … PY` and `python3 r.py`); one
+  already in a file is not, as said above. Where a
   folder walked cannot be put together (`sys.argv`, `__file__`, what a call
   returns), every folder the code names standing by itself counts too (not in a
   comment or a docstring). Not read: what a module the code imports walks, and code

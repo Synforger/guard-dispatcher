@@ -156,6 +156,30 @@ EOF"
     bash_in 'cat projects/acme/plan.txt' "${AGENT}" s2; passed
 }
 
+@test "relative reads: a script the command writes and runs holds relative names as code written into it does" {
+    all refused "cat > r.py <<'PY'
+print(open('projects/acme/plan.txt').read())
+PY
+python3 r.py" \
+        "printf 'print(open(\"projects/acme/plan.txt\").read())\n' > r.py; python3 r.py" \
+        "cat > r.py <<'PY'
+print(open('projects/acme/plan.txt').read())
+PY
+python3 ./r.py"
+    all passed "cat > r.py <<'PY'
+print('hello')
+PY
+python3 r.py" "cat > r.py <<'PY'
+print('projects/acme is the client')
+PY
+python3 r.py"
+}
+
+@test "relative reads: the relative names of a script file already on the disk are not read" {
+    printf 'print(open("projects/acme/plan.txt").read())\n' > "${AGENT}/disk.py"
+    all passed 'python3 disk.py' 'python3 ./disk.py'
+}
+
 # --- process substitution ----------------------------------------------------
 
 @test "relative reads: a relative name inside a process substitution reads inside the area it names" {
