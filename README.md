@@ -940,7 +940,40 @@ step earlier, before each tool call, from the same `areas.txt`:
   (sent to the background, a trap, a function, an `exec` that opens a file) is read whole. A word of
   the list is refused before it is written, with the words it met. A file in an agent's own folder
   (`<platform root>/agents/…`) is the agent's notes and is not held to it. What a program reads
-  from elsewhere and writes is not seen.
+  from elsewhere and writes is not seen before the call, so a command that runs code (a script from
+  a file, `python3 -c`, a heredoc fed to an interpreter, a module run by its name, a file `xargs` or
+  `find -exec` hands to an interpreter) or copies a file there (`cat notes > file`, `cp`, `tee`) that
+  may write into such a folder is looked at after it: the same hook that judges the files left for
+  the operator (`handed.py`) reads the files that changed during the call, in the places the call
+  may have written to, for the words of that area's list, and tells the agent which files hold them
+  and in which list (the words themselves are not printed). The files stay where they are. The
+  notice says that files changed during the call, not that its code wrote them: another hand may
+  have changed them at the same time. Here a file has changed when its modification time or its change
+  time lies in the call, so a file renamed in, copied with its old time kept, or set back to an old
+  one is told as well (a file left for the operator is judged by its modification time alone: the
+  operator who opens, renames or gives another mode to a file they were handed has not written it).
+  The places are the folder a path the command names as written (or a script is
+  handed as its destination) is, in full; the folder of a file it names, with all that is under it
+  where code runs and only the files in it for a copy; and, when the code writes where it does not
+  say (`open(os.environ["DEST"], "w")`, a path it reads from a file, another language's code), or
+  where it was not read (a module run by its name, a file `xargs` hands on, a destination made of a
+  shell variable, a module that is not of the standard library or a write through a file
+  descriptor), the session's work folder (`GUARD_WORK_FOLDER`) in full, when that lies in such a
+  folder. Code that uses the standard library alone and names where it writes is looked at there
+  only. A folder of an area the session may not read, inside an area it reads, is never looked at,
+  and none of its files is named. A call with no such code and no such path leaves no mark and costs
+  nothing after it: no folder is walked. The whole look, the walk of the places and the scan of what
+  it found, takes at most four seconds (the walk two of them); a call that wrote more files than the
+  scan holds in that time is told how many of the files that changed were held to the list and that
+  the rest were not looked at, rather than that it was clean. The scan takes the files in this order:
+  those the command names as written, then those an earlier look of the session did not reach, then the
+  rest, the newest first. A walk that was cut off is told once to a session for the same places; a
+  scan that was cut off is told at every call it happens in, with its numbers. The files a scan did
+  not reach are kept for the session and the area, and the session's next call that leaves a mark on
+  that area looks at them first (20,000 files at most, the newest kept). A word found in a file is
+  told each time. Each change of a file is told once. What a command leaves running
+  (`python3 slow.py &`) writes after its own call has ended: it is not seen by that call, nor by a
+  call that looks at no such place, but by the next call that leaves a mark on the same place.
 - On every machine too, the agent writes nothing in the guard's settings folder
   (`~/.config/guard/`: `areas.txt`, `allow.txt`, `background.txt`, `ignore.txt`,
   `patterns/`, `destinations.txt`, `orders.txt`, `handoff.txt`, and a file put there tomorrow),
