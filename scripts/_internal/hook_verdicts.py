@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Feed PreToolUse inputs to one copy of area-guard.py under a fixed trial session id, and print each verdict.
 
-Run by a reviewer who wants the verdict of a tree of the guard on a list of commands, without
-installing it. One line per command: the verdict, the time it took, the kind of reason (never the
-reason, which may name an area) and the command. Nothing is written.
+Run by `scripts/hook-verdicts.sh`, by a reviewer who wants the verdict of a tree of the guard on a list
+of commands, without installing it. One line per command: the verdict, the time it took, the kind of
+its reason (never the reason, which may name an area) and the command. Nothing is written.
 
-usage: hook-verdicts.py <tree of the guard> <cwd> <file of commands, one per line>
+usage: hook-verdicts.sh <tree of the guard> <cwd> <file of commands, one per line>
 """
 import ast
 import json

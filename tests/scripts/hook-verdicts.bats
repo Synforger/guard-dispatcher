@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# scripts/hook-verdicts.py: the verdict of a tree of the guard on a list of commands, printed with the
+# scripts/hook-verdicts.sh: the verdict of a tree of the guard on a list of commands, printed with the
 # kind of the reason and never the reason itself.
 #
 # A throwaway HOME holds two areas apart from each other and a folder to work in.
@@ -17,21 +17,21 @@ setup() {
     printf '* outside\n' > "${GUARD_CONFIG_DIR}/destinations.txt"
     export HOME="${H}" AREA_GUARD_STATE="${H}/state" GUARD_CORPUS_MAX_AGE=0 GIT_CEILING_DIRECTORIES="${T}"
     unset GUARD_WORK_FOLDER
-    VERDICTS="${GUARD_ROOT}/scripts/hook-verdicts.py"
+    VERDICTS="${GUARD_ROOT}/scripts/hook-verdicts.sh"
     LISTING="${T}/commands.txt"
 }
 
 # verdicts <cwd> — the verdicts of the commands in ${LISTING}, with the guard of this checkout.
-verdicts() { run python3 -I "${VERDICTS}" "${GUARD_ROOT}" "$1" "${LISTING}"; }
+verdicts() { run bash "${VERDICTS}" "${GUARD_ROOT}" "$1" "${LISTING}"; }
 
 @test "hook-verdicts: a verdict and its time are printed for each command, and a blank line and a # line are left out" {
-    printf '# a comment\n\ncd "$X" && ls\ncd sub && ./run.sh\ncd "$X" && ./run.sh\n' > "${LISTING}"
+    printf '# a comment\n\ncd "$X" && ls\ncd sub && ./run.sh\ncd "$X" && ./absent.sh\n' > "${LISTING}"
     verdicts "${H}/repos/tool"
     [ "${status}" -eq 0 ]
     [ "$(printf '%s\n' "${output}" | wc -l)" -eq 3 ]
     [[ "${output}" =~ pass\ +[0-9.]+s\ +cd\ \"\$X\"\ \&\&\ ls ]]
     [[ "${output}" =~ pass\ +[0-9.]+s\ +cd\ sub\ \&\&\ \./run\.sh ]]
-    [[ "${output}" =~ deny\ +[0-9.]+s\ +cd\ \"\$X\"\ \&\&\ \./run\.sh ]]
+    [[ "${output}" =~ deny\ +[0-9.]+s\ +cd\ \"\$X\"\ \&\&\ \./absent\.sh ]]
 }
 
 @test "hook-verdicts: a refusal for an area, for a record and for the settings is told by its kind, without its words" {
@@ -60,11 +60,11 @@ verdicts() { run python3 -I "${VERDICTS}" "${GUARD_ROOT}" "$1" "${LISTING}"; }
     mkdir -p "${tree}"
     printf 'TRANSCRIPT_WHY = "x"\nSETTINGS_WHY = "y"\n' > "${tree}/area-guard.py"
     printf 'cd "$X" && ls\n' > "${LISTING}"
-    run python3 -I "${VERDICTS}" "${T}/tree" "${H}" "${LISTING}"
+    run bash "${VERDICTS}" "${T}/tree" "${H}" "${LISTING}"
     [ "${status}" -ne 0 ]
     [[ "${output}" == *"no string with"* ]]
     printf 'SETTINGS_WHY = "y"\n' > "${tree}/area-guard.py"
-    run python3 -I "${VERDICTS}" "${T}/tree" "${H}" "${LISTING}"
+    run bash "${VERDICTS}" "${T}/tree" "${H}" "${LISTING}"
     [ "${status}" -ne 0 ]
     [[ "${output}" == *"no constant TRANSCRIPT_WHY"* ]]
 }
