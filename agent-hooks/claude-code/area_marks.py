@@ -32,9 +32,10 @@ STALE_S = 24 * 3600.0
 # What stands for the call of a hook event that carries no id.
 UNNAMED_CALL = "unnamed"
 
-#: A folder to look at after a call, and the word list its area's readers are held to: (the area's
-#: name, its folder, the path of `<area>.txt`), all strings.
-AreaMark = namedtuple("AreaMark", ["area", "folder", "words"])
+#: What to look at after a call, for one area: its name, its folder, the path of the word list its
+#: readers are held to (`<area>.txt`), and the places in the folder to look at: (path, deep) pairs, a
+#: folder looked at in full or only the files in it. The first three are strings.
+AreaMark = namedtuple("AreaMark", ["area", "folder", "words", "walks"])
 
 
 def leave(session: str, call: str | None, marks: list[AreaMark]) -> None:
@@ -45,7 +46,8 @@ def leave(session: str, call: str | None, marks: list[AreaMark]) -> None:
     try:
         record.parent.mkdir(parents=True, exist_ok=True)
         _remove_stale(record.parent)
-        record.write_text(json.dumps([mark._asdict() for mark in marks]))
+        record.write_text(json.dumps([{**mark._asdict(), "walks": [[str(path), deep] for path, deep in mark.walks]}
+                                       for mark in marks]))
     except OSError:
         pass
 
@@ -56,8 +58,9 @@ def take(session: str, call: str | None) -> list[AreaMark]:
     try:
         found = json.loads(record.read_text())
         record.unlink(missing_ok=True)
-        return [AreaMark(**item) for item in found]
-    except (OSError, ValueError, TypeError):
+        return [AreaMark(item["area"], item["folder"], item["words"], [(Path(p), bool(deep)) for p, deep in item["walks"]])
+                for item in found]
+    except (OSError, ValueError, TypeError, KeyError):
         return []
 
 

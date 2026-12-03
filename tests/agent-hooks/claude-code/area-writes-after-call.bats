@@ -173,3 +173,59 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
     after
     passed
 }
+
+@test "after-call: a path the command names narrows the look to its folder, and not to the whole area" {
+    command="python3 build.py ${H}/org/team/settings.txt notes-clean.txt"
+    before "${command}"
+    passed
+    # the script's file is clean; a dirty file stands beside it, one in a folder below it, one elsewhere in the area
+    ran "${command}; mkdir -p ${H}/org/team/sub ${H}/org/other
+         printf 'x %s\n' '${SENTINEL}' > ${H}/org/team/beside.txt
+         printf 'x %s\n' '${SENTINEL}' > ${H}/org/team/sub/below.txt
+         printf 'x %s\n' '${SENTINEL}' > ${H}/org/other/elsewhere.txt"
+    after
+    reported
+    [[ "${output}" == *"org/team/beside.txt"* ]]
+    [[ "${output}" != *"below.txt"* ]]
+    [[ "${output}" != *"elsewhere.txt"* ]]
+}
+
+@test "after-call: a folder the command names is looked at in full" {
+    mkdir -p "${H}/org/team/sub"
+    before "python3 -c 'import pathlib; pathlib.Path(\"${H}/org/team/sub\").mkdir(exist_ok=True)'"
+    passed
+    ran "printf 'x %s\n' '${SENTINEL}' > ${H}/org/team/sub/below.txt"
+    after
+    reported
+    [[ "${output}" == *"org/team/sub/below.txt"* ]]
+}
+
+@test "after-call: code that writes where it does not say narrows the look to the work folder" {
+    export GUARD_WORK_FOLDER="${H}/org/team"
+    export DEST="${H}/org/team/from-env.txt"
+    before "python3 build-from-env.py"
+    passed
+    ran "python3 build-from-env.py; mkdir -p ${H}/org/team/sub ${H}/org/other
+         printf 'x %s\n' '${SENTINEL}' > ${H}/org/team/sub/below.txt
+         printf 'x %s\n' '${SENTINEL}' > ${H}/org/other/elsewhere.txt"
+    after
+    reported
+    [[ "${output}" == *"org/team/sub/below.txt"* ]]
+    [[ "${output}" != *"elsewhere.txt"* ]]
+}
+
+@test "after-call: a look that runs out of time is cut off and said so, not called clean" {
+    command="python3 build.py ${H}/org/team/settings.txt notes-clean.txt"
+    before "${command}"
+    ran "${command}"
+    GUARD_AREA_WALK_LIMIT_S=0 after
+    reported
+    [[ "${output}" == *"cut off"* ]]
+    [[ "${output}" == *"company.txt"* ]]
+    [[ "${output}" != *"${SENTINEL}"* ]]
+    # with time enough the same call is clean
+    before "${command}" toolu_2
+    ran "${command}"
+    after toolu_2
+    passed
+}

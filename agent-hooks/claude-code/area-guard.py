@@ -3633,9 +3633,12 @@ def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]
     for name, folder in areas:
         if not (words := lists / f"{name}.txt").is_file():
             continue
-        if any(target == folder or folder in target.parents for target in targets) \
-                or (home is not None and (home == folder or folder in home.parents)):
-            marks.append(area_marks.AreaMark(name, str(folder), str(words)))
+        walks = [(target, True) if path_checks.is_dir(target, untold=True) else (target.parent, False)
+                 for target in targets if target == folder or folder in target.parents]
+        if home is not None and (home == folder or folder in home.parents):
+            walks.append((home, True))
+        if walks:
+            marks.append(area_marks.AreaMark(name, str(folder), str(words), walks))
     return marks
 
 

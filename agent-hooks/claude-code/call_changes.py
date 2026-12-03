@@ -5,8 +5,8 @@ wrote into an area's folders), both run by Claude Code after each tool call. Rea
 what to do with a changed file is theirs to decide.
 
 During the call means since the call began (its duration, given by Claude Code, back from now), or
-since this session's last call ended if that is earlier: a command left running in the background
-writes after its own call has ended.
+since this session's last call ended if that is earlier: a command left running in the
+background writes after its own call has ended.
 """
 
 from __future__ import annotations
@@ -25,19 +25,31 @@ STATE = guard_places.marks_folder()
 SLACK_S = 2.0
 # A call whose duration Claude Code does not give is taken to have run this long.
 UNTIMED_CALL_S = 600.0
-# The only folder `changed_files(..., hidden=True)` passes over: a repository's own store, which
-# holds nobody's writing and is large.
+# The only folder `hidden=True` passes over: a repository's own store, which holds nobody's writing
+# and is large.
 REPOSITORY_STORE = ".git"
 
 
 def changed_files(folders: list[Path], since: float, *, hidden: bool = False) -> list[tuple[Path, int]]:
     """(file, modification time in ns) of every file under the folders changed since `since`.
     Hidden folders and files are passed over, or with `hidden` only a repository's own store is."""
+    found, _ = changed_files_within([(folder, True) for folder in folders], since, hidden=hidden, deadline=None)
+    return found
+
+
+def changed_files_within(places: list[tuple[Path, bool]], since: float, *, hidden: bool = False,
+                         deadline: float | None) -> tuple[list[tuple[Path, int]], bool]:
+    """(the changed files as changed_files gives them, whether every place was looked at in full).
+    A place is (folder, deep): the files under the folder, or with `deep` False only those in it.
+    A place another holds is looked at once. Nothing more is looked at once `time.monotonic()`
+    passes `deadline`; None looks at everything."""
     found = []
-    for folder in folders:
+    for folder, deep in _outermost(places):
         for here, dirs, files in os.walk(folder):
-            dirs[:] = [d for d in dirs if d != REPOSITORY_STORE and (hidden or not d.startswith("."))]
+            dirs[:] = [d for d in dirs if deep and d != REPOSITORY_STORE and (hidden or not d.startswith("."))]
             for name in files:
+                if deadline is not None and time.monotonic() > deadline:
+                    return found, False
                 if name.startswith(".") and not hidden:
                     continue
                 path = Path(here) / name
@@ -47,7 +59,7 @@ def changed_files(folders: list[Path], since: float, *, hidden: bool = False) ->
                     continue
                 if stat.st_mtime >= since:
                     found.append((path, stat.st_mtime_ns))
-    return found
+    return found, True
 
 
 def call_began(event: dict, session: str) -> float:
@@ -67,3 +79,12 @@ def call_began(event: dict, session: str) -> float:
     except OSError:
         pass
     return began
+
+
+def _outermost(places: list[tuple[Path, bool]]) -> list[tuple[Path, bool]]:
+    """The places no other holds: a folder looked at deep holds what is under it, and the same
+    folder looked at deep and not deep is deep."""
+    deep = {folder for folder, is_deep in places if is_deep}
+    kept = {folder: folder in deep for folder, _ in places}
+    return sorted((folder, is_deep) for folder, is_deep in kept.items()
+                  if not any(other in folder.parents for other in deep))

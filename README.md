@@ -925,14 +925,16 @@ step earlier, before each tool call, from the same `areas.txt`:
   from elsewhere and writes is not seen before the call, so a command that runs code (a script from
   a file, `python3 -c`, a heredoc fed to an interpreter) that may write into such a folder is
   looked at after it: the same hook that judges the files left for the operator (`handed.py`)
-  reads every file under that area's folders (hidden ones included) that changed during the call
-  for the words of its list, and tells the agent which files hold them and in which list (the
-  words themselves are not printed). The files stay where they are. A call is marked for this when
-  a path the command names as written, or one a script is handed as its destination, lies in such
-  a folder, or when the code writes where it does not say (`open(os.environ["DEST"], "w")`, a
-  path it reads from a file, another language's code) and the session's work folder
-  (`GUARD_WORK_FOLDER`) lies in one. A call with no such code leaves no mark and costs nothing
-  after it: no folder is walked. Each change of a file is told once.
+  reads the files that changed during the call, in the places the call may have written to, for
+  the words of that area's list, and tells the agent which files hold them and in which list (the
+  words themselves are not printed). The files stay where they are. The places are the folder a
+  path the command names as written (or a script is handed as its destination) is, in full; the
+  folder of a file it names, for the files in it; and, when the code writes where it does not say
+  (`open(os.environ["DEST"], "w")`, a path it reads from a file, another language's code), the
+  session's work folder (`GUARD_WORK_FOLDER`) in full, when that lies in such a folder. A call with
+  no such code leaves no mark and costs nothing after it: no folder is walked. Looking takes at
+  most two seconds; a folder too large for that is cut off, and the agent is told that not all of
+  it was held to the list rather than that it was clean. Each change of a file is told once.
 - On every machine too, the agent writes nothing in the guard's settings folder
   (`~/.config/guard/`: `areas.txt`, `allow.txt`, `background.txt`, `ignore.txt`,
   `patterns/`, `destinations.txt`, `orders.txt`, `handoff.txt`, and a file put there tomorrow),

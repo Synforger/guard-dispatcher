@@ -4,11 +4,16 @@ Called by handed.py after each tool call. A command that runs code (a script fro
 a heredoc) writes what the code makes of what it reads, and none of that is in the command line:
 area-guard.py can judge the words the line and the code hold before the call (area_words_refusal),
 not the text a script builds from the agent's notes. So when it let such a call through it left a mark
-(area_marks.leave) naming the areas whose folders the code may write into. Here, for a call with a mark
-only, every file under those folders that changed during the call (call_changes) is read for the
-words of the area's own list (`<area>.txt`, the words that area's readers must not meet), and the
-agent is told which files hold such words and in which list. The words themselves are not printed.
-The files stay where they are: the guard only observes, and the agent rewrites or removes them.
+(area_marks.leave) naming the area and the places in its folder the code may write into: the folder
+a path names (in full), the folder of a file it names (the files in it), or, for code that does not say
+where it writes, the session's work folder (in full). Here, for a call with a mark only, every file in
+those places that changed during the call (call_changes) is read for the words of the area's own list
+(`<area>.txt`, the words that area's readers must not meet), and the agent is told which files hold
+such words and in which list. The words themselves are not printed. The files stay where they are:
+the guard only observes, and the agent rewrites or removes them.
+
+Looking takes at most WALK_LIMIT_S. A folder too large to look at in that time is not called clean:
+the agent is told that not all of it was looked at.
 
 A file in an agent's own folder (`<platform root>/agents/`) is the agent's notes and is not held to
 the list, as before a write. Each change of a file is judged once per area (area_marks).
@@ -19,6 +24,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -29,47 +35,85 @@ from area_marks import AreaMark, UNNAMED_CALL, judged_before, remember, take  # 
 
 ANON_SCAN = Path(__file__).resolve().parents[2] / "scanners/words/anon-scan.sh"
 SCAN_TIMEOUT_S = 60
+# The names of the files one scan is given ride in an environment variable, which the system holds to
+# about a megabyte together with the rest of the environment.
+SCAN_BATCH_CHARS = 100_000
 SHOWN_FILES = 8
+# How long the places of a call's marks may be looked at. The variable shortens it for the tests.
+WALK_LIMIT_S = float(os.environ.get("GUARD_AREA_WALK_LIMIT_S", "2"))
 
 
 def reasons(event: dict, session: str, began: Callable[[], float]) -> list[str]:
     """What to tell the agent about the files this call's code wrote into an area's folders: one
-    paragraph per area that holds a word of its list. Empty when the call left no mark, wrote
-    nothing there, or wrote nothing that carries such a word."""
+    paragraph per area that holds a word of its list, or whose places were too large to look at in
+    full. Empty when the call left no mark, wrote nothing there, or wrote nothing that carries such a
+    word."""
     marks = take(session, event.get("tool_use_id") or UNNAMED_CALL)
     if not marks or not ANON_SCAN.is_file():
         return []
-    changed = call_changes.changed_files(_outermost([Path(mark.folder) for mark in marks]), began(), hidden=True)
-    return [paragraph for mark in marks if (paragraph := _judged(mark, changed))]
+    places = [place for mark in marks for place in mark.walks]
+    changed, complete = call_changes.changed_files_within(
+        places, began(), hidden=True, deadline=time.monotonic() + WALK_LIMIT_S)
+    return [paragraph for mark in marks if (paragraph := _judged(mark, changed, complete))]
 
 
-def _judged(mark: AreaMark, changed: list[tuple[Path, int]]) -> str | None:
-    """Why the files of `changed` under the mark's folder may not stay there, or None."""
-    folder = Path(mark.folder)
+def _judged(mark: AreaMark, changed: list[tuple[Path, int]], complete: bool) -> str | None:
+    """Why the files of `changed` in the mark's places may not stay there (and that not all of them
+    were looked at, when `complete` is False), or None."""
     agents = guard_places.agents_folder()
     mine = {path: mtime_ns for path, mtime_ns in changed
-            if (folder in path.parents) and not (agents is not None and (agents in path.parents))
+            if _in_places(path, mark.walks) and not (agents is not None and agents in path.parents)
             and not judged_before(mark.area, path, mtime_ns)}
-    if not mine:
-        return None
-    counts, unread = _scan(mark, list(mine))
+    counts, unread = _scan(mark, list(mine)) if mine else ({}, set())
     for path, mtime_ns in mine.items():
         if path not in unread:
             remember(mark.area, path, mtime_ns)
-    lines = [f"{path}: {count} place{'s' if count > 1 else ''} hold a word of {Path(mark.words).name}"
+    name = Path(mark.words).name
+    lines = [f"{path}: {count} place{'s' if count > 1 else ''} hold a word of {name}"
              for path, count in counts.items()]
-    lines += [f"{path}: could not be read for {Path(mark.words).name}, so it is not known to be clean"
-              for path in unread]
-    if not lines:
-        return None
+    lines += [f"{path}: could not be read for {name}, so it is not known to be clean" for path in unread]
     shown = lines[:SHOWN_FILES] + ([f"... and {len(lines) - SHOWN_FILES} more"] if len(lines) > SHOWN_FILES else [])
-    return (f"area-guard: code this call ran wrote into {mark.folder}, in {mark.area}, text that holds a word "
-            f"{mark.area}'s readers must not meet ({Path(mark.words).name}). The file stays where it is until it "
-            f"is rewritten or removed:" + "".join(f"\n  {line}" for line in shown))
+    found = (f"area-guard: code this call ran wrote into {mark.folder}, in {mark.area}, text that holds a word "
+             f"{mark.area}'s readers must not meet ({name}). The file stays where it is until it "
+             f"is rewritten or removed:" + "".join(f"\n  {line}" for line in shown)) if lines else ""
+    cut = (f"area-guard: code this call ran may have written into {mark.folder}, in {mark.area}, but looking at "
+           f"what changed there took longer than {WALK_LIMIT_S:g}s and was cut off: not all of it was held to "
+           f"{name}. Check the files it wrote there yourself, or write fewer files into a smaller folder."
+           ) if not complete else ""
+    return "\n".join(part for part in (found, cut) if part) or None
+
+
+def _in_places(path: Path, places: list[tuple[Path, bool]]) -> bool:
+    """Whether the file is in one of the places: under a folder looked at in full, or in a folder
+    looked at for the files in it."""
+    return any(path.parent == folder or (deep and folder in path.parents) for folder, deep in places)
 
 
 def _scan(mark: AreaMark, files: list[Path]) -> tuple[dict[Path, int], set[Path]]:
     """(how many places of each file hold a word of the list, the files that could not be read)."""
+    hits: dict[Path, int] = {}
+    unread: set[Path] = set()
+    for batch in _batches(files):
+        found, missed = _scan_batch(mark, batch)
+        hits.update(found)
+        unread |= missed
+    return hits, unread
+
+
+def _batches(files: list[Path]) -> list[list[Path]]:
+    """The files in groups whose names fit one scan's environment variable."""
+    batches: list[list[Path]] = [[]]
+    size = 0
+    for path in files:
+        if size and size + len(str(path)) > SCAN_BATCH_CHARS:
+            batches.append([])
+            size = 0
+        batches[-1].append(path)
+        size += len(str(path)) + 1
+    return batches
+
+
+def _scan_batch(mark: AreaMark, files: list[Path]) -> tuple[dict[Path, int], set[Path]]:
     try:
         r = subprocess.run(["bash", str(ANON_SCAN)], capture_output=True, text=True, timeout=SCAN_TIMEOUT_S,
                            env={**os.environ, "ANON_WORDS_FILE": mark.words, "ANON_SHOW_MATCH": "1",
@@ -78,14 +122,26 @@ def _scan(mark: AreaMark, files: list[Path]) -> tuple[dict[Path, int], set[Path]
         return {}, set(files)
     if r.returncode == 0:
         return {}, set()
-    counts = {path: sum(line.startswith(f"{path}:") for line in r.stdout.splitlines()) for path in files}
-    unread = {path for path in files if any(line.startswith(f"{path}:") and "NOT scanned" in line
-                                            for line in r.stderr.splitlines())}
-    hits = {path: count for path, count in counts.items() if count}
+    named = {str(path): path for path in files}
+    hits = _counted(r.stdout, named)
+    unread = {path for line in r.stderr.splitlines() if "NOT scanned" in line
+              and (path := _named_by(line, named)) is not None}
     # a scan that failed and says no file: it judged none of them
     return hits, unread or (set() if hits else set(files))
 
 
-def _outermost(folders: list[Path]) -> list[Path]:
-    """The folders no other of them holds, so a folder inside another is walked once."""
-    return sorted({folder for folder in folders if not any(other in folder.parents for other in folders)})
+def _named_by(line: str, named: dict[str, Path]) -> Path | None:
+    """The file a scan's line starts with (`<file>:<place>:<text>`; a file's name may hold a colon)."""
+    for at, character in enumerate(line):
+        if character == ":" and line[:at] in named:
+            return named[line[:at]]
+    return None
+
+
+def _counted(output: str, named: dict[str, Path]) -> dict[Path, int]:
+    """How many lines of the scan's output start with each file."""
+    counts: dict[Path, int] = {}
+    for line in output.splitlines():
+        if (path := _named_by(line, named)) is not None:
+            counts[path] = counts.get(path, 0) + 1
+    return counts
