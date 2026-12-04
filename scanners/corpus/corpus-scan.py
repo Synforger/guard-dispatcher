@@ -95,7 +95,10 @@ company's own text.
 
 The destination is the GitHub repository being sent to, not the folder the
 command was typed in -- a pull request opened from inside a client folder onto
-a public repository leaves the client all the same:
+a public repository leaves the client all the same. GitHub is the host
+github.com or ssh.github.com, or over ssh an alias that `ssh -G` resolves to
+one of them (over https only github.com); every other host is not GitHub, and
+so is an alias ssh cannot resolve:
 
     public on GitHub                 outside every area, whatever folder its clone is in
     private, with a local clone      where that clone lives
@@ -137,6 +140,7 @@ import argparse
 import contextlib
 import fcntl
 import fnmatch
+import functools
 import importlib
 import importlib.util
 import itertools
@@ -305,12 +309,20 @@ CLONES_TTL = 3600
 OUTSIDE = "OUTSIDE"
 #: The third word of a destination line that holds a send (a forced push, for a `repo:` line) to the operator's order.
 ORDER = "order"
-GITHUB_URL = [
-    re.compile(r"^(?:[a-z+]+://)?(?:[^@/]+@)?github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", re.I),
-    # an ssh host alias (`git@github-work:owner/repo`) still lands on github.com
-    re.compile(r"^(?:ssh://)?git@github[\w.-]*[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", re.I),
-    re.compile(r"^([\w.-]+)/([\w.-]+)$"),
-]
+#: The hosts that are GitHub. Over ssh a host alias is one too, when ssh resolves it to one of
+#: these (ssh_hostname); a name that only looks like it (`github.evil.example`) is another machine.
+GITHUB_HOSTS = frozenset(("github.com", "ssh.github.com"))
+SSH_SCHEMES = frozenset(("ssh", "git+ssh", "ssh+git"))
+# The shapes an address of a repository is written in. A user name ends at the last `@` before the
+# path; `<helper>::<address>` is none of them.
+GITHUB_SCHEME_URL = re.compile(r"^([a-z][a-z0-9+.-]*)://(?:([^/?#]*)@)?([^/:?#@]+)(?::\d*)?/(.*)$", re.I)
+GITHUB_BARE_URL = re.compile(r"^(?:[^@/]+@)?github\.com/(.*)$", re.I)  # `github.com/<owner>/<repo>`, as gh takes it
+GITHUB_SCP_URL = re.compile(r"^(?:([^@/:]+)@)?([^/:@]+):(?!//|:)(.*)$")
+GITHUB_PATH = re.compile(r"^([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
+GITHUB_SLUG = re.compile(r"^([\w.-]+)/([\w.-]+)$")
+# What is handed to ssh as a user or host name: nothing it could read as an option or a command.
+SSH_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._+-]*$")
+SSH_RESOLVE_TIMEOUT = 5  # seconds; `ssh -G` reads the settings on this machine and connects nowhere
 GH_API_REPO = re.compile(r"^/?repos/([\w.-]+)/([\w.-]+)")
 COMMENT_MARKS = re.compile(r"^\s*(?:#+|//+|/\*+|\*+|--|;+|%+|<!--|'''|\"\"\")\s*|\s*(?:\*/|-->)\s*$")
 
@@ -2143,16 +2155,59 @@ def load(areas: dict[str, list[Path]], refresh: bool, deadline: float | None = N
 
 # --- where the text is going --------------------------------------------------
 
+@functools.lru_cache(maxsize=None)
+def ssh_hostname(destination: str) -> str | None:
+    """The machine ssh would connect to for `[<user>@]<host>`, lower case, as the ssh settings of
+    this machine resolve it; None when ssh cannot say. Each destination is asked once a process."""
+    try:
+        r = subprocess.run(["ssh", "-G", "--", destination], stdin=subprocess.DEVNULL, capture_output=True,
+                           text=True, errors="replace", timeout=SSH_RESOLVE_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode != 0:
+        return None
+    return next((line.split()[1].lower() for line in r.stdout.splitlines()
+                 if line.startswith("hostname ") and len(line.split()) == 2), None)
+
+
+def is_github_over_ssh(user: str | None, host: str) -> bool:
+    """Whether `ssh [<user>@]<host>` reaches GitHub: its host, or an alias ssh resolves to it."""
+    if host.lower() in GITHUB_HOSTS:
+        return True
+    if not all(SSH_NAME.match(name) for name in (user, host) if name is not None):
+        return False
+    return ssh_hostname(f"{user}@{host}" if user else host) in GITHUB_HOSTS
+
+
+def github_path(url: str) -> str | None:
+    """The path part of a URL that names GitHub; None for a URL of anywhere else."""
+    if m := GITHUB_SCHEME_URL.match(url):
+        scheme, user, host, path = m.groups()
+        if scheme.lower() == "file":
+            return None
+        if scheme.lower() in SSH_SCHEMES:
+            return path if is_github_over_ssh(user, host) else None
+        return path if host.lower() == "github.com" else None
+    if m := GITHUB_BARE_URL.match(url):
+        return m.group(1)
+    if (m := GITHUB_SCP_URL.match(url)) and "://" not in url:
+        user, host, path = m.groups()
+        # ssh is asked only about a path that could name a repository.
+        return path if GITHUB_PATH.match(path) and is_github_over_ssh(user, host) else None
+    return None
+
+
 def github_repo(url: str) -> str | None:
     """owner/repo (lower case) of a GitHub remote URL or slug; None for anything else."""
     url = url.strip()
     if not url or url.startswith(("/", ".", "~", "file:")):
         return None
-    for shape in GITHUB_URL:
-        m = shape.match(url)
-        if m:
-            return f"{m.group(1)}/{m.group(2)}".lower()
-    return None
+    if m := GITHUB_SLUG.match(url):
+        return f"{m.group(1)}/{m.group(2)}".lower()
+    path = github_path(url)
+    if path is None or not (m := GITHUB_PATH.match(path)):
+        return None
+    return f"{m.group(1)}/{m.group(2)}".lower()
 
 
 def remote_repos(folder: Path) -> set[str]:

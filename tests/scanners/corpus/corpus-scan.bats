@@ -437,7 +437,28 @@ push_new_to() {
     [ "$status" -eq 0 ]
 }
 
+# fake_ssh — an `ssh` first on PATH that answers `-G` as made-up settings would (the real one reads the
+# operator's own), and notes each destination it is asked about in ${SSH_ASKED}.
+fake_ssh() {
+    export SSH_ASKED="${BATS_TEST_TMPDIR}/ssh-asked"
+    mkdir -p "${BATS_TEST_TMPDIR}/ssh-bin"
+    cat > "${BATS_TEST_TMPDIR}/ssh-bin/ssh" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "${SSH_ASKED}"
+host="${3##*@}"
+case "${host}" in
+    github-work) echo "hostname github.com" ;;
+    github-443) echo "hostname SSH.GitHub.com" ;;
+    github-broken) echo "hostname github.com"; exit 255 ;;
+    *) echo "hostname ${host}" ;;
+esac
+EOF
+    chmod +x "${BATS_TEST_TMPDIR}/ssh-bin/ssh"
+    export PATH="${BATS_TEST_TMPDIR}/ssh-bin:${PATH}"
+}
+
 @test "corpus: --where names the clone of a private destination, OUTSIDE for a public one" {
+    fake_ssh
     seed_visibility acme/pipeline private
     seed_visibility acme/sdk public
     mk_clone_at "${CLIENT}/repos/pipeline" acme/pipeline
@@ -446,6 +467,68 @@ push_new_to() {
     [[ "$output" == *"clients/acme/repos/pipeline" ]]
     run python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --where --dest https://github.com/acme/sdk
     [[ "$output" == *"OUTSIDE" ]]
+}
+
+@test "corpus: only github.com, ssh.github.com and an ssh alias resolving to them are GitHub" {
+    fake_ssh
+    seed_visibility acme/x private
+    mk_clone_at "${CLIENT}/repos/x" acme/x
+    local url clone
+    clone="$(pwd -P)"
+    mk_repo_at "${BATS_TEST_TMPDIR}/elsewhere/tool"
+    for url in git@github.com:acme/x.git github.com:Acme/X https://github.com/acme/x.git https://GitHub.com:443/acme/x \
+        https://user:p@ss@github.com/acme/x.git ssh://git@ssh.github.com:443/acme/x.git ssh://git@github.com/acme/x/ \
+        github.com/acme/x acme/x github-work:acme/x.git git@github-work:acme/x.git ssh://git@github-work/acme/x.git \
+        git+ssh://git@github-443/acme/x.git; do
+        run python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --where --dest "${url}"
+        [ "${lines[${#lines[@]}-1]}" = "${clone}" ] || { echo "${url} -> ${output}"; return 1; }
+    done
+}
+
+@test "corpus: a host that only looks like GitHub, or an alias ssh does not resolve to it, is not GitHub" {
+    fake_ssh
+    seed_visibility acme/x private
+    mk_clone_at "${CLIENT}/repos/x" acme/x
+    mk_repo_at "${BATS_TEST_TMPDIR}/elsewhere/tool"
+    local url
+    for url in git@github.evil.example:acme/x.git git@githubusercontent.example:acme/x.git \
+        ssh://git@github.evil.example/acme/x.git github-gone:acme/x.git git@github-broken:acme/x.git \
+        https://github-work/acme/x.git https://ssh.github.com/acme/x.git https://github.com@forge.example/acme/x.git \
+        https://github.com.evil.example/acme/x.git git://github-work/acme/x.git "ext::github.com:acme/x" \
+        "ssh://-oProxyCommand=x/acme/x.git" "ssh://-oProxyCommand=x@github-work/acme/x.git"; do
+        run python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --checked --dest "${url}"
+        [ "${lines[${#lines[@]}-1]}" = "client,company" ] || { echo "${url} checked ${output}"; return 1; }
+    done
+    run grep -c -- '-oProxyCommand' "${SSH_ASKED}"
+    [ "$output" = "0" ]                                 # a name ssh could read as an option is never handed to it
+    base="$(git rev-parse HEAD)"
+    commit_line "${CLIENT_TEXT}"
+    head="$(git rev-parse HEAD)"
+    run_pre_push_to "git@github.evil.example:acme/x.git" "refs/heads/feature/x ${head} refs/heads/feature/x ${base}"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"client text"* ]]
+}
+
+@test "corpus: an alias is asked of ssh once a run, and is not GitHub where no ssh can run" {
+    fake_ssh
+    seed_visibility acme/x private
+    mk_clone_at "${CLIENT}/repos/x" acme/x
+    git remote set-url origin git@github-work:acme/x.git
+    git remote add second git@github-work:acme/second.git
+    local clone python bare
+    clone="$(pwd -P)"
+    : > "${SSH_ASKED}"
+    run python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --where --dest git@github-work:acme/x.git
+    [ "${lines[${#lines[@]}-1]}" = "${clone}" ] || { echo "${output}"; return 1; }
+    [ "$(cat "${SSH_ASKED}")" = "-G -- git@github-work" ] || { cat "${SSH_ASKED}"; return 1; }
+    bare="${BATS_TEST_TMPDIR}/no-ssh"
+    mkdir -p "${bare}"
+    ln -s "$(command -v git)" "${bare}/git"
+    python="$(python3 -c 'import sys; print(sys.executable)')"
+    cd "${BATS_TEST_TMPDIR}" || return 1
+    run env PATH="${bare}" "${python}" "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --checked \
+        --dest git@github-work:acme/x.git
+    [ "${lines[${#lines[@]}-1]}" = "client,company" ] || { echo "${output}"; return 1; }
 }
 
 # gh_shim — put gh-guard in front of a fake gh that only records that it ran.
