@@ -68,12 +68,25 @@ def _row(path: Path, language: str) -> ProgramRow:
                       tuple(raw.get("values", ())))
 
 
-def _files() -> list[tuple[str, Path]]:
-    """The files of the table as (language, path): the programs of the shell first, then each language's calls."""
-    files = [("", path) for path in sorted(FOLDER.glob("*.toml")) if not path.name.startswith("_")]
-    for folder in sorted(path for path in FOLDER.iterdir() if path.is_dir() and not path.name.startswith(("_", "."))):
-        files.extend((folder.name, path) for path in sorted(folder.glob("*.toml")))
-    return files
+def _files() -> list[tuple[str, str, os.stat_result]]:
+    """The files of the table as (language, path, its stat): the programs of the shell first, then each
+    language's calls, each folder in the order of its names."""
+    found: list[tuple[str, str, os.stat_result]] = []
+    folders: list[tuple[str, str]] = []
+    with os.scandir(FOLDER) as listing:
+        for entry in listing:
+            if entry.name.startswith(("_", ".")):
+                continue
+            if entry.is_dir():
+                folders.append((entry.name, entry.path))
+            elif entry.name.endswith(".toml"):
+                found.append(("", entry.path, entry.stat()))
+    found.sort(key=lambda item: item[1])
+    for language, folder in sorted(folders):
+        with os.scandir(folder) as listing:
+            found.extend(sorted(((language, entry.path, entry.stat()) for entry in listing if entry.name.endswith(".toml")),
+                                key=lambda item: item[1]))
+    return found
 
 
 def _saved_path() -> Path:
@@ -111,10 +124,10 @@ def load() -> tuple[ProgramRow, ...]:
     """Every row of the table, the programs of the shell first and then the calls of each language. Read
     from the files once per change of them, from the saved table otherwise."""
     files = _files()
-    signature = [f"{language}/{path.name}:{(stat := path.stat()).st_mtime_ns}:{stat.st_size}" for language, path in files]
+    signature = [f"{language}/{os.path.basename(path)}:{stat.st_mtime_ns}:{stat.st_size}" for language, path, stat in files]
     rows = _read_saved(signature)
     if rows is None:
-        rows = tuple(_row(path, language) for language, path in files)
+        rows = tuple(_row(Path(path), language) for language, path, _ in files)
         _save(signature, rows)
     return rows
 
