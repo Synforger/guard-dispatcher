@@ -110,11 +110,15 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
 
 @test "handed: a file changed before the call is not the call's, and one that is not text carries no words" {
     printf 'old %s\n' "${SENTINEL}" > "${H}/out/old.md"
-    touch -t 202001010000 "${H}/out/old.md"
+    sleep 0.3
+    # a file's change time cannot be set back: the call is taken to have begun 0.1 s ago, with no slack
+    GUARD_CALL_SLACK_S=0 after 100
+    passed
+    # ... and this one is not text, and this is hidden
     printf '\0\1\2 %s' "${SENTINEL}" > "${H}/out/image.png"
     mkdir -p "${H}/out/.cache"
     printf '%s\n' "${SENTINEL}" > "${H}/out/.cache/x.md"
-    after
+    GUARD_CALL_SLACK_S=0 after 100
     passed
 }
 
@@ -133,8 +137,7 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
     after
     passed
     # Settled and still unreadable: the next call looks at it again, though it changed before that call.
-    touch -t 202601010000 "${H}/out/big.log"
-    after
+    GUARD_HANDED_SETTLE_S=0 after
     reported
     [[ "${output}" == *"file:~/out/big.log cannot be scanned (larger than 8 MB)"* ]]
     after
@@ -147,9 +150,8 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
     after
     passed
     printf 'meeting at ten\n' > "${H}/out/notes.log"
-    touch -t 202601010000 "${H}/out/notes.log"
     rm "${H}/out/gone.log"
-    after
+    GUARD_HANDED_SETTLE_S=0 after
     passed
     [ "$(cat "${AREA_GUARD_STATE}/handed/held.json")" = "[]" ]
 }
@@ -175,6 +177,32 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
     [[ "${output}" == *"file:~/out/edited.md (in company)"* ]]
     [[ "${output}" == *"file:~/out/odd.md (in company)"* ]]
     [[ "${output}" != *"page.md"* ]]
+}
+
+@test "handed: a file that arrived long ago and is opened, renamed or given another mode is not one that changed" {
+    command -v xattr >/dev/null || skip "no xattr on this system"
+    local now name; now="$(date +%s)"
+    for name in opened renamed-before chmodded untouched; do
+        printf 'a page naming %s\n' "${SENTINEL}" > "${H}/out/${name}.md"
+        xattr -w com.apple.quarantine "$(printf '0281;%x;Chrome;ID' "$((now - 3600))")" "${H}/out/${name}.md"
+        touch -t "$(date -r $((now - 3600)) +%Y%m%d%H%M.%S)" "${H}/out/${name}.md"
+    done
+    sleep 0.3
+    GUARD_CALL_SLACK_S=0 after 100
+    passed
+    # the operator opens one (the system notes when), renames one, and changes the mode of one: the
+    # change time of each is now, the content of none
+    xattr -w 'com.apple.lastuseddate#PS' "x" "${H}/out/opened.md"
+    mv "${H}/out/renamed-before.md" "${H}/out/renamed.md"
+    chmod 600 "${H}/out/chmodded.md"
+    GUARD_CALL_SLACK_S=0 after 100
+    passed
+    # one whose content changes is still judged
+    printf 'edited, naming %s\n' "${SENTINEL}" >> "${H}/out/untouched.md"
+    GUARD_CALL_SLACK_S=0 after 100
+    reported
+    [[ "${output}" == *"untouched.md"* ]]
+    [[ "${output}" != *"opened.md"* && "${output}" != *"renamed.md"* && "${output}" != *"chmodded.md"* ]]
 }
 
 @test "handed: a file written after the session's last call ended is reported at its next call" {

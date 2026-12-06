@@ -102,7 +102,9 @@ import code_writes  # noqa: E402
 import curl_options  # noqa: E402
 import destination_words  # noqa: E402
 import local_names  # noqa: E402
+import path_checks  # noqa: E402
 import script_files  # noqa: E402
+from command_folder import CommandFolder  # noqa: E402
 from service_reads import rclone_reads  # noqa: E402
 from path_forms import resolved  # noqa: E402
 from shell_commands import NESTED, expands, globs, simple_commands  # noqa: E402
@@ -189,6 +191,10 @@ SHELL_BREAK = {"&&", "||", ";", "|", "&", "|&", ";;", "(", ")"}
 UNREAD = "host:?"
 UNREAD_WHY = "an address with more hosts than can be listed, or with a host that cannot be read"
 RUNTIME_WORD = "a substitution or a variable"
+# What stands for the host of a browser call's address that cannot be read. Where such a call
+# sends cannot be told, so it is refused whatever the destinations declare.
+UNREAD_HOST = "?"
+UNREAD_PAGE = f"browser:{UNREAD_HOST}"
 MACHINE_UNKNOWN = "the machine it names is only known when the command runs"
 
 
@@ -318,7 +324,7 @@ def is_local_path(text: str) -> bool:
     """An absolute or ~ path on this machine (its folder exists): a name for a local file, not text sent."""
     if not text.startswith(("/", "~")) or "\n" in text:
         return False
-    return Path(os.path.expanduser(text)).parent.is_dir()
+    return path_checks.is_dir(Path(os.path.expanduser(text)).parent, untold=False)
 
 
 def carried(args: dict) -> tuple[list[str], list[str]]:
@@ -355,7 +361,7 @@ def local_files(args: dict, cwd: str) -> list[Path]:
         for c in candidates:
             p = Path(os.path.expanduser(c))
             p = p if p.is_absolute() else Path(cwd) / p
-            if p.is_file():
+            if path_checks.is_file(p, untold=True):      # one that cannot be read goes unscanned
                 found.append(p)
     return found
 
@@ -376,7 +382,7 @@ def design_uploads(args: dict, cwd: str) -> tuple[list[Path], str | None]:
         if entry.get("encoding"):
             return found, UPLOAD_ENCODED
         if isinstance(local := entry.get("localPath"), str):
-            if not (path := here / os.path.expanduser(local)).is_file():
+            if not path_checks.is_file(path := here / os.path.expanduser(local), untold=False):
                 return found, UPLOAD_ELSEWHERE
             found.append(path)
     return found, None
@@ -454,11 +460,15 @@ def tab_ids(value) -> set[str]:
 
 
 def opened_host(tool: str, args: dict) -> str | None:
-    """The host a browser call opens its tab at (an MCP call with a `tabId` and an http(s) `url`)."""
+    """The host a browser call opens its tab at (an MCP call with a `tabId` and an http(s) `url`);
+    UNREAD_HOST when the address cannot be read."""
     url = args.get("url")
     if not tool.startswith("mcp__") or not isinstance(url, str) or not tab_ids(args):
         return None
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return UNREAD_HOST
     return parts.hostname if parts.scheme in ("http", "https") else None
 
 
@@ -513,25 +523,34 @@ def tool_send(tool: str, args: dict, cwd: str, send_scan: Path, tabs: dict | Non
                 remedy=UPLOAD_REMEDY if unknown else "")
 
 
-def body_text(tool: str, flag: str, value: str, cwd: str, send_scan: Path) -> tuple[str, list[tuple[Path, str]]]:
-    """What one body option sends: its text, or the contents of the file it points at (with the
-    file itself when its text cannot be taken out)."""
-    def contents(ref: str) -> tuple[str, list[tuple[Path, str]]]:
-        path = Path(os.path.expanduser(ref))
-        path = path if path.is_absolute() else Path(cwd) / path
-        text, why = file_text(path, send_scan)
-        return (text, []) if text is not None else ("", [(path, why)])
+def body_text(tool: str, flag: str, value: str, folder: CommandFolder,
+              send_scan: Path) -> tuple[str, list[tuple[Path, str]], str | None]:
+    """(text, unreadable, unknown) of what one body option sends: its text, or the contents of the
+    file it points at, read from each folder the command may stand in that holds it (with the file
+    itself when its text cannot be taken out; a relative name when the folders are not all known is
+    unknown)."""
+    def contents(ref: str) -> tuple[str, list[tuple[Path, str]], str | None]:
+        if (paths := folder.paths_of(ref)) is None:
+            return "", [], FOLDER_UNKNOWN
+        texts, unreadable = [], []
+        for path in [path for path in paths if path_checks.exists(path, untold=True)] or paths:
+            text, why = file_text(path, send_scan)
+            if text is not None:
+                texts.append(text)
+            else:
+                unreadable.append((path, why))
+        return "\n".join(texts), unreadable, None
     if (tool, flag) in {("curl", "-T"), ("curl", "--upload-file"), ("wget", "--post-file"), ("wget", "--body-file")}:
         return contents(value)
     if flag == "--data-raw" or tool == "wget":
-        return value, []
+        return value, [], None
     # -d @file, --json @file, --data-urlencode [name]@file, -F name=@file / name=<file
     ref = value.split("=", 1)[1] if flag in ("-F", "--form") and "=" in value else value
     if flag == "--data-urlencode" and "@" in value and "=" not in value.split("@", 1)[0]:
         ref = "@" + value.split("@", 1)[1]
     if ref[:1] in ("@", "<") and ref[1:] != "-":
         return contents(form_file(ref[1:]) if flag in ("-F", "--form") else ref[1:])
-    return value, []
+    return value, [], None
 
 
 def form_file(ref: str) -> str:
@@ -548,11 +567,15 @@ STDIN_REFS = {"@-", "-", "<-"}
 # Options whose value is a file the command sends, and why a file named by a pattern is not known.
 FILE_BODY = {"-T", "--upload-file", "--post-file", "--body-file"}
 EXPANDED_NAME = "a file name the shell expands"
+# Why a relative file name cannot be read: the folder a `cd` moved to is only known as the command
+# runs, or the file is not there until the command line makes it.
+FOLDER_UNKNOWN = "a file named from a folder only known when the command runs"
+FILE_ABSENT = "a file that is not there before the command runs"
 # Bash's own sockets: a redirection to /dev/tcp/<host>/<port> (or udp) writes to that host.
 DEV_SOCKET = re.compile(r"""[<>]&?\s*["']?/dev/(?:tcp|udp)/([^/\s"']+)/\d+""")
 
 
-def curl_sends(command: str, cwd: str, send_scan: Path) -> list[Send]:
+def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list[Send]:
     """The send of each curl / wget in the command that sends a body or a file.
 
     A body known only when the command runs (a substitution or a variable, or standard input
@@ -563,7 +586,7 @@ def curl_sends(command: str, cwd: str, send_scan: Path) -> list[Send]:
     except ValueError:
         return []
     out = []
-    for words, stdin in commands:
+    for (words, stdin), folder in zip(commands, CommandFolder.along(commands, cwd)):
         tool = os.path.basename(words[0])
         if tool not in ("curl", "wget"):
             continue
@@ -594,14 +617,16 @@ def curl_sends(command: str, cwd: str, send_scan: Path) -> list[Send]:
                     elif kind == "text":
                         body.append(source)
                     else:
-                        text, files = body_text(tool, "-T", source, cwd, send_scan) if tool == "curl" \
-                            else body_text(tool, "--post-file", source, cwd, send_scan)
+                        text, files, why = body_text(tool, "-T" if tool == "curl" else "--post-file", source,
+                                                     folder, send_scan)
                         body.append(text)
                         unreadable += files
+                        unknown = unknown or why
                 else:
-                    text, files = body_text(tool, flag, value, cwd, send_scan)
+                    text, files, why = body_text(tool, flag, value, folder, send_scan)
                     body.append(text)
                     unreadable += files
+                    unknown = unknown or why
             elif flag in ("-X", "--request") and value:
                 method = value.upper()
             elif tool == "curl" and flag in CURL_CONFIG and value is not None:
@@ -615,9 +640,10 @@ def curl_sends(command: str, cwd: str, send_scan: Path) -> list[Send]:
                 if from_file and globs(value):
                     unknown = EXPANDED_NAME
                 elif from_file and value.lstrip("@") not in STDIN_REFS:
-                    text, files = body_text(tool, "-d", "@" + value.lstrip("@"), cwd, send_scan)
+                    text, files, why = body_text(tool, "-d", "@" + value.lstrip("@"), folder, send_scan)
                     body.append(text)
                     unreadable += files
+                    unknown = unknown or why
                 elif from_file:
                     unknown = "headers read from the standard input"
                 elif expands(value) and flag not in CURL_CREDENTIALS and \
@@ -716,11 +742,18 @@ def machine_unknown(arg: str) -> bool:
     return bool(colon) and "/" not in head and expands(head)
 
 
+# A remote path whose host is written in brackets (`[host]:path`, `user@[host]:path`), as scp and rsync
+# read one, so that an address with colons of its own can stand before the path's `:`.
+BRACKETED_HOST = re.compile(r"^(?:[^@/\[\]]+@)?\[([^\[\]]+)\]:(.*)$", re.S)
+
+
 def remote_host(arg: str) -> str | None:
-    """The host of a remote path (`user@host:path`, `host::module`, `scp://`/`rsync://` URLs), or
-    None for a local path."""
+    """The host of a remote path (`user@host:path`, `user@[host]:path`, `host::module`, `scp://`/`rsync://`
+    URLs), or None for a local path."""
     if destination_words.SCHEME.match(arg):
         return next((reading.host for reading in destination_words.read(arg) or []), None)
+    if bracketed := BRACKETED_HOST.match(arg):
+        return bracketed.group(1)
     head, colon, _ = arg.partition(":")
     if not colon or "/" in head or not head:
         return None
@@ -736,7 +769,7 @@ def remote_path(arg: str) -> str | None:
     elif "::" in arg or remote_host(arg) is None:
         return None
     else:
-        path = arg.partition(":")[2]
+        path = bracketed.group(2) if (bracketed := BRACKETED_HOST.match(arg)) else arg.partition(":")[2]
         if not path.startswith(("/", "~")):
             path = "~/" + path if path else "~"
     return path if path.startswith("/") or path == "~" or path.startswith("~/") else None
@@ -768,7 +801,7 @@ def remote_paths(command: str, cwd: str, send_scan: Path) -> list[tuple[str, str
         return []
     found = []
     values = destination_words.known_values(command)
-    for words, stdin in commands:
+    for (words, stdin), folder in zip(commands, CommandFolder.along(commands, cwd)):
         tool, args = os.path.basename(words[0]), words[1:]
         if tool in ("scp", "rsync"):
             _, paths = split_options(args, VALUED[tool], RSYNC_VALUED if tool == "rsync" else frozenset())
@@ -777,29 +810,51 @@ def remote_paths(command: str, cwd: str, send_scan: Path) -> list[tuple[str, str
         elif tool == "ssh":
             _, positional = split_options(args, VALUED["ssh"])
             if positional:
-                text = stdin_payload(stdin, cwd, send_scan)[0]
+                text = stdin_payload(stdin, folder, send_scan)[0]
                 host = destination_words.filled(positional[0], values).rsplit("@", 1)[-1]
                 said = "\n".join([*positional[1:], text])
                 found += [(host, p) for p in ABS_PATH.findall(said) + HOME_PATH.findall(said)]
     return found
 
 
-def local_payload(ref: str, cwd: str, send_scan: Path) -> tuple[str, list[tuple[Path, str]]]:
-    """What sending a local path carries: a file's text, or the path itself when it cannot be
-    scanned (a folder, or a file whose text cannot be taken out). A path that does not exist
-    carries nothing."""
-    path = Path(os.path.expanduser(ref))
-    path = path if path.is_absolute() else Path(cwd) / path
-    if path.is_dir():
-        return "", [(path, "a folder")]
-    if not path.is_file():
-        return "", []
-    text, why = file_text(path, send_scan)
-    return (text, []) if text is not None else ("", [(path, why)])
+def local_payload(ref: str, folder: CommandFolder,
+                  send_scan: Path) -> tuple[str, list[tuple[Path, str]], str | None]:
+    """(text, unreadable, unknown) of sending a local path, a relative one read from each folder the
+    command may stand in: a file's text, or the path itself when it cannot be scanned (a folder, or a
+    file whose text cannot be taken out). A path that is not there in any of them, or that folders not
+    all known put out of reach, is a body that is only known when it runs: the command line may make
+    the file before it sends it."""
+    if (paths := folder.paths_of(ref)) is None:
+        return "", [], FOLDER_UNKNOWN
+    return paths_payload(paths, send_scan)
 
 
-def stdin_payload(stdin, cwd: str, send_scan: Path) -> tuple[str, list[tuple[Path, str]], str | None]:
-    """(text, unreadable, unknown) for a command's standard input."""
+def paths_payload(paths: list[Path], send_scan: Path) -> tuple[str, list[tuple[Path, str]], str | None]:
+    """(text, unreadable, unknown) of sending every one of `paths` that is there; FILE_ABSENT when none is."""
+    texts: list[str] = []
+    unreadable: list[tuple[Path, str]] = []
+    for path in paths:
+        try:
+            found = path_checks.kind(path)
+        except path_checks.Unjudged:
+            unreadable.append((path, "a path that cannot be read"))
+            continue
+        if found == path_checks.FOLDER:
+            unreadable.append((path, "a folder"))
+        elif found == path_checks.FILE:
+            text, why = file_text(path, send_scan)
+            if text is not None:
+                texts.append(text)
+            else:
+                unreadable.append((path, why))
+    if not texts and not unreadable:
+        return "", [], FILE_ABSENT
+    return "\n".join(texts), unreadable, None
+
+
+def stdin_payload(stdin, folder: CommandFolder, send_scan: Path) -> tuple[str, list[tuple[Path, str]], str | None]:
+    """(text, unreadable, unknown) for a command's standard input, a file's name read from each folder
+    the command may stand in."""
     if stdin is None:
         return "", [], None
     kind, source = stdin
@@ -807,15 +862,13 @@ def stdin_payload(stdin, cwd: str, send_scan: Path) -> tuple[str, list[tuple[Pat
         return "", [], source
     if kind == "text":
         return source, [], None
-    path = Path(os.path.expanduser(source))
-    if not (path if path.is_absolute() else Path(cwd) / path).exists():
-        # The shell cannot open it, unless the command line makes it before this command runs.
-        return "", [], "a file that is not there before the command runs"
-    text, files = local_payload(source, cwd, send_scan)
-    return text, files, None
+    if (paths := folder.paths_of(source)) is None:
+        return "", [], FOLDER_UNKNOWN
+    # The shell cannot open a file that is not there, unless the command line makes it before this command runs.
+    return paths_payload([path for path in paths if path_checks.exists(path, untold=False)], send_scan)
 
 
-def copy_sends(tool: str, words: list[str], cwd: str, send_scan: Path, values: dict[str, str]) -> list[Send]:
+def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Path, values: dict[str, str]) -> list[Send]:
     """scp / rsync: local sources copied to a remote destination (the last path). `values` are the
     variables whose value the command line leaves in no doubt: they are written out in the paths."""
     options, paths = split_options(words, VALUED[tool], RSYNC_VALUED if tool == "rsync" else frozenset())
@@ -825,13 +878,14 @@ def copy_sends(tool: str, words: list[str], cwd: str, send_scan: Path, values: d
     unknown_machine = machine_unknown(paths[-1])
     if not unknown_machine and (host := remote_host(paths[-1])) is None:
         return []
-    texts, unreadable = [], []
+    texts, unreadable, unknown = [], [], None
     local = [source for source in paths[:-1] if remote_host(source) is None]
     for source in local:
-        text, files = local_payload(source, cwd, send_scan)
+        text, files, why = local_payload(source, folder, send_scan)
         texts.append(text)
         unreadable += files
-    unknown = EXPANDED_NAME if any(globs(source) for source in local) else None
+        unknown = unknown or why
+    unknown = EXPANDED_NAME if any(globs(source) for source in local) else unknown
     unknown = unknown or (RUNTIME_WORD if any(expands(source) for source in local) else None)
     if unknown_machine:
         return [Send(UNREAD, "\n".join(texts), unreadable, unknown or MACHINE_UNKNOWN)]
@@ -840,7 +894,8 @@ def copy_sends(tool: str, words: list[str], cwd: str, send_scan: Path, values: d
     return [Send(f"host:{host}:{landing}" if landing else f"host:{host}", "\n".join(texts), unreadable, unknown)]
 
 
-def shell_sends(tool: str, words: list[str], stdin, cwd: str, send_scan: Path, values: dict[str, str]) -> list[Send]:
+def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path,
+                values: dict[str, str]) -> list[Send]:
     """ssh host [command] / nc host port: the command's words and standard input. `values` are the
     variables whose value the command line leaves in no doubt: the host is written out."""
     options, positional = split_options(words, VALUED["ssh" if tool == "ssh" else "nc"])
@@ -849,7 +904,7 @@ def shell_sends(tool: str, words: list[str], stdin, cwd: str, send_scan: Path, v
         return []
     host_word = destination_words.filled(positional[0], values)
     host = host_word.rsplit("@", 1)[-1]
-    text, unreadable, unknown = stdin_payload(stdin, cwd, send_scan)
+    text, unreadable, unknown = stdin_payload(stdin, folder, send_scan)
     carried = positional[1:] if tool == "ssh" else []
     if tool != "ssh" and ({"-e", "-c"} & flags):
         unknown = unknown or "a program nc runs"
@@ -870,24 +925,25 @@ def shell_sends(tool: str, words: list[str], stdin, cwd: str, send_scan: Path, v
     return [Send(place, payload, unreadable, unknown) for place in places]
 
 
-def mail_sends(tool: str, words: list[str], stdin, cwd: str, send_scan: Path) -> list[Send]:
+def mail_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path) -> list[Send]:
     """mail / mailx / sendmail: each recipient's domain; the subject, attachments and body."""
     options, positional = split_options(words, VALUED["mail"])
     recipients = [p for p in positional if "@" in p] + [v for o, v in options if o in ("-c", "-b") and v]
-    text, unreadable, unknown = stdin_payload(stdin, cwd, send_scan)
+    text, unreadable, unknown = stdin_payload(stdin, folder, send_scan)
     texts = [v for o, v in options if o == "-s" and v] + [text]
     for o, v in options:
         if o == "-a" and v:
-            t, files = local_payload(v, cwd, send_scan)
+            t, files, why = local_payload(v, folder, send_scan)
             texts.append(t)
             unreadable += files
+            unknown = unknown or why
     if not recipients:
         return [Send("mail:?", "\n".join(texts), unreadable, unknown or "recipients read from the message")]
     domains = dict.fromkeys(r.rsplit("@", 1)[-1].strip(">,").lower() for r in recipients)
     return [Send(f"mail:{d}", "\n".join(texts), unreadable, unknown) for d in domains]
 
 
-def osascript_sends(words: list[str], stdin, command: str, cwd: str, send_scan: Path) -> list[Send]:
+def osascript_sends(words: list[str], stdin, command: str, folder: CommandFolder, send_scan: Path) -> list[Send]:
     """osascript: each application its script names; the script is the payload. The script is its
     `-e` lines, or standard input when there are none and no script file is named (a text file it
     names is read by code_sends). A script only known when it runs is sent to `app:?`."""
@@ -898,7 +954,7 @@ def osascript_sends(words: list[str], stdin, command: str, cwd: str, send_scan: 
     if not codes and stdin and stdin[1] == "a heredoc":
         codes = [m.group(3) for m in HEREDOC.finditer(command)]
     elif not codes and not positional:
-        text, _, unknown = stdin_payload(stdin, cwd, send_scan)
+        text, _, unknown = stdin_payload(stdin, folder, send_scan)
         codes = [text]
     code = "\n".join(codes)
     if unknown:
@@ -906,7 +962,7 @@ def osascript_sends(words: list[str], stdin, command: str, cwd: str, send_scan: 
     return [Send(f"app:{name}", code, []) for name in apple_events.applications(code)]
 
 
-def http_sends(words: list[str], stdin, cwd: str, send_scan: Path) -> list[Send]:
+def http_sends(words: list[str], stdin, folder: CommandFolder, send_scan: Path) -> list[Send]:
     """HTTPie (`http` / `https` / `xh`): the request items after the URL, and standard input."""
     options, positional = split_options(words, VALUED["http"], HTTP_VALUED)
     if positional and positional[0].isupper():
@@ -917,16 +973,18 @@ def http_sends(words: list[str], stdin, cwd: str, send_scan: Path) -> list[Send]
         return []
     url, items = positional[0], positional[1:]
     places = places_of(f"http://localhost{url}" if url.startswith(":") else url, send_scan)
-    texts, unreadable = [], []
+    texts, unreadable, unknown_file = [], [], None
     for item in items:
         m = re.match(r"^([^=:@]*)(:=@|=@|@|:=|==|=|:)(.*)$", item)
         if m and m.group(2) in (":=@", "=@", "@"):
-            t, files = local_payload(m.group(3), cwd, send_scan)
+            t, files, why = local_payload(m.group(3), folder, send_scan)
             texts.append(t)
             unreadable += files
+            unknown_file = unknown_file or why
         else:
             texts.append(item)
-    text, files, unknown = stdin_payload(stdin, cwd, send_scan)
+    text, files, unknown = stdin_payload(stdin, folder, send_scan)
+    unknown = unknown or unknown_file
     unknown = unknown or ("a substitution or a variable" if any(expands(i) for i in items) else None)
     unknown = unknown or (EXPANDED_NAME if any(globs(i) and "@" in i for i in items) else None)
     if not (items or stdin or method in SENDING_METHODS):
@@ -938,7 +996,7 @@ def http_sends(words: list[str], stdin, cwd: str, send_scan: Path) -> list[Send]
                  UNREAD_WHY if place == UNREAD and not unknown else unknown) for place in places]
 
 
-def bucket_sends(tool: str, words: list[str], stdin, cwd: str, send_scan: Path) -> list[Send]:
+def bucket_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path) -> list[Send]:
     """aws s3 / gcloud storage / gsutil / rclone: local sources copied to a bucket or a remote."""
     verbs = {"cp", "mv", "sync", "rsync", "copy", "copyto", "move", "moveto", "rcat"}
     rest = words[1:]
@@ -964,16 +1022,17 @@ def bucket_sends(tool: str, words: list[str], stdin, cwd: str, send_scan: Path) 
     else:
         return []   # a download to this machine
     if verb == "rcat":
-        text, unreadable, unknown = stdin_payload(stdin, cwd, send_scan)
+        text, unreadable, unknown = stdin_payload(stdin, folder, send_scan)
         return [Send(dest, text, unreadable, unknown)]
-    texts, unreadable = [], []
+    texts, unreadable, unknown = [], [], None
     local = [source for source in paths[:-1]
              if not re.match(r"^(s3|gs)://", source) and not (tool == "rclone" and remote_host(source))]
     for source in local:
-        t, files = local_payload(source, cwd, send_scan)
+        t, files, why = local_payload(source, folder, send_scan)
         texts.append(t)
         unreadable += files
-    return [Send(dest, "\n".join(texts), unreadable, EXPANDED_NAME if any(globs(p) for p in local) else None)]
+        unknown = unknown or why
+    return [Send(dest, "\n".join(texts), unreadable, EXPANDED_NAME if any(globs(p) for p in local) else unknown)]
 
 
 def rclone_read_sends(words: list[str]) -> list[Send]:
@@ -995,14 +1054,14 @@ WS_ADDRESS = re.compile(r"(?i)^wss?://\S+$")
 WS_MESSAGE = {"-x", "--execute"}
 
 
-def ws_sends(words: list[str], stdin, cwd: str, send_scan: Path) -> list[Send]:
+def ws_sends(words: list[str], stdin, folder: CommandFolder, send_scan: Path) -> list[Send]:
     """websocat / wscat: standard input, and the message wscat is given to send (`-x`), go to the
     address it connects to. With neither, the client only listens: a reading call, whose address
     still reaches the host."""
     addresses = [w for w in words if WS_ADDRESS.match(w)]
     places = list(dict.fromkeys(p for a in addresses for p in places_of(a, send_scan)))
     said = [words[i + 1] for i, w in enumerate(words[:-1]) if w in WS_MESSAGE]
-    text, unreadable, unknown = stdin_payload(stdin, cwd, send_scan)
+    text, unreadable, unknown = stdin_payload(stdin, folder, send_scan)
     if any(expands(w) for w in said):
         unknown = unknown or "a substitution or a variable"
     if not (said or stdin):
@@ -1082,8 +1141,6 @@ def tmux_command(server: list[str], words: list[str]) -> list[Send]:
 INTERPRETERS = {"python", "python3", "node", "ruby", "perl", "deno", "bun", "php"}
 SHELLS = {"bash", "sh", "zsh", "dash"}
 CODE_FLAGS = {"-c", "-e", "--eval", "-E", "-r"}
-# A folder word only known as the command runs (a variable, a substitution, the previous folder).
-UNREAD_FOLDER = re.compile(r"[$`]|^-$")
 URL = re.compile(r"(?i)\b(?:https?|wss?|ftp)://[A-Za-z0-9.-]+(?::\d+)?(?:/[^\s'\"`\\)<>]*)?")
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(.*?)\n\s*\2\s*(?:\n|$)", re.S)
 
@@ -1115,52 +1172,51 @@ def fed_files(stdin, previous) -> list[str]:
     return []
 
 
-def code_sends(command: str, cwd: str, send_scan: Path, depth: int = 0) -> list[Send]:
+def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: int = 0) -> list[Send]:
     """Code written into the command line: a shell's `-c` string is a command line of its own; an
     interpreter's `-c` / `-e` code, or a heredoc fed to one, sends to each host a URL in it names,
     unless it is Python that stays on this machine. A file of code the command hands to a program
     (script_files) is that code: a shell script is a command line of its own, an osascript file
     sends to the applications it names, and an interpreter's file is read as its `-c` code. A
-    relative file is looked for where the command stands after the `cd`s before it that are written
-    out (a `cd` to a folder only known as it runs leaves it where it was)."""
+    relative file is looked for in every folder the command may stand in after the `cd`s before it
+    that are written out (CommandFolder), and each file found is read; after a `cd` to a folder only
+    known as it runs, it is looked for in the folders known before that `cd`.
+    A command line handed to a shell or to ssh's own commands is read in those folders."""
     try:
         commands = simple_commands(command)
     except ValueError:
         return []
     bodies = [m.group(3) for m in HEREDOC.finditer(command)]
     out = []
-    here = cwd
-    for index, (words, stdin) in enumerate(commands):
-        tool = os.path.basename(words[0])
-        if tool == "cd" and len(words) > 1 and not UNREAD_FOLDER.search(words[1]):
-            here = str(resolved(Path(os.path.join(here, os.path.expanduser(words[1])))))
-            continue
+    for index, ((words, stdin), folder) in enumerate(zip(commands, CommandFolder.along(commands, cwd))):
         forms: list[tuple[str, str] | None] = [None]
+        heard: list[Send] = []
         if depth < NESTED:
             fed = fed_files(stdin, commands[index - 1] if index else None)
-            forms = list(script_files.ran(list(words), here, fed))
-            # The words are read as they are typed unless the disk holds the file they run.
-            if script_files.ran_from_disk(list(words), here, fed) is None:
+            forms = []
+            for here in folder.paths:
+                forms += [form for form in script_files.ran(list(words), here, fed) if form not in forms]
+            # The words are read as they are typed unless the disk holds the file they run in every folder.
+            if any(script_files.ran_from_disk(list(words), here, fed) is None for here in folder.paths):
                 forms.append(None)
-        heard: list[Send] = []
         for script in forms:
             # A send two readings of one file both find is one send.
-            heard += [send for send in _code_form_sends(words, stdin, script, bodies, cwd, here, send_scan, depth)
+            heard += [send for send in _code_form_sends(words, stdin, script, bodies, folder, send_scan, depth)
                       if send not in heard]
         out += heard
     return out
 
 
-def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bodies: list[str], cwd: str,
-                     here: str, send_scan: Path, depth: int) -> list[Send]:
+def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bodies: list[str],
+                     folder: CommandFolder, send_scan: Path, depth: int) -> list[Send]:
     """The sends of one command of code_sends read one way: as the file of code `script` (the program,
-    its text) read in the folder `here`, or, with no script, as its words are typed."""
+    its text) read in the folder the command stands in, or, with no script, as its words are typed."""
     tool = os.path.basename(words[0])
     out: list[Send] = []
     if script is not None:
         program, text = script
         if program in SHELLS:
-            out += sends("Bash", {"command": text}, here, send_scan, depth=depth + 1)
+            out += sends("Bash", {"command": text}, folder, send_scan, depth=depth + 1)
             return out
         if program == "osascript":
             out += [Send(f"app:{name}", text, []) for name in apple_events.applications(text)]
@@ -1169,11 +1225,11 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
     codes = [words[i + 1] for i, w in enumerate(words[:-1]) if w in CODE_FLAGS]
     if tool in SHELLS and depth < NESTED:
         for code in codes:
-            out += sends("Bash", {"command": code}, cwd, send_scan, depth=depth + 1)
+            out += sends("Bash", {"command": code}, folder, send_scan, depth=depth + 1)
         return out
     if tool in ("ssh", "scp", "sftp", "rsync") and depth < NESTED:
         for code in local_commands(tool, words[1:]):
-            out += sends("Bash", {"command": code}, cwd, send_scan, depth=depth + 1)
+            out += sends("Bash", {"command": code}, folder, send_scan, depth=depth + 1)
         return out
     if tool not in INTERPRETERS and not tool.startswith("python"):
         return out
@@ -1197,41 +1253,42 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
     return out
 
 
-def other_sends(command: str, cwd: str, send_scan: Path) -> list[Send]:
+def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list[Send]:
     """The sends of network commands other than curl / wget. A command with no reader here is
-    not seen (see the README). A script in a file is read by code_sends."""
+    not seen (see the README). A script in a file is read by code_sends. A file a command names
+    is looked for in the folder it stands in after the `cd`s before it (CommandFolder)."""
     try:
         commands = simple_commands(command)
     except ValueError:
         return []
     out = []
     values = destination_words.known_values(command)
-    for words, stdin in commands:
+    for (words, stdin), folder in zip(commands, CommandFolder.along(commands, cwd)):
         tool = os.path.basename(words[0])
         args = words[1:]
         if tool in ("scp", "rsync"):
-            out += copy_sends(tool, args, cwd, send_scan, values)
+            out += copy_sends(tool, args, folder, send_scan, values)
         elif tool in ("ssh", "nc", "ncat", "netcat"):
-            out += shell_sends("ssh" if tool == "ssh" else "nc", args, stdin, cwd, send_scan, values)
+            out += shell_sends("ssh" if tool == "ssh" else "nc", args, stdin, folder, send_scan, values)
         elif tool in ("mail", "mailx", "sendmail"):
-            out += mail_sends(tool, args, stdin, cwd, send_scan)
+            out += mail_sends(tool, args, stdin, folder, send_scan)
         elif tool in ("http", "https", "xh", "xhs"):
-            out += http_sends(args, stdin, cwd, send_scan)
+            out += http_sends(args, stdin, folder, send_scan)
         elif tool in ("aws", "gcloud", "gsutil", "rclone"):
-            out += bucket_sends(tool, words, stdin, cwd, send_scan)
+            out += bucket_sends(tool, words, stdin, folder, send_scan)
             if tool == "rclone":
                 out += rclone_read_sends(words)
         elif tool == "socat":
             out += socat_sends(words)
         elif tool in ("websocat", "wscat"):
-            out += ws_sends(args, stdin, cwd, send_scan)
+            out += ws_sends(args, stdin, folder, send_scan)
         elif tool == "tmux":
             out += tmux_sends(args)
         elif tool == "sftp":
             hosts = [p.rsplit("@", 1)[-1].split(":", 1)[0] for p in split_options(args, VALUED["scp"])[1]]
             out += [Send(f"host:{h}", "", [], "sftp takes its commands as it runs") for h in hosts[:1]]
         elif tool == "osascript":
-            out += osascript_sends(args, stdin, command, cwd, send_scan)
+            out += osascript_sends(args, stdin, command, folder, send_scan)
     out += [Send(f"host:{host}", "", [], "what the shell writes to its socket")
             for host in dict.fromkeys(DEV_SOCKET.findall(command))]
     # `host:<host>` or `host:<host>:<path>`: the host is what is checked
@@ -1276,7 +1333,7 @@ def file_send(tool: str, args: dict, cwd: str, send_scan: Path) -> Send | None:
     else:
         texts = [str(args.get(k) or "") for k in FILE_WRITES[tool]]
     unreadable = []
-    if tool != "Write" and path.is_file():
+    if tool != "Write" and path_checks.is_file(path, untold=True):
         text, why = file_text(path, send_scan)
         if text is None:
             unreadable.append((path, why))
@@ -1285,8 +1342,10 @@ def file_send(tool: str, args: dict, cwd: str, send_scan: Path) -> Send | None:
     return Send(name, "\n".join(texts), unreadable)
 
 
-def sends(tool: str, args: dict, cwd: str, send_scan: Path, tabs: dict | None = None, depth: int = 0) -> list[Send]:
-    """Every send the call makes."""
+def sends(tool: str, args: dict, cwd: str | CommandFolder, send_scan: Path, tabs: dict | None = None,
+          depth: int = 0) -> list[Send]:
+    """Every send the call makes. A Bash call nested in another (a shell's `-c` string, a script file)
+    comes with the folder the outer command stood in."""
     if tool in PEER_SENDERS:
         return peer_send(args)
     if tool in FILE_WRITES:
@@ -1344,6 +1403,9 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
 
     def refusal(send: Send) -> str | None:
         name, payload, unreadable, unknown, reading, handles = send[:6]
+        if name == UNREAD_PAGE:
+            return ("outgoing: not sent: the address this call opens cannot be read, so where it sends cannot "
+                    "be told. Write an address that can be read")
         if name.startswith(SESSION):
             if why := to_session(name[len(SESSION):], payload, event):
                 return why

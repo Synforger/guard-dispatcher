@@ -153,6 +153,27 @@ def _reading(words: list[str], here: str, fed: list[str] | None) -> tuple[str, s
     return None if text is None else (READ_AS[kind], text, arguments)
 
 
+def file_of(words: list[str], here: str, fed: list[str] | None = None) -> Path | None:
+    """The one file the code `words` run is read from -- the file handed to the program, or the one
+    fed on its standard input -- or None for no file, and for several fed."""
+    found = _file_run(words, here)
+    if found is None:
+        return None
+    name = found[1]
+    if name == STDIN or _closes_heredoc(name, here):
+        if not fed or len(fed) != 1:
+            return None
+        name = fed[0]
+    return _resolved(name, here)
+
+
+def is_written_by_command(file: Path | None, code: str) -> bool:
+    """Whether `code`, read from `file`, is a text the command line being judged puts there, not what
+    the disk holds in it: a script it writes and then runs is code written into the command. None of
+    the files (code read from several, or from none) is such."""
+    return file is not None and _disk_text(file) != code
+
+
 def kind_of(program: str) -> str | None:
     """The kind of code a program runs (a key of VALUED), from its name or path, or None."""
     name = os.path.basename(program)

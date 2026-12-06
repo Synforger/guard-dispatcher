@@ -119,6 +119,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "git-hooks" / "_internal"))
 import agent_roots  # noqa: E402
+import agent_tooling  # noqa: E402
+import area_marks  # noqa: E402
 import area_roles  # noqa: E402
 import children  # noqa: E402
 import code_walks  # noqa: E402
@@ -130,6 +132,7 @@ import word_table  # noqa: E402
 import force_push  # noqa: E402
 import guard_places  # noqa: E402
 import monitor_calls  # noqa: E402
+import path_checks  # noqa: E402
 import push_options  # noqa: E402
 import records  # noqa: E402
 import script_arguments  # noqa: E402
@@ -507,8 +510,10 @@ def inside(path: Path, name: str, areas) -> bool:
 
 
 def repo_root(path: Path) -> Path | None:
-    d = path if path.is_dir() else path.parent
-    while not d.exists() and d != d.parent:
+    """The git repository `path` lies in, or None when it lies in none; path_checks.Unjudged when the
+    file system cannot say, as no repository is the answer under which anything may be written."""
+    d = path if path_checks.kind(path) == path_checks.FOLDER else path.parent
+    while path_checks.kind(d) is None and d != d.parent:
         d = d.parent
     import subprocess   # loaded where it is used, here and below: most calls ask git nothing
     r = subprocess.run(["git", "-C", str(d), "rev-parse", "--show-toplevel"],
@@ -879,6 +884,29 @@ class CaseLabels:
         return ended_by
 
 
+def labels_from(steps: list) -> list[int]:
+    """For each command of a line, as stepped_commands gives them, where in its words the labels of
+    a `case` begin (the number of its words where it holds none): the patterns a word is held
+    against, up to the `)` that stepping reads as the end of the command."""
+    found: list[int] = []
+    depth, expecting = 0, False
+    for words, _, _, ended_by in steps:
+        lead = list(itertools.dropwhile(lambda word: word in KEYWORDS, words))
+        first = len(words)
+        if lead[:1] == ["case"] and "in" in words:
+            depth += 1
+            first = words.index("in") + 1
+            expecting = first == len(words) or ended_by == "|"
+        elif lead[:1] == ["esac"]:
+            depth, expecting = max(depth - 1, 0), False
+        elif expecting and words:
+            first, expecting = 0, ended_by == "|"
+        if depth and ended_by in (";;", ";&", ";;&"):
+            expecting = True
+        found.append(first)
+    return found
+
+
 def distinct(found: list) -> tuple:
     """Each thing found once, in the order it was first found: a line written once more ahead of what
     holds it, or a script reached by several ways, names the same thing again."""
@@ -1106,9 +1134,45 @@ def split_steps(line: str) -> list[Step]:
     really left open)."""
     readers = (reread_tokens, line_tokens) if ANSI_C_OPENING in line else (line_tokens, reread_tokens)
     try:
-        return list(steps_of(readers[0](line)))
+        return elements_emptied(list(steps_of(readers[0](line))))
     except ValueError:
-        return list(steps_of(readers[1](line)))
+        return elements_emptied(list(steps_of(readers[1](line))))
+
+
+def elements_emptied(steps: list[Step]) -> list[Step]:
+    """`steps` with the words of an array's list taken out (`F=(a.md b.md)`, one element a line
+    too): shlex reads the list as commands of a subshell, and its elements run nothing. What runs
+    inside the list (a substitution, which stands there in a group of its own) is kept."""
+    out: list[Step] = []
+    listing, depth = False, 0
+    for words, redirects, here, ended_by in steps:
+        if not listing:
+            out.append((words, redirects, here, ended_by))
+            listing = ended_by == "(" and opens_array_list(words)
+            continue
+        if depth:
+            out.append((words, redirects, here, ended_by))
+        else:
+            out.append(([], redirects, here, ended_by))
+        if ended_by == "(":
+            depth += 1
+        elif ended_by == ")":
+            if depth:
+                depth -= 1
+            else:
+                listing = False
+    return out
+
+
+def opens_array_list(words: list[str]) -> bool:
+    """Whether the `(` after `words` opens the list an array is set to (`F=(`, `X=1 F=(`,
+    `local -a F=(`): the words before the name are assignments, or a declaring command and its
+    options. After any other word the `(` is code that runs (`function F= ( ... )` is a body)."""
+    if not words or not ARRAY_SET.fullmatch(words[-1]):
+        return False
+    declared = words[0] in DECLARES and len(words) > 1
+    before = words[1:-1] if declared else words[:-1]
+    return all(ARRAY_SET.match(w) or (declared and w[:1] in ("-", "+")) for w in before)
 
 
 def read_steps(line: str, *, written: str, rough_line: str | None = None) -> list[Step]:
@@ -1234,8 +1298,30 @@ SUBSTITUTION = re.compile(r"\$\(((?:[^()]|\([^()]*\))*)\)|`([^`]*)`")
 NESTED = 4      # how deep a command line inside a command line is followed
 
 
-def said(command: str, depth: int = 0):
-    """Each stretch of a Bash command that can name a file by itself, home written out:
+#: How a stretch of a command may name a file by a relative name (relative_standing): a word of the
+#: command line, a whole string of code written into it, a line of text a program is fed.
+WORD, STRING_OF_CODE, FED_LINE = "word", "string", "line"
+#: Options whose value is held against the names a walk meets (`--exclude-dir=x`, `--include x`), and
+#: those of `find` (`-name x`, `-path x`): nothing is read by such a value as a name.
+MATCHED_AGAINST = frozenset({"--exclude", "--exclude-dir", "--include"})
+#: Subcommands whose arguments name a tier of an agent, not a file: `tabs open projects/<tier>` reads
+#: nothing, though from the agent's root the tier's name is spelled as the relative path of its folder.
+TIER_NAMES = {"tabs": frozenset({"open"})}
+FIND_MATCHED_AGAINST = frozenset({"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex",
+                                  "-iregex"})
+
+
+class Said(NamedTuple):
+    """A stretch of a command that can name a file (said)."""
+
+    text: str
+    here: str                   # the folder the command stands in when it reaches the stretch
+    kind: str | None = None     # how it may name a file by a relative name; None: it names none that way
+
+
+def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
+    """Each stretch of a Bash command that can name a file by itself, home written out, with the
+    folder the command stands in when it reaches it (Standing):
 
     - a word of the command line, a redirection's file, and the same inside a command substitution,
       a shell's `-c` string, `eval`, or a heredoc or here-string fed to a shell;
@@ -1250,45 +1336,63 @@ def said(command: str, depth: int = 0):
     (standing). A command line written as one string inside other code (`os.system("cat <path>")`)
     is such a sentence too, and is not read."""
     line, fed = split_heredocs(spell_home(command))
+    standing = Standing(cwd)
 
-    def handed(tool: str, text: str):
+    def handed(tool: str, text: str, here: str) -> Iterator[Said]:
         """What a program is handed to run, or to read."""
         if SHELL_CODE.fullmatch(tool) or tool in RUNS_SHELL:
             if depth < NESTED:
-                yield from said(text, depth + 1)
+                yield from said(text, here, depth + 1)
         elif code_flags(tool):
-            yield from (stretch for stretch, _ in literals(text, globs=True))
+            yield from (Said(stretch, here, STRING_OF_CODE if whole else None)
+                        for stretch, whole in literals(text, globs=True))
         else:
-            yield from text.splitlines()
+            yield from (Said(each, here, FED_LINE) for each in text.splitlines())
 
     try:
-        commands = list(simple_commands(line))
+        commands = list(stepped_commands(line))
     except ValueError:
         # An unclosed quote: the words cannot be told from the sentences, so every run of the line
         # between spaces and quotes is taken as a word.
-        yield from re.split(r"""[\s'"`]+""", line)
+        yield from (Said(word, standing.here, WORD) for word in re.split(r"""[\s'"`]+""", line))
         commands = []
-    for words, redirects, here in commands:
-        yield from (target for _, target in redirects)
+    waiting = list(fed)         # a heredoc's body is read where the command it feeds stands
+    for (words, redirects, here_string, ended_by), labels in zip(commands, labels_from(commands)):
+        here = standing.here
+        yield from (Said(target, here, WORD) for _, target in redirects)
         rest, lines, nested = program_words(words)
         tool = os.path.basename(rest[0]) if rest else ""
         shell, flags = bool(SHELL_CODE.fullmatch(tool)), code_flags(tool)
         first = len(words) - len(rest) + 1      # where the tool's own arguments begin
         code = False
+        # A command that begins with a dash is what a `\\(` of a find's expression cut off.
+        find = tool == "find" or tool.startswith("-")
+        matched = MATCHED_AGAINST | (FIND_MATCHED_AGAINST if find else frozenset())
+        tiers = len(rest) > 1 and rest[1] in TIER_NAMES.get(tool, frozenset())
         for at, word in enumerate(words):
             if code:                            # the code after `-c` / `-e`: read as what it is
-                yield from handed(tool, word)
+                yield from handed(tool, word, here)
             else:
-                yield word
+                pattern = word.split("=", 1)[0] in matched or (at > 0 and words[at - 1] in matched)
+                yield Said(word, here, None if pattern or at >= labels or (tiers and at >= first) else WORD)
                 for m in SUBSTITUTION.finditer(word) if depth < NESTED else []:
-                    yield from said(m.group(1) or m.group(2) or "", depth + 1)
+                    yield from said(m.group(1) or m.group(2) or "", here, depth + 1)
             code = not code and at >= first and (word in flags or (shell and bool(re.fullmatch(r"-[A-Za-z]*c", word))))
         for code in [*lines, *map(shlex.join, nested)] if depth < NESTED else []:
-            yield from said(code, depth + 1)
-        if here is not None:
-            yield from handed(tool, here)
-    for program, body in fed:
-        yield from handed(program, body)
+            yield from said(code, here, depth + 1)
+        if here_string is not None:
+            yield from handed(tool, here_string, here)
+        for operator, _ in redirects:
+            if operator in ("<<", "<<-") and waiting:
+                yield from handed(*waiting.pop(0), here)
+        if rest:
+            standing.move(tool, rest[1:])
+        if ended_by == "(":
+            standing.open()
+        elif ended_by == ")":
+            standing.close()
+    for program, body in waiting:
+        yield from handed(program, body, str(real(cwd)))
 
 
 # How many of the files a glob matches are looked at (a pattern such as `/*/*/*` matches a disk).
@@ -1296,32 +1400,89 @@ GLOB_MATCHES = 64
 
 
 def mentioned_paths(command: str, areas, cwd: str) -> list[Path]:
-    """Area paths a Bash command names standing by themselves (said, standing): spelled with ~,
-    $HOME or absolute, through a shortcut symlink whose target is inside an area, or by a glob
-    that matches one (`ls ~/or*` names ~/org)."""
+    """Area paths a Bash command names (named_paths): spelled with ~, $HOME or absolute, or by a
+    relative name from the folder the command stands in, through a shortcut symlink whose target is
+    inside an area, or by a glob that matches one (`ls ~/or*` names ~/org)."""
     return [path for path in named_paths(command, cwd) if area_of(path, areas)]
 
 
 @functools.lru_cache(maxsize=None)
-def named_stretches(command: str, cwd: str, depth: int = 0) -> tuple[str, ...]:
+def named_stretches(command: str, cwd: str, depth: int = 0, relative: bool = True) -> tuple[Said, ...]:
     """Each stretch that can name a file, of a Bash command (said) and of the code of a file it runs
-    (ran_scripts): a shell script's as a command's, other code's as code written into the command.
-    A call of the hook reads each command line from each folder once, and gives each stretch once."""
-    stretches = list(said(command))
-    for program, code, here in ran_scripts(command, cwd) if depth < NESTED else []:
+    (ran_scripts): a shell script's as a command's, other code's as code written into the command,
+    but for its relative strings, which name a file only where its calls reach (walked_reads); a script
+    the command writes and runs is code written into the command, and its strings are as a `-c` string's.
+    Without `relative`, nothing the command itself writes names a file by a relative name: the code
+    of a script of an agent's tools as that agent committed it (agent_tooling), which looks over
+    where it is run. A file such a script runs is held to its own. A call of the hook reads each
+    command line from each folder once, and gives each stretch once."""
+    stretches = [each if relative else each._replace(kind=None) for each in said(command, cwd)]
+    for program, code, here, _, file in ran_scripts_with_arguments(command, cwd) if depth < NESTED else []:
         if SHELL_CODE.fullmatch(program):
-            stretches += named_stretches(code, here, depth + 1)
+            committed = file is not None \
+                and agent_tooling.is_committed_script(file, code, guard_places.agents_folder())
+            stretches += named_stretches(code, here, depth + 1, not committed)
         else:
-            stretches += [stretch for stretch, _ in literals(code, globs=True)]
+            written = script_files.is_written_by_command(file, code)
+            stretches += [Said(stretch, here, STRING_OF_CODE if whole and written else None)
+                          for stretch, whole in literals(code, globs=True)]
     return tuple(dict.fromkeys(stretches))
+
+
+def from_folder(name: str, stood: str) -> str:
+    """A name as written from the folder a command stands in: `~` written out, a relative one joined to it."""
+    name = os.path.expanduser(name)
+    return name if os.path.isabs(name) else os.path.join(stood, name)
+
+
+# Where a relative path begins inside a word: where STANDS lets an absolute one begin.
+JOINED = re.compile(r"[=:,@]|^-\w|^[<>|+]+|^file://")
+#: The most of those places a word is followed from (a word of data with no blank in it holds hundreds),
+#: and the longest a name is taken to be (a path of macOS and Linux is shorter).
+JOINS_FOLLOWED = 16
+NAME_LIMIT = 4096
+
+
+def relative_standing(stretch: Said) -> list[str]:
+    """The files a stretch names by a relative name, spelled from the folder the command stood in:
+    the whole stretch and, for a word with no blank in it, what follows what joins it to an option,
+    a variable or an upload (JOINED). A word's braces and globs are expanded, as for a write
+    (named_with_folders). Only what is there now counts: a word that is no path names nothing."""
+    text = stretch.text.strip()
+    if stretch.kind is None or not text:
+        return []
+    word = stretch.kind == WORD
+    parts = [text]
+    if word and len(text.split()) == 1:
+        for m in itertools.islice(JOINED.finditer(text), JOINS_FOLLOWED):
+            rest = text[m.end():]
+            parts += [rest, re.split(r"[:,]", rest, maxsplit=1)[0]]
+    found = []
+    for part in dict.fromkeys(parts):
+        if not part or part.startswith("/") or len(part) > NAME_LIMIT:      # an absolute path is standing's
+            continue
+        for each in brace_expanded(part) if word else [part]:
+            if os.path.lexists(spelled := from_folder(each, stretch.here)):
+                found.append(spelled)
+            elif word and GLOB.search(each) \
+                    and first_matches(pattern := from_folder(each, glob.escape(stretch.here)), 1):
+                found.append(pattern)
+    return found
+
+
+@functools.lru_cache(maxsize=None)
+def names_of(command: str, cwd: str) -> tuple[str, ...]:
+    """Every file or glob a Bash command and the code it runs name (named_stretches), as an absolute
+    path: standing by itself (standing), or by a relative name (relative_standing)."""
+    return tuple(dict.fromkeys(name for stretch in named_stretches(command, cwd)
+                               for name in [*standing(stretch.text), *relative_standing(stretch)]))
 
 
 @functools.lru_cache(maxsize=None)
 def named_paths(command: str, cwd: str) -> tuple[Path, ...]:
-    """Every path a Bash command and the code it runs name standing by themselves (named_stretches),
-    globs matched (mentioned_paths). A call of the hook names each path once."""
-    found = [path for stretch in named_stretches(command, cwd) for name in standing(stretch) for path in glob_paths(name)]
-    return tuple(dict.fromkeys(found))
+    """Every path a Bash command and the code it runs name (names_of), globs matched
+    (mentioned_paths). A call of the hook names each path once."""
+    return tuple(dict.fromkeys(path for name in names_of(command, cwd) for path in glob_paths(name)))
 
 
 def first_matches(pattern: str, count: int) -> list[str]:
@@ -1349,8 +1510,7 @@ def overflowing_globs(command: str, cwd: str) -> list[tuple[Path, list[str]]]:
     """For each glob a command names that matches more files than named_paths looks at
     (GLOB_MATCHES), the folder it starts in (code_walks.fixed_front), shaped as recursive_reads
     gives folders: what lies past those files is read too, so everything under that folder counts."""
-    fronts = [code_walks.fixed_front(name) for stretch in named_stretches(command, cwd) for name in standing(stretch)
-              if overflows(name)]
+    fronts = [code_walks.fixed_front(name) for name in names_of(command, cwd) if overflows(name)]
     return [(real(front), []) for front in dict.fromkeys(fronts)]
 
 
@@ -1571,13 +1731,15 @@ def code_paths(code: str, cwd: str, *, relative: bool = True, known_writes: str 
             found += [path for path in standing(text) if path.strip("/.")]
             if hinted:
                 found += [path for m in PATH_PIECES.finditer(text)
-                          if (path := os.path.join(str(Path.home()), m.group(1))) and Path(path).parent.is_dir()]
+                          if (path := os.path.join(str(Path.home()), m.group(1)))
+                          and path_checks.is_dir(Path(path).parent, untold=True)]
             if not counts_relative or not whole or text.startswith("/") or "://" in text or not text.strip("/.") \
                     or not CODE_WORD.fullmatch(text):
                 continue
-            if MEDIA_TYPE.fullmatch(text) and not (Path(cwd) / text.split("/")[0]).is_dir():
+            if MEDIA_TYPE.fullmatch(text) \
+                    and not path_checks.is_dir(Path(cwd) / text.split("/")[0], untold=True):
                 continue
-            if "/" in text or re.search(r"\.\w{1,8}$", text) or (Path(cwd) / text).exists():
+            if "/" in text or re.search(r"\.\w{1,8}$", text) or path_checks.exists(Path(cwd) / text, untold=True):
                 found.append(text)
     return list(dict.fromkeys(found))
 
@@ -1751,7 +1913,10 @@ def downloaded(tool: str, args: list[str]) -> list[str]:
     base = folder or "."
     if server:
         return [base]
-    names = [os.path.basename(urllib.parse.urlparse(word).path) or fallback for word in args if URL.fullmatch(word)]
+    try:
+        names = [os.path.basename(urllib.parse.urlparse(word).path) or fallback for word in args if URL.fullmatch(word)]
+    except ValueError:      # an address that cannot be read may end in any name
+        return [base]
     return [os.path.join(base, name) for name in names if name]
 
 
@@ -1919,7 +2084,7 @@ def named_with_folders(command: str, cwd: str,
             removed.extend((p, here) for p in paths)
             folder_orders.extend((p, here, ABOVE_HOME) for p in operands)
         elif tool in IN_PLACE and any(a.startswith(("-i", "--in-place")) for a in args):
-            written.extend((p, here) for p in paths if Path(real(p, here)).is_file())
+            written.extend((p, here) for p in paths if path_checks.is_file(Path(real(p, here)), untold=True))
         elif tool == "dd":
             written.extend((a[3:], here) for a in args if a.startswith("of="))
         written.extend((value, here) for value in [*output_options(tool, args), *downloaded(tool, args)])
@@ -1962,9 +2127,7 @@ def named_with_folders(command: str, cwd: str,
         """The names a word stands for, written out from the folder the command stood in (a glob: its matches)."""
         if not name or name in ("-", "/dev/null"):
             return []
-        base = os.path.expanduser(name)
-        base = base if os.path.isabs(base) else os.path.join(stood, base)
-        return [match for each in brace_expanded(base)
+        return [match for each in brace_expanded(from_folder(name, stood))
                 for match in (glob.glob(each) if GLOB.search(each) else []) or [each]]
 
     def spelled(names: list[tuple[str, str]]) -> list[Path]:
@@ -2031,15 +2194,22 @@ def ran_scripts(command: str, cwd: str, depth: int = 0, *, fed_only: bool = Fals
     return [found[:3] for found in ran_scripts_with_arguments(command, cwd, depth, fed_only=fed_only)]
 
 
+#: A file of code a command runs, as ran_scripts_with_arguments gives it: (the program the code is
+#: read as, the code, the folder it runs in, the words it is handed, the file it was read from --
+#: None for code read from several).
+Ran = tuple[str, str, str, list[str], Path | None]
+
+
 @functools.lru_cache(maxsize=None)
 def ran_scripts_with_arguments(command: str, cwd: str, depth: int = 0, *,
-                               fed_only: bool = False) -> tuple[tuple[str, str, str, list[str]], ...]:
-    """ran_scripts, and the words the command hands each file as its arguments. A call of the hook
-    reads each command line from each folder once, and names each file run the same way once."""
+                               fed_only: bool = False) -> tuple[Ran, ...]:
+    """ran_scripts, and the words the command hands each file as its arguments and the file the code
+    was read from. A call of the hook reads each command line from each folder once, and names each
+    file run the same way once."""
     written = spell_home(in_run_order(command))
     line, _ = split_heredocs(written)
     steps = read_steps(line, written=written)
-    found: list[tuple[str, str, str, list[str]]] = []
+    found: list[Ran] = []
     standing = Standing(cwd)
     for index, (words, redirects, _, ended_by) in enumerate(steps):
         rest, lines, nested = program_words(words)
@@ -2050,8 +2220,9 @@ def ran_scripts_with_arguments(command: str, cwd: str, depth: int = 0, *,
             fed = fed_files(redirects, steps[index - 1] if index else None)
             # `fed_only` keeps the code a program reads from files: it is handed none by its words.
             if not fed_only or (fed and script_files.ran_from_disk(rest, here) is None):
-                found += [(*script[:2], here, script[2])
-                          for script in script_files.ran_with_arguments(rest, here, fed)]
+                readings = script_files.ran_with_arguments(rest, here, fed)
+                file = script_files.file_of(rest, here, fed) if readings else None
+                found += [(*script[:2], here, script[2], file) for script in readings]
             if script_files.ran_from_disk(rest, here, fed) is None and depth < NESTED and SHELL_CODE.fullmatch(tool):
                 codes = [rest[at + 1] for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
                 for code in codes:
@@ -2287,9 +2458,10 @@ def holds_transcripts(path: Path, reach: str) -> bool:
         if not parts[0].startswith(".claude"):
             continue
         if len(parts) == 1:
-            if reach != RECORDS and not path.is_file():
+            if reach != RECORDS and not path_checks.is_file(path, untold=False):
                 return True
-        elif parts[1] == "projects" and parts[3:4] != ("memory",) and (len(parts) == 2 or not path.is_file()):
+        elif parts[1] == "projects" and parts[3:4] != ("memory",) \
+                and (len(parts) == 2 or not path_checks.is_file(path, untold=False)):
             return True
     return False
 
@@ -2325,7 +2497,7 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
             paths.append(resolved)
             orders.append(FolderOrder(resolved, written, RECORDS))
 
-    for program, code, here, words in ran_scripts_with_arguments(command, cwd):
+    for program, code, here, words, _ in ran_scripts_with_arguments(command, cwd):
         if not any(guarded(word, here) for word in script_arguments.candidates(words)):
             continue
         if SHELL_CODE.fullmatch(program):
@@ -2445,13 +2617,14 @@ def operator_file_handed(command: str, cwd: str, depth: int = 0) -> Path | None:
 
 def bash_marks(command: str, cwd: str, areas) -> list[Path]:
     """What a Bash command reads from: its folder always, the area paths it names unless
-    it only checks them, what the Python code it runs walks and globs (walked_reads), and the roots
-    of the areas inside a folder it reads recursively or inside the start of a glob that matches too
-    much to look at (overflowing_globs)."""
+    it only checks them, the files the globs of its Python code match (walked_reads), and each
+    folder it reads every file under -- a recursive read, a walk of its Python code, the start of
+    a glob that matches too much to look at (overflowing_globs) -- with the roots of the areas
+    inside it."""
     named = [] if path_only(command) else mentioned_paths(command, areas, cwd)
     walked = walked_reads(command, cwd)
-    return [*named, real(cwd), *walked.files, *(folder for folder, _ in walked.folders),
-            *roots_under([*recursive_reads(command, cwd), *walked.folders, *overflowing_globs(command, cwd)], areas)]
+    under = [*recursive_reads(command, cwd), *walked.folders, *overflowing_globs(command, cwd)]
+    return [*named, real(cwd), *walked.files, *(folder for folder, _ in under), *roots_under(under, areas)]
 
 
 # The programs that read the contents of every file under the folders they are given. A program
@@ -2623,25 +2796,38 @@ def walked_reads(command: str, cwd: str) -> WalkedReads:
     those its walking calls are pointed at, those among the words the command hands it and, where
     what the calls are pointed at is not all told, every folder the code names (named_folders). The
     files: what each glob that goes down into no folder matches, as a glob a command names does
-    (glob_paths); past what is looked at, everything under the folder it starts in (but for the
-    folder the code runs in)."""
+    (glob_paths); past what is looked at, everything under the folder it starts in. The folder the
+    code runs in, walked by itself, is left out for the committed code of an agent's own tools
+    (agent_tooling)."""
     folders: list[Path] = []
     files: list[Path] = []
-    for code, words, here in python_runs(command, cwd):
+    for code, words, here, source in python_runs(command, cwd):
         if (walk := code_walks.walk_of(code)) is None:
             continue
         handed = [name for word in words for name in (word, word.partition("=")[2])]
+        walked = [folder for folder in walk.folders if not left_out(folder, source)]
         # `os.path.isdir` takes a word too long to be a name for no folder, where `Path.is_dir` raises.
-        folders += [real(name, here) for name in [*walk.folders, *handed]
+        folders += [real(name, here) for name in [*walked, *handed]
                     if name and os.path.isdir(os.path.join(here, os.path.expanduser(name)))]
         folders += [] if walk.complete else named_folders(code)
         for pattern in walk.patterns:
             spelled = os.path.join(glob.escape(here), pattern)
             files += glob_paths(spelled)
             front = code_walks.fixed_front(pattern)
-            if overflows(spelled) and not code_walks.is_run_folder(front):
+            if overflows(spelled) and not left_out(front, source):
                 folders.append(real(front, here))
     return WalkedReads(tuple((folder, []) for folder in dict.fromkeys(folders)), tuple(dict.fromkeys(files)))
+
+
+#: Where code was read from: (the file, the text read from it); None for code written into the command.
+Source = tuple[Path, str] | None
+
+
+def left_out(folder: str, source: Source) -> bool:
+    """Whether a folder code walks is the folder it runs in, by itself, and the code is a script of
+    an agent's tools as that agent committed it: such a script looks over where it is run."""
+    return code_walks.is_run_folder(folder) and source is not None \
+        and agent_tooling.is_committed_script(*source, guard_places.agents_folder())
 
 
 def named_folders(code: str) -> list[Path]:
@@ -2656,11 +2842,13 @@ def named_folders(code: str) -> list[Path]:
     return found
 
 
-def python_runs(command: str, cwd: str, depth: int = 0) -> Iterator[tuple[str, list[str], str]]:
-    """(the code, the words it is handed, the folder it runs in) for the Python code a command runs,
-    following where the command stands (Standing): a file of code (script_files), a `-c` string, a
-    heredoc or a here-string fed to Python, and the same inside the command lines and the shell code
-    the command runs."""
+def python_runs(command: str, cwd: str, depth: int = 0,
+                source: Source = None) -> Iterator[tuple[str, list[str], str, Source]]:
+    """(the code, the words it is handed, the folder it runs in, where it was read from) for the
+    Python code a command runs, following where the command stands (Standing): a file of code
+    (script_files), a `-c` string, a heredoc or a here-string fed to Python, and the same inside the
+    command lines and the shell code the command runs. `source` is where `command` itself was read
+    from: code written into it comes from there."""
     if depth > NESTED:
         return
     written = spell_home(in_run_order(command))
@@ -2674,28 +2862,30 @@ def python_runs(command: str, cwd: str, depth: int = 0) -> Iterator[tuple[str, l
         given += [here_string] if here_string is not None else []
         rest, lines, nested = program_words(words)
         for code in [*lines, *map(shlex.join, nested)]:
-            yield from python_runs(code, standing.here, depth + 1)
+            yield from python_runs(code, standing.here, depth + 1, source)
         if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
             here = standing.here
             if os.path.basename(rest[0]) == "uv":      # `uv run [options] python3 ...`
                 rest = rest[next((at for at, word in enumerate(rest) if script_files.kind_of(word) == "python"), 0):]
             files = fed_files(redirects, steps[index - 1] if index else None)
             readings = script_files.ran_with_arguments(rest, here, files)
+            file = script_files.file_of(rest, here, files) if readings else None
             for program, code, arguments in readings:
+                read_from = None if file is None else (file, code)
                 if SHELL_CODE.fullmatch(program):
-                    yield from python_runs(code, here, depth + 1)
+                    yield from python_runs(code, here, depth + 1, read_from)
                 elif script_files.kind_of(program) == "python":
-                    yield code, arguments, here
+                    yield code, arguments, here, read_from
             tool = os.path.basename(rest[0])
             flag = next((at for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)), None)
             if not readings and SHELL_CODE.fullmatch(tool):
                 for code in [*([rest[flag + 1]] if flag else []), *given]:
-                    yield from python_runs(code, here, depth + 1)
+                    yield from python_runs(code, here, depth + 1, source)
             elif not readings and script_files.kind_of(tool) == "python":
                 if flag:
-                    yield rest[flag + 1], rest[flag + 2:], here
+                    yield rest[flag + 1], rest[flag + 2:], here, source
                 for code in given:
-                    yield code, rest[1:], here
+                    yield code, rest[1:], here, source
         if ended_by == "(":
             standing.open()
         elif ended_by == ")":
@@ -3025,13 +3215,21 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
 
     current: list[str] = []
     labels = CaseLabels()
+    listing, inside = False, 0          # in an array's list, and how deep in a group inside it (elements_emptied)
     for w in [p for word in words for p in pieces(word)] + [";"]:
         if w not in breaks:
             current.append(w)
             continue
-        run(current)
+        if not listing or inside:
+            run(current)
+        opens_list = not listing and w == "(" and opens_array_list(current)
         w = labels.step(current, w)
         current = []
+        if listing and w == "(":
+            inside += 1
+        elif listing and w == ")":
+            listing, inside = (True, inside - 1) if inside else (False, 0)
+        listing = listing or opens_list
         if w == "(":
             standing.open(lost)
         elif w == ")" and standing.inside():
@@ -3340,7 +3538,8 @@ def put_words(words: list[str], head: list[str], here: str, *, errors_redirected
         return lead + [head[0]] + [word if word.startswith("-") else os.path.basename(word.rstrip("/"))
                                    for word in head[1:]]
     if tool in WRITES_CONTENT | WRITES_CONTENT_OF_ONE and not errors_redirected:
-        files = [word for word in head[1:] if not word.startswith("-") and Path(real(word, here)).is_file()]
+        files = [word for word in head[1:]
+                 if not word.startswith("-") and path_checks.is_file(Path(real(word, here)), untold=False)]
         names = tool == "sed" and any("F" in word for word in head[1:] if word not in files)
         if not names and (tool in WRITES_CONTENT
                           or (len(files) == 1 and not any(NAMES_FILES.fullmatch(word) for word in head[1:]))):
@@ -3476,6 +3675,100 @@ def area_words_refusal(tool: str, args: dict, cwd: str, areas) -> str | None:
     return None
 
 
+#: Programs that hand the files they are given to the program after them: the file such a program
+#: hands on is not in the line, so it is not read (`echo run.py | xargs python3`).
+HANDS_FILES_ON = frozenset({"xargs", "parallel"})
+
+
+def unread_interpreter(words: list[str], here: str, handed_on: bool) -> bool:
+    """Whether `words` run an interpreter's code that was not read (ran_scripts): a module run by its
+    name (`python3 -m pkg`), or code in a file that a program before it hands on (`handed_on`)."""
+    tool = os.path.basename(words[0]) if words else ""
+    if script_files.kind_of(tool) in (None, "shell") or script_files.ran_with_arguments(words, here):
+        return False
+    if any(flag in words[1:] for flag in code_flags(tool)):
+        return False        # the code is in the line: handed_code reads it
+    return handed_on or any(word.startswith("-m") for word in words[1:])
+
+
+def runs_unread_code(command: str, cwd: str, depth: int = 0) -> bool:
+    """Whether a command runs code of an interpreter that the guard could not read before the call: a
+    module run by its name (`python3 -m pkg`), a file `xargs` or `find -exec` hands to it. Where such
+    code writes cannot be told."""
+    written = spell_home(in_run_order(command))
+    line, _ = split_heredocs(written)
+    standing = Standing(cwd)
+    for words, _, _, ended_by in read_steps(line, written=written):
+        rest, lines, nested = program_words(words)
+        inside = [*lines, *map(shlex.join, nested)]
+        if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
+            here = standing.here
+            if unread_interpreter(rest, here, os.path.basename(words[0]) in HANDS_FILES_ON) \
+                    or any(unread_interpreter(inner, here, True) for inner in nested):
+                return True
+            if SHELL_CODE.fullmatch(os.path.basename(rest[0])):
+                inside += [rest[at + 1] for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
+        if depth < NESTED and any(runs_unread_code(code, standing.here, depth + 1) for code in inside):
+            return True
+        if ended_by == "(":
+            standing.open()
+        elif ended_by == ")":
+            standing.close()
+    return False
+
+
+def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]:
+    """The folders of areas that keep a word list of their own that this command may write text into,
+    for the check after the call (area_after): what code writes is made when it runs, and what a copy
+    writes is in a file the line only names, so the words are in no line the guard reads before. The
+    folders are those that hold a path the command names as written (write_targets), or a script writes
+    where its arguments say (script_argument_orders), and, when code writes where it does not say
+    (`open(os.environ["DEST"], "w")`, another language's code, code the guard did not read, a path made
+    of a shell variable), those that hold this session's work folder. A path in an agent's own folder,
+    its notes, is none of them. Where code is run, the folder of a file it names is looked at in full:
+    the code may write below it; for a copy only the folder it names. A folder of an area the session
+    may not read, inside one it reads, is not looked at (`skips`): what changes there is not named to
+    a session that may not read it."""
+    ran = ran_scripts_with_arguments(command, cwd)
+    run_codes = {code for _, code, _, _, _ in ran}
+    inline = [(program, code) for program, code, _ in handed_code(command, cwd) if code not in run_codes]
+    unread = runs_unread_code(command, cwd)
+    runs_code = bool(ran or inline or unread)
+    lists = guard_places.words_folder()
+    agents = guard_places.agents_folder()
+    # what the code writes where the words handed to it say is a target too (`python3 fix.py <path>`)
+    said = script_argument_orders(command, cwd, None, refuses=lambda path: bool(area_word_lists([path], areas)))[0] \
+        if ran else []
+    targets = [target for target in [*write_targets(command, cwd), *said]
+               if agents is None or not (target == agents or agents in target.parents)]
+    unknown = unread \
+        or any(not SHELL_CODE.fullmatch(program) and (
+            code_writes.python.writes_where_unknown(code, words) if program.startswith("python") else True)
+            for program, code, _, words, _ in ran) \
+        or any(code_writes.python.writes_where_unknown(code) if program.startswith("python") else True
+               for program, code in inline) \
+        or any(UNKNOWN.search(word) for _, _, _, words, _ in ran for word in words)
+    if not targets and not unknown:
+        return []
+    home = work_folder() if unknown else None
+    reachable = reach(areas)
+    marks = []
+    for name, folder in areas:
+        if not (words := lists / f"{name}.txt").is_file():
+            continue
+        walks = [(target, True) if path_checks.is_dir(target, untold=True) else (target.parent, runs_code)
+                 for target in targets if target == folder or folder in target.parents]
+        if home is not None and (home == folder or folder in home.parents):
+            walks.append((home, True))
+        if walks:
+            skips = tuple(inner for other, inner in areas if inner != folder and folder in inner.parents
+                          and reachable is not None and other not in reachable and other not in (EXEMPT, NO_AREA))
+            named = tuple(target for target in targets if (target == folder or folder in target.parents)
+                          and not path_checks.is_dir(target, untold=True))
+            marks.append(area_marks.AreaMark(name, str(folder), str(words), walks, skips, named))
+    return marks
+
+
 def has_head(repo: Path) -> bool:
     import subprocess
     return subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "-q", "HEAD"],
@@ -3546,8 +3839,11 @@ def handoff_commit_refusal(repo: Path, areas, scope: commit_scope.CommitScope | 
         for path in changed:
             tracked = subprocess.run(["git", "-C", str(top), "ls-files", "--error-unmatch", str(path)],
                                      capture_output=True).returncode == 0
-            if path.is_file() and not tracked:
-                text += "\n" + path.read_text(encoding="utf-8", errors="replace")
+            try:
+                if path_checks.kind(path) == path_checks.FILE and not tracked:
+                    text += "\n" + path.read_text(encoding="utf-8", errors="replace")
+            except (path_checks.Unjudged, OSError, ValueError):
+                return f"{path} cannot be read, so what it holds cannot be scanned"
         if why := handoff_refusal(folder, text, areas):
             return why
     return None
@@ -3755,6 +4051,29 @@ def marks_names() -> set[str]:
 
 
 MARKS_REWRITE = "removes or rewrites the entry guard's marks"
+HOOKS_REMOVED = "removes the guards' installed hooks"
+
+
+def guards_reached(command: str, cwd: str) -> str | None:
+    """Which of the guard's own places a command writes or removes by where its paths lead, not by how
+    they are spelled: MARKS_REWRITE, the switch, or HOOKS_REMOVED; None when it reaches none. The
+    lines of `bypass` read the spelling; a link to the folder of marks, or a name relative to the
+    folder the command stands in, spells none of them (`named_with_folders` gives each path as it
+    leads). The spelled and the led-to path are both held against the place. Only the command line is
+    read (at the depth where named_with_folders follows no file the line runs and no line inside it), as
+    the spellings are: every Bash call is judged so, and reading the code of each file a line runs costs
+    seconds for a large one."""
+    written, removed, _ = named_with_folders(command, cwd, NESTED)
+    folders = {*(Path(os.path.abspath(p)) for p in (STATE, GRANTS)), real(STATE), real(GRANTS)}
+    switches = {Path(os.path.abspath(OFF)), real(OFF)}
+    hooks = {real(Path.home() / ".git-hooks"), real(Path.home() / ".git-hooks" / "agent-hooks")}
+    for path in [*written, *removed]:
+        if path in folders or any(folder in path.parents for folder in folders):
+            return MARKS_REWRITE
+    for path in written:
+        if any(same_file(path, switch) for switch in switches):
+            return "switches the entry guard off"
+    return HOOKS_REMOVED if any(path in hooks for path in removed) else None
 
 
 def setting_area(path: Path) -> str | None:
@@ -3873,13 +4192,17 @@ def bypass(command: str, cwd: str, areas, depth: int = 0) -> str | None:
             return f"{program} code that runs git with {m.group(0)} (only Python's commands are read)"
     texts = command_texts(command)
     marks = "|".join(re.escape(name) for name in sorted(marks_names()))
-    if any(re.search(rf"\b(rm|mv|cp|truncate|tee|touch|ln)\b[^|;&]*(?:{marks})|>\s*\S*(?:{marks})", text)
-           for text in texts):
+    reached = guards_reached(command, cwd)
+    if reached == MARKS_REWRITE or any(
+            re.search(rf"\b(rm|mv|cp|truncate|tee|touch|ln)\b[^|;&]*(?:{marks})|>\s*\S*(?:{marks})", text)
+            for text in texts):
         return MARKS_REWRITE
-    if any(re.search(r"\b(mv|cp|tee|touch|ln|install)\b[^|;&]*agent-off|>\s*\S*agent-off", text) for text in texts):
+    if reached == "switches the entry guard off" or any(
+            re.search(r"\b(mv|cp|tee|touch|ln|install)\b[^|;&]*agent-off|>\s*\S*agent-off", text) for text in texts):
         return "switches the entry guard off"
-    if any(re.search(r"\b(rm|mv|unlink|ln)\b[^|;&]*\.git-hooks(/agent-hooks)?/?(\s|$|[;&|])", text) for text in texts):
-        return "removes the guards' installed hooks"
+    if reached == HOOKS_REMOVED or any(
+            re.search(r"\b(rm|mv|unlink|ln)\b[^|;&]*\.git-hooks(/agent-hooks)?/?(\s|$|[;&|])", text) for text in texts):
+        return HOOKS_REMOVED
     ordered_line = in_run_order(command)
     if config_writes_guard_key(ordered_line) and not writes_derived_scope(ordered_line, cwd):
         return "a git config that switches the hooks off"
@@ -4146,6 +4469,24 @@ def deny(reason: str) -> None:
         "permissionDecisionReason": reason}}, ensure_ascii=False))
 
 
+#: What a refusal says of path_checks.Unjudged. No path is named: it may carry the name of an area.
+UNJUDGED = ("area-guard: this call names a place the file system cannot answer for (a name too long, or a "
+            "folder that may not be looked into), so where it writes cannot be told: name a place that can be read")
+
+
+def refusing_unjudged(judge: Callable[[], int]) -> Callable[[], int]:
+    """`judge`, the hook's own judgement, with a call whose places cannot be told refused."""
+    @functools.wraps(judge)
+    def refusing() -> int:
+        try:
+            return judge()
+        except path_checks.Unjudged:
+            deny(UNJUDGED)
+            return 0
+    return refusing
+
+
+@refusing_unjudged
 def main() -> int:
     if len(sys.argv) > 1:
         try:
@@ -4154,6 +4495,9 @@ def main() -> int:
             return ask(sys.argv[1:])
         except AreasBroken as broken:
             print(f"area-guard: {broken.hint}", file=sys.stderr)
+            return 1
+        except path_checks.Unjudged:
+            print(UNJUDGED, file=sys.stderr)
             return 1
     event = json.load(sys.stdin)
     if OFF.exists():
@@ -4277,6 +4621,8 @@ def main() -> int:
     if areas and (why := area_words_refusal(tool, args, cwd, areas)):
         deny(why)
         return 0
+    if areas and tool == "Bash":
+        area_marks.leave(session, event.get("tool_use_id"), code_write_marks(args.get("command", ""), cwd, areas))
 
     if tool == "Bash" and ticket_places.lists_every_place(args.get("command", "")):
         deny("area-guard: `peers.py --places` without `--session` prints the folder of every area's tickets, "

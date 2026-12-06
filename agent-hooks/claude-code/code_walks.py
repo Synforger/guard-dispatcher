@@ -4,17 +4,18 @@ walked_reads): such a folder is read as every file under it, as a folder given t
 A call that goes down into folders (`os.walk`, `os.fwalk`, a path's `walk` and `rglob`,
 `shutil.copytree`, `shutil.make_archive`, a recursive `glob.glob`) walks whatever the code does with
 what it finds. A call that lists one level (`os.listdir`, `os.scandir`, `iterdir`, a glob) walks
-when the code also reads what files hold (an `open`, `read_text`, `read_bytes`, a copy of a file):
-alone it gives names.
+when the code goes down with it, pointing a listing at what a listing gave (nested_listings), or
+when the code also reads what files hold (an `open`, `read_text`, `read_bytes`, a copy of a file, a
+call that opens a document, a program it starts): alone it gives names.
 
 What is walked is what those calls are pointed at, composed from what the code holds (path_values):
 the folder handed to the call, the path a method is called on. A glob that goes down (a `**` in its
 pattern, `recursive=`) walks the folder it starts in (its fixed front: what stands before its first
 glob character). One that does not go down walks no folder: its pattern is given, for the caller to
-match against the files, as a glob a command names is. The folder the code runs in, walked by itself
-(`.`, `Path.cwd()`), is not counted. Where what a call is pointed at cannot be composed, or a walking
-call is handed on without being called, what the code walks is not all told, and the caller judges
-by every folder the code names as well.
+match against the files, as a glob a command names is. The folder the code runs in is given as any
+other (`.`, `Path.cwd()`: `is_run_folder` tells it). Where what a call is pointed at cannot be
+composed, or a walking call is handed on without being called, what the code walks is not all told,
+and the caller judges by every folder the code names as well.
 
 The code is read as a syntax tree, so an imported name is the call it stands for (`from os import
 walk`) and another module's function of the same name is not (`ast.walk`). Code that does not parse
@@ -30,6 +31,7 @@ import warnings
 from collections.abc import Iterable
 from typing import NamedTuple
 
+import nested_listings
 import path_values
 
 DESCENDING = frozenset({"os.walk", "os.fwalk", "shutil.copytree", "shutil.make_archive"})
@@ -37,8 +39,18 @@ DESCENDING_METHODS = frozenset({"walk", "rglob"})
 GLOBS = frozenset({"glob.glob", "glob.iglob"})
 LISTING = frozenset({"os.listdir", "os.scandir"}) | GLOBS
 LISTING_METHODS = frozenset({"iterdir", "glob"})
-#: Calls that read what a file holds, besides every function and method named `open`.
-READING = frozenset({"open", "shutil.copy", "shutil.copy2", "shutil.copyfile"})
+#: Calls that read what a file holds, besides every function and method named `open`: the copies of a
+#: file, the calls that open a document, a table or an archive, and those that start a program, which
+#: may be handed the files to read.
+READING = frozenset({
+    "open", "shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.copyfileobj",
+    "openpyxl.load_workbook", "pptx.Presentation", "docx.Document", "sqlite3.connect", "json.load",
+    "csv.reader", "csv.DictReader", "pypdf.PdfReader", "zipfile.ZipFile",
+    "subprocess.run", "subprocess.Popen", "subprocess.call", "subprocess.check_call", "subprocess.check_output",
+    "subprocess.getoutput", "subprocess.getstatusoutput", "os.system", "os.popen",
+})
+#: The names calls that read begin with (`pandas.read_csv`, `pd.read_excel`).
+READING_PREFIXES = ("pandas.read_", "pd.read_")
 READING_METHODS = frozenset({"open", "read_text", "read_bytes"})
 #: Calls that move the code, after which a relative path is not read from where the command stands.
 MOVING = frozenset({"os.chdir", "contextlib.chdir"})
@@ -102,11 +114,12 @@ def walk_of(code: str) -> Walk | None:
         methods.update([method] if method else [])
         named.append((node, function, method))
     recursive = any(values.dotted(call.func) in GLOBS and _recurses(call) for call in calls)
-    if not _walks(functions, methods, recursive):
+    descends = nested_listings.goes_down(tree, lambda node: _lists(node, values, imported))
+    if not (descends or _walks(functions, methods, recursive)):
         return None
-    reads = _reads(functions, methods)
-    walking = DESCENDING | GLOBS | (LISTING if reads else frozenset())
-    walking_methods = DESCENDING_METHODS | (LISTING_METHODS if reads else frozenset())
+    every_level = descends or _reads(functions, methods)      # a listing of one level walks too
+    walking = DESCENDING | GLOBS | (LISTING if every_level else frozenset())
+    walking_methods = DESCENDING_METHODS | (LISTING_METHODS if every_level else frozenset())
     called = {id(call.func): call for call in calls}
     folders: list[str] = []
     patterns: list[str] = []
@@ -119,7 +132,7 @@ def walk_of(code: str) -> Walk | None:
         if call is None:
             complete = False          # handed on as a value: what it is pointed at is not in the code
             continue
-        if function in GLOBS and not reads and not _recurses(call):
+        if function in GLOBS and not every_level and not _recurses(call):
             continue                  # a glob that gives names, in code whose other glob goes down
         found = _pointed_at(call, function, method, values)
         pointed += 1
@@ -128,8 +141,7 @@ def walk_of(code: str) -> Walk | None:
         complete = complete and found.complete
     if functions & MOVING:
         complete = complete and all(os.path.isabs(path) for path in [*folders, *patterns])
-    return Walk(tuple(dict.fromkeys(folder for folder in folders if not is_run_folder(folder))),
-                tuple(dict.fromkeys(patterns)), complete and pointed > 0)
+    return Walk(tuple(dict.fromkeys(folders)), tuple(dict.fromkeys(patterns)), complete and pointed > 0)
 
 
 def running_code(code: str) -> str:
@@ -171,7 +183,19 @@ def _walks(functions: set[str], methods: set[str], recursive: bool) -> bool:
 
 def _reads(functions: set[str], methods: set[str]) -> bool:
     return bool(functions & READING or methods & READING_METHODS
-                or any(name.endswith(".open") for name in functions))
+                or any(name.endswith(".open") or name.startswith(READING_PREFIXES) for name in functions))
+
+
+def _lists(node: ast.AST, values: path_values.PathValues, imported: dict[str, str]) -> bool:
+    """Whether a name or an attribute stands for a call that lists folders."""
+    if isinstance(node, ast.Name):
+        return imported.get(node.id) in LISTING | DESCENDING
+    if not isinstance(node, ast.Attribute):
+        return False
+    name = values.dotted(node)
+    if name is None or name.startswith("pathlib."):
+        return node.attr in LISTING_METHODS | DESCENDING_METHODS
+    return name in LISTING | DESCENDING
 
 
 def _pointed_at(call: ast.Call, function: str | None, method: str | None,

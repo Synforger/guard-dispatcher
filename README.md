@@ -662,12 +662,26 @@ step earlier, before each tool call, from the same `areas.txt`:
   - a line of a heredoc or here-string fed to anything else, which may list
     files (`xargs cat`, `while read f`).
 
+  A relative name counts as the absolute one does, read from the folder the
+  command stands in when it reaches the word (`cd`, `pushd` / `popd` move it;
+  a `( … )` subshell gives the place back): a word, what follows an option, a
+  variable or an upload in a
+  word (`--file=a`, `-d @a`, `rev:a`), a brace or a glob, a whole string of
+  code written into the command or of the shell code it runs, and a line fed
+  to a program. It counts only where it names something that is there now, so a
+  word that is no path names nothing. What a walk holds the names it meets
+  against (`--exclude`, `--include`, `find -name` / `-path`, a `case`
+  label) is no name, and neither is a relative string of a script file in
+  another language than the shell's, or a relative name in the shell code of a
+  script of an agent's own tools as committed (below).
+
   A path inside a sentence is text, and names nothing: a commit message, a
   line of a note being written, a replacement string (`"the format is kept in
   <path> now"`). Nothing opens it, so writing about an area is not reading it.
 
-  A read that walks a folder reads inside every area whose root lies under
-  it: a recursive `grep` (`-r`, `-R`, `--recursive`), `rg` / `ag` / `ack`, a
+  A read that walks a folder reads inside the areas the folder lies in and
+  every area whose root lies under it: a recursive `grep` (`-r`, `-R`,
+  `--recursive`), `rg` / `ag` / `ack`, a
   `find` that runs a command on what it finds (`-exec`, `-ok`, or `| xargs`),
   a recursive copy (`cp -R`, `rsync`, `tar`, `zip -r`), and a `Grep` call,
   each on the folders it is given or on its working directory. A relative
@@ -687,8 +701,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   here-string fed to Python). It walks when it goes down into folders (`os.walk`,
   `os.fwalk`, a path's `walk` or `rglob`, `shutil.copytree`, `shutil.make_archive`,
   a glob with `**` or `recursive=True`), or lists one level (`os.listdir`,
-  `os.scandir`, `iterdir`) or globs and also reads what files hold (`open`,
-  `read_text`, `read_bytes`, `shutil.copy`): a listing of names alone reads no
+  `os.scandir`, `iterdir`) or globs and then either goes down with it, pointing
+  a listing at what a listing gave, or also reads what files hold (`open`,
+  `read_text`, `read_bytes`, a copy of a file, a call that opens a document, a
+  table or an archive such as `openpyxl.load_workbook`, `pandas.read_*` or
+  `zipfile.ZipFile`, or one that starts a program, `subprocess.run`): a listing
+  of names alone, one level from folders the code names, reads no
   area. The folders are those the walking calls are pointed at, put together from
   what the code holds (strings, the home folder, `Path(...)`, `os.path.join`,
   `joinpath`, `/`, the default behind an environment variable, and the values its
@@ -697,7 +715,17 @@ step earlier, before each tool call, from the same `areas.txt`:
   code only builds other paths from is not one. A glob that goes down counts the
   folder it starts in; one that does not is matched against the files, as a glob a
   command names is. The folder the code runs in, walked by itself (`.`,
-  `Path.cwd()`), is not counted, unless the command hands it to the code. Where a
+  `Path.cwd()`), counts as any other, but for a script of an agent's own tools:
+  a file under `<platform>/agents/<agent>/.tooling/` whose code is what the
+  agent's repository holds for it at `HEAD`. Such a script looks over where it
+  is run: the walk its Python code makes of that folder is not counted, nor are
+  the relative names its shell code writes (an absolute or home path it names
+  counts). A script changed since, one the repository does not hold, one the
+  same command writes to and code written into the command are no such script,
+  and a folder the command hands the code counts either way. A script the command writes and then
+  runs is read as what it has written, and its relative strings count as those of code written
+  into the command do (`cat > r.py <<'PY' … open('projects/a/plan.txt') … PY` and `python3 r.py`); one
+  already in a file is not, as said above. Where a
   folder walked cannot be put together (`sys.argv`, `__file__`, what a call
   returns), every folder the code names standing by itself counts too (not in a
   comment or a docstring). Not read: what a module the code imports walks, and code
@@ -818,6 +846,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   Clearing the marks, creating the off switch and removing the hooks are read one command at a
   time, a command line handed on (`eval`, a shell's `-c` string, a heredoc fed to a shell) as
   commands of its own; the text of a heredoc fed to anything else is none.
+  The three are also held by where a command's paths lead, not only by how it spells them: a
+  link to the folder of marks, to the switch or to the folder of the installed hooks, and a name
+  relative to the folder the command stands in (its working folder, a `cd`, `env -C`), written,
+  copied over or removed, count as the full path does. A link a command makes and then goes
+  through in the same line is not followed.
   A command line that Python code runs (code written into the command or handed to it in a
   file: `subprocess`, `os.system`, `os.exec*`, `os.spawn*`, with the variables an `env=` mapping
   sets) is held to the same. So is a call that runs a command (or one made by name: `exec`,
@@ -897,7 +930,43 @@ step earlier, before each tool call, from the same `areas.txt`:
   (sent to the background, a trap, a function, an `exec` that opens a file) is read whole. A word of
   the list is refused before it is written, with the words it met. A file in an agent's own folder
   (`<platform root>/agents/…`) is the agent's notes and is not held to it. What a program reads
-  from elsewhere and writes is not seen.
+  from elsewhere and writes is not seen before the call, so a command that runs code (a script from
+  a file, `python3 -c`, a heredoc fed to an interpreter, a module run by its name, a file `xargs` or
+  `find -exec` hands to an interpreter) or copies a file there (`cat notes > file`, `cp`, `tee`) that
+  may write into such a folder is looked at after it: the same hook that judges the files left for
+  the operator (`handed.py`) reads the files that changed during the call, in the places the call
+  may have written to, for the words of that area's list, and tells the agent which files hold them
+  and in which list (the words themselves are not printed). The files stay where they are. The
+  notice says that files changed during the call, not that its code wrote them: another hand may
+  have changed them at the same time. Here a file has changed when its modification time or its change
+  time lies in the call, so a file renamed in, copied with its old time kept, or set back to an old
+  one is told as well (a file left for the operator is judged by its modification time alone: the
+  operator who opens, renames or gives another mode to a file they were handed has not written it).
+  The places are the folder a path the command names as written (or a script is
+  handed as its destination) is, in full; the folder of a file it names, with all that is under it
+  where code runs and only the files in it for a copy; and, when the code writes where it does not
+  say (`open(os.environ["DEST"], "w")`, a path it reads from a file, another language's code), or
+  where it was not read (a module run by its name, a file `xargs` hands on, a destination made of a
+  shell variable, a module that is not of the standard library or a write through a file
+  descriptor), the session's work folder (`GUARD_WORK_FOLDER`) in full, when that lies in such a
+  folder. Code that uses the standard library alone and names where it writes is looked at there
+  only. A folder of an area the session may not read, inside an area it reads, is never looked at,
+  and none of its files is named. A call with no such code and no such path leaves no mark and costs
+  nothing after it: no folder is walked. The whole look, the walk of the places and the scan of what
+  it found, takes at most four seconds (the walk two of them); a call that wrote more files than the
+  scan holds in that time is told how many of the files that changed were held to the list and that
+  the rest were not looked at, rather than that it was clean. The scan takes the files in this order:
+  those the command names as written, then the rest of the files the call changed, the newest first,
+  then those an earlier look of the session did not reach. A walk that was cut off is told once to a
+  session for the same places; a scan that was cut off before the call's own files were all held is
+  told at every call it happens in, with its numbers. The files a scan did not reach are kept for the
+  session and the area (20,000 files at most, the newest kept), and the session's next call that
+  leaves a mark on that area holds them in the time its own files leave: a word found in one is told,
+  and running out of time before them is not. A kept file that has changed since is held as that
+  call's own when that call's walk finds it, and stays kept when it does not. A word found in a file is
+  told each time. Each change of a file is told once. What a command leaves running
+  (`python3 slow.py &`) writes after its own call has ended: it is not seen by that call, nor by a
+  call that looks at no such place, but by the next call that leaves a mark on the same place.
 - On every machine too, the agent writes nothing in the guard's settings folder
   (`~/.config/guard/`: `areas.txt`, `allow.txt`, `background.txt`, `ignore.txt`,
   `patterns/`, `destinations.txt`, `orders.txt`, `handoff.txt`, and a file put there tomorrow),
@@ -1031,6 +1100,14 @@ step earlier, before each tool call, from the same `areas.txt`:
   there. `doctor.sh` tells in a line when a copy differs from the clone, or a
   settings entry does not run the hook inside it. The operator's switch (below)
   passes every call all the same.
+- **A path nobody can answer for** (a name longer than the file system holds, a
+  folder that may not be looked into) is no failure of the guard: each judgement
+  that asks about it takes the answer that holds the call to more
+  (`path_checks.py`). A write or a commit whose repository cannot be told is
+  refused, and so is `may-write` of it; a file to send counts as one that cannot
+  be scanned; a word that may name it stays held to the word lists. A command
+  that only reads it is judged as before. A browser call whose address cannot be
+  read is refused, whatever the destinations declare.
 - **An `areas.txt` that cannot be read**, the machine's or one an area keeps
   (`areas/<area>/areas.txt`), is such a failure: where the boundaries are is
   not known, so only reading calls pass. An `Edit` or a `Write` of an
@@ -1209,7 +1286,24 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   files `find -exec` is handed, or what the shell writes to `/dev/tcp/<host>/<port>` —
   cannot be scanned and is
   refused when it goes to a declared destination; write it to a file and send the file
-  instead. A `$` inside single quotes is sent as written (the remote shell fills it in),
+  instead. A relative file name, in `curl` and in every command below, is looked for in
+  every folder the command may stand in: the folder the line starts in, and the folder of each `cd` and
+  `pushd` written before it (`_common/command_folder.py`). A `cd` in a subshell, a pipeline, the
+  background, a function that is not called, or one that fails or does not run does not move the
+  shell that goes on, and the reader does not tell those from one that does, so the folders it has not
+  followed stay in the set. Every file found at that name is scanned, in each of the folders:
+  `cd sub && scp a.tar host:/x/` scans the `a.tar` in `sub` and the one in the start folder, and a
+  line that keeps two files of a name apart by a `cd` is refused when either is private. A name that
+  is in none of them is a file that is not there, and cannot be scanned. A `cd` inside a `$(…)`,
+  backtick or process substitution runs in a shell of its own and moves nothing outside it
+  (`HERE="$(cd "$(dirname "$0")" && pwd)"; scp a.tar host:/x/` sends the start folder's `a.tar`);
+  the commands inside it see it. After a `cd` to a folder only known when the command runs (`cd "$X"`,
+  `cd $(…)`, `cd -`, `popd`) or not there yet, a relative name cannot be scanned; a file of code run by
+  a relative name (`bash run.sh`) is still read in the folders known before that `cd`. The files are
+  read as they are before the line runs, so a file the line writes and then sends is the one already
+  at that name: `cd sub && cp a.txt new.txt && scp new.txt host:/x/` scans only a `new.txt` the start
+  folder holds from before, and passes when that one is clean. A `$` inside
+  single quotes is sent as written (the remote shell fills it in),
   and a variable the command line set to a literal before (`S=/a; ssh h < $S/x`) is
   written out. The command line is read as Bash runs it (`_common/shell_commands.py`):
   a send inside a loop, a condition, a `{ … }` group, a function, a `coproc`, a `$(…)` or
@@ -1219,8 +1313,8 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   or in a command ssh runs on this machine (`-o ProxyCommand=…`, `LocalCommand`, rsync's
   `-e`) is read like one standing alone.
   Other network commands are read the same way: `scp` / `rsync` (the local
-  files copied to a remote host; a folder counts as a file that cannot be
-  scanned), `ssh` / `nc` (the remote command and standard input), `mail` /
+  files copied to a remote host, a host in brackets (`[host]:path`) read as the host; a folder
+  counts as a file that cannot be scanned), `ssh` / `nc` (the remote command and standard input), `mail` /
   `mailx` / `sendmail` (subject, body and attachments, named `mail:<domain>`),
   HTTPie (`http` / `https` / `xh`: request items and uploaded files),
   `websocat` / `wscat` (standard input and the message given to send),
@@ -1429,6 +1523,11 @@ session asks with `--typed-in`:
 python3 ~/.git-hooks/agent-hooks/claude-code/peers.py --to <receiver> --text <file> --typed-in <the session they were typed in>
 # passes only to a session that has read inside each of those areas; scanned like any message besides
 ```
+
+Words that only answer carry no area. A message that is one approving phrase
+or one order phrase of `orders.txt` and nothing else (`はい`, `はい。`, but not
+`はい?` or `はい、ついでに…`) says nothing of the documents, so it passes
+whatever the receiver has read; it is still scanned like any message.
 
 #### Tickets: where a request between sessions is kept
 
@@ -1653,6 +1752,11 @@ The operator has still seen the call they answer, in the tab where they
 answered it, and the block is spent once, there or here. A message without
 the block, from a tab with no confirmed conversation, or from another machine
 takes no order and no yes.
+
+A bare yes is what makes this work between tabs that have read different
+boundaries: asked with `--typed-in`, a message that is only an approving or an
+order phrase is not held back for what the sending tab has read, so the
+client relays it with the operator's words.
 
 #### A message from another machine
 

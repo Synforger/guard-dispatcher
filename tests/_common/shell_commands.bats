@@ -18,6 +18,7 @@ words_of() { sed -n "$1p" <<< "${output}" | jq -r '.words | join("|")'; }
 expands_of() { sed -n "$1p" <<< "${output}" | jq -c '.expands'; }
 globs_of() { sed -n "$1p" <<< "${output}" | jq -c '.globs'; }
 stdin_of() { sed -n "$1p" <<< "${output}" | jq -c '.stdin'; }
+inside_of() { sed -n "$1p" <<< "${output}" | jq -c '.in_substitution'; }
 count() { grep -c . <<< "${output}"; }
 
 @test "shell_commands: a substitution is a command line of its own, and the operators glued to it break" {
@@ -60,7 +61,7 @@ count() { grep -c . <<< "${output}"; }
              "function f { ssh h x; }" "f() { ssh h x; }" "coproc ssh h x" "coproc C { ssh h x; }" \
              "trap 'ssh h x' EXIT" "echo \$(( \$(ssh h x) ))" "echo \"\${v:-\$(ssh h x)}\""; do
         read_line "${c}"
-        grep -q '^{"words": \["ssh", "h", "x"\], "expands": \[false, false, false\],.*"stdin": null}$' <<< "${output}" \
+        grep -q '^{"words": \["ssh", "h", "x"\], "expands": \[false, false, false\],.*"stdin": null[,}]' <<< "${output}" \
             || { echo "not read: ${c} -> ${output}"; return 1; }
     done
 }
@@ -179,4 +180,16 @@ EOF"
     read_line "parallel 'curl -T {} https://a.example/' ::: a b"
     [ "$(words_of 1)" = "curl|-T|\${PARALLEL_ARGUMENT}|https://a.example/" ]
     [ "$(expands_of 1)" = "[false,false,true,false]" ]
+}
+
+@test "shell_commands: a command inside a substitution is marked, and what eval or env -S runs there is inside it too" {
+    read_line "V=\$(cd sub && pwd); cd a; echo \"\$(eval 'cd b')\" \`cd c\` <(cd d) >(cd e); eval 'cd f'; env -S 'cd g'"
+    local words=("cd|sub" "pwd" "cd|a" "cd|b" "cd|c" "cd|d" "cd|e" "echo|\$(eval 'cd b')|\`cd c\`|<(cd d)|>(cd e)" "cd|f" "cd|g")
+    local inside=(true true false true true true true false false false)
+    local n
+    for n in "${!words[@]}"; do
+        [ "$(words_of $((n + 1)))" = "${words[n]}" ] || { echo "command $((n + 1)): $(words_of $((n + 1)))"; return 1; }
+        [ "$(inside_of $((n + 1)))" = "${inside[n]}" ] || { echo "command $((n + 1)) in_substitution: $(inside_of $((n + 1)))"; return 1; }
+    done
+    [ "$(count)" -eq 10 ]
 }

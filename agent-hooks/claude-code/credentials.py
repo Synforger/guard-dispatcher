@@ -10,6 +10,8 @@ import os
 import re
 from pathlib import Path
 
+import path_checks
+
 #: Programs that change a password or a login of the machine whatever their arguments.
 ALWAYS = {
     "passwd", "chpasswd", "smbpasswd", "vncpasswd", "kpasswd", "kinit", "kdestroy",
@@ -604,14 +606,15 @@ def holds_credentials(path: Path, home: Path) -> bool:
         parts = path.relative_to(home).parts
     except ValueError:
         return any(Path(f) == path or path in Path(f).parents for f in MACHINE_FILES)
-    if path.is_file():
+    if path_checks.is_file(path, untold=False):
         return False          # a file is the credential itself or none: its name is no folder of one
     for pattern in HOME_FILES:
         folder = pattern.rsplit("/", 1)[0].split("/") if "/" in pattern else []
         # A part matched by a pattern (`.claude*`) names a folder of credentials only when it is one:
         # `~/.claude.json.bak` matches the name, and is no folder.
         if folder and len(parts) <= len(folder) and all(
-                part == glob or (fnmatch.fnmatchcase(part, glob) and home.joinpath(*parts[:i + 1]).is_dir())
+                part == glob or (fnmatch.fnmatchcase(part, glob)
+                                 and path_checks.is_dir(home.joinpath(*parts[:i + 1]), untold=True))
                 for i, (part, glob) in enumerate(zip(parts, folder))):
             return True
     return not parts
