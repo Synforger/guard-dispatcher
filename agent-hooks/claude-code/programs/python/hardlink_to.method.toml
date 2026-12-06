@@ -1,0 +1,5 @@
+# A path's .hardlink_to(): changes the file or folder it stands for
+call = ".hardlink_to"
+
+[[links]]
+receiver = true

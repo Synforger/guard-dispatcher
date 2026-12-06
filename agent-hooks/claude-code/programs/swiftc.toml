@@ -1,0 +1,5 @@
+# swiftc: writes its output to the file an option names
+names = ["swiftc"]
+
+[[writes]]
+output_options = ["-o"]

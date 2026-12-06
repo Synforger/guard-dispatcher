@@ -1,0 +1,8 @@
+# deno: runs code
+names = ["deno"]
+
+[[code]]
+sends_in_code = true
+
+[[changes_credential]]
+service = true

@@ -1,0 +1,5 @@
+# modal: a service's command line
+names = ["modal"]
+
+[[changes_credential]]
+service = true

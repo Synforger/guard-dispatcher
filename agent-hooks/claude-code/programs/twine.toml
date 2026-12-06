@@ -1,0 +1,5 @@
+# twine: a service's command line
+names = ["twine"]
+
+[[changes_credential]]
+service = true

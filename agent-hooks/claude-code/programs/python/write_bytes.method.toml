@@ -1,0 +1,5 @@
+# A path's .write_bytes(): changes the file or folder it stands for
+call = ".write_bytes"
+
+[[writes]]
+receiver = true

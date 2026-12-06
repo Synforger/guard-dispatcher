@@ -1,0 +1,5 @@
+# gsutil: a service's command line
+names = ["gsutil"]
+
+[[changes_credential]]
+service = true

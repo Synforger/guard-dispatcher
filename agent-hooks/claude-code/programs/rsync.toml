@@ -1,0 +1,24 @@
+# rsync: copies files, over ssh too
+names = ["rsync"]
+
+[[writes]]
+operand = "last"
+remote = true
+
+[[writes]]
+fetch = true
+
+[[walks]]
+operand = "all_but_last"
+recursive_when = "copy"
+options_with_value = [
+  "--exclude", "--files-from", "--include", "--rsh", "-C", "-T", "-e", "-f", "-x",
+]
+
+[[sends]]
+short_options_with_value = "BMTef"
+long_options_with_value = [
+  "--bwlimit", "--chmod", "--chown", "--exclude", "--exclude-from", "--files-from", "--filter",
+  "--include", "--include-from", "--log-file", "--password-file", "--port", "--rsh",
+  "--rsync-path", "--temp-dir", "--timeout",
+]

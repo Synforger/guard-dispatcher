@@ -1,0 +1,5 @@
+# doctl: a service's command line
+names = ["doctl"]
+
+[[changes_credential]]
+service = true

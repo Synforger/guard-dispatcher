@@ -1,0 +1,5 @@
+# age-keygen: makes an age key
+names = ["age-keygen"]
+
+[[changes_credential]]
+always = true

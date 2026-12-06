@@ -1,0 +1,5 @@
+# chpasswd: sets passwords from a list
+names = ["chpasswd"]
+
+[[changes_credential]]
+always = true

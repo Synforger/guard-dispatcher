@@ -1,0 +1,7 @@
+# launchctl: runs a command
+names = ["launchctl"]
+
+[[runs_rest]]
+form = "leading"
+words_taken = 1
+verb = "asuser"

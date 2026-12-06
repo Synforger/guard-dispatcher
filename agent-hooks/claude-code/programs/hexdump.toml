@@ -1,0 +1,6 @@
+# hexdump: prints files as hex
+names = ["hexdump"]
+
+[[reads]]
+operand = "all"
+only = true

@@ -1,0 +1,5 @@
+# ssh-add: adds keys to the ssh agent
+names = ["ssh-add"]
+
+[[changes_credential]]
+read_letters = "LTl"

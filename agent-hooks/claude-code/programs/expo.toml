@@ -1,0 +1,5 @@
+# expo: a service's command line
+names = ["expo"]
+
+[[changes_credential]]
+service = true

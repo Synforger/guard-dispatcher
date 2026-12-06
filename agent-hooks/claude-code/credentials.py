@@ -11,37 +11,8 @@ import re
 from pathlib import Path
 
 import path_checks
+from programs import registry
 
-#: Programs that change a password or a login of the machine whatever their arguments.
-ALWAYS = {
-    "passwd", "chpasswd", "smbpasswd", "vncpasswd", "kpasswd", "kinit", "kdestroy",
-    "kswitch", "ssh-copy-id", "age-keygen",
-}
-
-#: Programs that hand the rest of their words on to another program to run.
-RUNNERS = {"npx", "bunx", "uvx", "pnpx"}
-#: Programs that run the command after a fixed number of their own words, past their options:
-#: `direnv exec <folder> cmd`, `script -q <file> cmd`, `launchctl asuser <uid> cmd`.
-LEADING_RUNNERS = {"direnv": ("exec", 1), "script": (None, 1), "launchctl": ("asuser", 1), "arch": (None, 0)}
-#: The options of those programs that take a value.
-LEADING_VALUED = {"script": {"-F", "-t"}, "arch": {"-arch", "-e"}}
-#: Programs whose subcommand of these words hands the words after it on to another program.
-RUNNER_SUBCOMMANDS = {
-    "pnpm": {"dlx", "exec"}, "yarn": {"dlx", "exec"}, "npm": {"exec"}, "pipx": {"run"},
-    "uv": {"run"}, "poetry": {"run"}, "bundle": {"exec"}, "mise": {"exec", "x"},
-}
-
-#: The command-line tools of services that sign in, keep tokens or keep keys. Their subcommands
-#: are read by the shared lines below (login words, `auth <verb>`, a key noun and a change verb,
-#: `config set <credential key>`).
-SERVICE_TOOLS = {
-    "gh", "glab", "npm", "pnpm", "yarn", "docker", "podman", "gcloud", "aws", "az", "firebase",
-    "vercel", "wrangler", "cloudflared", "heroku", "fly", "flyctl", "netlify", "supabase", "hf",
-    "huggingface-cli", "cargo", "gem", "poetry", "uv", "codex", "claude", "op", "bw", "lpass",
-    "vault", "kubectl", "oc", "helm", "tailscale", "doctl", "terraform", "pulumi", "ngrok",
-    "stripe", "railway", "eas", "expo", "sentry-cli", "modal", "wandb", "twine", "deno", "bun",
-    "rclone", "gsutil", "linode-cli", "hcloud", "gemini", "ollama", "pass", "gopass", "step",
-}
 
 #: Subcommands that sign in or out, or make a token to sign in with.
 LOGIN_WORDS = {
@@ -65,12 +36,6 @@ CHANGE_VERBS = {
     "regenerate", "renew", "reset", "revoke", "delete", "remove", "rm", "destroy", "import",
     "upload", "change", "insert", "init", "mv", "cp", "move", "forget", "unlock", "change-pass",
 }
-#: Tools whose verb comes before the noun (`kubectl create secret`).
-VERB_FIRST = {"kubectl", "oc"}
-#: Tools whose `env` holds the secrets a deployment reads (`vercel env add`).
-ENV_TOOLS = {"vercel", "netlify", "railway"}
-#: Programs that keep passwords, where any change verb as the first subcommand changes one.
-PASSWORD_STORES = {"pass", "gopass", "bw", "lpass"}
 #: How many subcommand words of a service tool are read: options and their values come later.
 SUBCOMMAND_WORDS = 4
 
@@ -83,49 +48,6 @@ CONFIG_SET_VERBS = {"set", "add", "unset", "delete", "rm", "remove"}
 CONFIG_WRITE_OPTIONS = {"--unset", "--unset-all", "--add", "--replace-all", "--remove-section"}
 CONFIG_READ_OPTIONS = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l"}
 
-#: `security` subcommands that only look; `-s` on the keychain lists sets them instead.
-SECURITY_READS = {
-    "find-generic-password", "find-internet-password", "find-certificate", "find-identity",
-    "find-key", "dump-keychain", "list-keychains", "default-keychain", "login-keychain",
-    "show-keychain-info", "dump-trust-settings", "verify-cert", "cms", "smartcards", "error",
-    "help", "leaks", "lock-keychain", "unlock-keychain", "export", "list-smartcards",
-}
-SECURITY_SETTERS = {"list-keychains", "default-keychain", "login-keychain"}
-FDESETUP_READS = {
-    "status", "list", "isactive", "haspersonalrecoverykey", "hasinstitutionalrecoverykey",
-    "usingrecoverykey", "supportsauthrestart", "showdeferralinfo", "version", "help",
-}
-SYSADMINCTL_CHANGES = {
-    "-resetpasswordfor", "-newpassword", "-securetokenon", "-securetokenoff", "-adduser",
-    "-deleteuser", "-autologin",
-}
-DISKUTIL_CHANGES = {
-    "changepassphrase", "setpassphrasehint", "encryptvolume", "decryptvolume",
-    "changevolumepassphrase",
-}
-DSCL_EDITS = {"-create", "-change", "-append", "-delete", "-merge"}
-DSCL_PASSWORD_ATTRIBUTE = re.compile(r"password|authenticationauthority|shadowhash", re.IGNORECASE)
-#: The letters of `ssh-keygen` options that change a key or the hosts trusted.
-SSH_KEYGEN_CHANGES = set("pRHcskA")
-#: The letters of `ssh-keygen` options that only look at or convert a key.
-SSH_KEYGEN_READS = set("lyFLBQYDrGTMei")
-SSH_ADD_READS = set("lLT")
-GPG_CHANGES = {
-    "--gen-key", "--generate-key", "--full-gen-key", "--full-generate-key", "--quick-gen-key",
-    "--quick-generate-key", "--quick-add-key", "--quick-add-uid", "--quick-revoke-uid",
-    "--quick-revoke-sig", "--quick-set-expire", "--quick-set-primary-uid", "--passwd",
-    "--change-passphrase", "--edit-key", "--delete-key", "--delete-keys", "--delete-secret-key",
-    "--delete-secret-keys", "--delete-secret-and-public-key", "--delete-secret-and-public-keys",
-    "--import", "--gen-revoke", "--generate-revocation", "--sign-key", "--lsign-key",
-    "--quick-sign-key", "--quick-lsign-key", "--import-ownertrust", "--recv-key", "--recv-keys",
-    "--fetch-keys", "--card-edit", "--edit-card", "--change-pin",
-}
-OPENSSL_KEY_MAKERS = {"genrsa", "genpkey", "gendsa"}
-OPENSSL_KEY_TOOLS = {"rsa", "pkey", "ec", "dsa", "pkcs8", "pkcs12"}
-#: A key tool's options that write the key under a new passphrase: `-passout` and a cipher.
-OPENSSL_ENCRYPTS = re.compile(r"^-(?:passout|cipher|aes|des|camellia|seed|idea|bf|cast|sm4|chacha)")
-GIT_GLOBAL_VALUED = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
-GIT_CREDENTIAL_CHANGES = {"approve", "reject", "store", "erase"}
 #: A URL that holds a user and a password or token (`https://user:token@host/...`).
 URL_WITH_LOGIN = re.compile(r"^[a-z][a-z0-9+.-]*://[^/@\s:]+:[^/@\s]+@", re.IGNORECASE)
 TAILSCALE_REAUTH = re.compile(r"^--(?:auth-?key|force-reauth)(?:=|$)")
@@ -133,8 +55,6 @@ TAILSCALE_REAUTH = re.compile(r"^--(?:auth-?key|force-reauth)(?:=|$)")
 GH_API_CREDENTIALS = re.compile(
     r"(?:^|/)(?:keys|gpg_keys|ssh_signing_keys|deploy_keys|authorizations|access_tokens|secrets"
     r"|tokens|personal-access-tokens)(?:/|$)")
-GH_API_BODY_OPTIONS = {"-f", "-F", "--field", "--raw-field", "--input"}
-BIOUTIL_CHANGES = {"-w", "-p", "-d", "--write-config", "--purge", "--delete"}
 LOGIN_WINDOW = re.compile(r"loginwindow|askforpassword", re.IGNORECASE)
 
 
@@ -151,14 +71,25 @@ def change(words: list[str]) -> str | None:
         if found := judge(args):
             return f"{program} {found}"
         return None
-    if program in ALWAYS:
+    if program in _flagged(always=True):
         return f"{program} changes a password or a login"
     if program.startswith("git-credential-"):
         verb = _positional(args)[:1]
-        return f"{program} {verb[0]}" if set(verb) & GIT_CREDENTIAL_CHANGES else None
-    if program in SERVICE_TOOLS:
+        return f"{program} {verb[0]}" if set(verb) & _told("git", "credential_verbs") else None
+    if program in _flagged(service=True):
         return _service_change(program, args)
     return None
+
+
+def _told(program: str, key: str) -> frozenset[str]:
+    """What the program table says under `key` of a program's `changes_credential`: its subcommands and options
+    that read or change, and the words around them."""
+    return registry.words_of(program, "changes_credential", key)
+
+
+def _flagged(**keys: bool) -> frozenset[str]:
+    """The programs the program table marks under `changes_credential` with `keys` (`service=True`)."""
+    return registry.names_with("changes_credential", **keys)
 
 
 def past_runners(words: list[str]) -> list[str]:
@@ -168,13 +99,13 @@ def past_runners(words: list[str]) -> list[str]:
             return words
         program = os.path.basename(words[0]).lower()
         rest = words[1:]
-        if program in RUNNERS:
+        if program in registry.names_with("runs_rest", form="package"):
             words = _from_first_positional(rest)
-        elif program in LEADING_RUNNERS and (after := _after_leading(program, rest)) is not None:
+        elif program in registry.names_with("runs_rest", form="leading") and (after := _after_leading(program, rest)) is not None:
             words = after
         elif program == "op" and rest[:1] == ["run"] and "--" in rest:
             words = rest[rest.index("--") + 1:]
-        elif rest and _positional(rest)[:1] and _positional(rest)[0] in RUNNER_SUBCOMMANDS.get(program, ()):
+        elif rest and _positional(rest)[:1] and _positional(rest)[0] in registry.words_of(program, "runs_rest", "subcommands", runner=True):
             words = _from_first_positional(rest[rest.index(_positional(rest)[0]) + 1:])
         else:
             return words
@@ -183,8 +114,9 @@ def past_runners(words: list[str]) -> list[str]:
 
 def _after_leading(program: str, rest: list[str]) -> list[str] | None:
     """The command a leading runner runs, or None when it runs none (`direnv allow`, `script` alone)."""
-    verb, taken = LEADING_RUNNERS[program]
-    valued = LEADING_VALUED.get(program, set())
+    leading = next(entry for entry in registry.entries(program, "runs_rest") if entry.get("form") == "leading")
+    verb, taken = leading.get("verb"), leading["words_taken"]
+    valued = registry.words_of(program, "runs_rest", "options_with_value", form="leading")
     words, skip = [], False
     for i, word in enumerate(rest):
         if skip:
@@ -216,14 +148,6 @@ def _letters(args: list[str]) -> set[str]:
     return {c for a in args if a.startswith("-") and not a.startswith("--") for c in a[1:]}
 
 
-#: Global options of a tool that take a value, read before its subcommand (`gh -R o/r secret set`).
-GLOBAL_VALUED = {
-    "gh": {"-R", "--repo", "--hostname"}, "gcloud": {"--project", "--account", "--configuration"},
-    "docker": {"-H", "--host", "--context", "--config", "-c"}, "kubectl": {"-n", "--namespace", "--context",
-    "--kubeconfig", "--cluster", "--user"}, "npm": {"--prefix", "-C", "--userconfig"},
-    "claude": {"-p", "--print", "--model", "--append-system-prompt", "-r", "--resume"},
-    "aws": {"--profile", "--region"}, "az": {"--subscription"}, "op": {"--account"},
-}
 #: Subcommand groups a tool puts before its own (`gcloud beta auth login`).
 RELEASE_TRACKS = {"alpha", "beta"}
 #: Subcommands that only look, so nothing after them changes a login.
@@ -233,7 +157,7 @@ LOOKING = {"search", "view", "status", "list", "ls", "show", "get", "describe", 
 def _subcommands(program: str, args: list[str]) -> list[str]:
     """The subcommand words of a service tool: the words before its first option, past the global
     options it is given first (and their values). An option's value is no subcommand."""
-    valued = GLOBAL_VALUED.get(program, set())
+    valued = _told(program, "global_options_with_value")
     words: list[str] = []
     skip = False
     for word in args:
@@ -264,7 +188,7 @@ def _service_change(program: str, args: list[str]) -> str | None:
     pieces = [piece for w in words for piece in w.split(":")]
     if pieces[:1] and pieces[0] in LOOKING:
         return None
-    if program in PASSWORD_STORES and pieces[:1] and pieces[0] in CHANGE_VERBS | LOGIN_WORDS:
+    if program in _flagged(password_store=True) and pieces[:1] and pieces[0] in CHANGE_VERBS | LOGIN_WORDS:
         return f"{program} {pieces[0]} changes a stored password"
     for i, word in enumerate(pieces):
         if word in LOGIN_WORDS:
@@ -273,10 +197,10 @@ def _service_change(program: str, args: list[str]) -> str | None:
             return f"{program} {' '.join(pieces[:i + 2])} changes a login"
         if word in KEY_NOUNS and i + 1 < len(pieces) and pieces[i + 1] in CHANGE_VERBS:
             return f"{program} {' '.join(pieces[:i + 2])} changes a key, a token or a secret"
-        if program in VERB_FIRST and word in CHANGE_VERBS and i + 1 < len(pieces) \
+        if program in _flagged(verb_first=True) and word in CHANGE_VERBS and i + 1 < len(pieces) \
                 and pieces[i + 1] in {"secret", "secrets"}:
             return f"{program} {' '.join(pieces[:i + 2])} changes a secret"
-        if program in ENV_TOOLS and word == "env" and i + 1 < len(pieces) and pieces[i + 1] in CHANGE_VERBS:
+        if program in _flagged(env_tool=True) and word == "env" and i + 1 < len(pieces) and pieces[i + 1] in CHANGE_VERBS:
             return f"{program} env {pieces[i + 1]} changes a secret the service keeps"
     if key := _config_key(_positional(args)[:SUBCOMMAND_WORDS], args):
         return f"{program} config {key} sets a credential"
@@ -315,7 +239,7 @@ def _gh_api(args: list[str]) -> str | None:
         return None
     method = next((args[i + 1] for i, a in enumerate(args[:-1]) if a in {"-X", "--method"}), None)
     method = method or next((a.split("=", 1)[1] for a in args if a.startswith("--method=")), None)
-    writes = method.upper() != "GET" if method else bool(set(args) & GH_API_BODY_OPTIONS)
+    writes = method.upper() != "GET" if method else bool(set(args) & _told("gh", "api_body_options"))
     return f"api {endpoint} writes a key, a token or a secret" if writes else None
 
 
@@ -347,33 +271,34 @@ def _security(args: list[str]) -> str | None:
     verb = _positional(args)[:1]
     if not verb:
         return None
-    if verb[0] in SECURITY_SETTERS and "-s" in args:
+    if verb[0] in _told("security", "setter_subcommands") and "-s" in args:
         return f"{verb[0]} -s sets the keychains"
     if verb[0] == "authorizationdb":
         rest = _positional(args)[1:2]
         return None if rest == ["read"] else "authorizationdb changes who may sign in to what"
-    return None if verb[0] in SECURITY_READS else f"{verb[0]} changes the keychain"
+    return None if verb[0] in _told("security", "read_subcommands") else f"{verb[0]} changes the keychain"
 
 
 def _fdesetup(args: list[str]) -> str | None:
     verb = _positional(args)[:1]
-    return f"{verb[0]} changes FileVault's keys" if verb and verb[0].lower() not in FDESETUP_READS else None
+    return f"{verb[0]} changes FileVault's keys" if verb and verb[0].lower() not in _told("fdesetup", "read_subcommands") else None
 
 
 def _sysadminctl(args: list[str]) -> str | None:
-    found = [a for a in args if a.lower() in SYSADMINCTL_CHANGES]
+    found = [a for a in args if a.lower() in _told("sysadminctl", "change_options")]
     return f"{found[0]} changes a password or a login" if found else None
 
 
 def _diskutil(args: list[str]) -> str | None:
-    found = [a for a in args if a.lower() in DISKUTIL_CHANGES]
+    found = [a for a in args if a.lower() in _told("diskutil", "change_subcommands")]
     return f"{found[0]} changes a disk's passphrase" if found else None
 
 
 def _dscl(args: list[str]) -> str | None:
     if "-passwd" in args:
         return "-passwd changes a password"
-    if set(args) & DSCL_EDITS and any(DSCL_PASSWORD_ATTRIBUTE.search(a) for a in args):
+    if set(args) & _told("dscl", "edit_options") \
+            and any(registry.regex("dscl", "changes_credential", "password_attribute").search(a) for a in args):
         return "changes a password attribute"
     return None
 
@@ -385,19 +310,20 @@ def _pwpolicy(args: list[str]) -> str | None:
 
 def _ssh_keygen(args: list[str]) -> str | None:
     letters = _letters(args)
-    if letters & SSH_KEYGEN_CHANGES:
-        return f"-{sorted(letters & SSH_KEYGEN_CHANGES)[0]} changes a key or the trusted hosts"
-    if letters & SSH_KEYGEN_READS:
+    changes = letters & registry.letters_of("ssh-keygen", "changes_credential", "change_letters")
+    if changes:
+        return f"-{sorted(changes)[0]} changes a key or the trusted hosts"
+    if letters & registry.letters_of("ssh-keygen", "changes_credential", "read_letters"):
         return None
     return "makes a key"
 
 
 def _ssh_add(args: list[str]) -> str | None:
-    return None if _letters(args) & SSH_ADD_READS else "changes the keys the agent signs in with"
+    return None if _letters(args) & registry.letters_of("ssh-add", "changes_credential", "read_letters") else "changes the keys the agent signs in with"
 
 
 def _gpg(args: list[str]) -> str | None:
-    found = [a for a in args if a.split("=", 1)[0] in GPG_CHANGES]
+    found = [a for a in args if a.split("=", 1)[0] in _told("gpg", "change_options")]
     return f"{found[0]} changes a key" if found else None
 
 
@@ -406,7 +332,7 @@ def _git(args: list[str]) -> str | None:
     for i, a in enumerate(args):
         if skip:
             skip = False
-        elif a in GIT_GLOBAL_VALUED:
+        elif a in registry.words_of("git", "reads", "option", position="global") | registry.value_arguments("git"):
             skip = True
         elif a.startswith("-") and not rest:
             continue
@@ -414,7 +340,7 @@ def _git(args: list[str]) -> str | None:
             rest = args[i:]
             break
     if rest[:1] and (rest[0] == "credential" or rest[0].startswith("credential-")) \
-            and set(_positional(rest[1:])[:1]) & GIT_CREDENTIAL_CHANGES:
+            and set(_positional(rest[1:])[:1]) & _told("git", "credential_verbs"):
         return f"{rest[0]} {_positional(rest[1:])[0]} changes a stored login"
     if rest[:2] in (["remote", "set-url"], ["remote", "add"]) and any(URL_WITH_LOGIN.search(a) for a in rest[2:]):
         return f"remote {rest[1]} keeps a login in the URL"
@@ -427,15 +353,16 @@ def _openssl(args: list[str]) -> str | None:
     verb = _positional(args)[:1]
     if not verb:
         return None
-    if verb[0] in OPENSSL_KEY_MAKERS:
+    if verb[0] in _told("openssl", "key_maker_subcommands"):
         return f"{verb[0]} makes a key"
     if verb[0] == "req" and "-newkey" in args:
         return "req -newkey makes a key"
     if verb[0] == "ecparam" and "-genkey" in args:
         return "ecparam -genkey makes a key"
-    if verb[0] in OPENSSL_KEY_TOOLS and any(OPENSSL_ENCRYPTS.match(a) for a in args):
+    key_tool = verb[0] in _told("openssl", "key_tool_subcommands")
+    if key_tool and any(registry.regex("openssl", "changes_credential", "encrypts_option").match(a) for a in args):
         return f"{verb[0]} sets a key's passphrase"
-    if verb[0] in OPENSSL_KEY_TOOLS and any(a.startswith("-passin") for a in args) and "-out" in args:
+    if key_tool and any(a.startswith("-passin") for a in args) and "-out" in args:
         return f"{verb[0]} writes a key without its passphrase"
     return None
 
@@ -461,7 +388,7 @@ def _wg(args: list[str]) -> str | None:
 
 
 def _bioutil(args: list[str]) -> str | None:
-    found = [a for a in args if a in BIOUTIL_CHANGES]
+    found = [a for a in args if a in _told("bioutil", "change_options")]
     return f"{found[0]} changes Touch ID" if found else None
 
 
@@ -500,14 +427,13 @@ def _curl(args: list[str]) -> str | None:
         return None
     method = next((args[i + 1] for i, a in enumerate(args[:-1]) if a in ("-X", "--request")), None)
     writes = method.upper() != "GET" if method else any(
-        a in CURL_BODY or a.startswith(CURL_BODY_PREFIXES) for a in args)
+        a in _told("curl", "body_options")
+        or a.startswith(tuple(_told("curl", "body_prefixes"))) for a in args)
     return "writes to a keys, tokens or secrets endpoint of GitHub" if writes else None
 
 
 #: A GitHub API address, and the options that give curl a body (which make it a POST).
 GITHUB_API = re.compile(r"^https?://api\.github\.com/")
-CURL_BODY = {"-d", "-F", "-T", "--json", "--form", "--upload-file"}
-CURL_BODY_PREFIXES = ("--data", "-d", "--form", "--json")
 
 
 def _launchctl(args: list[str]) -> str | None:
@@ -545,7 +471,7 @@ def handed_lines(words: list[str]) -> list[str]:
             if skip:
                 skip = False
             elif word.startswith("-") and not rest:
-                skip = word in SSH_VALUED
+                skip = word in registry.words_of("ssh", "sends", "options_with_value")
             else:
                 rest = args[i:]
                 break
@@ -558,7 +484,7 @@ def handed_lines(words: list[str]) -> list[str]:
                 skip = False
             elif word in ("-t", "-N"):
                 skip = True
-            elif not word.startswith("-") and word not in TMUX_KEY_NAMES:
+            elif not word.startswith("-") and word not in registry.words_of("tmux", "sends", "key_names"):
                 keys.append(word)
         return [" ".join(keys)] if keys else []
     if program == "expect" and "-c" in args[:-1]:
@@ -569,16 +495,8 @@ def handed_lines(words: list[str]) -> list[str]:
     return []
 
 
-#: The options of ssh that take a value: the first word after the others is the host.
-SSH_VALUED = {"-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l", "-m", "-O", "-o", "-p",
-              "-Q", "-R", "-S", "-W", "-w", "-B"}
-#: The names tmux sends as one key, not as text typed.
-TMUX_KEY_NAMES = {"Enter", "C-m", "KPEnter", "Space", "Tab", "Escape", "C-c", "C-d"}
 EXPECT_SPAWN = re.compile(r"\bspawn\s+([^;\n]+)")
 DO_SHELL_SCRIPT = re.compile(r'do shell script\s+"((?:[^"\\]|\\.)*)"')
-#: Programs that take away, move away or open up the files they are given.
-REMOVERS = {"rm", "unlink", "trash", "srm", "shred", "rmdir"}
-MODE_CHANGERS = {"chmod", "chown", "chgrp", "chflags"}
 
 
 def changed_paths(words: list[str]) -> list[str]:
@@ -588,11 +506,11 @@ def changed_paths(words: list[str]) -> list[str]:
         return []
     program = os.path.basename(words[0]).lower()
     paths = _positional(words[1:])
-    if program in REMOVERS:
+    if program in registry.names_with("removes", paths="all"):
         return paths
     if program == "mv":
         return paths[:-1]
-    if program in MODE_CHANGERS:
+    if program in registry.names_with("writes", changes_mode=True):
         return paths[1:]
     return []
 

@@ -1,0 +1,6 @@
+# sha256sum: prints the SHA-256 sums of files
+names = ["sha256sum"]
+
+[[reads]]
+operand = "all"
+only = true

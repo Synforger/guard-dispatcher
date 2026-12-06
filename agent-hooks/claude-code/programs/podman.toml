@@ -1,0 +1,10 @@
+# podman: runs a command in a container
+names = ["podman"]
+
+[[runs_rest]]
+form = "subcommand"
+subcommands = ["exec"]
+container = true
+
+[[changes_credential]]
+service = true

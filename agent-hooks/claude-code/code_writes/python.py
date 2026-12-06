@@ -39,6 +39,8 @@ import types
 import warnings
 from collections.abc import Iterator
 
+from programs import registry
+
 #: Standard modules whose import runs nothing but the module itself. Importing one names no function as
 #: known: a module is not pure as a whole, since a function that runs a command
 #: (`uuid._get_command_stdout`), evaluates a string (`typing.get_type_hints`) or takes an attribute by
@@ -148,22 +150,32 @@ PURE_METHODS = frozenset({
 })
 #: Methods that take their arguments into the receiver: the receiver holds what they name.
 GROWS = frozenset({"append", "extend", "add", "insert", "update", "setdefault", "appendleft"})
-#: Methods of a path that write the file it names; rename and replace also write their argument.
-RECEIVER_WRITES = frozenset({"write_text", "write_bytes", "touch", "mkdir", "unlink", "rmdir", "rename",
-                             "replace", "symlink_to", "hardlink_to", "chmod", "lchmod"})
-MOVES = frozenset({"rename", "replace"})
-#: The calls that open a file, and the letters of a mode that writes it.
-OPENS = frozenset({"open", "io.open", "codecs.open"})
 #: The calls that make a path of the one string they are given (`Path("out.json")`).
 PATH_MAKERS = frozenset({"pathlib.Path", "pathlib.PurePath", "pathlib.PosixPath", "pathlib.PurePosixPath",
                          "Path", "PurePath", "PosixPath", "PurePosixPath"})
-#: Functions that write, make, move or remove only the files and folders of this machine they are handed:
-#: what they write is every argument (as for a call this module does not know), but they reach nothing
-#: past this machine, so code calling them stays here.
-LOCAL_WRITES = frozenset({"os.makedirs", "os.mkdir", "os.remove", "os.unlink", "os.rename", "os.replace",
-                          "os.rmdir", "os.removedirs", "shutil.copy", "shutil.copy2", "shutil.copyfile",
-                          "shutil.copytree", "shutil.move", "shutil.rmtree"})
+#: The letters of a mode that writes a file.
 WRITING_MODE = re.compile(r"[wax+]")
+
+
+# What the program table says of the calls of Python's code (programs/python/): the methods of a path that write the
+# file it names (rename and replace also write their argument: `takes_target`), the calls that open a file, and the
+# functions that write, make, move or remove only the files and folders of this machine they are handed: what they
+# write is every argument (as for a call this module does not know), but they reach nothing past this machine, so
+# code calling them stays here.
+def _receiver_writes() -> frozenset[str]:
+    return registry.methods_with(["writes", "removes", "moves", "links"], language="python", receiver=True)
+
+
+def _receiver_moves() -> frozenset[str]:
+    return registry.methods_with(["moves"], language="python", takes_target=True)
+
+
+def _opens() -> frozenset[str]:
+    return registry.calls_with(["writes"], language="python", opens=True)
+
+
+def _local_writes() -> frozenset[str]:
+    return registry.calls_with(["writes", "removes", "moves"], language="python", local=True)
 #: Calls that run a command besides RUNS_COMMAND: a terminal's child and asyncio's subprocesses.
 RUNS_COMMAND_TOO = re.compile(r"pty\.\w*spawn|asyncio\.create_subprocess_\w+")
 #: git, as a word, and the ways to run it without its hooks (an option, a setting given a value, a variable).
@@ -208,7 +220,7 @@ def written_code(code: str, *, known_writes_only: bool = False) -> str:
     """The source of every part of `code` that can name a file it writes, one part a line, or the
     whole code when it does not parse. With `known_writes_only`, only the names a call known to
     write the file it is given (an `open` in a writing mode, a path's method that writes, one of
-    LOCAL_WRITES, a call that runs a command, a move to another folder: `os.chdir`) is handed, each as a string literal on a line of its own:
+    a local write of the program table, a call that runs a command, a move to another folder: `os.chdir`) is handed, each as a string literal on a line of its own:
     every string its target is made of, through the values its names were given and the calls known
     to only turn values into others (`os.path.join("d", "a")`, `Path("d", "a")`, `d + "/" + n`), and
     a path made of strings joined by `/` as one name too (`Path("d") / "a"` is also `d/a`). A string
@@ -300,7 +312,7 @@ def reaches_out(code: str) -> str | None:
     when it can do nothing but compute and read or write this machine's files: it parses,
     imports only LOCAL_MODULES, names no DYNAMIC builtin and no dunder, hands on nothing it does not
     know (see the module's docstring), and every call in it is one this module knows (a pure one, an
-    `open`, a path's method, one of LOCAL_WRITES, a function the code defines and does not rebind). A
+    `open`, a path's method, one of the local writes of the program table, a function the code defines and does not rebind). A
     URL in such code is text it holds, not a place it reaches."""
     try:
         tree = ast.parse(code)
@@ -349,7 +361,7 @@ class _Reader:
         that writes (`functools.reduce(open, [path, "w"])`: the call that writes is not in the code)."""
         handed = self._hands_on_unknown()
         if handed is not None and (not isinstance(handed, ast.Attribute) or self._dotted(handed) is not None
-                                   or handed.attr in RECEIVER_WRITES or handed.attr == "open"):
+                                   or handed.attr in _receiver_writes() or handed.attr == "open"):
             return True
         return any(not self._held(target, frozenset()) for node in ast.walk(self._tree)
                    if isinstance(node, ast.Call) for target in self._targets(node))
@@ -445,9 +457,9 @@ class _Reader:
         name = self._dotted(call.func)
         if name is None and isinstance(call.func, ast.Attribute):
             method = call.func.attr
-            return (method in RECEIVER_WRITES or method == "open" or method in PURE_METHODS
+            return (method in _receiver_writes() or method == "open" or method in PURE_METHODS
                     or method in GROWS or method.startswith("is_"))
-        return name is not None and (name in OPENS or name in LOCAL_WRITES or name in self._functions
+        return name is not None and (name in _opens() or name in _local_writes() or name in self._functions
                                      or _pure(name))
 
     def _hands_on_unknown(self) -> ast.AST | None:
@@ -470,12 +482,12 @@ class _Reader:
             if id(node) in called or id(node) in inner or not isinstance(getattr(node, "ctx", None), ast.Load):
                 continue
             if (isinstance(node, ast.Name) and node.id not in self._rebound
-                    and (node.id in self._modules or node.id in OPENS)):
+                    and (node.id in self._modules or node.id in _opens())):
                 name = self._dotted(node)
             elif isinstance(node, ast.Attribute):
                 name = self._dotted(node)
                 if name is None:
-                    if node.attr in RECEIVER_WRITES or node.attr == "open" or not (
+                    if node.attr in _receiver_writes() or node.attr == "open" or not (
                             node.attr in PURE_METHODS or node.attr in GROWS or node.attr.startswith("is_")
                             or node.attr in VALUE_ATTRIBUTES):
                         return node
@@ -591,14 +603,14 @@ class _Reader:
         if name is None and isinstance(call.func, ast.Attribute):
             method, receiver = call.func.attr, call.func.value
             # A string's replace takes the old and the new text; a path's takes where it goes.
-            if method in RECEIVER_WRITES and not (method == "replace" and len(call.args) >= 2):
-                return [receiver, *(call.args[:1] if method in MOVES else [])]
+            if method in _receiver_writes() and not (method == "replace" and len(call.args) >= 2):
+                return [receiver, *(call.args[:1] if method in _receiver_moves() else [])]
             if method == "open":
                 return [receiver] if _writes(call, 0) else []
             if method in PURE_METHODS or method in GROWS or method.startswith("is_") or known_writes_only:
                 return []
             return args
-        if name in OPENS:
+        if name in _opens():
             return [*call.args[:1], *(k.value for k in call.keywords if k.arg == "file")] if _writes(call, 1) else []
         if name is not None and (name in self._functions or _pure(name)):
             return []
@@ -607,7 +619,7 @@ class _Reader:
             words = first.elts[1:] if isinstance(first, (ast.List, ast.Tuple)) and first.elts \
                 else [first] if first is not None else []
             return [*words, *call.args[1:], *(k.value for k in call.keywords if k.arg != "env")]
-        if known_writes_only and name not in LOCAL_WRITES | FOLDER_MOVES:
+        if known_writes_only and name not in _local_writes() | FOLDER_MOVES:
             return []
         return args
 

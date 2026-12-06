@@ -1,0 +1,5 @@
+# A path's .walk(): walks a folder and everything under it
+call = ".walk"
+
+[[walks]]
+descends = true

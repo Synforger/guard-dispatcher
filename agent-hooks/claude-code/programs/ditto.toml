@@ -1,0 +1,16 @@
+# ditto: copies folders
+names = ["ditto"]
+
+[[writes]]
+operand = "last"
+remote = true
+
+[[writes]]
+fetch = true
+
+[[walks]]
+operand = "all_but_last"
+recursive_when = "copy"
+options_with_value = [
+  "--exclude", "--files-from", "--include", "--rsh", "-C", "-T", "-e", "-f", "-x",
+]

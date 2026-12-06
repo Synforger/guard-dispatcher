@@ -1,0 +1,5 @@
+# glab: a service's command line
+names = ["glab"]
+
+[[changes_credential]]
+service = true

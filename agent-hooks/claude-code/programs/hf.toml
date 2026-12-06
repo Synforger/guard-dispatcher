@@ -1,0 +1,5 @@
+# hf: a service's command line
+names = ["hf"]
+
+[[changes_credential]]
+service = true

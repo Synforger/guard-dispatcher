@@ -1,0 +1,10 @@
+# watch: joins the words after its options into one command line for a shell (-x runs them as they are)
+names = ["watch"]
+
+[[code]]
+operand = "rest"
+options_with_value = ["-n", "--interval", "-q", "--equexit"]
+direct_options = ["-x", "--exec"]
+
+[[code]]
+reads_text = true

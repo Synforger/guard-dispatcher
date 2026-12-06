@@ -1,0 +1,5 @@
+# os.replace: changes local files
+call = "os.replace"
+
+[[moves]]
+local = true

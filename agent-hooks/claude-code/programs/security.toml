@@ -1,0 +1,11 @@
+# security: the macOS keychain command
+names = ["security"]
+
+[[changes_credential]]
+read_subcommands = [
+  "cms", "default-keychain", "dump-keychain", "dump-trust-settings", "error", "export",
+  "find-certificate", "find-generic-password", "find-identity", "find-internet-password",
+  "find-key", "help", "leaks", "list-keychains", "list-smartcards", "lock-keychain",
+  "login-keychain", "show-keychain-info", "smartcards", "unlock-keychain", "verify-cert",
+]
+setter_subcommands = ["default-keychain", "list-keychains", "login-keychain"]

@@ -1,0 +1,5 @@
+# os.makedirs: changes local files
+call = "os.makedirs"
+
+[[writes]]
+local = true

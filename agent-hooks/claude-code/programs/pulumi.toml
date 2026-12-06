@@ -1,0 +1,5 @@
+# pulumi: a service's command line
+names = ["pulumi"]
+
+[[changes_credential]]
+service = true

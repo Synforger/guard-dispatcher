@@ -1,0 +1,5 @@
+# firebase: a service's command line
+names = ["firebase"]
+
+[[changes_credential]]
+service = true

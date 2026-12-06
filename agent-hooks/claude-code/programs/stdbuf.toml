@@ -1,0 +1,5 @@
+# stdbuf: runs the words after its options as a command, with another buffering
+names = ["stdbuf"]
+
+[[runs_rest]]
+options_with_value = ["-i", "-o", "-e"]

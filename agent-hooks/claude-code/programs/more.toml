@@ -1,0 +1,6 @@
+# more: prints files a page at a time
+names = ["more"]
+
+[[reads]]
+operand = "all"
+only = true

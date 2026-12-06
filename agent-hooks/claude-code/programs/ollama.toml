@@ -1,0 +1,5 @@
+# ollama: a service's command line
+names = ["ollama"]
+
+[[changes_credential]]
+service = true

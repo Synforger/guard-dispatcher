@@ -1,0 +1,5 @@
+# ionice: runs the words after its options as a command, at another I/O priority
+names = ["ionice"]
+
+[[runs_rest]]
+options_with_value = ["-c", "-n", "-p", "--class", "--classdata"]

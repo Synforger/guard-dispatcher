@@ -1,0 +1,8 @@
+# fdesetup: FileVault's setup command
+names = ["fdesetup"]
+
+[[changes_credential]]
+read_subcommands = [
+  "hasinstitutionalrecoverykey", "haspersonalrecoverykey", "help", "isactive", "list",
+  "showdeferralinfo", "status", "supportsauthrestart", "usingrecoverykey", "version",
+]

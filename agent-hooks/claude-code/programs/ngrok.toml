@@ -1,0 +1,5 @@
+# ngrok: a service's command line
+names = ["ngrok"]
+
+[[changes_credential]]
+service = true

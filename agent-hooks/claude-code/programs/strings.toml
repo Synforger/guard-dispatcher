@@ -1,0 +1,6 @@
+# strings: prints the printable strings of files
+names = ["strings"]
+
+[[reads]]
+operand = "all"
+only = true

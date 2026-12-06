@@ -1,0 +1,8 @@
+# rmdir: removes empty folders
+names = ["rmdir"]
+
+[[removes]]
+operand = "all"
+
+[[removes]]
+paths = "all"

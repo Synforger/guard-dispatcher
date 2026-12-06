@@ -1,0 +1,5 @@
+# supabase: a service's command line
+names = ["supabase"]
+
+[[changes_credential]]
+service = true

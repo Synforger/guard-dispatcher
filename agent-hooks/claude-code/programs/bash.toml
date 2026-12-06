@@ -1,0 +1,12 @@
+# bash: runs a command line (sh, zsh and dash are shells of the same kind)
+names = ["bash", "sh", "zsh", "dash"]
+
+[[code]]
+shell_option = ["-c"]
+
+[[code_file]]
+kind = "shell"
+operand = 1
+options_with_value = ["+O", "+o", "--init-file", "--rcfile", "-O", "-o"]
+code_given_options = []
+read_as = "bash"
