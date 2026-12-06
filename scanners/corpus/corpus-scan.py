@@ -258,8 +258,15 @@ DATA_TABLES = {".csv", ".tsv"}
 THIRD_PARTY_NOTICES = re.compile(r"third[-_]?party[-_]?notices(?:[-_.].*)?", re.IGNORECASE)
 # Folders of a repository that hold someone else's code: public text, not the area's.
 VENDORED = {"vendor", "vendors", "external", "extern", "third_party", "thirdparty", "third-party", "3rdparty"}
-# Raised whenever a change to reading or printing makes the kept prints of an unchanged document wrong.
+# Raised when the code that reads or prints a document changes, so that the kept prints of an unchanged
+# document are wrong. A change of a value that decides what a print holds is not one: PRINT_KEY has them.
 PRINT_FORMAT = 5
+# Everything that decides what a kept print holds, as one word: the format and the lengths and share
+# that pick the runs. It is in every document's stamp and in the name of every table, so prints made
+# with other values (GUARD_CORPUS_RUN, GUARD_CORPUS_LATIN_RUN) are never reused, only made again.
+# RUN_CONTENT, CODE_LINES and MAX_FILE are left out: they act on what is sent, or on which documents
+# are read, and no kept print depends on them.
+PRINT_KEY = "-".join(str(value) for value in (PRINT_FORMAT, RUN, LATIN_RUN, *JAPANESE_SHARE))
 DOCS = CACHE / "docs"
 INDEX = DOCS / "index.json"
 # How long each kind of document took to read, per document (read_estimate): kept apart from the
@@ -1195,9 +1202,9 @@ def document(path: Path, repos: Repos, repo: Path | None | bool = False, root: P
         return None
     if path.suffix.lower() in ANYWHERE and st.st_size <= ALIAS_MAX_BYTES and is_alias(path):
         return None
-    # How a document is read is part of its stamp: prints made the old way are never reused.
+    # How a document is read and printed is part of its stamp: prints made the old way are never reused.
     mtime_ns, size = content_stat(path, st)
-    return f"{PRINT_FORMAT}:{reader[0]}:{mtime_ns}:{size}", reader
+    return f"{PRINT_KEY}:{reader[0]}:{mtime_ns}:{size}", reader
 
 
 def is_alias(path: Path) -> bool:
@@ -1357,12 +1364,12 @@ def public_prints(name: str, text: str) -> set[int]:
 
 
 def public_table() -> Path:
-    # The format is in the name: public text read another way is never mistaken for the old table.
-    return CACHE / f"background-{PRINT_FORMAT}.bin"
+    # The key is in the name: public text printed another way is never mistaken for the old table.
+    return CACHE / f"background-{PRINT_KEY}.bin"
 
 
 def public_id_path() -> Path:
-    return CACHE / f"background-{PRINT_FORMAT}.id"
+    return CACHE / f"background-{PRINT_KEY}.id"
 
 
 def read_public_id() -> str:
@@ -1387,7 +1394,7 @@ def publish_public(table: array, ident: str, heads: dict[str, str] | None = None
 
 
 def public_heads_path() -> Path:
-    return CACHE / f"background-{PRINT_FORMAT}.heads"
+    return CACHE / f"background-{PRINT_KEY}.heads"
 
 
 def published_heads(source: Path) -> dict[str, str]:
@@ -1443,7 +1450,7 @@ def build_public(source: Path) -> tuple[array, str]:
     copied from the old pack; only a new or changed one is read and printed. The table is the
     union of them all, put together from sorted runs of at most PUBLIC_RUN prints so that the
     whole of it is never held as one set."""
-    kept_in = CACHE / f"public-{PRINT_FORMAT}"
+    kept_in = CACHE / f"public-{PRINT_KEY}"
     kept_in.mkdir(parents=True, exist_ok=True)
     index_path = kept_in / "index.json"
     try:
@@ -1806,10 +1813,10 @@ def unvouched_changes(root: Path, known: dict) -> list[Path]:
 
 
 def stamp_stat(stamp: str) -> tuple[int, int] | None:
-    """(mtime_ns, size) a document's stamp holds, or None when this cannot parse it (an older
-    PRINT_FORMAT, or something malformed) -- then it is safest read as changed, not trusted."""
+    """(mtime_ns, size) a document's stamp holds, or None when this cannot parse it (made with another
+    PRINT_KEY, or something malformed) -- then it is safest read as changed, not trusted."""
     parts = stamp.split(":")
-    if len(parts) != 4 or parts[0] != str(PRINT_FORMAT):
+    if len(parts) != 4 or parts[0] != PRINT_KEY:
         return None
     try:
         return int(parts[2]), int(parts[3])

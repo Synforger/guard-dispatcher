@@ -156,6 +156,30 @@ mk_repo_at() {
     [ "$status" -eq 1 ]
 }
 
+@test "corpus: tables built at another Japanese run length are not reused once the length changes" {
+    mk_repo other
+    export GUARD_CORPUS_RUN=12
+    commit_line "資料どおり: ${CLIENT_JA}"
+    scan_last
+    [ "$status" -eq 1 ]
+    unset GUARD_CORPUS_RUN
+    commit_line "もう一度: ${CLIENT_JA}"
+    scan_last
+    [ "$status" -eq 1 ]
+}
+
+@test "corpus: tables built at another run length of other text are not reused once the length changes" {
+    mk_repo other
+    export GUARD_CORPUS_LATIN_RUN=30
+    commit_line "from the notes: ${CLIENT_TEXT}"
+    scan_last
+    [ "$status" -eq 1 ]
+    unset GUARD_CORPUS_LATIN_RUN
+    commit_line "once more: ${CLIENT_TEXT}"
+    scan_last
+    [ "$status" -eq 1 ]
+}
+
 @test "corpus: fourteen copied characters of kana and signs around a word or two pass, five that say what it is about are caught" {
     printf '%s\n' "そのうえで、環境を作り直してから、もう一度やり直す" "台帳は直していません (= 確認済み)" >> "${CLIENT}/received/notes.md"
     mk_repo other

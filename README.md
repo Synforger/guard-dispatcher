@@ -2039,7 +2039,8 @@ What the guard is for is in *What it watches*; these lie outside it.
 - One-off `gh` bypass: `GH_GUARD_SKIP=1 gh …`.
 - One-off private-document bypass: `GUARD_CORPUS_SKIP=1 git push …` (or `gh …`).
 - Tuning the private-document scan: `GUARD_CORPUS_RUN` / `GUARD_CORPUS_LATIN_RUN`
-  (run length for prose), `GUARD_CORPUS_CODE_LINES` (how many consecutive whole
+  (run length for prose; changing either makes every kept print of a document
+  and of the public text be made again), `GUARD_CORPUS_CODE_LINES` (how many consecutive whole
   lines of an area's code a sent file must hold to be a hit),
   `GUARD_CORPUS_WALK_WAIT` (seconds a scan waits for a full walk or a build it started, default 60),
   `GUARD_VISIBILITY_TTL` (seconds a repository's visibility is remembered).
