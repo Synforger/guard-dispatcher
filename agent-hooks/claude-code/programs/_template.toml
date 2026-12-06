@@ -32,14 +32,12 @@ replace_options = ["-I"]          # options that name the string replaced by wha
 chdir_options = ["-C"]            # options that run the command in another folder (`env -C`)
 form = "subcommand"               # absent: the words after the options. "subcommand": the words after a subcommand of
                                   # `subcommands` (`npm exec`); "package": the program of a package (`npx`); "leading": a
-                                  # fixed number of words (`words_taken`) after an optional `verb` (`direnv exec DIR cmd`);
-                                  # "option": an option whose value is a program to run (`option_values_run`)
+                                  # fixed number of words (`words_taken`) after an optional `verb` (`direnv exec DIR cmd`)
 subcommands = ["exec"]            # the subcommands of `form = "subcommand"`
 runner = true                     # the subcommand runs a program of a package or a project (credentials.py reads this)
 container = true                  # the command runs inside a container (`docker exec`)
 words_taken = 1                   # `form = "leading"`: the words that stand before the command
 verb = "exec"                     # `form = "leading"`: the word before them, when there is one
-option_values_run = ["--pre"]     # `form = "option"`: options whose value is a program the caller names
 passes_on = true                  # readers that look for the program of a line skip it (area-guard.py: `sudo cmd`)
 wrapper = true                    # a wrapper area-guard.py follows for `env -C`, and the options it takes a value for
 wrapper_options_with_value = ["-u"]
@@ -47,7 +45,6 @@ children_wrapper = true           # a wrapper the children's rules skip
 in_this_shell = true              # what it runs, it runs in this shell (`exec`, `eval`, `source`)
 reads_text = true                 # it may turn the text it is fed into commands
 hands_input = true               # what it reads is handed on to the command (`xargs`)
-reading_subcommand_options = ["--ext-diff"]   # options of its reading subcommands that run a program (`git diff`)
 
 # The program takes a string and runs it as code of a language or as shell: `code`.
 [[code]]

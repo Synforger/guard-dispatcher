@@ -34,9 +34,6 @@ all_long = ["--all"]
 unknown_letters = "p"
 unknown_long = ["--interactive", "--patch", "--pathspec-from-file"]
 
-[[writes]]
-reading_subcommand_options = ["--output"]
-
 [[skips_hooks]]
 subcommand = "commit"
 valued_letters = "CFUcmt"
@@ -70,7 +67,3 @@ forcing_long = ["--force", "--force-if-includes", "--force-with-lease", "--mirro
 
 [[changes_credential]]
 credential_verbs = ["approve", "erase", "reject", "store"]
-
-[[runs_rest]]
-form = "option"
-reading_subcommand_options = ["--ext-diff"]

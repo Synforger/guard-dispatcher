@@ -12,7 +12,3 @@ options_with_value = [
   "--encoding", "--file", "--glob", "--iglob", "--max-count", "--regexp", "--threads", "--type",
   "--type-not", "-A", "-B", "-C", "-E", "-M", "-T", "-e", "-f", "-g", "-j", "-m", "-t",
 ]
-
-[[runs_rest]]
-form = "option"
-option_values_run = ["--pre", "--hostname-bin"]
