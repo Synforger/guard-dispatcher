@@ -310,6 +310,24 @@ relayed_with() {
     [[ "${output}" == *"already been spent"* ]]
 }
 
+@test "approval: a bare yes typed in a tab that has read more boundaries than this one is relayed, and passes here" {
+    sender_tab
+    local parent="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" child="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    mkdir -p "${AREA_GUARD_STATE}"
+    jq -n '{areas: ["company", "client"], tabs: {}}' > "${AREA_GUARD_STATE}/${parent}.json"
+    jq -n '{areas: ["company"], tabs: {}}' > "${AREA_GUARD_STATE}/${child}.json"
+    in_sender said "the other tab is stuck"
+    in_sender shown "${HOOKS_OFF}"
+    in_sender said "はい"
+    printf '%s\n' "はい" > "${H}/said.txt"
+    run python3 "${GUARD_ROOT}/agent-hooks/claude-code/peers.py" --to "${child}" --text "${H}/said.txt" --typed-in "${parent}"
+    [ "${status}" -eq 0 ]
+    # the client relays it, and the child's turn takes the parent's yes for the call the parent showed
+    relayed_with "はい"
+    bash_in "${COMPANY_REPO}" "${HOOKS_OFF}"
+    passed
+}
+
 @test "approval: a relayed yes passes only for the call the sending tab showed, on the operator's last words there" {
     sender_tab
     in_sender said "the other tab is stuck"

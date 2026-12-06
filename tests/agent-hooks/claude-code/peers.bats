@@ -325,6 +325,63 @@ denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "d
     [[ "${output}" == *"it carries text from a private area"* ]]
 }
 
+# bare <text> <from> <to> — what the operator typed (a file of just <text>) in session <from>, for <to>.
+bare() {
+    printf '%s\n' "$1" > "${H}/said.txt"
+    run python3 "${PEERS}" --to "$3" --text "${H}/said.txt" --typed-in "$2"
+}
+
+@test "peers.py: a bare yes typed in a session that has read two boundaries goes to one that has read one" {
+    printf '%s\n' 'はい' '+お願い' '送信して' > "${GUARD_CONFIG_DIR}/orders.txt"
+    # the same words with something after them are the operator's words, and keep their areas
+    bare "はい、ついでに直して" "${ID_BOTH}" "${ID_CLIENT}"
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"read inside company goes only"* ]]
+    for word in "はい" "お願い" "送信して" "  はい  " "はい。" "はい、" "はい!" "はい！" "はい。。"; do
+        bare "${word}" "${ID_BOTH}" "${ID_CLIENT}"
+        [ "${status}" -eq 0 ]
+        [ -z "${output}" ]
+    done
+    bare "はい" "${ID_BOTH}" "${ID_PLAIN}"
+    [ "${status}" -eq 0 ]
+}
+
+@test "peers.py: a yes that asks, goes on, or is not in orders.txt still carries the areas it was typed in" {
+    printf '%s\n' 'はい' > "${GUARD_CONFIG_DIR}/orders.txt"
+    for word in "はい?" "はい？" "はい、X も" "いいえ" "ええ" "はい はい" ""; do
+        bare "${word}" "${ID_BOTH}" "${ID_CLIENT}"
+        [ "${status}" -eq 1 ]
+    done
+    # with no orders.txt nothing is a bare yes
+    rm "${GUARD_CONFIG_DIR}/orders.txt"
+    bare "はい" "${ID_BOTH}" "${ID_CLIENT}"
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"read inside company goes only"* ]]
+}
+
+@test "peers.py: an orders.txt with no + line takes the built-in approving phrases as a bare yes" {
+    # an empty file, or one of order phrases only, still approves with order.APPROVALS
+    : > "${GUARD_CONFIG_DIR}/orders.txt"
+    bare "どうぞ" "${ID_BOTH}" "${ID_CLIENT}"
+    [ "${status}" -eq 0 ]
+    [ -z "${output}" ]
+    printf '%s\n' '送信して' > "${GUARD_CONFIG_DIR}/orders.txt"
+    bare "どうぞ。" "${ID_BOTH}" "${ID_CLIENT}"
+    [ "${status}" -eq 0 ]
+    bare "どうぞ、X も" "${ID_BOTH}" "${ID_CLIENT}"
+    [ "${status}" -eq 1 ]
+}
+
+@test "peers.py: a bare yes is still scanned like any message" {
+    # a phrase of orders.txt that is a line of a private document is the document's text, not a yes
+    printf '%s\n' "${CLIENT_TEXT}" > "${GUARD_CONFIG_DIR}/orders.txt"
+    bare "${CLIENT_TEXT}" "${ID_CLIENT}" "${ID_PLAIN}"
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"it carries text from a private area"* ]]
+    bare "${CLIENT_TEXT}" "${ID_CLIENT}" "${ID_CLIENT}"
+    [ "${status}" -eq 0 ]
+}
+
 @test "send-scan: --session-areas judges a payload for a session, and several areas are a place inside each" {
     cat >> "${GUARD_CONFIG_DIR}/areas.txt" <<'AREAS'
 other ~/other

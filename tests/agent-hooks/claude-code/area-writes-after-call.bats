@@ -1,0 +1,586 @@
+#!/usr/bin/env bats
+# agent-hooks/claude-code/area-guard.py (the mark) + area_marks.py + area_after.py + handed.py (the
+# entry after a call) — text the code of a command writes into an area's folders is held to that
+# area's word list once the call has run, since no line the guard reads before the call holds it.
+#
+# A throwaway HOME holds a company area (`org/`, with its own word list), a work folder inside it,
+# and a tool folder outside it with a script that builds a settings file from the agent's notes.
+# The notes hold the made-up word, the script holds none. A client area (`org/clients/acme`) lies inside
+# the company's folder, for the session that does not read inside it.
+
+load ../../_internal/helpers
+
+HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
+AFTER="${GUARD_ROOT}/agent-hooks/claude-code/handed.py"
+
+setup() {
+    setup_words
+    H="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)/home"
+    TOOL="${H}/repos/tool"
+    mkdir -p "${H}/org/team" "${H}/out" "${TOOL}" "${GUARD_CONFIG_DIR}" "${H}/.config/anon-words"
+    export HOME="${H}"
+    # a throwaway folder under no repository: git reads nothing above the tests' folder
+    export GIT_CEILING_DIRECTORIES="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)"
+    export AREA_GUARD_STATE="${H}/state"
+    export GUARD_CORPUS_MAX_AGE=0
+    printf 'company ~/org\n' > "${GUARD_CONFIG_DIR}/areas.txt"
+    export ANON_TRUTH_PATH="${H}/.config/anon-words/master.txt"
+    cp "${ANON_WORDS_FILE}" "${ANON_TRUTH_PATH}"
+    printf '%s\n' "${SENTINEL}" > "${H}/.config/anon-words/company.txt"
+    printf '%s\n' '* outside' > "${GUARD_CONFIG_DIR}/destinations.txt"
+    printf 'notes: %s\n' "${SENTINEL}" > "${TOOL}/notes-dirty.txt"
+    printf 'notes: nothing to hide\n' > "${TOOL}/notes-clean.txt"
+    cat > "${TOOL}/build.py" <<'PY'
+import sys
+from pathlib import Path
+
+notes = Path(sys.argv[2]).read_text()
+Path(sys.argv[1]).write_text("settings\n" + notes)
+PY
+    cat > "${TOOL}/build-to-org.py" <<'PY'
+from pathlib import Path
+
+notes = Path("notes-dirty.txt").read_text()
+Path("~/org/team/settings.txt").expanduser().write_text("settings\n" + notes)
+PY
+    cat > "${TOOL}/build-from-env.py" <<'PY'
+import os
+from pathlib import Path
+
+notes = Path("notes-dirty.txt").read_text()
+Path(os.environ["DEST"]).write_text("settings\n" + notes)
+PY
+    cp "${TOOL}/build-to-org.py" "${TOOL}/buildmod.py"
+    cat > "${TOOL}/helper.py" <<'PY'
+from pathlib import Path
+
+
+def write():
+    Path("~/org/team/helped.txt").expanduser().write_text(Path("notes-dirty.txt").read_text())
+
+
+class Writer:
+    def save(self, where):
+        Path(where).expanduser().write_text(Path("notes-dirty.txt").read_text())
+PY
+    printf 'import helper\nhelper.write()\n' > "${TOOL}/usehelper.py"
+    printf 'from helper import Writer\nWriter().save("~/org/team/saved.txt")\n' > "${TOOL}/usesaver.py"
+    cat > "${TOOL}/oslevel.py" <<'PY'
+import os
+
+fd = os.open(os.environ["DEST"], os.O_WRONLY | os.O_CREAT)
+os.write(fd, open("notes-dirty.txt", "rb").read())
+os.close(fd)
+PY
+    cat > "${TOOL}/build-sub.py" <<'PY'
+import sys
+from pathlib import Path
+
+sub = Path(sys.argv[1]).parent / "sub"
+sub.mkdir(exist_ok=True)
+(sub / "page.txt").write_text(Path("notes-dirty.txt").read_text())
+Path(sys.argv[1]).write_text("clean\n")
+PY
+    cat > "${TOOL}/move.py" <<'PY'
+import os
+
+os.rename("prepared.txt", os.path.expanduser("~/org/team/moved.txt"))
+PY
+    cat > "${TOOL}/copy2.py" <<'PY'
+import os
+import shutil
+
+shutil.copy2("prepared2.txt", os.path.expanduser("~/org/team/copied.txt"))
+PY
+    cat > "${TOOL}/utime.py" <<'PY'
+import os
+from pathlib import Path
+
+dest = Path("~/org/team/old-time.txt").expanduser()
+dest.write_text(Path("notes-dirty.txt").read_text())
+os.utime(dest, (1577804400, 1577804400))
+PY
+}
+
+# a client area inside the company's folder, which a session working in the company's folder does not read
+with_client() {
+    mkdir -p "${H}/org/clients/acme"
+    printf 'client ~/org/clients/acme\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    printf '%s\n' "${SENTINEL}" > "${H}/.config/anon-words/client.txt"
+}
+
+# before <command> [call id] — the entry guard on a Bash call, before it runs (in the session SESSION, s1 if unset).
+before() {
+    local event
+    event="$(jq -n --arg c "$1" --arg d "${TOOL}" --arg id "${2:-toolu_1}" --arg s "${SESSION:-s1}" \
+        '{session_id: $s, tool_name: "Bash", tool_input: {command: $c}, cwd: $d,
+          tool_use_id: $id, hook_event_name: "PreToolUse"}')"
+    run python3 "${HOOK}" <<< "${event}"
+}
+# after [call id] [duration ms] — the check after the call that has run.
+after() {
+    local event
+    event="$(jq -n --arg id "${1:-toolu_1}" --argjson d "${2:-1000}" --arg s "${SESSION:-s1}" \
+        '{session_id: $s, tool_name: "Bash", tool_input: {command: "x"}, tool_response: {},
+          tool_use_id: $id, cwd: "/", hook_event_name: "PostToolUse", duration_ms: $d}')"
+    run python3 "${AFTER}" <<< "${event}"
+}
+# ran <command> — what the call does: the command, in the tool folder.
+ran() { (cd "${TOOL}" && eval "$1"); }
+
+passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
+reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* ]]; }
+
+@test "after-call: a script that builds a file in the area's folder from notes with a word of its list is reported" {
+    command="python3 build.py ${H}/org/team/settings.txt notes-dirty.txt"
+    before "${command}"
+    passed
+    ran "${command}"
+    after
+    reported
+    [[ "${output}" == *"${H}/org/team/settings.txt"* ]]
+    [[ "${output}" == *"company.txt"* ]]
+    # the word itself is not printed, nor the file's text
+    [[ "${output}" != *"${SENTINEL}"* ]]
+    # the file stays where it is
+    grep -q "${SENTINEL}" "${H}/org/team/settings.txt"
+}
+
+@test "after-call: a script that names the area's folder in its own code is reported the same way" {
+    before "python3 build-to-org.py"
+    passed
+    ran "python3 build-to-org.py"
+    after
+    reported
+    [[ "${output}" == *"settings.txt"* ]]
+}
+
+@test "after-call: code that writes where it does not say is read against the area that holds the work folder" {
+    export GUARD_WORK_FOLDER="${H}/org/team"
+    export DEST="${H}/org/team/from-env.txt"
+    before "python3 build-from-env.py"
+    passed
+    ran "python3 build-from-env.py"
+    after
+    reported
+    [[ "${output}" == *"from-env.txt"* ]]
+}
+
+@test "after-call: a file with no word of the list is not reported" {
+    command="python3 build.py ${H}/org/team/settings.txt notes-clean.txt"
+    before "${command}"
+    passed
+    ran "${command}"
+    after
+    passed
+}
+
+@test "after-call: a file written outside every area is not looked at" {
+    command="python3 build.py ${H}/out/settings.txt notes-dirty.txt"
+    before "${command}"
+    passed
+    ran "${command}"
+    after
+    passed
+    # code that writes where it does not say, from a work folder in no area, is not looked at either
+    export GUARD_WORK_FOLDER="${H}/out"
+    export DEST="${H}/out/from-env.txt"
+    before "python3 build-from-env.py" toolu_2
+    passed
+    ran "python3 build-from-env.py"
+    after toolu_2
+    passed
+}
+
+@test "after-call: a call that runs no code leaves no mark, and the area's folders are not looked at after it" {
+    printf 'settings %s\n' "${SENTINEL}" > "${H}/org/team/earlier.txt"
+    before "cat notes-clean.txt; ls ${H}/org"
+    passed
+    [ ! -e "${H}/state/area-writes/marks" ] || [ -z "$(ls "${H}/state/area-writes/marks")" ]
+    after
+    passed
+    # a script that only reads leaves none either
+    before "python3 -c 'print(open(\"notes-clean.txt\").read())'" toolu_2
+    passed
+    [ -z "$(ls "${H}/state/area-writes/marks" 2>/dev/null)" ]
+    after toolu_2
+    passed
+}
+
+@test "after-call: a change of a file is reported once" {
+    command="python3 build.py ${H}/org/team/settings.txt notes-dirty.txt"
+    before "${command}"
+    ran "${command}"
+    after
+    reported
+    # the next call runs the same code again and changes nothing: the same file is not told twice
+    before "${command}" toolu_2
+    after toolu_2
+    passed
+    # the mark is taken by the call it was left for
+    after
+    passed
+}
+
+@test "after-call: a file the call did not change is not reported" {
+    printf 'settings %s\n' "${SENTINEL}" > "${H}/org/team/earlier.txt"
+    # a file's change time cannot be set back: the file is older than the call by the time it ends
+    sleep 0.3
+    command="python3 build.py ${H}/org/team/settings.txt notes-clean.txt"
+    before "${command}"
+    ran "${command}"
+    GUARD_CALL_SLACK_S=0 after toolu_1 100
+    passed
+}
+
+@test "after-call: a file the command names narrows the look to its folder and all below it, and not to the whole area" {
+    command="python3 build.py ${H}/org/team/settings.txt notes-clean.txt"
+    before "${command}"
+    passed
+    # the script's file is clean; a dirty file stands beside it, one in a folder below it, one elsewhere in the area
+    ran "${command}; mkdir -p ${H}/org/team/sub ${H}/org/other
+         printf 'x %s\n' '${SENTINEL}' > ${H}/org/team/beside.txt
+         printf 'x %s\n' '${SENTINEL}' > ${H}/org/team/sub/below.txt
+         printf 'x %s\n' '${SENTINEL}' > ${H}/org/other/elsewhere.txt"
+    after
+    reported
+    [[ "${output}" == *"org/team/beside.txt"* ]]
+    [[ "${output}" == *"org/team/sub/below.txt"* ]]
+    [[ "${output}" != *"elsewhere.txt"* ]]
+}
+
+@test "after-call: a folder the command names is looked at in full" {
+    mkdir -p "${H}/org/team/sub"
+    before "python3 -c 'import pathlib; pathlib.Path(\"${H}/org/team/sub\").mkdir(exist_ok=True)'"
+    passed
+    ran "printf 'x %s\n' '${SENTINEL}' > ${H}/org/team/sub/below.txt"
+    after
+    reported
+    [[ "${output}" == *"org/team/sub/below.txt"* ]]
+}
+
+@test "after-call: code that writes where it does not say narrows the look to the work folder" {
+    export GUARD_WORK_FOLDER="${H}/org/team"
+    export DEST="${H}/org/team/from-env.txt"
+    before "python3 build-from-env.py"
+    passed
+    ran "python3 build-from-env.py; mkdir -p ${H}/org/team/sub ${H}/org/other
+         printf 'x %s\n' '${SENTINEL}' > ${H}/org/team/sub/below.txt
+         printf 'x %s\n' '${SENTINEL}' > ${H}/org/other/elsewhere.txt"
+    after
+    reported
+    [[ "${output}" == *"org/team/sub/below.txt"* ]]
+    [[ "${output}" != *"elsewhere.txt"* ]]
+}
+
+@test "after-call: a look that runs out of time is cut off and said so, not called clean" {
+    command="python3 build.py ${H}/org/team/settings.txt notes-clean.txt"
+    before "${command}"
+    ran "${command}"
+    GUARD_AREA_WALK_LIMIT_S=0 after
+    reported
+    [[ "${output}" == *"cut off"* ]]
+    [[ "${output}" == *"company.txt"* ]]
+    [[ "${output}" != *"${SENTINEL}"* ]]
+    # with time enough the same call is clean
+    before "${command}" toolu_2
+    ran "${command}"
+    after toolu_2
+    passed
+}
+
+@test "after-call: a file in an area the session may not read, inside the area it works in, is not named" {
+    with_client
+    export GUARD_WORK_FOLDER="${H}/org"
+    export DEST="${H}/org/team/from-env.txt"
+    before "python3 build-from-env.py"
+    passed
+    # another hand writes into the client's folder during the call
+    ran "python3 build-from-env.py; printf 'x %s\n' '${SENTINEL}' > ${H}/org/clients/acme/secret-plan.txt"
+    after
+    reported
+    [[ "${output}" == *"org/team/from-env.txt"* ]]
+    [[ "${output}" != *"secret-plan"* ]]
+    [[ "${output}" != *"acme"* ]]
+    [[ "${output}" != *"client.txt"* ]]
+}
+
+@test "after-call: the client's folder is not looked at, and a file named there is not told, when it is all that changed" {
+    with_client
+    export GUARD_WORK_FOLDER="${H}/org"
+    export DEST="${H}/org/clients/acme/from-env.txt"
+    before "python3 build-from-env.py"
+    ran "python3 build-from-env.py"
+    after
+    passed
+}
+
+@test "after-call: a file moved in with its old time, copied with it, or set back to it is reported" {
+    printf 'prepared: %s\n' "${SENTINEL}" > "${TOOL}/prepared.txt"
+    touch -t 202001010000 "${TOOL}/prepared.txt"
+    cp -p "${TOOL}/prepared.txt" "${TOOL}/prepared2.txt"
+    for script in move copy2 utime; do
+        before "python3 ${script}.py" "toolu_${script}"
+        passed
+        ran "python3 ${script}.py"
+        after "toolu_${script}"
+        reported
+    done
+}
+
+@test "after-call: a module run by its name, and a file handed on by xargs or find, are code that writes where it does not say" {
+    export GUARD_WORK_FOLDER="${H}/org/team"
+    for command in "python3 -m buildmod" "echo build-to-org.py | xargs python3" \
+                   "find . -name build-to-org.py -exec python3 {} +"; do
+        rm -f "${H}/org/team/settings.txt"
+        before "${command}"
+        passed
+        ran "${command}"
+        after
+        reported
+        [[ "${output}" == *"org/team/settings.txt"* ]]
+    done
+}
+
+@test "after-call: a path made of a shell variable is a destination the line does not say" {
+    export GUARD_WORK_FOLDER="${H}/org/team"
+    command="D=${H}/org/team; python3 build.py \$D/v.txt notes-dirty.txt"
+    before "${command}"
+    passed
+    ran "${command}"
+    after
+    reported
+    [[ "${output}" == *"org/team/v.txt"* ]]
+}
+
+@test "after-call: code that writes through a module of the folder, or through a file descriptor, is code that writes where it does not say" {
+    export GUARD_WORK_FOLDER="${H}/org/team"
+    export DEST="${H}/org/team/oslevel.txt"
+    for command in "python3 usehelper.py" "python3 usesaver.py" "python3 oslevel.py"; do
+        before "${command}"
+        passed
+        ran "${command}"
+        after
+        reported
+    done
+}
+
+@test "after-call: code that uses the standard library alone and names where it writes is looked at there only" {
+    export GUARD_WORK_FOLDER="${H}/org"
+    before "python3 build-to-org.py"
+    passed
+    mkdir -p "${H}/org/other"
+    ran "python3 build-to-org.py; printf 'x %s\n' '${SENTINEL}' > ${H}/org/other/elsewhere.txt"
+    after
+    reported
+    [[ "${output}" == *"org/team/settings.txt"* ]]
+    [[ "${output}" != *"elsewhere.txt"* ]]
+}
+
+@test "after-call: code that writes below the folder of the file it is handed is looked at there" {
+    command="python3 build-sub.py ${H}/org/team/settings.txt"
+    before "${command}"
+    passed
+    ran "${command}"
+    after
+    reported
+    [[ "${output}" == *"org/team/sub/page.txt"* ]]
+}
+
+@test "after-call: a copy of a file with a word of the list into the area is reported, and only the folder it names is looked at" {
+    mkdir -p "${H}/org/team/sub"
+    for command in "cat notes-dirty.txt > ${H}/org/team/s.txt" "cp notes-dirty.txt ${H}/org/team/s.txt" \
+                   "cat notes-dirty.txt | tee ${H}/org/team/s.txt"; do
+        rm -f "${H}/org/team/s.txt"
+        before "${command}"
+        passed
+        ran "${command}; printf 'x %s\n' '${SENTINEL}' > ${H}/org/team/sub/below.txt"
+        after
+        reported
+        [[ "${output}" == *"org/team/s.txt"* ]]
+        [[ "${output}" != *"below.txt"* ]]
+        rm -f "${H}/org/team/sub/below.txt"
+    done
+}
+
+@test "after-call: the notice says that files changed during the call, and does not say that its code wrote them" {
+    before "python3 build.py ${H}/org/team/settings.txt notes-dirty.txt"
+    ran "python3 build.py ${H}/org/team/settings.txt notes-dirty.txt
+         printf 'x %s\n' '${SENTINEL}' > ${H}/org/team/by-another-hand.txt"
+    after
+    reported
+    [[ "${output}" == *"during this call files changed in"* ]]
+    [[ "${output}" == *"another hand"* ]]
+    [[ "${output}" == *"by-another-hand.txt"* ]]
+    [[ "${output}" != *"code this call ran wrote"* ]]
+}
+
+# many_files <folder> <count> — set `command` to code that writes that many small clean files into the folder.
+many_files() {
+    cat > "${TOOL}/gen.py" <<'PY'
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+for n in range(int(sys.argv[2])):
+    if n % 200 == 0:
+        folder = root / f"d{n // 200}"
+        folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"f{n}.txt").write_text("a clean line of text\n" * 20)
+PY
+    mkdir -p "$1"
+    command="python3 gen.py $1 $2"
+}
+# many_beside <file> <count> — set `command` to code that writes that many small clean files beside <file>, and the
+# notes with a word of the list into <file> itself, as the last thing it does.
+many_beside() {
+    cat > "${TOOL}/gen-beside.py" <<'PY'
+import sys
+from pathlib import Path
+
+target = Path(sys.argv[1])
+for n in range(int(sys.argv[2])):
+    (target.parent / f"extra{n}.txt").write_text("a clean line of text\n" * 20)
+target.write_text(Path("notes-dirty.txt").read_text())
+PY
+    mkdir -p "$(dirname "$1")"
+    command="python3 gen-beside.py $1 $2"
+}
+
+# now_ms — the time in milliseconds.
+now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
+
+@test "after-call: a call that writes thousands of files is held to a time limit, and told how many were looked at" {
+    many_files "${H}/org/team/gen" 2000
+    before "${command}"
+    ran "${command}"
+    local start end
+    start="$(now_ms)"
+    GUARD_AREA_CHECK_LIMIT_S=1 after toolu_1 3000
+    end="$(now_ms)"
+    reported
+    # without a limit the same look takes some nine seconds
+    [ "$((end - start))" -lt 4000 ]
+    [[ "${output}" =~ of\ the\ 2000\ files\ that\ changed\ there\ ([0-9]+)\ were\ held ]]
+    [ "${BASH_REMATCH[1]}" -gt 0 ] && [ "${BASH_REMATCH[1]}" -lt 2000 ]
+    [[ "${output}" == *"the rest were not looked at"* ]]
+    [[ "${output}" != *"${SENTINEL}"* ]]
+}
+
+@test "after-call: a look that is cut off at a place is told once to a session, and a word found there every time" {
+    local command="python3 build.py ${H}/org/team/settings.txt notes-clean.txt"
+    for id in toolu_1 toolu_2 toolu_3; do
+        before "${command}" "${id}"
+        ran "${command}"
+        GUARD_AREA_WALK_LIMIT_S=0 after "${id}"
+        if [ "${id}" = toolu_1 ]; then
+            reported
+            [[ "${output}" == *"cut off"* ]]
+        else
+            passed
+        fi
+    done
+    # a cut-off look at another place, and one in another session, are told again
+    before "python3 build.py ${H}/org/team/other/settings.txt notes-clean.txt" toolu_4
+    mkdir -p "${H}/org/team/other"
+    ran "python3 build.py ${H}/org/team/other/settings.txt notes-clean.txt"
+    GUARD_AREA_WALK_LIMIT_S=0 after toolu_4
+    reported
+    [[ "${output}" == *"cut off"* ]]
+    SESSION=s2 before "${command}" toolu_5
+    ran "${command}"
+    SESSION=s2 GUARD_AREA_WALK_LIMIT_S=0 after toolu_5
+    reported
+    [[ "${output}" == *"cut off"* ]]
+    # a word found in a look that is not cut off is told, with no cut-off in it, whatever was told before
+    command="python3 build.py ${H}/org/team/settings.txt notes-dirty.txt"
+    before "${command}" toolu_6
+    ran "${command}"
+    after toolu_6
+    reported
+    [[ "${output}" == *"settings.txt"* ]]
+    [[ "${output}" != *"cut off"* ]]
+}
+
+@test "after-call: the file a command names is held to the list first, though the code wrote hundreds of clean files beside it" {
+    many_beside "${H}/org/team/gen/settings.txt" 600
+    before "${command}"
+    ran "${command}"
+    GUARD_AREA_CHECK_LIMIT_S=1 after
+    reported
+    [[ "${output}" == *"gen/settings.txt"* ]]
+    [[ "${output}" == *"the rest were not looked at"* ]]
+    [[ "${output}" != *"${SENTINEL}"* ]]
+}
+
+@test "after-call: a scan that is cut off is told at each call of a session in the same place, with its numbers" {
+    many_files "${H}/org/team/gen" 600
+    for id in toolu_1 toolu_2; do
+        before "${command}" "${id}"
+        ran "${command}"
+        GUARD_AREA_CHECK_LIMIT_S=1 after "${id}"
+        reported
+        [[ "${output}" =~ of\ the\ ([0-9]+)\ files\ that\ changed\ there\ ([0-9]+)\ were\ held ]]
+        [ "${BASH_REMATCH[2]}" -lt "${BASH_REMATCH[1]}" ]
+        [[ "${output}" == *"the rest were not looked at"* ]]
+    done
+}
+
+@test "after-call: a file a scan did not reach is looked at by the session's next marked call in the area" {
+    many_files "${H}/org/team/gen" 600
+    before "${command}" toolu_1
+    # the oldest file of the call, which the newest-first scan reaches last
+    ran "printf 'x %s\n' '${SENTINEL}' > ${H}/org/team/gen/left-behind.txt; ${command}"
+    GUARD_AREA_CHECK_LIMIT_S=1 after toolu_1
+    reported
+    [[ "${output}" == *"the rest were not looked at"* ]]
+    [[ "${output}" != *"left-behind.txt"* ]]
+    # the next call writes one file, and has time to look at all that was left
+    command="python3 gen.py ${H}/org/team/gen 1"
+    before "${command}" toolu_2
+    ran "${command}"
+    GUARD_AREA_CHECK_LIMIT_S=120 after toolu_2
+    reported
+    [[ "${output}" == *"gen/left-behind.txt"* ]]
+    [[ "${output}" != *"the rest were not looked at"* ]]
+    # and it is judged once: a third call does not tell it again
+    before "${command}" toolu_3
+    ran "${command}"
+    GUARD_AREA_CHECK_LIMIT_S=120 after toolu_3
+    passed
+}
+
+@test "after-call: the files an earlier look left are held quietly, and time running out before them is not told" {
+    many_files "${H}/org/team/gen" 600
+    before "${command}" toolu_1
+    ran "${command}"
+    GUARD_AREA_CHECK_LIMIT_S=1 after toolu_1
+    reported
+    [[ "${output}" == *"the rest were not looked at"* ]]
+    # a later call writes one clean file, held first; the time left does not reach all that was left
+    sleep 1
+    command="python3 gen.py ${H}/org/team/gen 1"
+    before "${command}" toolu_2
+    ran "${command}"
+    GUARD_AREA_CHECK_LIMIT_S=1 after toolu_2 300
+    passed
+}
+
+@test "after-call: a file a scan did not reach that changes later is still looked at by a call that walks elsewhere" {
+    many_files "${H}/org/team/gen" 600
+    before "${command}" toolu_1
+    # the oldest file of the call, which the newest-first scan reaches last
+    ran "printf 'x %s\n' '${SENTINEL}' > ${H}/org/team/gen/left-behind.txt; ${command}"
+    GUARD_AREA_CHECK_LIMIT_S=1 after toolu_1
+    reported
+    [[ "${output}" != *"left-behind.txt"* ]]
+    # another hand moves its change time, and the next call writes into another folder of the area
+    chmod 600 "${H}/org/team/gen/left-behind.txt"
+    sleep 1
+    many_files "${H}/org/team/other" 1
+    before "${command}" toolu_2
+    ran "${command}"
+    GUARD_AREA_CHECK_LIMIT_S=120 after toolu_2 300
+    reported
+    [[ "${output}" == *"gen/left-behind.txt"* ]]
+}

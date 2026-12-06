@@ -10,7 +10,8 @@ MASTER = "master"
 OUTSIDE = "outside"
 BLOCK = "block"
 #: Where a destination with no line of its own sits (send-scan.py's DEFAULTS), for the master's row.
-DEFAULT_OUTSIDE = ("Artifact*", "WebFetch", "WebSearch", "mcp__claude_ai_*")
+DEFAULT_OUTSIDE = ("Artifact*", "mcp__claude[-_]artifacts__*", "WebFetch", "WebSearch", "mcp__claude_ai_*",
+                   "RemoteTrigger", "DesignSync", "SendToProject")
 
 
 def words_of(lines: list[str]) -> list[str]:

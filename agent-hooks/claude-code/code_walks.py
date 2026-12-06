@@ -1,0 +1,303 @@
+"""Whether Python code walks under folders, and which, for the entry guard (`area-guard.py`,
+walked_reads): such a folder is read as every file under it, as a folder given to a recursive grep is.
+
+A call that goes down into folders (`os.walk`, `os.fwalk`, a path's `walk` and `rglob`,
+`shutil.copytree`, `shutil.make_archive`, a recursive `glob.glob`) walks whatever the code does with
+what it finds. A call that lists one level (`os.listdir`, `os.scandir`, `iterdir`, a glob) walks
+when the code goes down with it, pointing a listing at what a listing gave (nested_listings), or
+when the code also reads what files hold (an `open`, `read_text`, `read_bytes`, a copy of a file, a
+call that opens a document, a program it starts): alone it gives names.
+
+What is walked is what those calls are pointed at, composed from what the code holds (path_values):
+the folder handed to the call, the path a method is called on. A glob that goes down (a `**` in its
+pattern, `recursive=`) walks the folder it starts in (its fixed front: what stands before its first
+glob character). One that does not go down walks no folder: its pattern is given, for the caller to
+match against the files, as a glob a command names is. The folder the code runs in is given as any
+other (`.`, `Path.cwd()`: `is_run_folder` tells it). Where what a call is pointed at cannot be
+composed, or a walking call is handed on without being called, what the code walks is not all told,
+and the caller judges by every folder the code names as well.
+
+The code is read as a syntax tree, so an imported name is the call it stands for (`from os import
+walk`) and another module's function of the same name is not (`ast.walk`). Code that does not parse
+is read by the names it calls. Nothing here touches a file.
+"""
+
+from __future__ import annotations
+
+import ast
+import os
+import re
+import warnings
+from collections.abc import Iterable
+from typing import NamedTuple
+
+import nested_listings
+import path_values
+
+DESCENDING = frozenset({"os.walk", "os.fwalk", "shutil.copytree", "shutil.make_archive"})
+DESCENDING_METHODS = frozenset({"walk", "rglob"})
+GLOBS = frozenset({"glob.glob", "glob.iglob"})
+LISTING = frozenset({"os.listdir", "os.scandir"}) | GLOBS
+LISTING_METHODS = frozenset({"iterdir", "glob"})
+#: Calls that read what a file holds, besides every function and method named `open`: the copies of a
+#: file, the calls that open a document, a table or an archive, and those that start a program, which
+#: may be handed the files to read.
+READING = frozenset({
+    "open", "shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.copyfileobj",
+    "openpyxl.load_workbook", "pptx.Presentation", "docx.Document", "sqlite3.connect", "json.load",
+    "csv.reader", "csv.DictReader", "pypdf.PdfReader", "zipfile.ZipFile",
+    "subprocess.run", "subprocess.Popen", "subprocess.call", "subprocess.check_call", "subprocess.check_output",
+    "subprocess.getoutput", "subprocess.getstatusoutput", "os.system", "os.popen",
+})
+#: The names calls that read begin with (`pandas.read_csv`, `pd.read_excel`).
+READING_PREFIXES = ("pandas.read_", "pd.read_")
+READING_METHODS = frozenset({"open", "read_text", "read_bytes"})
+#: Calls that move the code, after which a relative path is not read from where the command stands.
+MOVING = frozenset({"os.chdir", "contextlib.chdir"})
+#: Where each function takes the folder it walks: (its place among the arguments, its keyword,
+#: what it walks when it is handed none).
+FOLDER_ARGUMENT = {"os.walk": (0, "top", None), "os.fwalk": (0, "top", "."), "shutil.copytree": (0, "src", None),
+                   "os.listdir": (0, "path", "."), "os.scandir": (0, "path", ".")}
+GLOB_CHARACTER = re.compile(r"[*?\[]")
+#: A call in code that does not parse: the dot of a method, and the name as it stands.
+CALLED = re.compile(r"(\.?)\b([A-Za-z_][\w.]*)\s*\(")
+RECURSIVE_GLOB = re.compile(r"\brecursive\s*=\s*True\b|\*\*[/'\"]")
+
+
+class Walk(NamedTuple):
+    """What code walks, as far as it can be composed (a relative path is read from the folder the code
+    runs in): the folders it reads every file under, the patterns of the globs that go down into none,
+    and whether those are all there is."""
+
+    folders: tuple[str, ...]
+    patterns: tuple[str, ...]
+    complete: bool
+
+
+class Pointed(NamedTuple):
+    """What one walking call is pointed at (see Walk)."""
+
+    folders: frozenset[str] = frozenset()
+    patterns: frozenset[str] = frozenset()
+    complete: bool = True
+
+
+def walk_of(code: str) -> Walk | None:
+    """What the code walks (see the module's docstring), or None when it walks nothing."""
+    tree = _parsed(code)
+    if tree is None:
+        called = {(bool(dot) or "." in name, name) for dot, name in CALLED.findall(code)}
+        functions = {name for _, name in called}
+        methods = {name.rsplit(".", 1)[-1] for is_method, name in called if is_method}
+        walks = _walks(functions, methods, bool(RECURSIVE_GLOB.search(code)))
+        return Walk((), (), False) if walks else None
+    imported = _imports(tree)
+    values = path_values.PathValues(tree, imported)
+    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
+    functions: set[str] = set()
+    methods: set[str] = set()
+    named: list[tuple[ast.AST, str | None, str | None]] = []      # (the node, a function's name, a method's)
+    for node in ast.walk(tree):
+        function = method = None
+        if isinstance(node, ast.Name):
+            function = imported.get(node.id, node.id)
+        elif isinstance(node, ast.Attribute):
+            # `pathlib.Path.walk(folder)` is the path's method, called through its class.
+            name = values.dotted(node)
+            if name is None or name.startswith("pathlib."):
+                method = node.attr
+            else:
+                function = name
+        else:
+            continue
+        functions.update([function] if function else [])
+        methods.update([method] if method else [])
+        named.append((node, function, method))
+    recursive = any(values.dotted(call.func) in GLOBS and _recurses(call) for call in calls)
+    descends = nested_listings.goes_down(tree, lambda node: _lists(node, values, imported))
+    if not (descends or _walks(functions, methods, recursive)):
+        return None
+    every_level = descends or _reads(functions, methods)      # a listing of one level walks too
+    walking = DESCENDING | GLOBS | (LISTING if every_level else frozenset())
+    walking_methods = DESCENDING_METHODS | (LISTING_METHODS if every_level else frozenset())
+    called = {id(call.func): call for call in calls}
+    folders: list[str] = []
+    patterns: list[str] = []
+    complete = True
+    pointed = 0
+    for node, function, method in named:
+        if not (function in walking or method in walking_methods):
+            continue
+        call = called.get(id(node))
+        if call is None:
+            complete = False          # handed on as a value: what it is pointed at is not in the code
+            continue
+        if function in GLOBS and not every_level and not _recurses(call):
+            continue                  # a glob that gives names, in code whose other glob goes down
+        found = _pointed_at(call, function, method, values)
+        pointed += 1
+        folders += sorted(found.folders)
+        patterns += sorted(found.patterns)
+        complete = complete and found.complete
+    if functions & MOVING:
+        complete = complete and all(os.path.isabs(path) for path in [*folders, *patterns])
+    return Walk(tuple(dict.fromkeys(folders)), tuple(dict.fromkeys(patterns)), complete and pointed > 0)
+
+
+def running_code(code: str) -> str:
+    """The code without what never runs and names nothing it works with: its comments, and the
+    strings that stand alone as statements (docstrings). Code that does not parse is given whole."""
+    tree = _parsed(code)
+    if tree is None:
+        return code
+    for node in ast.walk(tree):
+        for field in ("body", "orelse", "finalbody"):
+            statements = getattr(node, field, None)
+            if isinstance(statements, list) and statements:
+                kept = [statement for statement in statements if not _bare_string(statement)]
+                statements[:] = kept or [ast.Pass()]
+    try:
+        return ast.unparse(tree)
+    except (ValueError, RecursionError):
+        return code
+
+
+def is_run_folder(path: str) -> bool:
+    """Whether a composed path is the folder the code runs in, by itself (`.`, `./`)."""
+    return bool(path) and os.path.normpath(path) == "."
+
+
+def fixed_front(pattern: str) -> str:
+    """The folder a glob starts in: its names up to the first that holds a glob character (`.` when
+    the first one does), or the whole pattern when none does."""
+    names = pattern.split("/")
+    at = next((at for at, name in enumerate(names) if GLOB_CHARACTER.search(name)), len(names))
+    return "/".join(names[:at]) or ("/" if pattern.startswith("/") else ".")
+
+
+def _walks(functions: set[str], methods: set[str], recursive: bool) -> bool:
+    if recursive or functions & DESCENDING or methods & DESCENDING_METHODS:
+        return True
+    return bool((functions & LISTING or methods & LISTING_METHODS) and _reads(functions, methods))
+
+
+def _reads(functions: set[str], methods: set[str]) -> bool:
+    return bool(functions & READING or methods & READING_METHODS
+                or any(name.endswith(".open") or name.startswith(READING_PREFIXES) for name in functions))
+
+
+def _lists(node: ast.AST, values: path_values.PathValues, imported: dict[str, str]) -> bool:
+    """Whether a name or an attribute stands for a call that lists folders."""
+    if isinstance(node, ast.Name):
+        return imported.get(node.id) in LISTING | DESCENDING
+    if not isinstance(node, ast.Attribute):
+        return False
+    name = values.dotted(node)
+    if name is None or name.startswith("pathlib."):
+        return node.attr in LISTING_METHODS | DESCENDING_METHODS
+    return name in LISTING | DESCENDING
+
+
+def _pointed_at(call: ast.Call, function: str | None, method: str | None,
+                values: path_values.PathValues) -> Pointed:
+    """What a walking call is pointed at."""
+    untold = Pointed(complete=False)
+    if any(isinstance(arg, ast.Starred) for arg in call.args) or any(k.arg is None for k in call.keywords):
+        return untold
+
+    def argument(at: int | None, keyword: str) -> ast.expr | None:
+        """What the call is handed at the place `at` (None: by keyword alone) or as `keyword`."""
+        if at is not None and len(call.args) > at:
+            return call.args[at]
+        return next((k.value for k in call.keywords if k.arg == keyword), None)
+
+    def composed(node: ast.expr | None, otherwise: str | None = None) -> frozenset[str] | None:
+        if node is None:
+            return None if otherwise is None else frozenset({otherwise})
+        return values.of(node)
+
+    def folders(found: frozenset[str] | None) -> Pointed:
+        return untold if found is None else Pointed(folders=found)
+
+    if function in FOLDER_ARGUMENT:
+        at, keyword, otherwise = FOLDER_ARGUMENT[function]
+        return folders(composed(argument(at, keyword), otherwise))
+    if function == "shutil.make_archive":
+        root, base = composed(argument(2, "root_dir"), "."), composed(argument(3, "base_dir"), ".")
+        return folders(None if root is None or base is None else
+                       frozenset(os.path.normpath(os.path.join(one, other)) for one in root for other in base))
+    if function in GLOBS:
+        pattern, root = composed(argument(0, "pathname")), composed(argument(None, "root_dir"), "")
+        if pattern is None or root is None:
+            return untold
+        return _globbed((os.path.join(one, other) for one in root for other in pattern),
+                        recursive=_given_recursive(call))
+    # A path's method: called on the path, or through its class with the path handed first.
+    through_class = values.dotted(call.func) is not None
+    receiver = argument(0, "self") if through_class else call.func.value
+    base = composed(receiver)
+    if method != "glob":
+        return folders(base)
+    if base is None:
+        return untold
+    pattern = composed(argument(1 if through_class else 0, "pattern"))
+    if pattern is None:
+        # What it looks for is not told, so it may go down from the path it is called on.
+        return Pointed(folders=base, complete=False)
+    # A path's glob goes down by a `**` in its pattern alone.
+    return _globbed((os.path.join(one, other) for one in base for other in pattern), recursive=False)
+
+
+def _globbed(patterns: Iterable[str], *, recursive: bool) -> Pointed:
+    """What a glob of these patterns is pointed at: the folder each that goes down starts in, and
+    the others as they stand."""
+    down, flat = set(), set()
+    for pattern in patterns:
+        if recursive or "**" in pattern:
+            down.add(fixed_front(pattern))
+        else:
+            flat.add(pattern)
+    return Pointed(frozenset(down), frozenset(flat))
+
+
+def _parsed(code: str) -> ast.Module | None:
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return ast.parse(code)
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+
+
+def _imports(tree: ast.Module) -> dict[str, str]:
+    """The dotted name each name an import binds stands for."""
+    imported: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                top = alias.name.split(".")[0]
+                imported[alias.asname or top] = alias.name if alias.asname else top
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for alias in node.names:
+                imported[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    return imported
+
+
+def _bare_string(statement: ast.AST) -> bool:
+    return isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant) \
+        and isinstance(statement.value.value, str)
+
+
+def _given_recursive(call: ast.Call) -> bool:
+    """Whether a call is given `recursive=` as anything but False."""
+    return any(given.arg == "recursive" and not (isinstance(given.value, ast.Constant) and not given.value.value)
+               for given in call.keywords)
+
+
+def _recurses(call: ast.Call) -> bool:
+    """Whether a call of `glob.glob` / `glob.iglob` goes down: `recursive=` given anything but
+    False, or a `**` in what it is handed."""
+    if _given_recursive(call):
+        return True
+    return any(isinstance(part, ast.Constant) and isinstance(part.value, str) and "**" in part.value
+               for part in ast.walk(call))

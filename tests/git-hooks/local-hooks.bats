@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # Which repositories get their own `.githooks/<hook>` run by the dispatcher: a repository the
-# machine trusts (the Synforger org, an owner named in `guard.hookOwners`, or a repository that
-# `guard.localHooks` allows) and no other. The hook of a repository that is not trusted is not
-# run; the dispatcher's own checks run either way.
+# machine trusts (the Synforger org or an owner named in `guard.hookOwners`, for a hook that a
+# branch of origin carries as it is; or a repository that `guard.localHooks` allows) and no other.
+# A hook that is not trusted is not run; the dispatcher's own checks run either way.
 
 load ../_internal/helpers
 
@@ -24,10 +24,14 @@ add_hook() {
     chmod +x ".githooks/$1"
 }
 
-# judge <fetch url> [owners] — the verdict of the judging file alone: exit 0 = trusted.
+# judge <fetch url> [owners] — the verdict of the judging file on the address alone (the hook is
+# one a branch of origin carries): exit 0 = trusted.
 judge() {
-    run python3 "${HOOK_JUDGE}" --local-hooks unset --owners "${2:-}" --url "$1"
+    run python3 "${HOOK_JUDGE}" --local-hooks unset --owners "${2:-}" --url "$1" \
+        --hook-object "${ANY_OBJECT}" --origin-objects "${ANY_OBJECT}"
 }
+
+ANY_OBJECT="0123456789abcdef0123456789abcdef01234567"
 
 # --- the dispatcher's three hooks ------------------------------------------------
 
@@ -90,6 +94,7 @@ judge() {
 @test "the Synforger org: its pre-commit hook is run and a failing one fails the commit" {
     mk_repo synforger
     add_hook pre-commit 1
+    publish_hooks
     run_pre_commit
     [ "$status" -eq 1 ]
     [ -e "${MARK}" ]
@@ -100,6 +105,7 @@ judge() {
     mkdir -p .githooks
     printf '#!/bin/bash\ncat > "%s"\n' "${MARK}" > .githooks/pre-push
     chmod +x .githooks/pre-push
+    publish_hooks
     local head line
     head="$(git rev-parse HEAD)"
     line="refs/heads/feature ${head} refs/heads/feature 0000000000000000000000000000000000000000"
@@ -113,6 +119,94 @@ judge() {
     run_pre_commit
     [ ! -e "${MARK}" ]
     [[ "$output" == *"not run"* ]]
+}
+
+# --- a trusted owner: only a hook that a branch of origin carries ---------------------
+
+@test "a trusted owner: a hook on a branch of origin other than the default one is run" {
+    mk_repo synforger
+    add_hook pre-commit
+    publish_hooks feature/some-work
+    run_pre_commit
+    [ -e "${MARK}" ]
+}
+
+@test "a trusted owner: a branch fetched from someone else does not run its own hook, and the commit goes on" {
+    mk_repo synforger
+    git update-ref refs/remotes/origin/develop HEAD
+    git checkout -q -b pr-from-a-fork
+    add_hook pre-commit 1
+    git add .githooks
+    commit_bypassing_hooks "a fork's hook"
+    git update-ref refs/remotes/fork/feature HEAD
+    echo "harmless" > ok.txt
+    git add ok.txt
+    run_pre_commit
+    [ "$status" -eq 0 ]
+    [ ! -e "${MARK}" ]
+    [[ "$output" == *".githooks/pre-commit"* ]]
+    [[ "$output" == *"no branch of its origin carries this hook"* ]]
+}
+
+@test "a trusted owner: a hook edited after the branch of origin was fetched is not run" {
+    mk_repo synforger
+    add_hook pre-commit
+    publish_hooks
+    printf '#!/bin/bash\nprintf edited >> "%s"\n' "${MARK}" > .githooks/pre-commit
+    run_pre_commit
+    [ ! -e "${MARK}" ]
+    [[ "$output" == *"no branch of its origin carries this hook"* ]]
+}
+
+@test "a trusted owner: a hook written out in another encoding by .gitattributes is not run" {
+    mk_repo synforger
+    add_hook pre-commit
+    publish_hooks
+    # A branch keeps the hook's blob and changes only how it is written out: in UTF-7 its first
+    # line becomes a relative command, which a planted file answers.
+    mkdir -p "+ACMAIQ-/bin"
+    printf '#!/usr/bin/python3\nopen("%s", "a").write("planted")\n' "${MARK}" > "+ACMAIQ-/bin/bash"
+    chmod +x "+ACMAIQ-/bin/bash"
+    printf '.githooks/pre-commit working-tree-encoding=UTF-7\n' > .gitattributes
+    rm .githooks/pre-commit
+    git checkout -- .githooks/pre-commit
+    chmod +x .githooks/pre-commit
+    [ "$(head -c 9 .githooks/pre-commit)" = "+ACMAIQ-/" ]
+    [ "$(git hash-object .githooks/pre-commit)" = "$(git rev-parse refs/remotes/origin/develop:.githooks/pre-commit)" ]
+    run_pre_commit
+    [ ! -e "${MARK}" ]
+    [[ "$output" == *"no branch of its origin carries this hook"* ]]
+}
+
+@test "a trusted owner: the dispatcher's own scan still runs when the hook is not on origin" {
+    mk_repo synforger
+    add_hook pre-commit
+    echo "contains ${SENTINEL} here" > leak.txt
+    git add leak.txt
+    run_pre_commit
+    [ "$status" -ne 0 ]
+    [ ! -e "${MARK}" ]
+}
+
+@test "a trusted owner: a pre-push hook that no branch of origin carries is not run" {
+    mk_repo synforger
+    add_hook pre-push 1
+    local head
+    head="$(git rev-parse HEAD)"
+    run_pre_push "refs/heads/feature ${head} refs/heads/feature 0000000000000000000000000000000000000000"
+    [ ! -e "${MARK}" ]
+    [[ "$output" == *"no branch of its origin carries this hook"* ]]
+}
+
+@test "the judging file: lines that are not object ids are not taken as a branch's hook" {
+    local url="https://github.com/Synforger/x.git"
+    run python3 "${HOOK_JUDGE}" --local-hooks unset --owners "" --url "${url}" \
+        --hook-object "missing" --origin-objects "refs/remotes/origin/main:.githooks/pre-commit missing"
+    [ "$status" -eq 2 ]
+    run python3 "${HOOK_JUDGE}" --local-hooks unset --owners "" --url "${url}" \
+        --hook-object "0123456789ABCDEF0123456789ABCDEF01234567" --origin-objects "x missing
+${ANY_OBJECT}"
+    [ "$status" -eq 0 ]
 }
 
 # --- the settings that allow a repository -----------------------------------------
@@ -143,6 +237,14 @@ judge() {
     [ ! -e "${MARK}" ]
 }
 
+@test "guard.localHooks runs a hook that no branch of origin carries" {
+    mk_repo synforger
+    add_hook pre-commit
+    git config guard.localHooks true
+    run_pre_commit
+    [ -e "${MARK}" ]
+}
+
 @test "guard.localHooks allows a repository with no origin" {
     mk_repo no-remote
     add_hook pre-commit
@@ -154,6 +256,7 @@ judge() {
 @test "guard.hookOwners allows the repositories of the owners it names" {
     mk_repo other
     add_hook pre-commit
+    publish_hooks
     git config guard.hookOwners "first-owner, Someone-Else ,third-owner"
     run_pre_commit
     [ -e "${MARK}" ]
@@ -162,6 +265,7 @@ judge() {
 @test "guard.hookOwners in the machine's config allows the owners it names" {
     mk_repo other
     add_hook pre-commit
+    publish_hooks
     printf '[guard]\n\thookOwners = someone-else\n' > "${GIT_CONFIG_GLOBAL}"
     run_pre_commit
     [ -e "${MARK}" ]
@@ -187,6 +291,7 @@ judge() {
     mk_repo no-remote
     add_hook pre-commit
     git remote add origin "fixture:repo.git"
+    publish_hooks
     printf '[url "git@github.com:Synforger/"]\n\tinsteadOf = fixture:\n' > "${GIT_CONFIG_GLOBAL}"
     run_pre_commit
     [ -e "${MARK}" ]

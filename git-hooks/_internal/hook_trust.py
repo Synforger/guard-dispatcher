@@ -8,7 +8,9 @@ never from a file the repository's own tree carries:
 - `guard.localHooks` is true (the repository's `.git/config`, or the machine's config, for example
   a `[includeIf "gitdir:..."]` file);
 - the fetch address of `origin` names a GitHub repository of an owner in the built-in list or in
-  `guard.hookOwners` (comma-separated).
+  `guard.hookOwners` (comma-separated), and a branch of `origin` (`refs/remotes/origin/*`) carries
+  the same hook. A branch fetched from someone else and checked out in such a repository, or a hook
+  edited and not yet pushed, does not run until a branch of `origin` carries it.
 
 A repository with no `origin`, or an address this file cannot read as `<GitHub host>/<owner>/<repo>`,
 is not trusted. The host of an address is the part after its last `@` up to its port; it is
@@ -16,8 +18,13 @@ is not trusted. The host of an address is the part after its last `@` up to its 
 ssh host entry on this machine. An https address is trusted only on `github.com`.
 
     hook_trust.py --local-hooks <true|false|unset> --owners <list> --url <fetch address>
+                  --hook-object <object id> --origin-objects <ids, one per line or comma-separated>
 
-Exit 0: trusted. Exit 1: not trusted.
+The caller gives the object id of the hook in the working tree and the ids the same path has on the
+branches of `origin` (a branch without the path gives a line that is not an id).
+
+Exit 0: trusted. Exit 1: the repository is not trusted. Exit 2: the repository's owner is trusted,
+but no branch of `origin` carries this hook.
 """
 
 from __future__ import annotations
@@ -33,6 +40,11 @@ _ALIAS_HOST = re.compile(r"github-[a-z0-9_-]+")
 _OWNER_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?")
 _REPO_NAME = re.compile(r"[A-Za-z0-9._-]+")
 _UNREADABLE_CHARACTERS = re.compile(r"[\s\\\x00-\x1f\x7f]")
+_OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+TRUSTED = 0
+NOT_TRUSTED = 1
+HOOK_NOT_ON_ORIGIN = 2
 
 
 def github_owner(url: str) -> str | None:
@@ -71,6 +83,27 @@ def is_trusted(local_hooks: str, owners_setting: str, url: str) -> bool:
     return owner is not None and owner in hook_owners(owners_setting)
 
 
+def origin_objects(listing: str) -> set[str]:
+    """The object ids in the listing of the hook's path on the branches of `origin`, other lines dropped."""
+    entries = (entry.strip().lower() for entry in re.split(r"[,\n]", listing))
+    return {entry for entry in entries if _OBJECT_ID.fullmatch(entry)}
+
+
+def hook_verdict(local_hooks: str, owners_setting: str, url: str, hook_object: str, listing: str) -> int:
+    """Whether a repository's own hook runs: `TRUSTED`, `NOT_TRUSTED` or `HOOK_NOT_ON_ORIGIN`.
+
+    `guard.localHooks` trusts the repository whatever its branches hold. A trusted owner trusts only
+    a hook that a branch of `origin` carries, so a branch of someone else does not bring its own.
+    """
+    if not is_trusted(local_hooks, owners_setting, url):
+        return NOT_TRUSTED
+    if local_hooks == "true":
+        return TRUSTED
+    if hook_object.strip().lower() in origin_objects(listing):
+        return TRUSTED
+    return HOOK_NOT_ON_ORIGIN
+
+
 def _is_github_host(host: str, scheme: str) -> bool:
     if host == GITHUB_HOST:
         return scheme in ("https", "ssh", "scp")
@@ -92,8 +125,12 @@ def main() -> int:
     parser.add_argument("--local-hooks", choices=("true", "false", "unset"), default="unset")
     parser.add_argument("--owners", default="")
     parser.add_argument("--url", default="")
+    parser.add_argument("--hook-object", default="")
+    parser.add_argument("--origin-objects", default="")
     arguments = parser.parse_args()
-    return 0 if is_trusted(arguments.local_hooks, arguments.owners, arguments.url) else 1
+    return hook_verdict(
+        arguments.local_hooks, arguments.owners, arguments.url, arguments.hook_object, arguments.origin_objects
+    )
 
 
 if __name__ == "__main__":

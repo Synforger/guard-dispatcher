@@ -1,0 +1,8 @@
+# The host toolchain this repository needs. `task doctor` checks each entry in PATH and `task lint:versions`
+# compares the files that pin a toolchain against it.
+#
+# Notation: ">=X.Y" is a floor.
+
+bash:   ">=3.2"      # the bash macOS ships
+git:    ">=2.40"     # host
+python: ">=3.10"     # the repo template's scripts and docs check

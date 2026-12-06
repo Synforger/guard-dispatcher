@@ -64,8 +64,12 @@ The `>` and `>>` lines may also sit in openings.txt, beside orders.txt, which an
 under the operator's grant: a line added there only takes words out of what counts as the
 operator's, so it needs no yes, and taking one away does (area-guard.py). A line `include <file>` there reads more of them from another file
 in the same form, so a client keeps the openings of what it types in its own repository and adds
-one with no hand here. A file that cannot be read gives none. `order.py --openings` prints every
-opening, one per line with its `>` or `>>`, for whatever else tells a relayed message apart.
+one with no hand here. Only a regular file that reads as text is read: an `include` of anything else
+(a pipe, a device, a folder, a path no file can have) gives none, and the other lines stand. A `>` or
+`>>` line, wherever it sits, is read only when its opening holds MIN_OPENING_LENGTH characters: a
+shorter one fits what the operator types. `order.py --openings` prints every opening, one per line
+with its `>` or `>>`, for whatever else tells a relayed message apart, and on stderr every line it
+does not read.
 
 A line starting with `>>` is how a message relayed from a session on another machine opens. It is
 a relayed message like any other, and it also holds the session it came into (`held`): whoever
@@ -90,6 +94,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import sys
 from pathlib import Path
 from typing import NamedTuple
@@ -102,6 +107,14 @@ ORDERS = guard_places.setting("orders.txt")
 TAB_BINDINGS = "state/claude-pwa-client/data/jsonl_bindings.json"
 OPENINGS = guard_places.setting("openings.txt")
 INCLUDE = "include "
+#: The fewest characters the opening of a `>` or `>>` line holds. A shorter one (`>> h`) opens messages
+#: the operator types too, which then count as relayed, or hold the session. The shortest line a client
+#: lists is about three times this.
+MIN_OPENING_LENGTH = 12
+#: Why a file that is not there gives no line: it may be there later, so a line naming it can be added.
+NOT_THERE = "names a file that is not there"
+#: Each line of the openings this process did not read, with why (`order.py --openings` prints them).
+UNREAD: dict[str, str] = {}
 # A fence of three or more backticks, closed by one of the same length.
 SEND, CHANGE = "send", "guard"
 BLOCKS = {kind: re.compile(rf"^(`{{3,}}){kind}[ \t]*\n(.*?)^\1[ \t]*$", re.S | re.M) for kind in (SEND, CHANGE)}
@@ -149,13 +162,17 @@ def settings() -> tuple[list[str], list[str], list[str], list[str], list[str]]:
         if line.startswith("+"):
             if line[1:].strip():
                 approvals.append(line[1:].strip())
-        elif line.startswith(">>"):
-            if line[2:].strip():
-                relays.append(line[2:].strip())
-                far.append(line[2:].strip())
-        elif line[:1] in ("!", ">"):
+        elif line.startswith(">"):
+            mark, opening = split_opening(line)
+            if why := opening_fault(opening):
+                UNREAD[line] = why
+                continue
+            relays.append(opening)
+            if mark == ">>":
+                far.append(opening)
+        elif line.startswith("!"):
             if line[1:].strip():
-                (tails if line[0] == "!" else relays).append(line[1:].strip())
+                tails.append(line[1:].strip())
         elif line:
             orders.append(line)
     return orders, tails, relays, far, approvals or list(APPROVALS)
@@ -165,35 +182,77 @@ def opening_lines() -> list[str]:
     """The `>` and `>>` lines of openings.txt and of the files its `include` lines name (one level:
     an included file's own `include` lines are not followed). Any other line there is not read, so
     the file never adds an order, a tail or an approving phrase."""
-    def read(path: Path) -> list[str]:
-        try:
-            return path.read_text(encoding="utf-8").splitlines()
-        except (OSError, UnicodeDecodeError):
-            return []
     out = []
-    for line in read(OPENINGS):
+    for line in read_openings(OPENINGS)[0]:
         line = line.split("#", 1)[0].strip()
-        if (target := included(line)) is not None:
-            out += [x.strip() for x in read(target) if x.strip().startswith(">")]
+        if line.startswith(INCLUDE):
+            found, why = read_included(line)
+            if why:
+                UNREAD[line] = why
+            out += [x.strip() for x in found if x.strip().startswith(">")]
         elif line.startswith(">"):
             out.append(line)
     return out
 
 
+def read_openings(path: Path) -> tuple[list[str], str | None]:
+    """(the lines of openings.txt or of a file it includes, why none could be read). Never raises and
+    never waits: only a regular file is opened, as a pipe waits for a writer and a device such as
+    /dev/zero never ends."""
+    try:
+        if not stat.S_ISREG(path.stat().st_mode):
+            return [], "names what is no regular file"
+        return path.read_text(encoding="utf-8").splitlines(), None
+    except FileNotFoundError:
+        return [], NOT_THERE
+    except (OSError, ValueError) as error:
+        return [], f"names a file that cannot be read ({type(error).__name__})"
+
+
+def read_included(line: str) -> tuple[list[str], str | None]:
+    """read_openings of the file an `include` line names."""
+    target = included(line)
+    return read_openings(target) if target else ([], "names no path")
+
+
+def split_opening(line: str) -> tuple[str, str]:
+    """(`>` or `>>`, the opening) of a line that begins with `>`."""
+    mark = ">>" if line.startswith(">>") else ">"
+    return mark, line[len(mark):].strip()
+
+
+def opening_fault(opening: str) -> str | None:
+    """Why the opening of a `>` or `>>` line is not read, or None."""
+    if len(opening) < MIN_OPENING_LENGTH:
+        return f"opens with fewer than {MIN_OPENING_LENGTH} characters, which fits what the operator types"
+    return None
+
+
+def line_fault(line: str) -> str | None:
+    """Why a line added to orders.txt, openings.txt or a file openings.txt includes would not be read,
+    or None. A line that is no opening and no `include` is not judged here, and an `include` of a file
+    that is not there yet is no fault."""
+    line = line.split("#", 1)[0].strip()
+    if line.startswith(">"):
+        return opening_fault(split_opening(line)[1])
+    if line.startswith(INCLUDE):
+        why = read_included(line)[1]
+        return None if why == NOT_THERE else why
+    return None
+
+
 def included(line: str) -> Path | None:
-    """The file an `include` line of openings.txt names, or None for any other line."""
-    if not line.startswith(INCLUDE):
+    """The file an `include` line of openings.txt names, or None for any other line and for one that
+    names a path no file can have (one holding a NUL)."""
+    if not line.startswith(INCLUDE) or "\0" in line:
         return None
     return Path(os.path.expanduser(os.path.expandvars(line[len(INCLUDE):].strip())))
 
 
 def included_files() -> list[Path]:
     """The files openings.txt includes, whether or not they are there."""
-    try:
-        lines = OPENINGS.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
-        return []
-    return [target for line in lines if (target := included(line.split("#", 1)[0].strip())) is not None]
+    return [target for line in read_openings(OPENINGS)[0]
+            if (target := included(line.split("#", 1)[0].strip())) is not None]
 
 
 def phrases() -> tuple[list[str], list[str]]:
@@ -628,3 +687,5 @@ if __name__ == "__main__":
         sys.exit(2)
     _, _, relays, far, _ = settings()
     print("\n".join([f">>{x}" for x in far] + [f">{x}" for x in relays if x not in far]))
+    for line, why in UNREAD.items():
+        print(f"not read: {line!r} {why}", file=sys.stderr)

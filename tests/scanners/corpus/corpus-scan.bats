@@ -814,6 +814,73 @@ print(c.join_wrapped(['採寸表の三段目は夜', '明けに読み直すこ�
     [ "$status" -eq 0 ]
 }
 
+@test "corpus: a notice of third-party licenses outside a repository is public boilerplate" {
+    # A copy of a product's docs put in a client's folder ships the licenses of what it bundles.
+    mkdir -p "${CLIENT}/received/vendor/sdk/docs"
+    for name in THIRD_PARTY_NOTICES.txt THIRD-PARTY-NOTICES.mobile.txt ThirdPartyNotices; do
+        printf 'The above copyright notice and this permission notice (including the next paragraph) shall be included\n' \
+            > "${CLIENT}/received/vendor/sdk/docs/${name}"
+    done
+    mk_repo other
+    commit_line "The above copyright notice and this permission notice (including the next paragraph) shall be included"
+    scan_last
+    [ "$status" -eq 0 ]
+}
+
+@test "corpus: a name of license text is the license word alone or before . or -, in a file of text" {
+    # Names of license texts, a notice of third-party licenses among them (2026-11-30), and names of
+    # documents someone wrote that a wider reading takes out of an area's table: a notice in the
+    # singular, an Office file, a PDF, a database or a table of data of one of these names, a name
+    # that goes on into other words, and the four older names spelled with separators inside them.
+    # NOTICE-2026-11.txt cannot be told from its name and stays a license text.
+    run python3 - "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("corpus_scan", sys.argv[1])
+scan = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(scan)
+license_texts = ["LICENSE", "LICENSE.md", "LICENSE.txt", "LICENSE-MIT", "LICENSE-APACHE", "LICENSE.rst", "LICENCE",
+                 "COPYING", "COPYING.LIB", "COPYING.LESSER", "NOTICE", "NOTICE.txt", "license", "License.md",
+                 "NOTICE-2026-11.txt", "LICENSE_1_0.txt", "THIRD_PARTY_NOTICES.txt", "THIRD-PARTY-NOTICES.mobile.txt",
+                 "ThirdPartyNotices", "third_party_notices.md"]
+documents = ["Third Party Notice to Client.docx", "third-party-notice-of-breach.pdf",
+             "ThirdPartyNoticeOfTermination.xlsx", "Third_Party_Notices_draft_for_customer.docx",
+             "Third-party notice of termination.txt", "No-tice.docx", "Co-pying plan.docx", "L.I.C.E.N.S.E.pptx",
+             "third-party-review.docx", "ThirdParty.txt", "third_party_licenses.md", "main.js.LICENSE.txt",
+             "third-party-notices.sqlite", "Notice to employees.docx", "License agreement draft.pdf",
+             "LICENCE terms.xlsx", "COPYING.db", "Notice to employees.txt", "Notice of schedule change.md",
+             "Licensees.csv", "license_keys.csv", "License keys.txt", "Copying procedure.md", "notice_2026-11.txt",
+             "LICENSE.csv", "notices.md", "LICENSE_MIT", "license_keys_2026.csv"]
+wrong = [n for n in license_texts if not scan.is_license_text(n)] + [n for n in documents if scan.is_license_text(n)]
+print(wrong)
+sys.exit(1 if wrong else 0)
+PY
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+}
+
+@test "corpus: an Office file whose name begins with a license name is the area's document" {
+    mk_office "${CLIENT}/received/Notice to employees.docx" "the second shift moves to the north gate from next month"
+    mk_repo other
+    commit_line "the second shift moves to the north gate from next month"
+    scan_last
+    [ "$status" -eq 1 ]
+}
+
+@test "corpus: a text file whose name goes on past a license word is the area's document" {
+    printf 'the night shift keeps the loading bay closed until six\n' > "${CLIENT}/received/Notice to employees.txt"
+    mk_repo other
+    commit_line "the night shift keeps the loading bay closed until six"
+    scan_last
+    [ "$status" -eq 1 ]
+}
+
+@test "corpus: a file whose name only begins with third party is the area's document" {
+    printf 'the vendor shortlist for the second pilot stays inside the client\n' > "${CLIENT}/received/third-party-review.txt"
+    mk_repo other
+    commit_line "the vendor shortlist for the second pilot stays inside the client"
+    scan_last
+    [ "$status" -eq 1 ]
+}
+
 @test "corpus: a folder in ignore.txt holds no documents" {
     mkdir -p "${WORK}/corpus-external"
     printf '%s\n' "${COMPANY_TEXT}" > "${WORK}/corpus-external/a.txt"
