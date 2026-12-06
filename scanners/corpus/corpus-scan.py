@@ -177,7 +177,7 @@ class later:
 
 
 bisect, hashlib, heapq, html = later("bisect"), later("hashlib"), later("heapq"), later("html")
-subprocess, tempfile = later("subprocess"), later("tempfile")
+signal, subprocess, tempfile = later("signal"), later("subprocess"), later("tempfile")
 unicodedata, zipfile = later("unicodedata"), later("zipfile")
 sqlite_text = later("sqlite_text")
 repo_path_words = later("repo_path_words")
@@ -957,8 +957,13 @@ def git_in(folder: str | Path, *args: str, text: bool = False) -> subprocess.Com
     """A git command about the repository at `folder`, whichever repository a hook that runs this
     scan sits in: with the hook's own GIT_DIR, every published repository was read as that one and
     the table of public text lost all their text."""
-    environment = {k: v for k, v in os.environ.items() if k not in REPOSITORY_GIT_VARS}
-    return subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=text, env=environment)
+    return subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=text, env=git_environment())
+
+
+def git_environment() -> dict[str, str]:
+    """The environment a git command about another repository runs in: this one's, less what names
+    the repository a hook runs in."""
+    return {k: v for k, v in os.environ.items() if k not in REPOSITORY_GIT_VARS}
 
 
 def has_remote(repo: Path) -> bool:
@@ -2384,15 +2389,53 @@ def written_from(group: str, sender: Path) -> Path:
     return (sender / path).parent if path and path != "message" else sender
 
 
-def tracked_names(place: Path | None) -> frozenset[str]:
-    """The names the repository holding `place` tracks (`git ls-files`, from its top), spelled
-    composed; none when `place` is outside every area or no repository."""
-    if place is None:
+#: How long the destination's remote has to answer which commit it holds now; a slower one is not waited for.
+LS_REMOTE_SECONDS = 2.0
+COMMIT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+
+
+def tracked_names(place: Path | None, slugs: set[str]) -> frozenset[str]:
+    """The names the commit that the remote of the repository at `place` answers now holds, spelled
+    composed. Only the remote is asked, and only for a repository that is told to be the destination
+    (`slugs`): the sender's index and its remote-tracking refs are what a sending agent can add to,
+    the commit a remote answers is not. No name is taken out when `place` is no repository of the
+    destination, the remote does not answer in time, or the commit is not here."""
+    remote = destination_remote(place, slugs) if place is not None else None
+    head = remote_head(place, remote) if remote else None
+    if head is None or git_in(place, "cat-file", "-e", f"{head}^{{commit}}").returncode != 0:
         return frozenset()
-    listed = git_in(place, "ls-files", "-z", "--full-name", "--", ":/")
+    listed = git_in(place, "--no-lazy-fetch", "ls-tree", "-r", "-z", "--name-only", "--full-tree", head)
     if listed.returncode != 0:
         return frozenset()
     return repo_path_words.composed_names(listed.stdout.decode("utf-8", "replace").split("\0"))
+
+
+def destination_remote(place: Path, slugs: set[str]) -> str | None:
+    """The name of a remote of the repository at `place` whose address, as git will use it (after
+    any `url.<base>.insteadOf`), is one of the GitHub repositories `slugs`: a remote added by hand
+    to somewhere else, or an address rewritten to somewhere else, is not asked."""
+    listed = git_in(place, "remote", "-v", text=True)
+    for line in listed.stdout.splitlines():
+        words = line.split()
+        if len(words) >= 2 and (slug := github_repo(words[1])) and slug in slugs:
+            return words[0]
+    return None
+
+
+def remote_head(place: Path, remote: str) -> str | None:
+    """The commit `remote` answers for HEAD now, or None when it does not answer within
+    LS_REMOTE_SECONDS. It is asked from a hook: no terminal is given to ask for a password on."""
+    environment = {**git_environment(), "GIT_TERMINAL_PROMPT": "0"}
+    asked = subprocess.Popen(["git", "-C", str(place), "ls-remote", remote, "HEAD"], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, env=environment, start_new_session=True)
+    try:
+        answer, _ = asked.communicate(timeout=LS_REMOTE_SECONDS)
+    except subprocess.TimeoutExpired:
+        os.killpg(asked.pid, signal.SIGKILL)    # git's own ssh child holds the pipe too
+        asked.communicate()
+        return None
+    first = answer.decode("utf-8", "replace").split("\t")[0].strip()
+    return first if asked.returncode == 0 and COMMIT_ID.fullmatch(first) else None
 
 
 HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
@@ -2653,14 +2696,16 @@ def main(argv: list[str] | None = None) -> int:
 
     sender = expand(str(args.repo or (sending_repo() if args.span else os.getcwd())))
     here: Path | None = sender
+    told: set[str] = set()     # the GitHub repositories the text is told to go to; none = `here` is not one of them
     also: list[Path] = []
     names: list[str] = []
     if args.gh_argv:
         gh_args = [a for a in args.gh_argv.read_bytes().decode("utf-8", "replace").split("\0")]
-        here = destination(gh_destinations(gh_args[:-1] if gh_args[-1:] == [""] else gh_args, sender),
-                           sender, areas)
+        told = gh_destinations(gh_args[:-1] if gh_args[-1:] == [""] else gh_args, sender)
+        here = destination(told, sender, areas)
     elif args.dest and (slug := github_repo(args.dest)):
-        here = destination({slug}, sender, areas)
+        told = {slug}
+        here = destination(told, sender, areas)
     elif args.dest and (place := push_place(args.dest)):
         try:
             area = remote_area(*place, load_remote_areas())
@@ -2745,8 +2790,8 @@ def main(argv: list[str] | None = None) -> int:
     allowed = shared_places(areas) + [normalize(p) for p in read_lines(guard_places.setting("allow.txt"))]
     public = background_prints()
     own_roots = [root for n in own if n not in UNSCANNED for root in areas.get(n, [])]
-    # Only a line that can hold a path asks for the tree of the destination.
-    tracked = tracked_names(here) if any("/" in line or "`" in line for _, _, line in lines) else frozenset()
+    # Only a line that can hold a path asks the destination's remote for its tree.
+    tracked = tracked_names(here, told) if any("/" in line or "`" in line for _, _, line in lines) else frozenset()
     compared = [without_own_paths(repo_path_words.without_tracked_paths(line, tracked), written_from(group, sender), own_roots)
                 for group, _, line in lines]
     found = []

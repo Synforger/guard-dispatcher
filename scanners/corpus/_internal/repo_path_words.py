@@ -1,10 +1,13 @@
 """The names a destination repository tracks, taken out of a sent line before it is compared:
-corpus-scan.py's main calls it for every line it scans, with the names `git ls-files` gives for the
-repository the text is sent to.
+corpus-scan.py's main calls it for every line it scans, with the names of the commit that the remote
+of the repository the text is sent to answers now.
 
 A message to a repository names its files, and a document of a narrower area that is about the same
 repository names them too. The name is the repository's own text: writing it carries nothing the
-repository does not hold already, so it is not a copy of the narrower area's document.
+repository does not hold already, so it is not a copy of the narrower area's document. The names
+come from what the destination's remote holds, not from the sender's index or its remote-tracking
+refs: a sending agent can add a name to those, and then a sentence of a narrower area's document
+written as a name would pass.
 
 Only a name written as a name is taken out, and only when it is the whole of what stands there:
 the text of a backtick span, or one word with a slash in it, equal to a tracked name character for

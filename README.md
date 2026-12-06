@@ -328,14 +328,28 @@ the company's notes name the same path. A relative path is read from the folder 
 file it is written in, and from your home folder. A path naming a place outside those
 areas, or one that does not exist, is compared as any other text.
 
-The name of a file the destination repository itself tracks (`git ls-files`) is fine to send
-there too, whether the text comes from that repository or from another one: a pull request
-may name a manual of the repository, however many spaces and brackets the name has, while a
-narrower area's notes name the same file. Only a name written as a name counts, the text of a
-backtick span or one word with a slash in it, and only when it equals a tracked name character
-for character. A leading dot-slash, a dot-dot folder, a percent escape, a tail after a `#` or
-`?`, and more text inside the span leave a word that is no tracked name, and it is compared as
-any other text.
+The name of a file the destination repository itself holds is fine to send there too,
+whether the text comes from that repository or from another one: a pull request may name a
+manual of the repository, however many spaces and brackets the name has, while a narrower
+area's notes name the same file. Only a name written as a name counts, the text of a backtick
+span or one word with a slash in it, and only when it equals a name character for character.
+A leading dot-slash, a dot-dot folder, a percent escape, a tail after a `#` or `?`, and more
+text inside the span leave a word that is no name of the repository, and it is compared as any
+other text.
+
+The names are those of the commit the destination's remote answers for `HEAD` now
+(`git ls-remote`, asked for two seconds at most, and only when the text holds a backtick or a
+slash), read in the clone the destination is when that clone has the commit. They are not read
+from the clone's index or its remote-tracking refs: a sending agent can add a name to either
+(`git add`, `git update-index --cacheinfo`, `git update-ref refs/remotes/...`), and a sentence
+of a narrower area's document written as such a name would pass. What the remote answers is
+nothing the clone's own index or refs can supply. The remote asked is the one of the clone whose
+address, as git uses it (after any `url.<base>.insteadOf`), is the GitHub repository the text is
+told to go to: a remote added by hand to somewhere else, or an address rewritten to somewhere
+else, is not. When the destination is not told to be a GitHub repository with a clone here
+(`git push` to another host or a local path, no destination at all), when the remote does not
+answer in time, or when the clone does not have the commit yet, no name is taken out and the
+text is compared as any other.
 
 #### Settings an area keeps for itself
 
