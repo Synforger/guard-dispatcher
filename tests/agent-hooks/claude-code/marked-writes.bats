@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# agent-hooks/claude-code/area-guard.py — a session that read inside one area is held to that area
-# when it writes a folder that no git repository holds, as it is when the folder is a repository's.
+# agent-hooks/claude-code/area-guard.py — a session that read inside one area is held to that area and
+# the areas around it when it writes a folder that no git repository holds.
 #
 # A throwaway HOME holds a company with two clients (`a` and `b`), the operator's notes (_exempt) and
 # a folder in no area. None of the folders written here has a `.git`. A session marks itself by reading
@@ -21,7 +21,7 @@ setup() {
     mkdir -p "${CLIENT_A}/plain" "${CLIENT_B}/plain" "${H}/org/received" "${OUTSIDE}" "${NOTES}/plain"
     printf 'b text\n' > "${CLIENT_B}/memo.md"
     printf 'company text\n' > "${H}/org/received/memo.md"
-    for dir in "${CLIENT_A}/plain" "${CLIENT_B}/plain" "${OUTSIDE}" "${NOTES}/plain"; do
+    for dir in "${CLIENT_A}/plain" "${CLIENT_B}/plain" "${H}/org/received" "${OUTSIDE}" "${NOTES}/plain"; do
         printf 'old\n' > "${dir}/existing.txt"
     done
 
@@ -94,6 +94,10 @@ every_form() {
     every_form passed "${CLIENT_B}/memo.md" "${CLIENT_B}/plain"
 }
 
+@test "marked writes: ... and a folder of the company around it that no client holds" {
+    every_form passed "${CLIENT_B}/memo.md" "${H}/org/received"
+}
+
 @test "marked writes: ... and a folder in no area" {
     every_form passed "${CLIENT_B}/memo.md" "${OUTSIDE}"
 }
@@ -102,7 +106,7 @@ every_form() {
     every_form passed "${CLIENT_B}/memo.md" "${NOTES}/plain"
 }
 
-@test "marked writes: a session that read only the company writes no client's folder, as it writes no client's repository" {
+@test "marked writes: a session that read only the company writes no client's folder, the client being inside it, not around it" {
     every_form denied "${H}/org/received/memo.md" "${CLIENT_A}/plain"
     every_form denied "${H}/org/received/memo.md" "${CLIENT_B}/plain"
 }
