@@ -1381,6 +1381,25 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   whose text cannot be taken out (over 8 MB, or not text, like an image)
   cannot be scanned: it is refused once the session has read inside an area,
   or when the file itself sits inside one, and passes otherwise.
+  One such file (a tar, a folder) still goes to a machine a `host:` line of
+  `destinations.txt` declares as the one area the session read in, when all three
+  hold, and is refused as before when any one fails. (1) Nothing in the command can
+  change where it lands: no `-o` (whatever it sets), `-F`, `-S`, `-J`, scp's `-D`,
+  rsync's `-e` or `--rsh`, no `RSYNC_RSH` or `HOME=` in the command line or the
+  lines around it (a script, the shell that ran it), and no `.ssh` folder named
+  other than as a key (`-i`); `-P` and `user@host:` change no machine and pass.
+  (2) The path it lands at is settled by what is written: no `..`, `.` step, `$`,
+  glob, quote or `~` but the home's own, and not under a root of another area on
+  that machine, whatever the case of the letters (that machine may fold them), nor
+  a folder holding one, nor named as one by the file's own name. (3) The file sits
+  in the folder of that area, and a folder sent holds no link that leads outside it
+  (links are not followed in the walk; one that leads nowhere counts by where it
+  would lead). The third is the one that keeps the others from being walked
+  around: a session that read another area cannot write into the folder of this
+  one, so what is there was written by a session that read this area or none; a
+  file outside every folder could have been written by a session that read any, and
+  would carry that area's text to this area's machine. A file outside an area, from
+  a session that read nothing private, passes as it did.
   A reading call (a tool whose name says it reads: the first verb among the
   words of its name, joined by `_`, `-` or case, is get, list, search, read,
   fetch, query, view, find, export, ...; `notion-search` reads,

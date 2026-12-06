@@ -398,6 +398,7 @@ class Send(NamedTuple):
     arguments: dict = {}                 # a reading call's arguments by name, matched by reads.txt (read only)
     because: str = ""                    # why the guard counts it as a send, when the call does not say it
     remedy: str = ""                     # what to do about an `unknown` body, when a command's advice is not it
+    moved_by: str = ""                   # what keeps a send to a machine from landing where it is written to, if anything
 
 
 @functools.lru_cache(maxsize=None)
@@ -841,6 +842,10 @@ def local_payload(ref: str, folder: CommandFolder,
     return paths_payload(paths, send_scan)
 
 
+FOLDER_WHY = "a folder"
+UNJUDGED_WHY = "a path that cannot be read"
+
+
 def paths_payload(paths: list[Path], send_scan: Path) -> tuple[str, list[tuple[Path, str]], str | None]:
     """(text, unreadable, unknown) of sending every one of `paths` that is there; FILE_ABSENT when none is."""
     texts: list[str] = []
@@ -849,10 +854,10 @@ def paths_payload(paths: list[Path], send_scan: Path) -> tuple[str, list[tuple[P
         try:
             found = path_checks.kind(path)
         except path_checks.Unjudged:
-            unreadable.append((path, "a path that cannot be read"))
+            unreadable.append((path, UNJUDGED_WHY))
             continue
         if found == path_checks.FOLDER:
-            unreadable.append((path, "a folder"))
+            unreadable.append((path, FOLDER_WHY))
         elif found == path_checks.FILE:
             text, why = file_text(path, send_scan)
             if text is not None:
@@ -880,9 +885,90 @@ def stdin_payload(stdin, folder: CommandFolder, send_scan: Path) -> tuple[str, l
     return paths_payload([path for path in paths if path_checks.exists(path, untold=False)], send_scan)
 
 
-def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Path, values: dict[str, str]) -> list[Send]:
+# What in a command that copies to a machine can take it to another machine than the one its destination
+# names: a short option, alone or in a bundle (`-rF`), that hands ssh its own settings (-o), a configuration
+# file (-F), a program that holds the connection (-S, scp's -D), a jump host (-J) or rsync's remote shell
+# (-e); and rsync's `--rsh`.
+MOVING_LETTERS = frozenset("oFSJeD")
+MOVING_LONG = frozenset({"--rsh"})
+# What moves it when no option does: the variable rsync takes its remote shell from, a home other than the
+# one ssh reads its configuration in, and ssh's own folder, which a command may write a `Host` line into.
+# A key named with `-i` is read from there, not written.
+MOVING_TEXT = re.compile(r"RSYNC_RSH|(?<![\w$])HOME=|\.ssh\b|ssh_config")
+KEY_OPTION = re.compile(r"(?<![\w-])-i\s+[^\s;&|<>()`]*\.ssh[^\s;&|<>()`]*")
+QUOTING = re.compile(r"[\"'\\]")
+# A path on another machine that is the path it is written as: a root (`/`, `~`, `~/`) or none, and plain
+# names. A `..` or `.` step, a variable, a glob, a quote, a `~` that is not the home's own leave it to the
+# other machine's shell to say where it lands.
+WRITTEN_PATH = re.compile(r"(?:~(?=/|$)|/)?[\w.+@,=%/-]*")
+REMOTE_WORD = re.compile(r"[\s;&|<>()]+")
+
+
+def moving_word(words: list[str], context: str) -> str:
+    """Why the command cannot be taken to land at the machine its destination names, or "" when nothing
+    in it can move it: an option of `words` (MOVING_LETTERS, MOVING_LONG), or a word of `context`, the
+    command line and the lines around it (MOVING_TEXT). The text is read without its quotes."""
+    options = [word.split("=", 1)[0] for word in words if word.startswith("--")]
+    bundles = [word[1:] for word in words if word.startswith("-") and not word.startswith("--")]
+    hit = MOVING_TEXT.search(KEY_OPTION.sub("", QUOTING.sub("", context)))
+    found = next((name for name in options if name in MOVING_LONG),
+                 next((f"-{min(letters)}" for bundle in bundles if (letters := MOVING_LETTERS.intersection(bundle))),
+                      hit.group(0) if hit else ""))
+    return f"the command carries `{found}`, which can change where it lands" if found else ""
+
+
+def under_a_root(host: str, path: str, roots: list[tuple[str, str, str]]) -> bool:
+    """Whether `path` is a root on `host`, or under one, as machines that fold letters read it: a root
+    is compared with the path in lower case."""
+    folded = path.lower()
+    return any(root_host == host.lower() and (folded == root.lower() or folded.startswith(root.lower().rstrip("/") + "/"))
+               for _, root_host, root in roots)
+
+
+def holds_a_root(host: str, path: str, roots: list[tuple[str, str, str]]) -> bool:
+    """Whether a root on `host` is `path` or under it: a folder sent there may hold a folder of that root."""
+    folded = path.lower().rstrip("/")
+    return any(root_host == host.lower() and (root.lower() == folded or root.lower().startswith(folded + "/"))
+               for _, root_host, root in roots)
+
+
+def landing_fault(host: str, landing: str | None, sources: list[tuple[Path, str]],
+                  roots: list[tuple[str, str, str]]) -> str:
+    """Why the files `sources` (path, why they cannot be scanned) sent to `landing` on `host` may not
+    land where it is written, or "": the path is not one that is settled by what is written, it is a root
+    of another area on that machine or under one, a file's name there is, or a folder is sent to a
+    folder that holds one."""
+    if landing is None:
+        return "where it lands is a module the other machine names"
+    if not WRITTEN_PATH.fullmatch(landing) or {".", ".."} & set(landing.split("/")):
+        return f"where it lands ({landing}) is not settled by what is written"
+    base = landing.rstrip("/")
+    for path, why in sources:
+        if under_a_root(host, landing, roots) or under_a_root(host, f"{base}/{path.name}", roots) \
+                or (why == FOLDER_WHY and holds_a_root(host, landing, roots)):
+            return f"it lands in a folder of an area on {host} ({landing})"
+    return ""
+
+
+def carried_fault(host: str, carried: list[str], roots: list[tuple[str, str, str]]) -> str:
+    """Why what an ssh command runs on `host` may write somewhere other than where it is written, or "":
+    a word of it that is not a path settled by what is written, or that names a root of an area (a name
+    with no root is under the home)."""
+    for word in REMOTE_WORD.split(" ".join(carried)):
+        if not word or word.startswith("-"):
+            continue
+        if not WRITTEN_PATH.fullmatch(word) or {".", ".."} & set(word.split("/")):
+            return f"where the remote command writes ({word}) is not settled by what is written"
+        if under_a_root(host, word if word.startswith(("/", "~")) else f"~/{word}", roots):
+            return f"the remote command names a folder of an area on {host} ({word})"
+    return ""
+
+
+def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Path, values: dict[str, str],
+               moving: str = "") -> list[Send]:
     """scp / rsync: local sources copied to a remote destination (the last path). `values` are the
-    variables whose value the command line leaves in no doubt: they are written out in the paths."""
+    variables whose value the command line leaves in no doubt: they are written out in the paths.
+    `moving` is what in the command line can take it to another machine than the destination's (moving_word)."""
     options, paths = split_options(words, VALUED[tool], RSYNC_VALUED if tool == "rsync" else frozenset())
     paths = [destination_words.filled(path, values) for path in paths]
     if len(paths) < 2:
@@ -903,13 +989,16 @@ def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Pa
         return [Send(UNREAD, "\n".join(texts), unreadable, unknown or MACHINE_UNKNOWN)]
     # The path it lands at decides where it sits when a root on that machine holds it (send-scan)
     landing = remote_path(paths[-1])
-    return [Send(f"host:{host}:{landing}" if landing else f"host:{host}", "\n".join(texts), unreadable, unknown)]
+    moved = (moving or landing_fault(host, landing, unreadable, remote_roots(send_scan))) if unreadable else ""
+    return [Send(f"host:{host}:{landing}" if landing else f"host:{host}", "\n".join(texts), unreadable, unknown,
+                 moved_by=moved)]
 
 
 def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path,
-                values: dict[str, str]) -> list[Send]:
+                values: dict[str, str], moving: str = "") -> list[Send]:
     """ssh host [command] / nc host port: the command's words and standard input. `values` are the
-    variables whose value the command line leaves in no doubt: the host is written out."""
+    variables whose value the command line leaves in no doubt: the host is written out. `moving` is
+    what in the command line can take it to another machine than the one named (moving_word)."""
     options, positional = split_options(words, VALUED["ssh" if tool == "ssh" else "nc"])
     flags = {o for o, _ in options}
     if not positional or (tool != "ssh" and ("-l" in flags)):
@@ -934,7 +1023,8 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
     corpus = corpus_module(send_scan) if roots else None
     places = sorted({f"host:{host}:{p}" for p in ABS_PATH.findall(payload)
                      if corpus and corpus.remote_area(host, p, roots)}) or [f"host:{host}"]
-    return [Send(place, payload, unreadable, unknown) for place in places]
+    moved = (moving or carried_fault(host, carried, roots)) if unreadable else ""
+    return [Send(place, payload, unreadable, unknown, moved_by=moved) for place in places]
 
 
 def mail_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path) -> list[Send]:
@@ -1184,7 +1274,8 @@ def fed_files(stdin, previous) -> list[str]:
     return []
 
 
-def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: int = 0) -> list[Send]:
+def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: int = 0,
+               context: str = "") -> list[Send]:
     """Code written into the command line: a shell's `-c` string is a command line of its own; an
     interpreter's `-c` / `-e` code, or a heredoc fed to one, sends to each host a URL in it names,
     unless it is Python that stays on this machine. A file of code the command hands to a program
@@ -1198,7 +1289,8 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
     A `cd` to the git root is a `cd` to the root of the repository the command stands in; in the code
     of a file read, a `cd` only known as it runs may go to the folder of the file or one above it up to
     its repository's root, so those folders are looked in too (CommandFolder.with_script_in).
-    A command line handed to a shell or to ssh's own commands is read in those folders."""
+    A command line handed to a shell or to ssh's own commands is read in those folders. `context` is
+    the text of the command and the lines it stands in, which the sends of code it runs are handed."""
     try:
         commands = simple_commands(command)
     except ValueError:
@@ -1229,7 +1321,7 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
             read_in = folder.with_script_in(scripts) if scripts else folder
         for script in forms:
             # A send two readings of one file both find is one send.
-            heard += [send for send in _code_form_sends(words, stdin, script, bodies, read_in, send_scan, depth)
+            heard += [send for send in _code_form_sends(words, stdin, script, bodies, read_in, send_scan, depth, context)
                       if send not in heard]
         out += heard
     return out
@@ -1252,7 +1344,7 @@ def runs_relative_file(words: list[str], fed: list[str] | None) -> bool:
 
 
 def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bodies: list[str],
-                     folder: CommandFolder, send_scan: Path, depth: int) -> list[Send]:
+                     folder: CommandFolder, send_scan: Path, depth: int, context: str) -> list[Send]:
     """The sends of one command of code_sends read one way: as the file of code `script` (the program,
     its text) read in the folder the command stands in, or, with no script, as its words are typed."""
     tool = os.path.basename(words[0])
@@ -1260,7 +1352,7 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
     if script is not None:
         program, text = script
         if program in SHELLS:
-            out += sends("Bash", {"command": text}, folder, send_scan, depth=depth + 1)
+            out += sends("Bash", {"command": text}, folder, send_scan, depth=depth + 1, outer=context)
             return out
         if program == "osascript":
             out += [Send(f"app:{name}", text, []) for name in apple_events.applications(text)]
@@ -1269,11 +1361,11 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
     codes = [words[i + 1] for i, w in enumerate(words[:-1]) if w in CODE_FLAGS]
     if tool in SHELLS and depth < NESTED:
         for code in codes:
-            out += sends("Bash", {"command": code}, folder, send_scan, depth=depth + 1)
+            out += sends("Bash", {"command": code}, folder, send_scan, depth=depth + 1, outer=context)
         return out
     if tool in ("ssh", "scp", "sftp", "rsync") and depth < NESTED:
         for code in local_commands(tool, words[1:]):
-            out += sends("Bash", {"command": code}, folder, send_scan, depth=depth + 1)
+            out += sends("Bash", {"command": code}, folder, send_scan, depth=depth + 1, outer=context)
         return out
     if tool not in INTERPRETERS and not tool.startswith("python"):
         return out
@@ -1297,10 +1389,12 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
     return out
 
 
-def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list[Send]:
+def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, context: str) -> list[Send]:
     """The sends of network commands other than curl / wget. A command with no reader here is
     not seen (see the README). A script in a file is read by code_sends. A file a command names
-    is looked for in the folder it stands in after the `cd`s before it (CommandFolder)."""
+    is looked for in the folder it stands in after the `cd`s before it (CommandFolder). `context`
+    is the command line and the lines that hold it (the shell or script that ran it): what moves
+    a copy to another machine may be written in any of them."""
     try:
         commands = simple_commands(command)
     except ValueError:
@@ -1311,9 +1405,10 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list
         tool = os.path.basename(words[0])
         args = words[1:]
         if tool in ("scp", "rsync"):
-            out += copy_sends(tool, args, folder, send_scan, values)
+            out += copy_sends(tool, args, folder, send_scan, values, moving_word(args, context))
         elif tool in ("ssh", "nc", "ncat", "netcat"):
-            out += shell_sends("ssh" if tool == "ssh" else "nc", args, stdin, folder, send_scan, values)
+            out += shell_sends("ssh" if tool == "ssh" else "nc", args, stdin, folder, send_scan, values,
+                               moving_word(args, context))
         elif tool in ("mail", "mailx", "sendmail"):
             out += mail_sends(tool, args, stdin, folder, send_scan)
         elif tool in ("http", "https", "xh", "xhs"):
@@ -1387,9 +1482,10 @@ def file_send(tool: str, args: dict, cwd: str, send_scan: Path) -> Send | None:
 
 
 def sends(tool: str, args: dict, cwd: str | CommandFolder, send_scan: Path, tabs: dict | None = None,
-          depth: int = 0) -> list[Send]:
+          depth: int = 0, outer: str = "") -> list[Send]:
     """Every send the call makes. A Bash call nested in another (a shell's `-c` string, a script file)
-    comes with the folder the outer command stood in."""
+    comes with the folder the outer command stood in, and with `outer`, the text of the lines it is
+    nested in."""
     if tool in PEER_SENDERS:
         return peer_send(args)
     if tool in FILE_WRITES:
@@ -1397,8 +1493,9 @@ def sends(tool: str, args: dict, cwd: str | CommandFolder, send_scan: Path, tabs
         return [s] if s is not None else []
     if tool == "Bash":
         command = args.get("command", "")
-        return (curl_sends(command, cwd, send_scan) + other_sends(command, cwd, send_scan)
-                + code_sends(command, cwd, send_scan, depth))
+        context = f"{outer}\n{command}"
+        return (curl_sends(command, cwd, send_scan) + other_sends(command, cwd, send_scan, context)
+                + code_sends(command, cwd, send_scan, depth, context))
     s = tool_send(tool, args, cwd, send_scan, tabs)
     return [s] if s is not None else []
 
@@ -1438,6 +1535,43 @@ def machine_of_areas(name: str, where: str, read_areas: set[str], judged) -> boo
             and judged.remote_place(name)[1] is None)
 
 
+# The most entries a folder sent to a machine is looked through for links: a bigger one cannot be judged.
+WALK_LIMIT = 100_000
+
+
+def link_outside(folder: Path, where: str, area_of) -> str:
+    """Why the folder `folder` is not wholly in the folder of the area `where`, or "": a link under it
+    (found without following any) that leads outside that folder, or too many entries to look through."""
+    pending, seen = [str(folder)], 0
+    try:
+        while pending:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    seen += 1
+                    if seen > WALK_LIMIT:
+                        return f"{folder} holds more than {WALK_LIMIT} entries to look through for links"
+                    if entry.is_symlink():
+                        if area_of(Path(os.path.realpath(entry.path))) != where:
+                            return f"{entry.path} points outside the folder of {where}"
+                    elif entry.is_dir(follow_symlinks=False):
+                        pending.append(entry.path)
+    except OSError:
+        return f"{folder} cannot be looked through for links"
+    return ""
+
+
+def outside_area(path: Path, why: str, where: str, area_of) -> str:
+    """Why a file or folder that cannot be scanned is not wholly in the folder of the area `where`, or
+    "". What sits in the folder of an area can be written by a session that read that area or
+    none, and by none that read another area; a file outside every folder, or a link out of the folder
+    to one, can be written by a session that read any."""
+    if why == UNJUDGED_WHY:
+        return f"{path} cannot be read to see where it sits"
+    if area_of(path) != where:
+        return f"{path} does not sit in the folder of {where}"
+    return link_outside(path, where, area_of) if why == FOLDER_WHY else ""
+
+
 def check(tool: str, args: dict, cwd: str, send_scan: Path,
           marks: frozenset[str] = frozenset(), area_of=lambda path: None, tabs: dict | None = None,
           event: dict | None = None, state: Path | None = None, *, shown: dict | None = None) -> str | None:
@@ -1446,8 +1580,10 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
     A file whose text cannot be taken out (too large, or not text) cannot be scanned. It is
     refused when the session has read inside an area (`marks`) or the file itself sits inside
     one (`area_of`); a file a session that read nothing private sends from outside the areas —
-    an image it made — passes. So does one to a machine declared as the one area it read in or sits in
-    (`machine_of_areas`). A send to an undeclared destination passes before any of this.
+    an image it made — passes. So does one to a machine declared as the one area it read in, when the
+    file sits in that area's folder and nothing in the command can change where it lands
+    (`machine_of_areas`, `Send.moved_by`, `outside_area`). A send to an undeclared destination passes
+    before any of this.
 
     A send to a destination declared with `order` is first held to the operator's order, read
     from the hook's `event` (its transcript); once everything else has passed it takes one of
@@ -1488,10 +1624,14 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
                     f"so it cannot be scanned. {instead}")
         for path, why in unreadable:
             area = area_of(path)
-            if (marks or area) and not machine_of_areas(name, where, {*marks, area} - {None}, judged):
+            if not (marks or area):
+                continue
+            if not machine_of_areas(name, where, {*marks, area} - {None}, judged):
                 because = (f"this session has read inside {', '.join(sorted(marks))}" if marks
                            else f"the file sits inside {area}")
-                return f"outgoing: not sent to {name}: {path} cannot be scanned ({why}), and {because}"
+            elif not (because := send.moved_by or outside_area(path, why, where, area_of)):
+                continue
+            return f"outgoing: not sent to {name}: {path} cannot be scanned ({why}), and {because}"
         import subprocess
         import tempfile   # loaded only when a call sends: most hook calls never get here
         written = []
