@@ -757,7 +757,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   Marks are kept per session under `~/.cache/area-guard/`, so they outlive the
   agent compacting its context.
 - A marked session may write a file inside a git repository, commit there,
-  push or send through `gh`, when the place is one it may carry its marks to:
+  push or send through `gh`, when the place is one it may carry its marks to
+  (a folder no repository holds is judged by a wider line, below):
   - **a place in no area passes** — the guard stops what it knows leaves an
     area, not what is unlisted — unless the repository publishes outside every
     area: a public repository, or one `destinations.txt` declares outside
@@ -840,8 +841,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   it, as far as its pieces are plain strings: `Path.home() / "a" / f"{x}.json"`
   names the folder `~/a`. A file of code the command hands to a program is read
   as that code written into the command (see *A script in a file* below). Destinations are judged
-  exactly as the push-time scan judges them (`corpus-scan.py --where`). Files
-  outside any repository and `_exempt` areas stay writable, and an `_exempt`
+  exactly as the push-time scan judges them (`corpus-scan.py --where`). A marked
+  session writes a folder that no repository holds when the folder is in the
+  areas of its marks and the areas around them (one that read the client writes
+  the company's plain folders too: the text stays on this machine, and a commit
+  or a send from there is scanned when it leaves), in no area, or in `_exempt`,
+  and never in the folder of another area. An `_exempt`
   repository commits and pushes wherever it sends. A commit there is
   compared with no area, `guard.scope corpus` or not (`corpus-scan.py
   --checked` prints `_exempt`), and so is a push to a private remote whose
