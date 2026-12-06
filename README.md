@@ -520,7 +520,7 @@ An area's documents are everything under it that holds its words:
 
 | kind | files | a sent line is a hit when it |
 |---|---|---|
-| prose | Office (`.pptx` `.docx` `.xlsx`, read from their XML, never their compressed bytes), PDF (`pdftotext`, wrapped lines rejoined), SQLite (`.sqlite` `.sqlite3` `.db` `.db3` that open with SQLite's header: every text value of every table, read-only, its write-ahead log read with it from a copy in the guard's cache that is removed once read), Markdown | holds a run of 12 characters at least two thirds Japanese, or 40 otherwise (twelve characters of English are two common words; six of Japanese around an English name are a common phrase) |
+| prose | Office (`.pptx` `.docx` `.xlsx`, read from their XML, never their compressed bytes), PDF (`pdftotext`, wrapped lines rejoined), SQLite (`.sqlite` `.sqlite3` `.db` `.db3` that open with SQLite's header: every text value of every table, read-only, its write-ahead log read with it from a copy in the guard's cache that is removed once read), Markdown | holds a run of 14 characters at least two thirds Japanese, or 40 otherwise (twelve characters of English are two common words; six of Japanese around an English name are a common phrase) |
 | rows | CSV, TSV, plain text | is, once whitespace is folded, a whole row of the same length bar |
 | lines | every other file a git repository inside the area tracks — its code and its Markdown | is one of `GUARD_CORPUS_CODE_LINES` (default 2) consecutive sent lines that are each a whole line of the same length bar |
 
@@ -613,6 +613,20 @@ the current folder's remote — never the folder the command was typed in:
 
 Visibility is asked without credentials first (only a public repository
 answers), then as each account `gh` holds, and remembered for ten minutes.
+
+Everything that depends on how a print is made (the run lengths, the share of
+Japanese, the print format: the *print key*) is kept in a folder of its own,
+`prints-<key>/` in the cache: the prints of each document, the areas' tables,
+the summary, the table of public text and the locks. What does not depend on it
+(`read-rates.json`, what GitHub said of a repository, the clones, the scratch
+copies of databases) stays beside them. A version with another key neither reads
+nor writes that folder, so a version that changes a value can be built before it
+is deployed: run `corpus-scan.py --refresh` from a copy of that version on each
+machine, and the running version goes on with its own folder; once deployed, the
+new version finds its tables ready and no scan waits. A full build drops the
+folders of other keys that nothing has written to for seven days (two versions
+side by side are never dropped); the files an older layout left at the top of the
+cache are not touched.
 
 `corpus-scan.py --refresh` walks everything now and says only how many
 documents could not be read; `--status` shows what is loaded and names what
@@ -2039,7 +2053,9 @@ What the guard is for is in *What it watches*; these lie outside it.
 - One-off `gh` bypass: `GH_GUARD_SKIP=1 gh …`.
 - One-off private-document bypass: `GUARD_CORPUS_SKIP=1 git push …` (or `gh …`).
 - Tuning the private-document scan: `GUARD_CORPUS_RUN` / `GUARD_CORPUS_LATIN_RUN`
-  (run length for prose), `GUARD_CORPUS_CODE_LINES` (how many consecutive whole
+  (run length for prose; changing either makes every kept print be made again,
+  in a folder of its own, so before shipping a version that changes a value run
+  `corpus-scan.py --refresh` from a copy of that version), `GUARD_CORPUS_CODE_LINES` (how many consecutive whole
   lines of an area's code a sent file must hold to be a hit),
   `GUARD_CORPUS_WALK_WAIT` (seconds a scan waits for a full walk or a build it started, default 60),
   `GUARD_VISIBILITY_TTL` (seconds a repository's visibility is remembered).
