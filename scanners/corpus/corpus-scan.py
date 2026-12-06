@@ -180,6 +180,7 @@ bisect, hashlib, heapq, html = later("bisect"), later("hashlib"), later("heapq")
 subprocess, tempfile = later("subprocess"), later("tempfile")
 unicodedata, zipfile = later("unicodedata"), later("zipfile")
 sqlite_text = later("sqlite_text")
+repo_path_words = later("repo_path_words")
 # The word-list scan: what an outward role's name is checked with (outward_name_refusals).
 ANON_SCAN = Path(__file__).resolve().parents[1] / "words/anon-scan.sh"
 
@@ -2383,6 +2384,17 @@ def written_from(group: str, sender: Path) -> Path:
     return (sender / path).parent if path and path != "message" else sender
 
 
+def tracked_names(place: Path | None) -> frozenset[str]:
+    """The names the repository holding `place` tracks (`git ls-files`, from its top), spelled
+    composed; none when `place` is outside every area or no repository."""
+    if place is None:
+        return frozenset()
+    listed = git_in(place, "ls-files", "-z", "--full-name", "--", ":/")
+    if listed.returncode != 0:
+        return frozenset()
+    return repo_path_words.composed_names(listed.stdout.decode("utf-8", "replace").split("\0"))
+
+
 HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -2733,7 +2745,10 @@ def main(argv: list[str] | None = None) -> int:
     allowed = shared_places(areas) + [normalize(p) for p in read_lines(guard_places.setting("allow.txt"))]
     public = background_prints()
     own_roots = [root for n in own if n not in UNSCANNED for root in areas.get(n, [])]
-    compared = [without_own_paths(line, written_from(group, sender), own_roots) for group, _, line in lines]
+    # Only a line that can hold a path asks for the tree of the destination.
+    tracked = tracked_names(here) if any("/" in line or "`" in line for _, _, line in lines) else frozenset()
+    compared = [without_own_paths(repo_path_words.without_tracked_paths(line, tracked), written_from(group, sender), own_roots)
+                for group, _, line in lines]
     found = []
     for name in checked:
         shapes = patterns(name, areas)

@@ -328,6 +328,15 @@ the company's notes name the same path. A relative path is read from the folder 
 file it is written in, and from your home folder. A path naming a place outside those
 areas, or one that does not exist, is compared as any other text.
 
+The name of a file the destination repository itself tracks (`git ls-files`) is fine to send
+there too, whether the text comes from that repository or from another one: a pull request
+may name a manual of the repository, however many spaces and brackets the name has, while a
+narrower area's notes name the same file. Only a name written as a name counts, the text of a
+backtick span or one word with a slash in it, and only when it equals a tracked name character
+for character. A leading dot-slash, a dot-dot folder, a percent escape, a tail after a `#` or
+`?`, and more text inside the span leave a word that is no tracked name, and it is compared as
+any other text.
+
 #### Settings an area keeps for itself
 
 An area can keep its own `areas.txt`, `destinations.txt`, `allow.txt`, `ignore.txt`,
