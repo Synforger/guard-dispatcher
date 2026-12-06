@@ -38,6 +38,19 @@ commit_line() {
     commit_bypassing_hooks "add a line"
 }
 
+# prints_dir — the folder the scanner keeps the prints, tables and summary of its current key in
+# (prints-<key> under the cache). The key is asked of the scanner's own constants, under the
+# environment the test has set now, so a test that changes GUARD_CORPUS_RUN gets the folder of that key.
+prints_dir() {
+    python3 -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("corpus_scan", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+print(module.PRINTS)
+' "${GUARD_ROOT}/scanners/corpus/corpus-scan.py"
+}
+
 # scan_last — run the scanner over the newest commit of the current repo.
 scan_last() {
     run python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --range HEAD~1..HEAD
@@ -178,6 +191,64 @@ mk_repo_at() {
     commit_line "once more: ${CLIENT_TEXT}"
     scan_last
     [ "$status" -eq 1 ]
+}
+
+# store_state <folder> — what a store holds that a scan or a build would change: its tables, its index
+# and its summary, as a checksum list.
+store_state() {
+    (cd "$1" && find . -type f \( -name '*.bin' -o -name 'index.json' -o -name 'summary.json' \) -exec cksum {} + | sort)
+}
+
+@test "corpus: a version built before it is deployed leaves the running one's store alone, and both judge at once" {
+    export GUARD_CORPUS_MAX_AGE=86400       # no scan walks again: one that finds no tables fitting would build them
+    mk_repo other
+    export GUARD_CORPUS_RUN=12              # the version that is running
+    commit_line "資料どおり: ${CLIENT_JA}"
+    scan_last
+    [ "$status" -eq 1 ]
+    running="$(prints_dir)"
+    unset GUARD_CORPUS_RUN                  # the version about to be deployed
+    arriving="$(prints_dir)"
+    [ "${running}" != "${arriving}" ]
+    [ ! -e "${arriving}" ]
+    state="$(store_state "${running}")"
+    run python3 "${SCAN}" --refresh
+    [ "$status" -eq 0 ]
+    [ -f "${arriving}/summary.json" ]
+    [ "$(store_state "${running}")" = "${state}" ]
+    arrived="$(store_state "${arriving}")"
+    # The running version judges against its own store, and the one built beside it is not touched.
+    export GUARD_CORPUS_RUN=12
+    commit_line "もう一度: ${CLIENT_JA}"
+    scan_last
+    [ "$status" -eq 1 ]
+    [ "$(store_state "${arriving}")" = "${arrived}" ]
+    state="$(store_state "${running}")"
+    # The deployed version judges against the store built beforehand, and the old one is not touched.
+    unset GUARD_CORPUS_RUN
+    commit_line "三度目: ${CLIENT_JA}"
+    scan_last
+    [ "$status" -eq 1 ]
+    [ "$(store_state "${running}")" = "${state}" ]
+}
+
+@test "corpus: a full build drops the stores of other keys untouched for a week, and nothing else" {
+    mk_repo other
+    cache="${GUARD_CORPUS_CACHE}"
+    mkdir -p "${cache}/prints-old/docs" "${cache}/prints-recent/docs" "${cache}/docs"
+    printf '{}' > "${cache}/prints-old/summary.json"
+    printf '{}' > "${cache}/prints-recent/summary.json"
+    printf 'x' > "${cache}/docs/older-layout.bin"
+    printf '[]' > "${cache}/read-rates.json"
+    touch -t "$(date -v-8d +%Y%m%d%H%M)" "${cache}/prints-old/summary.json"
+    touch -t "$(date -v-2d +%Y%m%d%H%M)" "${cache}/prints-recent/summary.json"
+    run python3 "${SCAN}" --refresh
+    [ "$status" -eq 0 ]
+    [ ! -e "${cache}/prints-old" ]
+    [ -e "${cache}/prints-recent/summary.json" ]
+    [ -e "$(prints_dir)/summary.json" ]
+    [ -e "${cache}/docs/older-layout.bin" ]
+    [ -e "${cache}/read-rates.json" ]
 }
 
 @test "corpus: fourteen copied characters of kana and signs around a word or two pass, five that say what it is about are caught" {
@@ -510,7 +581,7 @@ gh_shim() {
     [ "$status" -eq 0 ]
     rm -f "${BATS_TEST_TMPDIR}/ran"
     export GUARD_CORPUS_MAX_AGE=3600
-    echo '[' > "${GUARD_CORPUS_CACHE}/docs/index.json"
+    echo '[' > "$(prints_dir)/docs/index.json"
     PATH="${GH_PATH}" run gh pr create -R someone/public-tool --title t --body "still nothing private"
     [ "$status" -ne 0 ]
     [ ! -f "${BATS_TEST_TMPDIR}/ran" ]
@@ -1171,7 +1242,7 @@ SH
 index_has() {
     python3 -c "
 import json, os, sys
-with open('${GUARD_CORPUS_CACHE}/docs/index.json') as fh:
+with open('$(prints_dir)/docs/index.json') as fh:
     index = json.load(fh)
 sys.exit(0 if os.path.realpath(sys.argv[1]) in index else 1)" "$1"
 }
@@ -1202,7 +1273,7 @@ sys.exit(0 if os.path.realpath(sys.argv[1]) in index else 1)" "$1"
     scan_last
     [ "$status" -eq 0 ]
     export GUARD_CORPUS_MAX_AGE=3600
-    echo '[' > "${GUARD_CORPUS_CACHE}/docs/index.json"
+    echo '[' > "$(prints_dir)/docs/index.json"
     commit_line "still nothing private"
     scan_last
     [ "$status" -eq 2 ]
@@ -1297,15 +1368,15 @@ sys.exit(0 if os.path.realpath(sys.argv[1]) in index else 1)" "$1"
 
 # built_at — when the tables on disk were last built (summary.json), as a number.
 built_at() {
-    python3 -c "import json; print(json.load(open('${GUARD_CORPUS_CACHE}/summary.json'))['built'])"
+    python3 -c "import json; print(json.load(open('$(prints_dir)/summary.json'))['built'])"
 }
 
 # wait_for_walk <built before> — the walk started apart finishes within ten seconds.
 wait_for_walk() {
     local k
     for k in $(seq 100); do
-        if [ -f "${GUARD_CORPUS_CACHE}/summary.json" ] && \
-            python3 -c "import json,sys; sys.exit(0 if json.load(open('${GUARD_CORPUS_CACHE}/summary.json'))['built'] > float(sys.argv[1]) else 1)" "$1"; then
+        if [ -f "$(prints_dir)/summary.json" ] && \
+            python3 -c "import json,sys; sys.exit(0 if json.load(open('$(prints_dir)/summary.json'))['built'] > float(sys.argv[1]) else 1)" "$1"; then
             return 0
         fi
         sleep 0.1
@@ -1346,7 +1417,7 @@ wait_for_walk() {
     [ "$status" -eq 1 ]
     [[ "$output" == *"walking the private documents"* ]]
     [[ "$output" != *"goes on apart"* ]]
-    python3 -c "import json,sys; sys.exit(0 if json.load(open('${GUARD_CORPUS_CACHE}/summary.json'))['built'] > float(sys.argv[1]) else 1)" "${before}"
+    python3 -c "import json,sys; sys.exit(0 if json.load(open('$(prints_dir)/summary.json'))['built'] > float(sys.argv[1]) else 1)" "${before}"
 }
 
 @test "corpus: more changed documents than the delta holds are still caught, and the walk goes on apart" {
@@ -1404,7 +1475,7 @@ wait_for_walk() {
     [ "$status" -eq 1 ]
     [[ "$output" == *"walking the private documents"* ]]
     [[ "$output" != *"goes on apart"* ]]
-    python3 -c "import json,sys; sys.exit(0 if json.load(open('${GUARD_CORPUS_CACHE}/summary.json'))['built'] > float(sys.argv[1]) else 1)" "${before}"
+    python3 -c "import json,sys; sys.exit(0 if json.load(open('$(prints_dir)/summary.json'))['built'] > float(sys.argv[1]) else 1)" "${before}"
 }
 
 @test "corpus: a read the reads so far say will be long is announced with its time, and its time is kept" {
@@ -1458,7 +1529,7 @@ wait_for_walk() {
     mkdir -p "${BATS_TEST_TMPDIR}/lab"
     printf 'the lab keeps its spare centrifuge behind the second door\n' > "${BATS_TEST_TMPDIR}/lab/notes.md"
     printf 'lab %s\n' "${BATS_TEST_TMPDIR}/lab" >> "${GUARD_CONFIG_DIR}/areas.txt"
-    hold_lock "${GUARD_CORPUS_CACHE}" 4          # whoever builds the tables for the new area is at it
+    hold_lock "$(prints_dir)" 4          # whoever builds the tables for the new area is at it
     export GUARD_CORPUS_WALK_WAIT=1
     commit_line "the lab keeps its spare centrifuge behind the second door"
     scan_last
@@ -1500,7 +1571,7 @@ age_public() {
     python3 -c '
 import glob, os, sys, time
 then = time.time() - float(sys.argv[3]) * 86400
-for table in glob.glob(os.path.join(sys.argv[1], "background-*.bin")):
+for table in glob.glob(os.path.join(sys.argv[1], "background.bin")):
     os.utime(table, (then, then))
 os.utime(sys.argv[2], (then - 60, then - 60))
 # the files of areas were written before the table too: an edit of one would rebuild it at once
@@ -1508,16 +1579,16 @@ for areas in [os.path.join(os.path.dirname(sys.argv[2]), "areas.txt"),
               *glob.glob(os.path.join(os.path.dirname(sys.argv[2]), "areas", "*", "areas.txt"))]:
     if os.path.isfile(areas):
         os.utime(areas, (then - 60, then - 60))
-' "${GUARD_CORPUS_CACHE}" "${GUARD_CONFIG_DIR}/background.txt" "$1"
+' "$(prints_dir)" "${GUARD_CONFIG_DIR}/background.txt" "$1"
 }
 
 # public_age_days — how old the table of public text is, in whole days.
 public_age_days() {
     python3 -c '
 import glob, os, sys, time
-tables = glob.glob(os.path.join(sys.argv[1], "background-*.bin"))
+tables = glob.glob(os.path.join(sys.argv[1], "background.bin"))
 print(int((time.time() - max(os.path.getmtime(p) for p in tables)) // 86400))
-' "${GUARD_CORPUS_CACHE}"
+' "$(prints_dir)"
 }
 
 # wait_public_rebuilt — until the table of public text has been written again (10 s at most).
@@ -1552,7 +1623,7 @@ wait_public_rebuilt() {
     age_public 8
     # The lock is held far longer than a scan takes on a loaded machine: a scan that waited for it
     # would come back only once it is let go.
-    hold_lock "${GUARD_CORPUS_CACHE}" 30 background.lock
+    hold_lock "$(prints_dir)" 30 background.lock
     started="$(date +%s)"
     scan_last
     elapsed=$(( $(date +%s) - started ))
@@ -1624,12 +1695,12 @@ os.utime(sys.argv[1], ns=(status.st_atime_ns, status.st_mtime_ns))
     age_public 8
     run python3 "${SCAN}" --refresh-public
     [ "$status" -eq 0 ]
-    cp "${GUARD_CORPUS_CACHE}"/background-*.bin "${BATS_TEST_TMPDIR}/kept.bin"
+    cp "$(prints_dir)/background.bin" "${BATS_TEST_TMPDIR}/kept.bin"
     [ "$(wc -c < "${BATS_TEST_TMPDIR}/kept.bin")" -gt 0 ]
-    rm -rf "${GUARD_CORPUS_CACHE}"/public-* "${GUARD_CORPUS_CACHE}"/background-*.bin
+    rm -rf "$(prints_dir)/public" "$(prints_dir)/background.bin"
     scan_last
     [ "$status" -eq 0 ]
-    cmp "${GUARD_CORPUS_CACHE}"/background-*.bin "${BATS_TEST_TMPDIR}/kept.bin"
+    cmp "$(prints_dir)/background.bin" "${BATS_TEST_TMPDIR}/kept.bin"
 }
 
 @test "corpus: a published repository clears what its remote carries, under a name that is not ASCII too" {
@@ -1792,11 +1863,11 @@ wait_public_merged() {
     for _ in $(seq 1 100); do
         python3 -c '
 import glob, json, os, sys
-names = glob.glob(os.path.join(sys.argv[1], "background-*.id"))
+names = glob.glob(os.path.join(sys.argv[1], "background.id"))
 want = open(names[0]).read().strip() if names else ""
 have = json.load(open(os.path.join(sys.argv[1], "summary.json"))).get("public", "")
 sys.exit(0 if want and want == have else 1)
-' "${GUARD_CORPUS_CACHE}" 2>/dev/null && return 0
+' "$(prints_dir)" 2>/dev/null && return 0
         sleep 0.1
     done
     return 1
@@ -1813,11 +1884,11 @@ sys.exit(0 if want and want == have else 1)
     scan_last
     [ "$status" -eq 0 ]                 # the tables were merged anew against what is public now
     # ... and once more, with nothing changed: the merge is not done over and over.
-    before="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["public"])' "${GUARD_CORPUS_CACHE}/summary.json")"
+    before="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["public"])' "$(prints_dir)/summary.json")"
     scan_last
     [ "$status" -eq 0 ]
     [ -n "${before}" ]
-    [ "$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["public"])' "${GUARD_CORPUS_CACHE}/summary.json")" = "${before}" ]
+    [ "$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["public"])' "$(prints_dir)/summary.json")" = "${before}" ]
 }
 
 @test "corpus: the process that rebuilds the table of public text merges the areas' tables against it" {
@@ -1954,14 +2025,14 @@ time.sleep(float(sys.argv[2]))
     commit_line "nothing private"
     scan_last
     [ "$status" -eq 0 ]
-    before="$(cat "${GUARD_CORPUS_CACHE}/summary.json")"
-    hold_lock "${GUARD_CORPUS_CACHE}" 6
+    before="$(cat "$(prints_dir)/summary.json")"
+    hold_lock "$(prints_dir)" 6
     started="$(date +%s)"
     scan_last
     elapsed=$(( $(date +%s) - started ))
     [ "$status" -eq 0 ]
     [ "${elapsed}" -lt 3 ]
-    [ "$(cat "${GUARD_CORPUS_CACHE}/summary.json")" = "${before}" ]
+    [ "$(cat "$(prints_dir)/summary.json")" = "${before}" ]
 }
 
 @test "corpus: with nothing built yet, a second process waits for the one holding the lock" {
@@ -1970,13 +2041,13 @@ time.sleep(float(sys.argv[2]))
     # not eat into the window the test measures.
     mk_repo other
     commit_line "nothing private"
-    hold_lock "${GUARD_CORPUS_CACHE}" 3
+    hold_lock "$(prints_dir)" 3
     started="$(date +%s)"
     scan_last
     elapsed=$(( $(date +%s) - started ))
     [ "$status" -eq 0 ]
     [ "${elapsed}" -ge 2 ]
-    [ -f "${GUARD_CORPUS_CACHE}/summary.json" ]
+    [ -f "$(prints_dir)/summary.json" ]
 }
 
 @test "corpus: a summary.json read back is never a half-written file" {
@@ -1984,9 +2055,9 @@ time.sleep(float(sys.argv[2]))
     commit_line "nothing private"
     scan_last
     [ "$status" -eq 0 ]
-    python3 -c "import json; json.load(open('${GUARD_CORPUS_CACHE}/summary.json'))"
-    [ -z "$(find "${GUARD_CORPUS_CACHE}" -maxdepth 1 -name '.summary.json.*')" ]
-    [ -z "$(find "${GUARD_CORPUS_CACHE}/docs" -maxdepth 1 -name '.index.json.*')" ]
+    python3 -c "import json; json.load(open('$(prints_dir)/summary.json'))"
+    [ -z "$(find "$(prints_dir)" -maxdepth 1 -name '.summary.json.*')" ]
+    [ -z "$(find "$(prints_dir)/docs" -maxdepth 1 -name '.index.json.*')" ]
 }
 
 @test "corpus: a broken areas.txt line refuses instead of guessing" {
