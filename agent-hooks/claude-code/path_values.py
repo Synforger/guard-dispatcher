@@ -4,10 +4,14 @@ code_walks (the folders a walk is pointed at). Nothing here touches a file.
 What composes: a string; the home folder (`Path.home()`, `expanduser`, `HOME` of the environment)
 and the folder the code runs in (`Path.cwd()`, `os.getcwd()`: `.`); a path made of parts (`Path(a, b)`,
 `os.path.join`, `joinpath`, `/`); the default behind a value of the environment (`a or b`,
-`os.environ.get(name, b)`); and a name, for every value the code gives it: an assignment, a loop over
-a list the code writes out, the argument a call of a function of the code hands its parameter.
+`os.environ.get(name, b)`); a new temporary folder (`tempfile.mkdtemp`, the `.name` of a
+`tempfile.TemporaryDirectory`, the name it gives `with ... as`) as a name made of the prefix, eight
+`X`s and the suffix, in `dir` or in the folder of `$TMPDIR` (else `/tmp`: `tempfile.gettempdir()`);
+and a name, for every value the code gives it: an assignment, a loop over a list the code writes
+out, the argument a call of a function of the code hands its parameter.
 Anything else -- a value only the run knows (`sys.argv`, `__file__`, what a call returns) -- composes
-to nothing, and so does a name given one such value among others.
+to nothing, and so does a name given one such value among others. So does a path that leaves a new
+temporary folder by a `..`: the folder is not there when the code is read, so where it leads is not.
 """
 
 from __future__ import annotations
@@ -28,6 +32,12 @@ JOINS = frozenset({"os.path.join", "posixpath.join"})
 SAME_PATH = frozenset({"str", "os.fspath", "os.path.realpath", "os.path.abspath", "os.path.normpath"})
 SAME_PATH_METHODS = frozenset({"resolve", "absolute"})
 ENVIRONMENT_READS = frozenset({"os.environ.get", "os.getenv"})
+#: What a new temporary folder's name is made of: `tempfile.mkdtemp(suffix, prefix, dir)` and the same
+#: three of `tempfile.TemporaryDirectory`, in this order. The name has eight random characters, here `X`s.
+FRESH_FOLDER_PARAMETERS = ("suffix", "prefix", "dir")
+DEFAULT_FRESH_PREFIX = "tmp"
+FRESH_FOLDER_RANDOM_PART = "XXXXXXXX"
+DEFAULT_TEMPORARY_FOLDER = "/tmp"
 #: Calls that give back the elements of the list they are handed.
 SAME_ELEMENTS = frozenset({"sorted", "reversed", "list", "tuple", "set"})
 #: Methods that put more into a list than the code writes out.
@@ -57,7 +67,8 @@ class PathValues:
     def of(self, node: ast.expr) -> Paths:
         """The paths `node` stands for, or None when they cannot all be composed."""
         self._steps = 0
-        return self._of(node, frozenset())
+        found = self._of(node, frozenset())
+        return None if found is None or any(self._leaves_fresh_folder(path) for path in found) else found
 
     def dotted(self, node: ast.AST) -> str | None:
         """The dotted name of something read off an imported module (`osp.walk` -> `os.walk`), or None
@@ -87,6 +98,8 @@ class PathValues:
             return self._home() if isinstance(node.slice, ast.Constant) and node.slice.value == "HOME" else None
         if isinstance(node, ast.Call):
             return self._of_call(node, following)
+        if isinstance(node, ast.Attribute) and node.attr == "name":
+            return self._of_directory_name(node.value, following)
         return None
 
     def _of_name(self, name: str, following: frozenset[str]) -> Paths:
@@ -133,6 +146,10 @@ class PathValues:
             return self._home()
         if name in ("pathlib.Path.cwd", "os.getcwd"):
             return frozenset({"."})
+        if name == "tempfile.mkdtemp":
+            return self._of_fresh_folder(call, following)
+        if name == "tempfile.gettempdir" and not args and not call.keywords:
+            return self._temporary_folder()
         if name in PATH_MAKERS and not call.keywords:
             return self._joined(args, following) if args else frozenset({"."})
         if name in JOINS and args:
@@ -155,6 +172,56 @@ class PathValues:
             if method in SAME_PATH_METHODS:
                 return self._of(receiver, following)
         return None
+
+    def _of_directory_name(self, receiver: ast.expr, following: frozenset[str]) -> Paths:
+        """The `.name` of a `tempfile.TemporaryDirectory(...)`, written out or given to a name."""
+        if isinstance(receiver, ast.Name):
+            values = self._values.get(receiver.id, [])
+            if not values or not all(isinstance(value, ast.Call) for value in values):
+                return None
+            names = [self._of_directory_name(value, following) for value in values]
+            if any(each is None for each in names):
+                return None
+            found = frozenset().union(*names)
+            return found if len(found) <= MAX_PATHS else None
+        if isinstance(receiver, ast.Call) and self.dotted(receiver.func) == "tempfile.TemporaryDirectory":
+            return self._of_fresh_folder(receiver, following)
+        return None
+
+    def _of_fresh_folder(self, call: ast.Call, following: frozenset[str]) -> Paths:
+        """The new folder a call of `tempfile.mkdtemp` / `tempfile.TemporaryDirectory` makes: in `dir`,
+        and when none is given, in the temporary folder."""
+        given: dict[str, ast.expr] = dict(zip(FRESH_FOLDER_PARAMETERS, call.args))
+        for keyword in call.keywords:
+            if keyword.arg is None:
+                return None
+            if keyword.arg in FRESH_FOLDER_PARAMETERS:
+                given[keyword.arg] = keyword.value
+        defaults = {"suffix": "", "prefix": DEFAULT_FRESH_PREFIX}
+        suffixes, prefixes = (self._given_or(given.get(name), defaults[name], following)
+                              for name in ("suffix", "prefix"))
+        parents = self._temporary_folder() if self._is_none(given.get("dir")) else self._of(given["dir"], following)
+        if suffixes is None or prefixes is None or parents is None:
+            return None
+        found = frozenset(os.path.join(parent, prefix + FRESH_FOLDER_RANDOM_PART + suffix) for parent, prefix, suffix
+                          in itertools.islice(itertools.product(parents, prefixes, suffixes), MAX_PATHS + 1))
+        return found if len(found) <= MAX_PATHS else None
+
+    def _given_or(self, node: ast.expr | None, default: str, following: frozenset[str]) -> Paths:
+        """The strings `node` stands for, or `default` when no value or `None` is given."""
+        return frozenset({default}) if self._is_none(node) else self._of(node, following)
+
+    def _leaves_fresh_folder(self, path: str) -> bool:
+        """Whether a path goes by a `..` after the name of a new temporary folder, which is not there to follow."""
+        names = path.split("/")
+        at = next((at for at, name in enumerate(names) if FRESH_FOLDER_RANDOM_PART in name), len(names))
+        return ".." in names[at + 1:]
+
+    def _is_none(self, node: ast.expr | None) -> bool:
+        return node is None or (isinstance(node, ast.Constant) and node.value is None)
+
+    def _temporary_folder(self) -> frozenset[str]:
+        return frozenset({os.path.normpath(os.environ.get("TMPDIR") or DEFAULT_TEMPORARY_FOLDER)})
 
     def _joined(self, parts: list[ast.expr], following: frozenset[str]) -> Paths:
         choices = [self._of(part, following) for part in parts]
@@ -180,6 +247,10 @@ class PathValues:
                 pairs = [(node.target, node.value)]
             elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
                 pairs = [(node.target, Element(node.iter))]
+            elif isinstance(node, (ast.With, ast.AsyncWith)):
+                # `with TemporaryDirectory() as d` gives `d` the directory's name.
+                pairs = [(item.optional_vars, ast.Attribute(value=item.context_expr, attr="name", ctx=ast.Load()))
+                         for item in node.items if item.optional_vars is not None]
             for target, value in pairs:
                 if isinstance(target, ast.Name):
                     told.add(id(target))

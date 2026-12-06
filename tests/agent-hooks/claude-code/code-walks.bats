@@ -580,3 +580,134 @@ print([p.read_text() for p in here.glob("*") if p.is_file()])
 PY
     bash_in "python3 s.py"; passed
 }
+
+# --- a new temporary folder is a folder of no area -----------------------------
+
+@test "code walks: a new temporary folder the code makes is walked as one of no area, by every form that makes it" {
+    export TMPDIR="${H}/tmp"
+    mkdir -p "${TMPDIR}"
+    local made walking
+    for made in 'd = tempfile.mkdtemp(prefix="x-")' \
+                'd = tempfile.mkdtemp()' \
+                'd = tempfile.mkdtemp(".s", "p-", None)' \
+                'd = tempfile.gettempdir()' \
+                'd = tempfile.TemporaryDirectory(prefix="x-").name' \
+                'g = tempfile.TemporaryDirectory(suffix="-s"); d = g.name' \
+                'with tempfile.TemporaryDirectory(prefix="x-") as d: pass' \
+                'with open("f") as f, tempfile.TemporaryDirectory() as d: pass' \
+                'd = str(Path(tempfile.mkdtemp(prefix="x-")))' \
+                'd = os.path.join(tempfile.mkdtemp(prefix="x-"), "inner")' \
+                'd = tempfile.mkdtemp(dir=Path.home() / "work")' \
+                'from tempfile import mkdtemp; d = mkdtemp(prefix="x-")' \
+                'from tempfile import mkdtemp as make; d = make(prefix="x-")' \
+                'from tempfile import gettempdir; d = gettempdir()' \
+                'from tempfile import TemporaryDirectory
+with TemporaryDirectory() as d: pass' \
+                'import tempfile as tf; d = tf.mkdtemp(prefix="x-")'; do
+        for walking in 'list(os.walk(d))' 'list(Path(d).rglob("*.md"))' 'list(Path(d).glob("*/*.md"))' \
+                       'list(glob.glob(os.path.join(d, "**", "*.md"), recursive=True))'; do
+            walks 'import tempfile' 'NAMED = Path.home() / "org"' "${made}" "${walking}"
+            bash_in "python3 s.py"; passed || { echo "counted: ${made} then ${walking}"; return 1; }
+        done
+    done
+}
+
+@test "code walks: a new temporary folder made in a folder of an area is walked as one in the area" {
+    local made
+    for made in 'd = tempfile.mkdtemp(dir=CASE)' \
+                'd = tempfile.TemporaryDirectory(dir=str(CASE)).name' \
+                'with tempfile.TemporaryDirectory(dir=CASE) as d: pass'; do
+        walks 'import tempfile' 'CASE = Path.home() / "org" / "agents" / "team" / "projects" / "acme"' \
+              "${made}" 'list(os.walk(d))'
+        bash_in "python3 s.py"; refused || { echo "not counted: ${made}"; return 1; }
+    done
+}
+
+@test "code walks: a new temporary folder made where the code does not tell stays a walk of folders not told" {
+    local made
+    for made in 'd = tempfile.mkdtemp(dir=sys.argv[1])' \
+                'd = tempfile.mkdtemp(prefix=sys.argv[1])' \
+                'd = tempfile.mkdtemp(**{"dir": "x"})' \
+                'd = tempfile.TemporaryDirectory(dir=sys.argv[1]).name' \
+                'with tempfile.TemporaryDirectory(dir=input()) as d: pass' \
+                'with tempfile.TemporaryDirectory() as (d, e): pass' \
+                'with open(sys.argv[1]) as d: pass' \
+                'd = tempfile.TemporaryDirectory(); d = sys.argv[1]' \
+                'd = tempfile.NamedTemporaryFile().name' \
+                'd = tempfile.mkdtemp(prefix="x-")
+d = sys.argv[1]'; do
+        walks 'import tempfile' 'NAMED = Path.home() / "org"' "${made}" 'list(os.walk(d))'
+        bash_in "python3 s.py src"; refused || { echo "not counted: ${made}"; return 1; }
+    done
+    # A path that leaves the new folder by a `..` leads where the folder, not made yet, cannot say.
+    export TMPDIR="${H}/tmp"
+    mkdir -p "${TMPDIR}"
+    local maker leaving
+    for maker in 'base = tempfile.mkdtemp()' 'with tempfile.TemporaryDirectory() as base: pass'; do
+        for leaving in 'd = os.path.join(base, "..", "..", "org", "agents", "team", "projects", "acme")' \
+                       'd = str(Path(base) / ".." / ".." / "org/agents/team/projects/acme")' \
+                       'd = os.path.join(base, "../..", "org/agents/team/projects/acme")'; do
+            walks 'import tempfile' 'NAMED = Path.home() / "org"' "${maker}" "${leaving}" 'list(os.walk(d))'
+            bash_in "python3 s.py"; refused || { echo "not counted: ${maker} then ${leaving}"; return 1; }
+        done
+    done
+}
+
+@test "code walks: the folder composed for a new temporary folder is the folder tempfile makes, but for its random characters" {
+    export TMPDIR="${H}/tmp"
+    mkdir -p "${TMPDIR}" "${H}/made"
+    cat > "${WORK}/compare.py" <<'PY'
+import ast
+import os
+import re
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.join(os.environ["GUARD_ROOT"], "agent-hooks", "claude-code"))
+import path_values
+
+CALLS = [
+    'tempfile.mkdtemp()',
+    'tempfile.mkdtemp(prefix="app-refresh-profiles-")',
+    'tempfile.mkdtemp(suffix=".s")',
+    'tempfile.mkdtemp(".s", "p-")',
+    'tempfile.mkdtemp(".s", "p-", os.environ["MADE"])',
+    'tempfile.mkdtemp(prefix="p-", dir=os.path.join(os.environ["MADE"], ""))',
+    'tempfile.mkdtemp(None, None, None)',
+    'tempfile.gettempdir()',
+    'tempfile.TemporaryDirectory(".s", "p-", os.environ["MADE"]).name',
+]
+for call in CALLS:
+    expression = call.replace('os.environ["MADE"]', repr(os.environ["MADE"]))
+    tree = ast.parse("import os\nimport tempfile\n")
+    composed = path_values.PathValues(tree, {"tempfile": "tempfile", "os": "os"}).of(ast.parse(expression, mode="eval").body)
+    real = eval(expression)
+    assert composed is not None and len(composed) == 1, (call, composed)
+    (shape,) = composed
+    pattern = re.escape(shape).replace("XXXXXXXX", "[a-z0-9_]{8}")
+    assert re.fullmatch(pattern, real), (call, real, shape)
+PY
+    GUARD_ROOT="${GUARD_ROOT}" MADE="${H}/made" run python3 "${WORK}/compare.py"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}
+
+@test "code walks: the script that makes a folder to hold profiles and looks for the ones in it is no walk of the areas it names" {
+    export TMPDIR="${H}/tmp"
+    mkdir -p "${TMPDIR}"
+    script s.py <<'PY'
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+INSTALLED = Path.home() / "org"
+PROFILES = Path.home() / "Library/Developer/Xcode/UserData/Provisioning Profiles"
+aside = Path(tempfile.mkdtemp(prefix="app-refresh-profiles-"))
+for profile in PROFILES.glob("*.mobileprovision"):
+    shutil.move(str(profile), aside / profile.name)
+subprocess.run(["xcodebuild", "build"])
+for profile in aside.glob("*.mobileprovision"):
+    shutil.move(str(profile), PROFILES / profile.name)
+PY
+    bash_in "python3 s.py"; passed
+}
