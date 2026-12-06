@@ -1,0 +1,5 @@
+# A path's .chmod(): changes the file or folder it stands for
+call = ".chmod"
+
+[[writes]]
+receiver = true

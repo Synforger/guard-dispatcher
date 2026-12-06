@@ -1,0 +1,5 @@
+# kswitch: switches the Kerberos credentials in use
+names = ["kswitch"]
+
+[[changes_credential]]
+always = true

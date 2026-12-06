@@ -1,0 +1,5 @@
+# io.open: opens a file, to write it when its mode says so
+call = "io.open"
+
+[[writes]]
+opens = true

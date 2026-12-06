@@ -1,0 +1,6 @@
+# shasum: prints the SHA sums of files
+names = ["shasum"]
+
+[[reads]]
+operand = "all"
+only = true

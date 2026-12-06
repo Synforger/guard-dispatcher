@@ -1,0 +1,10 @@
+# openssl: writes its output to the file an option names
+names = ["openssl"]
+
+[[writes]]
+output_options = ["-out"]
+
+[[changes_credential]]
+key_maker_subcommands = ["gendsa", "genpkey", "genrsa"]
+key_tool_subcommands = ["dsa", "ec", "pkcs12", "pkcs8", "pkey", "rsa"]
+encrypts_option = "^-(?:passout|cipher|aes|des|camellia|seed|idea|bf|cast|sm4|chacha)"

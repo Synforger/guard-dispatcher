@@ -1,0 +1,6 @@
+# bat: prints files with syntax colours
+names = ["bat"]
+
+[[reads]]
+operand = "all"
+only = true

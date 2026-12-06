@@ -1,0 +1,8 @@
+# A path's .replace(): changes the file or folder it stands for
+call = ".replace"
+
+[[moves]]
+receiver = true
+
+[[moves]]
+takes_target = true

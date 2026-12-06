@@ -18,25 +18,23 @@ import os
 from typing import NamedTuple
 
 import commit_options
+from programs import registry
 
-# `git add` options that stage every change when no pathspec is named.
-ADD_EVERYTHING_LETTERS = frozenset("Au")
-ADD_EVERYTHING_LONG = ("--all", "--update", "--no-ignore-removal")
-# `git add` options whose changes cannot be read from the words (chosen at the prompt, or in a file).
-ADD_UNKNOWN_LETTERS = frozenset("ipe")
-ADD_UNKNOWN_LONG = ("--interactive", "--patch", "--edit", "--pathspec-from-file")
-# `git commit` options whose changes cannot be read from the words.
-COMMIT_UNKNOWN_LETTERS = frozenset("p")
-COMMIT_UNKNOWN_LONG = ("--interactive", "--patch", "--pathspec-from-file")
-COMMIT_ALL_LETTER = "a"
-COMMIT_ALL_LONG = ("--all",)
 # A long option shortened to fewer letters than this after `--` is not read as any of the above.
 SHORTEST_LONG_PREFIX = 3
+
+
+def _scope(subcommand: str, key: str) -> str | tuple[str, ...]:
+    """What the program table says of an option of `git add` or `git commit` that decides what the commit takes
+    (`writes` of the subcommand in git.toml): `everything_*` stage every change when no pathspec is named,
+    `unknown_*` have changes that cannot be read from the words (chosen at the prompt, or in a file),
+    `all_*` make a commit take every change to a tracked file."""
+    value = registry.find("writes", subcommand=subcommand)[key]
+    return tuple(value) if isinstance(value, list) else value
+
+
 # Commands that move where the command line stands: an add and the commit may then name different places.
 MOVES = frozenset({"cd", "pushd", "popd"})
-# git's own options that move it elsewhere, and those that take the next word as their value.
-GIT_ELSEWHERE = frozenset({"-C", "--git-dir", "--work-tree"})
-GIT_VALUED = frozenset({"-c", "--namespace", "--config-env", "--exec-path"})
 SUBSHELL = frozenset({"(", ")"})
 
 
@@ -61,14 +59,14 @@ def add_pathspecs(arguments: list[str]) -> list[str] | None:
             options_end = True
         elif word.startswith("--"):
             name = word.partition("=")[0]
-            if matches(name, ADD_UNKNOWN_LONG):
+            if matches(name, _scope("add", "unknown_long")):
                 return None
-            everything |= matches(name, ADD_EVERYTHING_LONG)
+            everything |= matches(name, _scope("add", "everything_long"))
         else:
             letters = set(word[1:])
-            if letters & ADD_UNKNOWN_LETTERS:
+            if letters & set(_scope("add", "unknown_letters")):
                 return None
-            everything |= bool(letters & ADD_EVERYTHING_LETTERS)
+            everything |= bool(letters & set(_scope("add", "everything_letters")))
     if everything and not pathspecs:
         return None
     return pathspecs
@@ -90,20 +88,20 @@ def commit_scope(arguments: list[str]) -> tuple[bool, list[str]] | None:
             options_end = True
         elif word.startswith("--"):
             name, has_value, _ = word.partition("=")
-            if matches(name, COMMIT_UNKNOWN_LONG):
+            if matches(name, _scope("commit", "unknown_long")):
                 return None
-            tracked |= matches(name, COMMIT_ALL_LONG)
+            tracked |= matches(name, _scope("commit", "all_long"))
             takes_next = not has_value and commit_options.is_valued_long(name)
         else:
             for at, letter in enumerate(word[1:]):
-                if letter in COMMIT_UNKNOWN_LETTERS:
+                if letter in _scope("commit", "unknown_letters"):
                     return None
-                if letter == COMMIT_ALL_LETTER:
+                if letter == _scope("commit", "all_letter"):
                     tracked = True
-                if letter in commit_options.VALUED_LETTERS:
+                if letter in commit_options.grammar("valued_letters"):
                     takes_next = at == len(word) - 2
                     break
-                if letter in commit_options.OPTIONAL_LETTERS or letter not in commit_options.FLAG_LETTERS:
+                if letter in commit_options.grammar("optional_letters") or letter not in commit_options.grammar("flag_letters"):
                     break
     return tracked, pathspecs
 
@@ -143,9 +141,9 @@ def scope_of(words: list[str], breaks: frozenset[str] | set[str]) -> CommitScope
         arguments, at = argv[1:], 0
         while at < len(arguments) and arguments[at].startswith("-"):
             flag, has_value, _ = arguments[at].partition("=")
-            if flag in GIT_ELSEWHERE:
+            if flag in registry.words_of("git", "reads", "option", position="global"):
                 return None
-            at += 2 if flag in GIT_VALUED and not has_value else 1
+            at += 2 if flag in registry.value_arguments("git") and not has_value else 1
         sub, rest = (arguments[at], arguments[at + 1:]) if at < len(arguments) else ("", [])
         if sub == "add":
             pathspecs = add_pathspecs(rest)

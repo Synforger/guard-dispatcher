@@ -1,0 +1,5 @@
+# A path's or a file's .read_text(): reads what a file holds
+call = ".read_text"
+
+[[reads]]
+reads_file = true

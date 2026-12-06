@@ -1,0 +1,5 @@
+# pypdf.PdfReader: reads what a file holds, or starts a program that may be handed files
+call = "pypdf.PdfReader"
+
+[[reads]]
+reads_file = true

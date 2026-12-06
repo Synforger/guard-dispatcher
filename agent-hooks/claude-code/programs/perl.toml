@@ -1,0 +1,25 @@
+# perl: runs the code an option hands it
+names = ["perl"]
+
+[[writes]]
+operand = "all"
+when_option_prefix = ["-i", "--in-place"]
+
+[[code]]
+option = ["-E", "-e"]
+interpreter = true
+shell_calls = "\\b(?:system|exec|qx)\\b|`|\\bopen\\b[^;]*\\|"
+
+[[code]]
+uses_arguments = "@ARGV|\\$ARGV|\\bARGV\\b|\\bshift\\b|<>"
+writes_calls = "\\bopen\\b[^;]*['\\\"]\\s*\\+?[>|]|\\b(?:unlink|rename|rmdir|mkdir|system|exec|syswrite|chmod|symlink|truncate)\\b|`|File::(?:Copy|Path|Slurp)|\\bcopy\\b|\\bmove\\b"
+
+[[code]]
+sends_in_code = true
+
+[[code_file]]
+kind = "perl"
+operand = 1
+options_with_value = ["-C", "-I", "-M", "-m"]
+code_given_options = ["-E", "-e"]
+read_as = "perl"

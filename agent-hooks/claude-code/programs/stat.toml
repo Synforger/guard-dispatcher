@@ -1,0 +1,7 @@
+# stat: prints the attributes of files
+names = ["stat"]
+
+[[reads]]
+operand = "all"
+only = true
+attributes_only = true

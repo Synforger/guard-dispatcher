@@ -1,0 +1,5 @@
+# flyctl: a service's command line
+names = ["flyctl"]
+
+[[changes_credential]]
+service = true

@@ -1,0 +1,8 @@
+# sysadminctl: manages users of the Mac
+names = ["sysadminctl"]
+
+[[changes_credential]]
+change_options = [
+  "-adduser", "-autologin", "-deleteuser", "-newpassword", "-resetpasswordfor", "-securetokenoff",
+  "-securetokenon",
+]

@@ -1,0 +1,8 @@
+# ln: makes links at the last operand
+names = ["ln"]
+
+[[writes]]
+operand = "last"
+
+[[writes]]
+fetch = true

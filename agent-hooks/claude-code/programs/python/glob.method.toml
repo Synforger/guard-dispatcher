@@ -1,0 +1,5 @@
+# A path's .glob(): lists the names in a folder
+call = ".glob"
+
+[[walks]]
+lists = true

@@ -1,0 +1,80 @@
+#!/usr/bin/env bats
+# agent-hooks/claude-code/programs/ — the table of what each program does with its arguments: one TOML file
+# per program, read by registry.py, asked by the readers of the guard instead of lists of names of their own.
+#
+# Each test works on a copy of the folder, so a file it adds or edits is no file of the real table.
+
+load ../../_internal/helpers
+
+PROGRAMS="${GUARD_ROOT}/agent-hooks/claude-code/programs"
+
+setup() {
+    COPY="${BATS_TEST_TMPDIR}/claude-code"
+    mkdir -p "${COPY}"
+    cp -R "${PROGRAMS}" "${COPY}/programs"
+    rm -rf "${COPY}/programs/__pycache__"
+}
+
+# ask <python> — the answer of registry.py in the copy.
+ask() {
+    run python3 -I -c "import sys; sys.path.insert(0, '${COPY}'); from programs import registry as R; $1"
+}
+
+@test "programs: the table loads, every row is named, and no name is in two files" {
+    ask "rows = R.load(); assert len(rows) > 100; assert all(r.names for r in rows); print(len(rows))"
+    [ "${status}" -eq 0 ]
+}
+
+@test "programs: a table that is not one of the fifteen kinds is refused" {
+    printf 'names = ["teleport"]\n\n[[teleports]]\noperand = "all"\n' > "${COPY}/programs/teleport.toml"
+    ask "R.load()"
+    [ "${status}" -ne 0 ]
+    [[ "${output}" == *"teleport.toml: not a kind: teleports"* ]]
+}
+
+@test "programs: a file that gives no name, or both kinds of name, is refused" {
+    printf '[[reads]]\noperand = "all"\n' > "${COPY}/programs/nameless.toml"
+    ask "R.load()"
+    [ "${status}" -ne 0 ]
+    [[ "${output}" == *"nameless.toml: write \`names\`"* ]]
+}
+
+@test "programs: a name two files claim is refused" {
+    printf 'names = ["rm"]\n\n[[removes]]\noperand = "all"\n' > "${COPY}/programs/remove.toml"
+    ask "R.row('rm')"
+    [ "${status}" -ne 0 ]
+    [[ "${output}" == *"rm is in two files"* ]]
+}
+
+@test "programs: an edited file is read again, and the saved table is never served stale" {
+    ask "print(sorted(R.names_with('removes', operand='all')))"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"'rm'"* ]]
+    printf 'names = ["vanish"]\n\n[[removes]]\noperand = "all"\n' > "${COPY}/programs/vanish.toml"
+    ask "print(sorted(R.names_with('removes', operand='all')))"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"'vanish'"* ]]
+}
+
+@test "programs: the table answers what the readers ask of it" {
+    ask "
+assert R.names_with('removes', operand='all') == {'rm', 'unlink', 'rmdir', 'shred', 'trash'}
+assert R.words_of('find', 'runs_rest', 'option') == {'-exec', '-execdir', '-ok', '-okdir'}
+assert R.words_of('timeout', 'runs_rest', 'options_with_value') >= {'-s', '-k'}
+assert R.row('gtimeout') is R.row('timeout')
+assert R.calls_with(['walks'], language='python', descends=True) == {'os.walk', 'os.fwalk', 'shutil.copytree', 'shutil.make_archive'}
+assert R.row('nothing-of-the-kind') is None
+print('ok')"
+    [ "${status}" -eq 0 ]
+    [ "${output}" = "ok" ]
+}
+
+@test "programs: the template is a file of the same kinds, and no file begins a kind it does not have" {
+    ask "
+import tomllib, pathlib
+template = tomllib.loads((pathlib.Path(R.FOLDER) / '_template.toml').read_text())
+assert set(template) <= set(R.KINDS) | set(R.FIELDS), set(template) - set(R.KINDS) - set(R.FIELDS)
+print('ok')"
+    [ "${status}" -eq 0 ]
+    [ "${output}" = "ok" ]
+}

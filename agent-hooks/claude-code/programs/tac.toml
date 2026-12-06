@@ -1,0 +1,5 @@
+# tac: prints files last line first
+names = ["tac"]
+
+[[reads]]
+prints = "all"

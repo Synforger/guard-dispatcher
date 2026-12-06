@@ -1,0 +1,6 @@
+# md5sum: prints the MD5 sums of files (GNU)
+names = ["md5sum"]
+
+[[reads]]
+operand = "all"
+only = true

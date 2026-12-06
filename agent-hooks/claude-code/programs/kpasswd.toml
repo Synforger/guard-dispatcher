@@ -1,0 +1,5 @@
+# kpasswd: changes a Kerberos password
+names = ["kpasswd"]
+
+[[changes_credential]]
+always = true

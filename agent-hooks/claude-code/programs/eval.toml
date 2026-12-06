@@ -1,0 +1,7 @@
+# eval: runs its words as shell, in this shell
+names = ["eval"]
+
+[[code]]
+operand = "rest"
+in_this_shell = true
+reads_text = true

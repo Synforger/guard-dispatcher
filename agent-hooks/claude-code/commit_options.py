@@ -17,24 +17,26 @@ looks like a bundle of short options (a property flag in a message: `-PenableN`)
 
 from __future__ import annotations
 
-# Short options of `git commit` that take a value: the rest of the word, or the next word.
-VALUED_LETTERS = frozenset("FmcCtU")
-# Short options whose value is optional: only the rest of the word is the value.
-OPTIONAL_LETTERS = frozenset("Su")
-# Short options that take no value.
-FLAG_LETTERS = frozenset("qvseaipnoz")
-SKIP_LETTER = "n"
-# Long options that take the next word as their value, unless written `--name=value`.
-VALUED_LONG = (
-    "--author", "--cleanup", "--date", "--file", "--fixup", "--inter-hunk-context", "--message",
-    "--pathspec-from-file", "--reedit-message", "--reuse-message", "--squash", "--template",
-    "--trailer", "--unified",
-)
-SKIP_LONG = "--no-verify"
+import functools
+
+from programs import registry
+
+
+@functools.cache
+def grammar(key: str) -> str | tuple[str, ...]:
+    """The option grammar of `git commit` the program table gives (`skips_hooks` of `commit` in git.toml): the short
+    options that take a value (`valued_letters`: the rest of the word, or the next word), those whose value is
+    optional (`optional_letters`: only the rest of the word is the value) and those that take none
+    (`flag_letters`), the letter and the long option that skip the hooks (`skip_letter`, `skip_long`), and the
+    long options that take the next word as their value unless written `--name=value` (`valued_long`)."""
+    value = registry.find("skips_hooks", subcommand="commit")[key]
+    return tuple(value) if isinstance(value, list) else value
+
+
 # The shortest prefix of `--no-verify` read as it: a shorter one is shared with `--no-verbose`
 # (git refuses it as ambiguous), and `--no-ver` is held as well, since refusing it costs nothing.
 SKIP_LONG_SHORTEST = len("--no-ver")
-# A long option shortened to fewer letters than this after `--` is not read as one of VALUED_LONG.
+# A long option shortened to fewer letters than this after `--` is not read as one of the `valued_long`.
 SHORTEST_LONG_PREFIX = 2
 
 
@@ -63,21 +65,21 @@ def skips_hooks(arguments: list[str]) -> bool:
 
 def is_skip_long(name: str) -> bool:
     """`--no-verify`, or a prefix of it git reads as it."""
-    return len(name) >= SKIP_LONG_SHORTEST and SKIP_LONG.startswith(name)
+    return len(name) >= SKIP_LONG_SHORTEST and grammar("skip_long").startswith(name)
 
 
 def is_valued_long(name: str) -> bool:
     """A long option that takes the next word as its value, written out or shortened."""
-    return len(name) - 2 >= SHORTEST_LONG_PREFIX and any(option.startswith(name) for option in VALUED_LONG)
+    return len(name) - 2 >= SHORTEST_LONG_PREFIX and any(option.startswith(name) for option in grammar("valued_long"))
 
 
 def short_bundle(letters: str) -> tuple[bool, bool]:
     """(whether the bundle holds `-n`, whether its last option takes the next word as its value)."""
     for at, letter in enumerate(letters):
-        if letter == SKIP_LETTER:
+        if letter == grammar("skip_letter"):
             return True, False
-        if letter in VALUED_LETTERS:
+        if letter in grammar("valued_letters"):
             return False, at == len(letters) - 1
-        if letter in OPTIONAL_LETTERS or letter not in FLAG_LETTERS:
+        if letter in grammar("optional_letters") or letter not in grammar("flag_letters"):
             return False, False
     return False, False

@@ -1,0 +1,16 @@
+# wget: writes its output to the file an option names
+names = ["wget"]
+
+[[writes]]
+output_options = ["--append-output", "-O", "-a", "-o"]
+
+[[writes]]
+fetch = true
+fetch_options = ["-O", "--output-document"]
+
+[[sends]]
+body_options = ["--body-data", "--body-file", "--post-data", "--post-file"]
+file_body_options = ["--body-file", "--post-file"]
+
+[[sends]]
+downloads = true

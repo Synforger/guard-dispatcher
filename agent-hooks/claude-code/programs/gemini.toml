@@ -1,0 +1,5 @@
+# gemini: a service's command line
+names = ["gemini"]
+
+[[changes_credential]]
+service = true

@@ -1,0 +1,6 @@
+# op: a service's command line
+names = ["op"]
+
+[[changes_credential]]
+service = true
+global_options_with_value = ["--account"]

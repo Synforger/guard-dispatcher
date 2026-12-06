@@ -1,0 +1,6 @@
+# pass: a service's command line
+names = ["pass"]
+
+[[changes_credential]]
+service = true
+password_store = true

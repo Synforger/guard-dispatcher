@@ -1,0 +1,12 @@
+# bun: runs the code an option hands it
+names = ["bun"]
+
+[[code]]
+option = ["--eval", "-e"]
+interpreter = true
+
+[[code]]
+sends_in_code = true
+
+[[changes_credential]]
+service = true

@@ -1,0 +1,5 @@
+# cloudflared: a service's command line
+names = ["cloudflared"]
+
+[[changes_credential]]
+service = true

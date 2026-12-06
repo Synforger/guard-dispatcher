@@ -1,0 +1,7 @@
+# tail: prints the last lines of files
+names = ["tail"]
+
+[[reads]]
+operand = "all"
+only = true
+prints = "one"
