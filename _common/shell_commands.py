@@ -27,57 +27,59 @@ A file the line feeds a command (`< f`) is named as the line sets its variables 
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import sys
+from pathlib import Path
 from typing import NamedTuple
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent-hooks" / "claude-code"))
+from programs import registry  # noqa: E402
 
 # Shell keywords that stand before the program they lead into, and the words that begin or end a
 # compound command and run nothing themselves.
 LEADS = frozenset({"if", "then", "else", "elif", "do", "while", "until", "!", "{"})
 HEADERS = frozenset({"for", "select", "case"})
 ENDS = frozenset({"fi", "done", "esac", "}"})
-# Programs that run the words after their own options: (options that take a value, how many
-# words after the options are theirs before the program).
-RUNS_NEXT: dict[str, tuple[frozenset[str], int]] = {
-    "sudo": (frozenset({"-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-T", "-U", "--user", "--group",
-                        "--host", "--prompt", "--close-from", "--chdir", "--role", "--type",
-                        "--command-timeout", "--other-user"}), 0),
-    "doas": (frozenset({"-u", "-C"}), 0),
-    "env": (frozenset({"-u", "--unset", "-C", "--chdir", "-P"}), 0),
-    "nohup": (frozenset(), 0),
-    "command": (frozenset(), 0),
-    "builtin": (frozenset(), 0),
-    "exec": (frozenset({"-a"}), 0),
-    "time": (frozenset(), 0),
-    "nice": (frozenset({"-n", "--adjustment"}), 0),
-    "ionice": (frozenset({"-c", "-n", "-p", "--class", "--classdata"}), 0),
-    "timeout": (frozenset({"-s", "--signal", "-k", "--kill-after"}), 1),
-    "gtimeout": (frozenset({"-s", "--signal", "-k", "--kill-after"}), 1),
-    "caffeinate": (frozenset({"-t", "-w"}), 0),
-    "stdbuf": (frozenset({"-i", "-o", "-e"}), 0),
-    "chronic": (frozenset(), 0),
-    "unbuffer": (frozenset(), 0),
-    "xargs": (frozenset({"-I", "-n", "-P", "-L", "-s", "-d", "-E", "-a", "-J", "-R", "-S", "--max-args",
-                         "--max-procs", "--max-lines", "--max-chars", "--arg-file", "--delimiter",
-                         "--replace", "--eof"}), 0),
-}
-# env's option whose value is a command line of its own.
-ENV_SPLIT = frozenset({"-S", "--split-string"})
-# xargs's options that name the string it replaces with what it reads.
-XARGS_REPLACE = frozenset({"-I", "--replace", "-J"})
-# find's actions that run the words after them up to a `;` (or `+`), with `{}` the file found.
-FIND_RUNS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
-# Programs that join the words after their options into one command line for a shell: (options
-# that take a value, the options that run the words as they are instead, the words that end the
-# command). GNU parallel writes what it reads where a `{...}` stands.
-JOINS: dict[str, tuple[frozenset[str], frozenset[str], frozenset[str]]] = {
-    "watch": (frozenset({"-n", "--interval", "-q", "--equexit"}), frozenset({"-x", "--exec"}), frozenset()),
-    "parallel": (frozenset({"-j", "-P", "-S", "-a", "-n", "-N", "-L", "-l", "-C", "-d", "-E", "-I", "--jobs",
-                            "--sshlogin", "--arg-file", "--max-args", "--colsep", "--delimiter", "--timeout",
-                            "--joblog", "--results", "--tmpdir", "--eof", "--max-replace-args"}),
-                 frozenset(), frozenset({":::", "::::", ":::+", "::::+"})),
-}
+
+
+@functools.cache
+def _runs_next() -> dict[str, tuple[frozenset[str], int]]:
+    """The programs that run the words after their own options: (options that take a value, how many
+    words after the options are theirs before the program), from the program table."""
+    return {name: (registry.words_of(name, "runs_rest", "options_with_value"),
+                   max((entry.get("words_before", 0) for entry in registry.entries(name, "runs_rest")), default=0))
+            for name in registry.names_with("runs_rest", form=None, option=None)}
+
+
+@functools.cache
+def _joins() -> dict[str, tuple[frozenset[str], frozenset[str], frozenset[str]]]:
+    """The programs that join the words after their options into one command line for a shell: (options
+    that take a value, the options that run the words as they are instead, the words that end the
+    command), from the program table. GNU parallel writes what it reads where a `{...}` stands."""
+    return {name: tuple(registry.words_of(name, "code", key) for key in ("options_with_value", "direct_options", "ends"))
+            for name in registry.names_with("code", operand="rest")}
+
+
+@functools.cache
+def env_split() -> frozenset[str]:
+    """env's options whose value is a command line of its own."""
+    return registry.words_of("env", "code", "option")
+
+
+@functools.cache
+def xargs_replace() -> frozenset[str]:
+    """xargs's options that name the string it replaces with what it reads."""
+    return registry.words_of("xargs", "runs_rest", "replace_options")
+
+
+@functools.cache
+def find_runs() -> frozenset[str]:
+    """find's actions that run the words after them up to a `;` (or `+`), with `{}` the file found."""
+    return registry.words_of("find", "runs_rest", "option")
+
+
 PARALLEL_SLOT = re.compile(r"\{[^{}\s]*\}")
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=.*", re.S)
 # Control operators and redirections, longest first.
@@ -539,15 +541,15 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
             at += 2   # `function f { ...; }`: the name, then what the function runs
         elif word == "coproc":
             at += 2 if at + 2 < len(words) and words[at + 2] == "{" else 1   # `coproc NAME { ...; }`
-        elif name in RUNS_NEXT:
-            valued, positional = RUNS_NEXT[name]
+        elif name in _runs_next():
+            valued, positional = _runs_next()[name]
             at += 1
             while at < len(words) and words[at].startswith("-") and words[at] != "-":
                 option = words[at]
                 at += 1
                 if option == "--":
                     break
-                takes = valued | (ENV_SPLIT if name == "env" else frozenset())
+                takes = valued | (env_split() if name == "env" else frozenset())
                 flag, value = option, None
                 if option.startswith("--") and "=" in option:
                     flag, _, value = option.partition("=")
@@ -556,10 +558,10 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
                 if flag in takes and value is None and at < len(words):
                     value = words[at]
                     at += 1
-                if name == "env" and flag in ENV_SPLIT and value is not None:
+                if name == "env" and flag in env_split() and value is not None:
                     lines.append(value)
                 if name == "xargs":
-                    replace = value if flag in XARGS_REPLACE else "{}" if flag == "-i" else replace
+                    replace = value if flag in xargs_replace() else "{}" if flag == "-i" else replace
             if name == "env" and at < len(words) and words[at] == "-":
                 at += 1   # `env - cmd`: the same as `env -i cmd`
             at += positional
@@ -575,7 +577,7 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
         if code and not any(expands(w) for w in code):
             return ([] if name == "eval" else rest), [*lines, " ".join(code)], []
         return rest, lines, []
-    if name in JOINS:
+    if name in _joins():
         return _joined(name, rest)
     if fed:
         # xargs adds what it reads to the words, or writes it where its replace string stands.
@@ -597,7 +599,7 @@ def _joined(name: str, words: list[Word]) -> tuple[list[Word], list[str], list[l
     """watch / parallel: the words after their options are joined into one command line for a
     shell, unless an option runs them as they are (`watch -x`). What parallel writes into a
     `{...}` (or its `-I` string) is only known when it runs."""
-    valued, as_words, ends = JOINS[name]
+    valued, as_words, ends = _joins()[name]
     at, slot, direct = 1, None, False
     while at < len(words) and words[at].startswith("-") and words[at] not in ends:
         option = words[at]
@@ -624,7 +626,7 @@ def _found_runs(words: list[Word]) -> list[list[Word]]:
     out: list[list[Word]] = []
     at = 1
     while at < len(words):
-        if words[at] in FIND_RUNS:
+        if words[at] in find_runs():
             end = at + 1
             while end < len(words) and words[end] not in (";", "+"):
                 end += 1

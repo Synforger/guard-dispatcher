@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
+from programs import registry
+
 #: The tools that only read.
 READ_TOOLS = frozenset({"Read", "Glob", "Grep", "LS", "NotebookRead"})
 #: The commands that only read: a program by its bare name, with None for any arguments, or with the
@@ -27,11 +29,6 @@ READ_COMMANDS: dict[str, frozenset[str] | None] = {
 #: `date` also sets the clock from a bare word: only these arguments read it.
 DATE_OPTIONS = frozenset({"-u", "-R", "--utc"})
 DATE_PREFIXES = ("+", "-I", "--iso-8601", "--rfc-")
-#: Options of `rg` that run a program of the caller's.
-RG_RUNS = ("--pre", "--hostname-bin")
-#: Long options of git's reading subcommands that write a file or run a program. git takes a long
-#: option cut short, so a beginning of these names counts, from `--` and two letters on.
-GIT_OPTIONS_REFUSED = ("--output", "--ext-diff")
 SHORTEST_CUT_OPTION = 4
 SEPARATORS = ";\n|&"
 BLANKS = " \t"
@@ -209,7 +206,7 @@ def _command_reads(words: list[Word]) -> bool:
     if program.text == "date":
         return all(not w.open and (w.text in DATE_OPTIONS or w.text.startswith(DATE_PREFIXES)) for w in rest)
     if program.text == "rg":
-        return all(not w.open and not w.text.startswith(RG_RUNS) for w in _before_paths(rest))
+        return all(not w.open and not w.text.startswith(tuple(registry.words_of("rg", "runs_rest", "option_values_run"))) for w in _before_paths(rest))
     return True
 
 
@@ -241,8 +238,15 @@ def _before_paths(words: list[Word]) -> list[Word]:
     return words
 
 
+def _git_options_refused() -> frozenset[str]:
+    """Long options of git's reading subcommands that write a file or run a program, from the program table.
+    git takes a long option cut short, so a beginning of these names counts, from `--` and two letters on."""
+    return (registry.words_of("git", "writes", "reading_subcommand_options")
+            | registry.words_of("git", "runs_rest", "reading_subcommand_options"))
+
+
 def _writes_or_runs(word: str) -> bool:
     name = word.split("=", 1)[0]
     return len(name) >= SHORTEST_CUT_OPTION and name.startswith("--") and \
-        any(option.startswith(name) for option in GIT_OPTIONS_REFUSED)
+        any(option.startswith(name) for option in _git_options_refused())
 # fail-closed: complete

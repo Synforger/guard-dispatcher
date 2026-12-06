@@ -36,12 +36,14 @@ Bash: close enough to find the files it names and the commands it runs.
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import shlex
 from pathlib import Path
 
 import written_files
+from programs import registry
 
 #: The largest file read: a script larger than this is not one an agent wrote for a call.
 MAX_BYTES = 512 * 1024
@@ -55,45 +57,8 @@ PYTHON = re.compile(r"python(?:\d+(?:\.\d+)*t?)?")
 #: What stands for standard input where an interpreter takes a file.
 STDIN = "-"
 
-# Per kind of code: the options that take the next word as their value, and the options that hand
-# the code some other way (so no file follows). `--` ends the options: the next word is the file.
-VALUED = {
-    "python": {"-W", "-X", "-Q", "--check-hash-based-pycs"},
-    "node": {"-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions",
-             "--input-type", "--env-file", "--inspect-port", "--title"},
-    "ruby": {"-I", "-r", "-C", "-E", "-F", "--encoding", "--external-encoding", "--internal-encoding"},
-    "perl": {"-I", "-M", "-m", "-C"},
-    "php": {"-c", "-d", "-z"},
-    "osascript": {"-l", "-s"},
-    "shell": {"-o", "-O", "+o", "+O", "--rcfile", "--init-file"},
-}
-CODE_GIVEN = {
-    "python": {"-c", "-m"},
-    "node": {"-e", "--eval", "-p", "--print", "--test"},
-    "ruby": {"-e"},
-    "perl": {"-e", "-E"},
-    "php": {"-r", "-a"},
-    "osascript": {"-e"},
-    "shell": set(),
-}
 #: How many copies of copies are followed to the content they put in a file.
 COPY_DEPTH = 4
-
-# env's options that take the next word as their value (in a `#!` line through `env -S`).
-ENV_VALUED = {"-u", "--unset", "-P", "-C", "--chdir"}
-# The program name the readers know each kind by (area-guard's code_flags and SHELL_CODE, outgoing's
-# INTERPRETERS and SHELLS).
-READ_AS = {"python": "python3", "node": "node", "ruby": "ruby", "perl": "perl", "php": "php",
-           "osascript": "osascript", "shell": "bash"}
-# `uv run` options that take the next word as their value.
-UV_VALUED = {"--with", "--with-editable", "--with-requirements", "--python", "-p", "--project", "--directory",
-             "--package", "--extra", "--group", "--only-group", "--no-group", "--env-file", "--index",
-             "--default-index", "--index-url", "--extra-index-url", "-f", "--find-links", "--config-file",
-             "--cache-dir", "--python-platform", "--exclude-newer", "--prerelease", "--resolution",
-             "--index-strategy", "--keyring-provider", "--link-mode", "--refresh-package",
-             "--reinstall-package", "--upgrade-package", "-P", "--no-binary-package", "--no-build-package",
-             "--config-setting", "-C", "--color"}
-
 
 _command: tuple[str, str] | None = None
 _writes: written_files.Writes | None = None
@@ -150,7 +115,7 @@ def _reading(words: list[str], here: str, fed: list[str] | None) -> tuple[str, s
         text = None if not texts or None in texts else "\n".join(texts)
     else:
         text = _text(name, here)
-    return None if text is None else (READ_AS[kind], text, arguments)
+    return None if text is None else (_kind_row(kind)["read_as"], text, arguments)
 
 
 def file_of(words: list[str], here: str, fed: list[str] | None = None) -> Path | None:
@@ -174,8 +139,15 @@ def is_written_by_command(file: Path | None, code: str) -> bool:
     return file is not None and _disk_text(file) != code
 
 
+@functools.cache
+def _kind_row(kind: str) -> dict:
+    """The program table's entry for a kind of code (`python`, `node`, `shell`, ...): the options of its
+    interpreter before the file, those that hand it code another way, and the name the readers know it by."""
+    return dict(registry.find("code_file", kind=kind))
+
+
 def kind_of(program: str) -> str | None:
-    """The kind of code a program runs (a key of VALUED), from its name or path, or None."""
+    """The kind of code a program runs (a `kind` of the program table's `code_file`), from its name or path, or None."""
     name = os.path.basename(program)
     if PYTHON.fullmatch(name):
         return "python"
@@ -209,7 +181,9 @@ def _after_options(kind: str, args: list[str]) -> tuple[str, str, list[str]] | N
     """The file an interpreter of `kind` is handed after its own options (STDIN when it reads its
     code from standard input: no file, `-`, a shell's `-s`), or None when the code comes in a word of
     the command (`-c`, `-e`) or by a module's name (`-m`). The words after the file come with it."""
-    valued, given = VALUED[kind], CODE_GIVEN[kind]
+    # The options before the file that take the next word as their value, and the options that hand the code
+    # some other way (so no file follows). `--` ends the options: the next word is the file.
+    valued, given = (frozenset(_kind_row(kind)[key]) for key in ("options_with_value", "code_given_options"))
     at = 0
     on_stdin = False                    # a shell's `-s` was given: every operand is an argument of the code
     while at < len(args):
@@ -246,7 +220,7 @@ def _uv_run(args: list[str], here: str) -> tuple[str, str, list[str]] | None:
         if rest[at] == "--":
             at += 1
             break
-        at += 2 if rest[at] in UV_VALUED else 1
+        at += 2 if rest[at] in registry.words_of("uv", "runs_rest", "options_with_value") else 1
     rest = rest[at:]
     if not rest:
         return None
@@ -270,7 +244,7 @@ def _by_its_line(program: str, arguments: list[str], here: str) -> tuple[str, st
     while words and os.path.basename(words[0]) == "env":
         words = [w for w in words[1:] if w not in ("-S", "--split-string")]
         while words and (words[0].startswith("-") or "=" in words[0]):
-            words = words[2:] if words[0] in ENV_VALUED else words[1:]
+            words = words[2:] if words[0] in registry.words_of("env", "runs_rest", "options_with_value") else words[1:]
     if words[:2] == ["uv", "run"]:
         return "python", program, arguments
     kind = kind_of(words[0]) if words else None

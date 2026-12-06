@@ -17,32 +17,41 @@ looks like an option (`-o -f`, `--repo -f`) is not taken for one:
 
 from __future__ import annotations
 
+import functools
 from typing import Iterator
 
-# Short options of `git push` that take a value: the rest of the word, or the next word.
-VALUED_LETTERS = frozenset("o")
-# Short options that take no value (`-f` among them).
-FLAG_LETTERS = frozenset("vqnfud46")
-FORCE_LETTER = "f"
-# Long options that take the next word as their value, unless written `--name=value`.
-VALUED_LONG = ("--push-option", "--receive-pack", "--repo", "--exec")
-# Long options that take a value only when written `--name=value`, and those that take none.
-OTHER_LONG = (
-    "--all", "--atomic", "--branches", "--delete", "--dry-run", "--follow-tags", "--force",
-    "--force-if-includes", "--force-with-lease", "--ipv4", "--ipv6", "--mirror", "--porcelain",
-    "--progress", "--prune", "--quiet", "--recurse-submodules", "--set-upstream", "--signed",
-    "--tags", "--thin", "--verbose", "--verify",
-)
-ALL_LONG = (*VALUED_LONG, *OTHER_LONG)
-# What forces a push: it may overwrite a ref with a commit that is not its descendant.
-FORCING_LONG = ("--force", "--force-if-includes", "--force-with-lease", "--mirror")
-FORCING_OPTIONS = (*FORCING_LONG, f"-{FORCE_LETTER}")
+from programs import registry
+
 NEGATION = "--no-"
 # `--no-verify` skips the pre-push hook; git takes a prefix of it down to this length (a shorter one
 # fits `--no-verbose` too, and git refuses it as ambiguous; holding it costs nothing).
-SKIP_LONG = "--no-verify"
 SKIP_LONG_SHORTEST = len("--no-ver")
 FORCING_REFSPEC = "+"
+
+
+@functools.cache
+def grammar(key: str) -> str | tuple[str, ...]:
+    """The option grammar of `git push` the program table gives (`sends` of `push` in git.toml): the short options
+    that take a value (`valued_letters`: the rest of the word, or the next word) and those that take none
+    (`flag_letters`, `-f` among them), the letter of the force (`force_letter`), the long options that take the next
+    word as their value unless written `--name=value` (`valued_long`), those that take a value only when written
+    `--name=value` and those that take none (`other_long`), and what forces a push: it may overwrite a ref
+    with a commit that is not its descendant (`forcing_long`)."""
+    value = registry.find("sends", subcommand="push")[key]
+    return tuple(value) if isinstance(value, list) else value
+
+
+def skip_long() -> str:
+    """The long option that skips the pre-push hook (`skips_hooks` of `push`)."""
+    return registry.find("skips_hooks", subcommand="push")["skip_long"]
+
+
+def _all_long() -> tuple[str, ...]:
+    return (*grammar("valued_long"), *grammar("other_long"))
+
+
+def _forcing_options() -> tuple[str, ...]:
+    return (*grammar("forcing_long"), f"-{grammar('force_letter')}")
 
 
 def forces(arguments: list[str]) -> str | None:
@@ -50,7 +59,7 @@ def forces(arguments: list[str]) -> str | None:
     one word: `-f`, `--force`, `--force-with-lease`, `--force-if-includes`, `--mirror`, or the
     refspec that starts with `+`. None when nothing forces it."""
     for kind, word in words_of(arguments):
-        if (kind == "option" and word in FORCING_OPTIONS) or (kind != "option" and word.startswith(FORCING_REFSPEC)):
+        if (kind == "option" and word in _forcing_options()) or (kind != "option" and word.startswith(FORCING_REFSPEC)):
             return word
     return None
 
@@ -59,7 +68,7 @@ def skips_hooks(arguments: list[str]) -> bool:
     """True when the words after `push` hold `--no-verify` (or a prefix git reads as it) as an
     option, so the push runs without its pre-push hook. The value of an option and what follows
     `--` are not options."""
-    return any(kind == "negation" and len(word) >= SKIP_LONG_SHORTEST and SKIP_LONG.startswith(word)
+    return any(kind == "negation" and len(word) >= SKIP_LONG_SHORTEST and skip_long().startswith(word)
                for kind, word in words_of(arguments))
 
 
@@ -100,27 +109,27 @@ def long_options(name: str) -> list[str]:
     """The long options a written name stands for: itself when it is one, else every option it is a
     prefix of (git takes the one it fits alone and refuses a name that fits several). A negation
     (`--no-force-with-lease`) stands for none."""
-    if name in ALL_LONG:
+    if name in _all_long():
         return [name]
     if name.startswith(NEGATION) or name == "--":
         return []
-    return [option for option in ALL_LONG if option.startswith(name)]
+    return [option for option in _all_long() if option.startswith(name)]
 
 
 def takes_value(name: str) -> bool:
     """Whether a long option written without `=` takes the next word as its value: the name must
     stand for one option, and that option must be one that does."""
     fitting = long_options(name)
-    return len(fitting) == 1 and fitting[0] in VALUED_LONG
+    return len(fitting) == 1 and fitting[0] in grammar("valued_long")
 
 
 def short_letters(letters: str) -> tuple[list[str], bool]:
     """(the options of a word of short options, whether the last takes the next word as its value)."""
     found: list[str] = []
     for at, letter in enumerate(letters):
-        if letter in VALUED_LETTERS:
+        if letter in grammar("valued_letters"):
             return found, at == len(letters) - 1
-        if letter not in FLAG_LETTERS:
+        if letter not in grammar("flag_letters"):
             break
         found.append(letter)
     return found, False

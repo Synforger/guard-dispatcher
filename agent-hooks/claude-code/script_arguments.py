@@ -14,6 +14,8 @@ from __future__ import annotations
 import re
 import shlex
 
+from programs import registry
+
 #: A positional parameter of a shell script: `$1` `${1}` `${1:-x}` `${1=x}` `$@` `${@}` `$*` `${@:2}`.
 POSITIONAL = re.compile(
     r"\$(?:(?P<digit>[1-9])|\{(?P<braced>[1-9])(?::?(?P<operator>[-=])(?P<default>[^}]*))?\}"
@@ -31,27 +33,6 @@ UNREADABLE = re.compile(r"\bgetopts?\b|\bset\s+--|\$\{!|\beval\b")
 #: Words that open and close a block of shell: a `shift` inside one runs a number of times the text does not say.
 BLOCK_OPENS = re.compile(r"\b(?:do|then|case)\b|\{|\(\)")
 BLOCK_CLOSES = re.compile(r"\b(?:done|fi|esac)\b|\}")
-
-#: Per interpreter the guard has no reading of: how its code takes its arguments, and the spellings of a
-#: call that writes a file or runs a program (which may write any).
-_USES_ARGUMENTS = {
-    "node": re.compile(r"process\.argv|Deno\.args|Bun\.argv"),
-    "ruby": re.compile(r"\bARGV\b|\bARGF\b"),
-    "perl": re.compile(r"@ARGV|\$ARGV|\bARGV\b|\bshift\b|<>"),
-    "php": re.compile(r"\$argv|\$_SERVER\s*\[\s*['\"]argv"),
-    "osascript": re.compile(r"\bon\s+run\b|\bargv\b"),
-}
-_WRITES = {
-    "node": re.compile(r"\b(?:writeFile|appendFile|createWriteStream|rm|rmdir|unlink|rename|copyFile|cp|truncate|"
-                       r"mkdir|symlink|link|chmod|open|exec|execFile|spawn|fork|write)(?:Sync)?\b|child_process"),
-    "ruby": re.compile(r"File\.(?:write|binwrite|open|new|delete|unlink|rename|truncate|chmod|symlink)|FileUtils|"
-                       r"IO\.(?:write|binwrite|popen)|\.write\b|\bsystem\b|\bexec\b|`|%x|Open3|Dir\.(?:rmdir|mkdir)"),
-    "perl": re.compile(r"\bopen\b[^;]*['\"]\s*\+?[>|]|\b(?:unlink|rename|rmdir|mkdir|system|exec|syswrite|chmod|"
-                       r"symlink|truncate)\b|`|File::(?:Copy|Path|Slurp)|\bcopy\b|\bmove\b"),
-    "php": re.compile(r"\b(?:file_put_contents|fopen|fwrite|unlink|rename|copy|rmdir|mkdir|chmod|symlink|exec|"
-                      r"system|shell_exec|passthru|proc_open|popen)\b"),
-    "osascript": re.compile(r"\bdo\s+shell\s+script\b|\bwrite\b|\bdelete\b|\bmove\b|\bduplicate\b|\bmake\b"),
-}
 
 
 def shell_variants(code: str, words: list[str]) -> tuple[list[str], bool]:
@@ -81,14 +62,14 @@ def shell_variants(code: str, words: list[str]) -> tuple[list[str], bool]:
 
 def uses_arguments(program: str, code: str) -> bool:
     """Whether code of an interpreter the guard has no reading of takes its arguments."""
-    pattern = _USES_ARGUMENTS.get(program)
+    pattern = registry.regex(program, "code", "uses_arguments")      # how the interpreter's code takes its arguments
     return pattern is not None and bool(pattern.search(code))
 
 
 def writes_where_told(program: str, code: str) -> bool:
     """Whether code of an interpreter the guard has no reading of takes its arguments and spells a
     call that writes a file or runs a program: then it may write any word it is handed."""
-    pattern = _WRITES.get(program)
+    pattern = registry.regex(program, "code", "writes_calls")      # the spellings of a call that writes a file or runs a program
     return uses_arguments(program, code) and pattern is not None and bool(pattern.search(code))
 
 
