@@ -235,20 +235,24 @@ store_state() {
 @test "corpus: a full build drops the stores of other keys untouched for a week, and nothing else" {
     mk_repo other
     cache="${GUARD_CORPUS_CACHE}"
-    mkdir -p "${cache}/prints-old/docs" "${cache}/prints-recent/docs" "${cache}/docs"
-    printf '{}' > "${cache}/prints-old/summary.json"
-    printf '{}' > "${cache}/prints-recent/summary.json"
+    old="${cache}/prints-4-12-40-2-3" recent="${cache}/prints-4-13-40-2-3" other="${cache}/prints-notes"
+    mkdir -p "${old}/docs" "${recent}/docs" "${other}" "${cache}/docs"
+    printf '{}' > "${old}/summary.json"
+    printf '{}' > "${recent}/summary.json"
+    printf '{}' > "${other}/summary.json"
     printf 'x' > "${cache}/docs/older-layout.bin"
     printf '[]' > "${cache}/read-rates.json"
     # Set by python: `date -v` is BSD's and `date -d` GNU's, and the suite runs on both.
-    python3 -c 'import os, sys, time; t = time.time() - int(sys.argv[2]) * 86400; os.utime(sys.argv[1], (t, t))' \
-        "${cache}/prints-old/summary.json" 8
-    python3 -c 'import os, sys, time; t = time.time() - int(sys.argv[2]) * 86400; os.utime(sys.argv[1], (t, t))' \
-        "${cache}/prints-recent/summary.json" 2
+    age() { python3 -c 'import os, sys, time; t = time.time() - int(sys.argv[2]) * 86400; os.utime(sys.argv[1], (t, t))' "$1" "$2"; }
+    age "${old}/summary.json" 8
+    age "${recent}/summary.json" 2
+    age "${other}/summary.json" 8
     run python3 "${SCAN}" --refresh
     [ "$status" -eq 0 ]
-    [ ! -e "${cache}/prints-old" ]
-    [ -e "${cache}/prints-recent/summary.json" ]
+    [ ! -e "${old}" ]
+    [ -e "${recent}/summary.json" ]
+    # A folder whose name is no key's is not a store, however old.
+    [ -e "${other}/summary.json" ]
     [ -e "$(prints_dir)/summary.json" ]
     [ -e "${cache}/docs/older-layout.bin" ]
     [ -e "${cache}/read-rates.json" ]

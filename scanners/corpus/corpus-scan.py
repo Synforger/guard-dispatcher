@@ -275,6 +275,8 @@ PRINT_KEY = "-".join(str(value) for value in (PRINT_FORMAT, RUN, LATIN_RUN, *JAP
 # it is deployed while the running one goes on. What does not depend on the key (the rates of reading,
 # what GitHub said of a repository, where the clones lie, the scratch copies of databases) stays in CACHE.
 PRINTS = CACHE / f"prints-{PRINT_KEY}"
+# The name of a store of any key: the key is numbers joined by "-".
+STORE_NAME = re.compile(r"prints-[0-9]+(?:-[0-9]+)*")
 # A store of another key that nothing has written to for this long is dropped by the next full build.
 STORE_KEEP_SECONDS = 7 * 24 * 3600
 DOCS = PRINTS / "docs"
@@ -1679,10 +1681,12 @@ def tables_mark(areas: dict[str, list[Path]]) -> str:
 def remove_old_stores() -> None:
     """Drop the stores of other print keys that nothing has written to for STORE_KEEP_SECONDS. A
     version that is still running keeps its summary written (a walk at least every MAX_AGE), so a
-    store that was touched within the time is one that two versions are still sharing the machine with."""
+    store that was touched within the time is one that two versions are still sharing the machine with.
+    Only a folder named as a key names (STORE_NAME) is a store: CACHE may be pointed at a folder that
+    holds other things."""
     now = time.time()
     for folder in CACHE.glob("prints-*"):
-        if folder == PRINTS or folder.is_symlink() or not folder.is_dir():
+        if folder == PRINTS or not STORE_NAME.fullmatch(folder.name) or folder.is_symlink() or not folder.is_dir():
             continue
         try:
             touched = (folder / "summary.json" if (folder / "summary.json").is_file() else folder).stat().st_mtime
