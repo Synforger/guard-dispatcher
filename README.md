@@ -2129,6 +2129,15 @@ fix.py`), the words handed to it and the file it came from. `calls/arguments.py`
 (`$1`, `$@`, `shift`, `sys.argv[1]`) for a script that writes where its arguments say. What the code does with
 a path, a folder or a host is still judged by the reader that asked.
 
+The guard's own programs are not read this way, so `python3 <the guard>/agent-hooks/claude-code/area-guard.py words`
+(the command the word-list output points to) answers at once. A file counts as one when it lies inside the clone the
+running hook belongs to, is tracked there, and holds the same bytes as the same path on `origin/develop`; it is
+compared with `git hash-object --no-filters` against `git rev-parse origin/develop:<path>`, never with the clone's own
+HEAD, so a commit made in the clone lends its content no trust. The trust rests on `origin/develop` holding only merged,
+reviewed code, and on the guard refusing every write into its own clone. A file that is changed, committed only in the
+clone, untracked, absent from `origin/develop`, outside the clone (a link into it is followed first), written by the
+command line itself, or that git cannot be asked about, is read as before.
+
 ## Tests
 
 ```sh

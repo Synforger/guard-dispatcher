@@ -5,14 +5,17 @@ file as the disk holds it, or, when a command line is being judged (calls.line),
 writes there added. A shell given its code on standard input by a heredoc, a here-string or a pipe from
 `cat`, `echo` or `printf` runs that text. A file the line writes in a way that holds no text in it (a
 download, `sed -i`) is read as the disk holds it. What is not read: a file larger than texts.MAX_BYTES,
-one that is not text (a compiled AppleScript), and what the code imports or starts in turn.
+one that is not text (a compiled AppleScript), and what the code imports or starts in turn. Nor is a
+program of the guard's own clone that matches `origin/develop` and that the line leaves unwritten
+(calls.own_programs): the guard runs on it, and a read of it would be the guard judging its own code.
 """
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
-from calls import program_runs, texts
+from calls import own_programs, program_runs, texts
 from calls.call import Call
 from calls.languages import kind_row
 from calls.line import Line
@@ -27,12 +30,23 @@ def reading_of(call: Call, line: Line | None) -> Reading | None:
     if found is None:
         return None
     kind, name, arguments = found
-    if name == program_runs.STDIN or texts.closes_heredoc(name, call.cwd, line):
+    on_stdin = name == program_runs.STDIN or texts.closes_heredoc(name, call.cwd, line)
+    if _own_programs(list(call.fed) if on_stdin else [name], call.cwd, line):
+        return None
+    if on_stdin:
         fed = [texts.text(file, call.cwd, line) for file in call.fed] if call.fed else texts.fed_texts(kind, line)
         text = None if not fed or None in fed else "\n".join(fed)
     else:
         text = texts.text(name, call.cwd, line)
     return None if text is None else (kind_row(kind)["read_as"], text, tuple(arguments))
+
+
+def _own_programs(names: list[str], here: str, line: Line | None) -> bool:
+    """Whether the files `names` are all programs of the guard's own clone, and none is written by `line`."""
+    files = [texts.resolved(name, here) for name in names]
+    return bool(files) and all(
+        own_programs.is_own_program(file) and not texts.written_at(os.path.realpath(file), texts.COPY_DEPTH, line)
+        for file in files)
 
 
 def file_named(call: Call, line: Line | None) -> Path | None:
