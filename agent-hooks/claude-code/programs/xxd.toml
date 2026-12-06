@@ -1,0 +1,6 @@
+# xxd: prints files as hex
+names = ["xxd"]
+
+[[reads]]
+operand = "all"
+only = true

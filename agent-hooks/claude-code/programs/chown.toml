@@ -1,0 +1,5 @@
+# chown: changes the mode or owner of files
+names = ["chown"]
+
+[[writes]]
+changes_mode = true

@@ -1,0 +1,11 @@
+# npm: runs a program of a package or a project
+names = ["npm"]
+
+[[changes_credential]]
+service = true
+global_options_with_value = ["--prefix", "--userconfig", "-C"]
+
+[[runs_rest]]
+form = "subcommand"
+subcommands = ["exec"]
+runner = true

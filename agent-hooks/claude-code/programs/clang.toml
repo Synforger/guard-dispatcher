@@ -1,0 +1,5 @@
+# clang: writes its output to the file an option names
+names = ["clang"]
+
+[[writes]]
+output_options = ["-o"]

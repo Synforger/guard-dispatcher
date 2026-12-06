@@ -1,0 +1,5 @@
+# wrangler: a service's command line
+names = ["wrangler"]
+
+[[changes_credential]]
+service = true

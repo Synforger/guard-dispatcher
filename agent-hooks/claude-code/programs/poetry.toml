@@ -1,0 +1,10 @@
+# poetry: runs a program of a package or a project
+names = ["poetry"]
+
+[[changes_credential]]
+service = true
+
+[[runs_rest]]
+form = "subcommand"
+subcommands = ["run"]
+runner = true

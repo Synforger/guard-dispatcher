@@ -1,0 +1,5 @@
+# eas: a service's command line
+names = ["eas"]
+
+[[changes_credential]]
+service = true

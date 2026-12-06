@@ -1,0 +1,6 @@
+# lpass: a service's command line
+names = ["lpass"]
+
+[[changes_credential]]
+service = true
+password_store = true

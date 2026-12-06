@@ -1,0 +1,5 @@
+# passwd: changes a user's password
+names = ["passwd"]
+
+[[changes_credential]]
+always = true

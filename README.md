@@ -2088,7 +2088,9 @@ agent-hooks/        entry points an AI agent calls before each tool:
                     order.py, the operator's order for a send, push_options.py,
                     how a `git push` is read for a force, peers.py,
                     another session as a destination, and children/, the
-                    register of a session's children and what each may do)
+                    register of a session's children and what each may do);
+                    claude-code/programs/, the table of what each program does
+                    with its arguments, one TOML file per program (see below)
 scanners/           the judgement the entry points call, one folder per role:
   words/            the word lists: anon-scan, anon-pattern, anon-audit-deep
                     (11-source audit), anon-fix (history scrub), anon-sync-truth
@@ -2118,9 +2120,23 @@ docs/               documents for contributors: internals/verification.md
 `.githooks/` and most of `.tooling/` come from the repository template and are
 changed there (see `CONTRIBUTING.md`).
 
-`install.sh` links each scanner into `~/.git-hooks/scanners/` under its name
-alone, so other repositories call `~/.git-hooks/scanners/anon-scan.sh`
-whichever folder holds it.
+### The program table
+
+What a program does with its arguments (`sudo` runs the words after its options, `tar -x -C` unpacks into
+a folder, `curl -d` sends a body, `os.walk` reads every file under a folder) is a row of a table, not a
+list of names in the code that reads a command. `agent-hooks/claude-code/programs/` holds one TOML file
+per program (`tar.toml`, with the other names it goes by in `names`) and, for a language's calls, one per
+call (`agent-hooks/claude-code/programs/python/os.walk.toml`). `agent-hooks/claude-code/programs/registry.py`
+is the only reader of the files; the guard's modules ask it (`names_with`, `words_of`, `entries`) and keep
+the verdict (what to refuse, what to hold for the operator's yes) to themselves.
+
+A file holds tables of the fifteen kinds of work a program does (`runs_rest`, `code`, `code_file`,
+`stdin_code`, `no_exec`, `writes`, `removes`, `moves`, `links`, `unpacks_into`, `reads`, `walks`, `sends`,
+`changes_credential`, `skips_hooks`), and under them the keys that say how the arguments are used.
+`agent-hooks/claude-code/programs/_template.toml` lists every kind and key with what it means; a table of any
+other kind is refused. Adding a program is one new file; nothing else changes. The table is read with
+Python's `tomllib` (3.11 or later) once per process, and kept parsed beside the files in a `__pycache__`
+folder, which is rebuilt whenever a file changes.
 
 ## Tests
 

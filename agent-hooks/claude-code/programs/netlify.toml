@@ -1,0 +1,6 @@
+# netlify: a service's command line
+names = ["netlify"]
+
+[[changes_credential]]
+service = true
+env_tool = true

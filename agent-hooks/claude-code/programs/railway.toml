@@ -1,0 +1,6 @@
+# railway: a service's command line
+names = ["railway"]
+
+[[changes_credential]]
+service = true
+env_tool = true

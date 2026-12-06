@@ -1,0 +1,5 @@
+# cargo: a service's command line
+names = ["cargo"]
+
+[[changes_credential]]
+service = true

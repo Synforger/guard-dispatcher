@@ -1,0 +1,5 @@
+# bunx: runs the program of a package
+names = ["bunx"]
+
+[[runs_rest]]
+form = "package"

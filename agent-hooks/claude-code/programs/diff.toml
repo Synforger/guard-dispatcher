@@ -1,0 +1,6 @@
+# diff: compares files
+names = ["diff"]
+
+[[reads]]
+operand = "all"
+only = true

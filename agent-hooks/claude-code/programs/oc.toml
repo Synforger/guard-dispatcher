@@ -1,0 +1,6 @@
+# oc: a service's command line
+names = ["oc"]
+
+[[changes_credential]]
+service = true
+verb_first = true

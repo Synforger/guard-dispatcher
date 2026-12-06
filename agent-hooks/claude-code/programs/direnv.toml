@@ -1,0 +1,7 @@
+# direnv: runs a command
+names = ["direnv"]
+
+[[runs_rest]]
+form = "leading"
+words_taken = 1
+verb = "exec"

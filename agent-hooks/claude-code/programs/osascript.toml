@@ -1,0 +1,21 @@
+# osascript: runs the code an option hands it
+names = ["osascript"]
+
+[[code]]
+option = ["-e"]
+interpreter = true
+shell_calls = "(?i)do\\s+shell\\s+script"
+
+[[code]]
+uses_arguments = "\\bon\\s+run\\b|\\bargv\\b"
+writes_calls = "\\bdo\\s+shell\\s+script\\b|\\bwrite\\b|\\bdelete\\b|\\bmove\\b|\\bduplicate\\b|\\bmake\\b"
+
+[[code_file]]
+kind = "osascript"
+operand = 1
+options_with_value = ["-l", "-s"]
+code_given_options = ["-e"]
+read_as = "osascript"
+
+[[sends]]
+short_options_with_value = "els"

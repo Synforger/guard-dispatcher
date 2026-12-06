@@ -1,0 +1,5 @@
+# A path's .unlink(): changes the file or folder it stands for
+call = ".unlink"
+
+[[removes]]
+receiver = true

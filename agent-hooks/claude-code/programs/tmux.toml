@@ -1,0 +1,11 @@
+# tmux: a terminal multiplexer; send-keys and its kin put text into another pane
+names = ["tmux"]
+
+[[sends]]
+subcommands = ["paste-buffer", "pasteb", "pipe-pane", "pipep", "send", "send-keys", "send-prefix"]
+server_options_with_value = ["-L", "-S", "-T", "-c", "-f"]
+options_with_value = ["-N", "-b", "-c", "-s", "-t"]
+inside_pattern = "(?<![\\w-])(send-keys|send-prefix|paste-buffer|pasteb|pipe-pane|pipep)(?![\\w-])"
+
+[[sends]]
+key_names = ["C-c", "C-d", "C-m", "Enter", "Escape", "KPEnter", "Space", "Tab"]

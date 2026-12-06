@@ -1,0 +1,6 @@
+# md5: prints the MD5 sums of files (BSD)
+names = ["md5"]
+
+[[reads]]
+operand = "all"
+only = true

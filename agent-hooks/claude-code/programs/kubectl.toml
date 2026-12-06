@@ -1,0 +1,14 @@
+# kubectl: runs a command in a container
+names = ["kubectl"]
+
+[[runs_rest]]
+form = "subcommand"
+subcommands = ["exec"]
+container = true
+
+[[changes_credential]]
+service = true
+verb_first = true
+global_options_with_value = [
+  "--cluster", "--context", "--kubeconfig", "--namespace", "--user", "-n",
+]

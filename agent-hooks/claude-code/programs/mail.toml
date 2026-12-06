@@ -1,0 +1,5 @@
+# mail: sends mail
+names = ["mail"]
+
+[[sends]]
+short_options_with_value = "abcrs"

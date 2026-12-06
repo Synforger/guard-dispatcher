@@ -1,0 +1,8 @@
+# shutil.copyfile: changes local files
+call = "shutil.copyfile"
+
+[[reads]]
+reads_file = true
+
+[[writes]]
+local = true

@@ -1,0 +1,5 @@
+# A path's .rglob(): walks a folder and everything under it
+call = ".rglob"
+
+[[walks]]
+descends = true

@@ -1,0 +1,5 @@
+# cut: prints parts of lines
+names = ["cut"]
+
+[[reads]]
+prints = "all"

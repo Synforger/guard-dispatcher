@@ -1,0 +1,69 @@
+# git: version control; the options before its subcommand, and what its `config` subcommand does
+names = ["git"]
+values = ["-c", "--namespace", "--config-env", "--exec-path"]
+
+[[reads]]
+option = ["-C", "--git-dir", "--work-tree"]
+position = "global"
+
+[[writes]]
+subcommand = "config"
+read_words = [
+  "--get", "--get-all", "--get-color", "--get-colorbool", "--get-regexp", "--get-urlmatch",
+  "--list", "-l", "get", "list",
+]
+write_words = [
+  "--add", "--edit", "--remove-section", "--rename-section", "--replace-all", "--unset",
+  "--unset-all", "-e", "edit", "remove-section", "rename-section", "set", "unset",
+]
+options_with_value = ["--blob", "--comment", "--default", "--file", "--type", "--value", "-f"]
+unset_words = ["--unset", "--unset-all", "unset"]
+elsewhere_options = ["--blob", "--file", "--global", "--system", "-f"]
+
+[[writes]]
+subcommand = "add"
+everything_letters = "Au"
+everything_long = ["--all", "--update", "--no-ignore-removal"]
+unknown_letters = "eip"
+unknown_long = ["--interactive", "--patch", "--edit", "--pathspec-from-file"]
+
+[[writes]]
+subcommand = "commit"
+all_letter = "a"
+all_long = ["--all"]
+unknown_letters = "p"
+unknown_long = ["--interactive", "--patch", "--pathspec-from-file"]
+
+[[skips_hooks]]
+subcommand = "commit"
+valued_letters = "CFUcmt"
+optional_letters = "Su"
+flag_letters = "aeinopqsvz"
+skip_letter = "n"
+valued_long = [
+  "--author", "--cleanup", "--date", "--file", "--fixup", "--inter-hunk-context", "--message",
+  "--pathspec-from-file", "--reedit-message", "--reuse-message", "--squash", "--template",
+  "--trailer", "--unified",
+]
+skip_long = "--no-verify"
+
+[[skips_hooks]]
+subcommand = "push"
+skip_long = "--no-verify"
+
+[[sends]]
+subcommand = "push"
+valued_letters = "o"
+flag_letters = "46dfnquv"
+force_letter = "f"
+valued_long = ["--push-option", "--receive-pack", "--repo", "--exec"]
+other_long = [
+  "--all", "--atomic", "--branches", "--delete", "--dry-run", "--follow-tags", "--force",
+  "--force-if-includes", "--force-with-lease", "--ipv4", "--ipv6", "--mirror", "--porcelain",
+  "--progress", "--prune", "--quiet", "--recurse-submodules", "--set-upstream", "--signed",
+  "--tags", "--thin", "--verbose", "--verify",
+]
+forcing_long = ["--force", "--force-if-includes", "--force-with-lease", "--mirror"]
+
+[[changes_credential]]
+credential_verbs = ["approve", "erase", "reject", "store"]

@@ -1,0 +1,7 @@
+# readlink: prints where a link points
+names = ["readlink"]
+
+[[reads]]
+operand = "all"
+only = true
+attributes_only = true

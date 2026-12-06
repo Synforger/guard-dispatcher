@@ -1,0 +1,8 @@
+# os.listdir: lists the names in a folder
+call = "os.listdir"
+
+[[walks]]
+lists = true
+argument = 0
+keyword = "path"
+default = "."
