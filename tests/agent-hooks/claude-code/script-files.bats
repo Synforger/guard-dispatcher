@@ -770,3 +770,38 @@ unchecked_scripts() {
     bash_call 'P=(x) && bash docs/notes.md'; denied
     bash_call 'function P= ( bash docs/notes.md ); "P="'; denied
 }
+
+# --- a name given a value many times -----------------------------------------------------------------
+
+# many_values <a value for the 500th> — a file of code that gives one name 1000 values, each of them
+# the name itself with a piece put on (`path = path + "a"`), and writes through the name. Each value
+# names the name, so the values were read one inside the other, as deep as the file is long.
+many_values() {
+    local value i
+    {
+        printf 'path = "out"\n'
+        for i in $(seq 1 1000); do
+            value='path + "a"'
+            [ "${i}" -eq 500 ] && [ -n "${1:-}" ] && value="\"$1\""
+            printf 'path = %s\n' "${value}"
+        done
+        printf 'open(path, "w").write("x")\n'
+    } > "${TOOL}/many.py"
+}
+
+@test "script files: a file that gives one name 1000 values is read whole" {
+    many_values
+    bash_call "python3 many.py"; passed
+    many_values "${PLACE}/a.jsonl"
+    bash_call "python3 many.py"; denied
+}
+
+@test "script files: a file that gives one name 1000 values is read whole when it is handed the settings folder" {
+    keep_files
+    local settings
+    settings="$(dirname "${SETTING}")"
+    many_values
+    bash_call "python3 many.py ${settings}"; passed
+    many_values "${SETTING}"
+    bash_call "python3 many.py ${settings}"; denied
+}

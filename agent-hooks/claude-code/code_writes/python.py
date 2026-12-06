@@ -37,6 +37,7 @@ import shlex
 import sys
 import types
 import warnings
+from collections.abc import Iterator
 
 #: Standard modules whose import runs nothing but the module itself. Importing one names no function as
 #: known: a module is not pure as a whole, since a function that runs a command
@@ -748,55 +749,138 @@ class _Reader:
         given, containers, operators and the calls known to only turn values into others. A call this
         module does not know places what it is handed itself, so its arguments are left out. A value
         put together (`a / "b"`, `os.path.join(a, "b")`) from something the code does not hold
-        (`Path(__file__).parent`) is a path under that something: its strings are pieces, not names."""
-        if id(node) in seen:
-            return
-        seen.add(id(node))
-        if isinstance(node, (ast.BinOp, ast.Call)) and not self._held(node, frozenset()):
-            return
-        if isinstance(node, ast.Constant):
-            if isinstance(node.value, str):
-                names.append(node.value)
-            return
-        if isinstance(node, ast.Name):
-            for value in self._values.get(node.id, []):
-                self._known_strings(value, seen, names)
-            return
-        if isinstance(node, ast.Call):
-            name = self._dotted(node.func)
-            if name is None and isinstance(node.func, ast.Attribute) and node.func.attr in PURE_METHODS:
-                self._known_strings(node.func.value, seen, names)
-            elif name is None or name in self._functions or not (name in PATH_MAKERS or _pure(name)):
-                return
-            for argument in [*node.args, *(k.value for k in node.keywords)]:
-                self._known_strings(argument, seen, names)
-            return
-        for child in ast.iter_child_nodes(node):
-            self._known_strings(child, seen, names)
+        (`Path(__file__).parent`) is a path under that something: its strings are pieces, not names.
+
+        The parts are read with a stack of its own, so that how deep the code nests, or how long a
+        chain of names runs, does not reach the depth of the program's; each node, each value of a name
+        (however often the name is written) and each shape of a put-together value is read once.
+        `seen` holds the nodes read and the lists of values read whole."""
+        stack: list[Iterator[ast.AST]] = []
+        unread: dict[int, Iterator[ast.AST]] = {}   # a name's values not yet read, shared by its places
+        held: dict[str, bool] = {}                  # whether a shape of put-together value is held
+
+        def is_held(part: ast.AST) -> bool:
+            shape = ast.dump(part)
+            if shape not in held:
+                held[shape] = self._held(part, frozenset())
+            return held[shape]
+
+        def enter(part: ast.AST) -> Iterator[ast.AST] | None:
+            """The parts `part` is made of that are read next, or None when it has none or was read."""
+            if id(part) in seen:
+                return None
+            seen.add(id(part))
+            if isinstance(part, (ast.BinOp, ast.Call)) and not is_held(part):
+                return None
+            if isinstance(part, ast.Constant):
+                if isinstance(part.value, str):
+                    names.append(part.value)
+                return None
+            if isinstance(part, ast.Name):
+                return given(part)
+            if isinstance(part, ast.Call):
+                name = self._dotted(part.func)
+                if name is None and isinstance(part.func, ast.Attribute) and part.func.attr in PURE_METHODS:
+                    return handed(part, part.func.value)
+                if name is None or name in self._functions or not (name in PATH_MAKERS or _pure(name)):
+                    return None
+                return handed(part)
+            return iter(list(ast.iter_child_nodes(part)))
+
+        def given(name: ast.Name) -> Iterator[ast.AST] | None:
+            values = self._values.get(name.id)
+            if not values or id(values) in seen:
+                return None
+            return read_whole(values)
+
+        def read_whole(values: list[ast.AST]) -> Iterator[ast.AST]:
+            yield from unread.setdefault(id(values), iter(values))
+            seen.add(id(values))
+
+        def handed(call: ast.Call, receiver: ast.AST | None = None) -> Iterator[ast.AST]:
+            if receiver is not None:
+                yield receiver
+            yield from (*call.args, *(k.value for k in call.keywords))
+
+        if (parts := enter(node)) is not None:
+            stack.append(parts)
+        while stack:
+            for part in stack[-1]:
+                if (inner := enter(part)) is not None:
+                    stack.append(inner)
+                    break
+            else:
+                stack.pop()
 
     def _sources(self, node: ast.AST, seen: set[int], parts: list[str], name: str | None = None) -> None:
         """Add the source of `node`, and of every value its names were given, to `parts`. A value is
         given as `name = value`, so a reader of the parts still sees which name stands for it (`h =
         Path.home()` and `h / "a"`). A function the code defines, handed on without being called, adds
         its whole definition: what it is handed to may read its annotations and defaults or run its body
-        (`typing.get_type_hints(f)`)."""
-        if id(node) in seen:
-            return
-        seen.add(id(node))
-        source = ast.get_source_segment(self._code, node)
-        if source:
-            parts.append(f"{name} = {source}" if name else source)
-        for inner in ast.walk(node):
-            key = self._key(inner) if isinstance(inner, (ast.Name, ast.Attribute)) else None
-            for value in self._values.get(key, []) if key else []:
-                self._sources(value, seen, parts, key)
-            if id(inner) not in self._called and (function := self._function(inner)) is not None:
-                self._sources(function, seen, parts)
-                parts += _string_annotations(function)
-            if isinstance(inner, ast.Call) and (function := self._function(inner.func)) is not None:
-                for sub in ast.walk(function):
-                    if isinstance(sub, ast.Return) and sub.value is not None:
-                        self._sources(sub.value, seen, parts)
+        (`typing.get_type_hints(f)`).
+
+        The parts are read with a stack of its own, so that how long a chain of names runs does not
+        reach the depth of the program's; each node, each value of a name (however often the name is
+        written) and each returned value of a function is read once. `seen` holds the nodes read, the
+        lists of values read whole, the arguments of a function whose annotations were added and the
+        body of one whose returned values were read."""
+        stack: list[Iterator[tuple[ast.AST, str | None]]] = []
+        unread: dict[int, Iterator[tuple[ast.AST, str | None]]] = {}   # values not yet read, shared by the places
+        lines: list[str] = []                                          # the code's lines, split on the first use
+
+        def source_of(part: ast.AST) -> str | None:
+            """`ast.get_source_segment` for the code split into lines once (it splits the whole code at
+            each call)."""
+            end_line, end_column = getattr(part, "end_lineno", None), getattr(part, "end_col_offset", None)
+            if end_line is None or end_column is None:
+                return None
+            if not lines:
+                lines.extend(re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+", self._code))
+            first, last = part.lineno - 1, end_line - 1
+            if first == last:
+                return lines[first].encode()[part.col_offset:end_column].decode()
+            return (lines[first].encode()[part.col_offset:].decode() + "".join(lines[first + 1:last])
+                    + lines[last].encode()[:end_column].decode())
+
+        def enter(part: ast.AST, label: str | None) -> Iterator[tuple[ast.AST, str | None]] | None:
+            """The parts that follow `part`, or None when `part` was read."""
+            if id(part) in seen:
+                return None
+            seen.add(id(part))
+            if source := source_of(part):
+                parts.append(f"{label} = {source}" if label else source)
+            return follow(part)
+
+        def follow(part: ast.AST) -> Iterator[tuple[ast.AST, str | None]]:
+            for inner in ast.walk(part):
+                key = self._key(inner) if isinstance(inner, (ast.Name, ast.Attribute)) else None
+                if key and (values := self._values.get(key)) and id(values) not in seen:
+                    if id(values) not in unread:
+                        unread[id(values)] = iter([(value, key) for value in values])
+                    yield from unread[id(values)]
+                    seen.add(id(values))
+                if id(inner) not in self._called and (function := self._function(inner)) is not None:
+                    yield function, None
+                    if id(function.args) not in seen:
+                        seen.add(id(function.args))
+                        parts.extend(_string_annotations(function))
+                if (isinstance(inner, ast.Call) and (function := self._function(inner.func)) is not None
+                        and id(function.body) not in seen):
+                    if id(function.body) not in unread:
+                        unread[id(function.body)] = iter([(sub.value, None) for sub in ast.walk(function)
+                                                          if isinstance(sub, ast.Return) and sub.value is not None])
+                    yield from unread[id(function.body)]
+                    seen.add(id(function.body))
+
+        if (follows := enter(node, name)) is not None:
+            stack.append(follows)
+        while stack:
+            for part, label in stack[-1]:
+                if (follows := enter(part, label)) is not None:
+                    stack.append(follows)
+                    break
+            else:
+                stack.pop()
 
 
 class _Arguments(ast.NodeTransformer):
