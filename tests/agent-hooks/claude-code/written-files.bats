@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agent-hooks/claude-code/written_files.py (through script_files.py, area-guard.py and outgoing.py)
+# agent-hooks/claude-code/calls/line_writes.py (through calls.read, area-guard.py and outgoing.py)
 # — a file a command writes from text it holds, or copies from a source it can name, and then runs,
 # is read as the code that runs, with what the file already holds; and the code a shell is fed on
 # standard input is read as the shell's code.

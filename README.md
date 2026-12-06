@@ -2083,7 +2083,9 @@ agent-hooks/        entry points an AI agent calls before each tool:
                     another session as a destination, and children/, the
                     register of a session's children and what each may do);
                     claude-code/programs/, the table of what each program does
-                    with its arguments, one TOML file per program (see below)
+                    with its arguments, one TOML file per program (see below);
+                    claude-code/calls/, the code a call runs, read for every
+                    reader (see below)
 scanners/           the judgement the entry points call, one folder per role:
   words/            the word lists: anon-scan, anon-pattern, anon-audit-deep
                     (11-source audit), anon-fix (history scrub), anon-sync-truth
@@ -2130,6 +2132,18 @@ A file holds tables of the fifteen kinds of work a program does (`runs_rest`, `c
 other kind is refused. Adding a program is one new file; nothing else changes. The table is read with
 Python's `tomllib` (3.11 or later) once per process, and kept parsed beside the files in a `__pycache__`
 folder, which is rebuilt whenever a file changes.
+
+### The code a call runs
+
+A command that hands a file to a program (`python3 fix.py`, `bash run.sh`, a script run by its own path, `bash < run.sh`) runs
+code the guard has not been shown in the line, so it reads that code as if it had been written there.
+`agent-hooks/claude-code/calls/` is the one place that does it. A reader builds a `Call` (the program and
+its words, the folder the command stands in, the files its standard input comes from, the variables it was
+given) and asks `calls.read(call)`: the answer holds the code of the file as the disk holds it, the same
+code with what the command line being judged writes there first (`cat > fix.py <<EOF ... EOF; python3
+fix.py`), the words handed to it and the file it came from. `calls/arguments.py` puts those words into the code
+(`$1`, `$@`, `shift`, `sys.argv[1]`) for a script that writes where its arguments say. What the code does with
+a path, a folder or a host is still judged by the reader that asked.
 
 ## Tests
 

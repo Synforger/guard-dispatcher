@@ -3,7 +3,7 @@ the readers of a file the command runs.
 
 A command can write a file and run it in the same line (`cat > fix.py <<'EOF' ... EOF`, then
 `python3 fix.py`), copy one and run the copy, or hand a shell its code on standard input
-(`bash <<'EOF'`). The guard reads a file it runs from the disk (script_files), so what the same
+(`bash <<'EOF'`). The guard reads a file it runs from the disk (calls.texts), so what the same
 command writes first, and what it feeds a shell, has to be read in its place. This reads the command
 line, in order, for:
 
@@ -11,7 +11,7 @@ line, in order, for:
   by `>` or `>>`, or through `tee` (`printf` with `%s`, `%b`, `%d` and `%%`; any other conversion
   leaves the text unread);
 - a file `cp`, `mv` or `install` puts under another name: its content is the source's, read where
-  script_files reads (the disk, and what this command writes first);
+  calls.texts reads (the disk, and what this command writes first);
 - the text a program is fed on standard input: a heredoc, a here-string, or what `cat`, `echo` or
   `printf` print into a pipe to it.
 

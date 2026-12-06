@@ -167,3 +167,17 @@ EOF"; refused
     bash_in 'bash .tooling/whole.sh'; refused
     bash_in 'bash .tooling/runs.sh'; refused
 }
+
+@test "agent tooling: a committed script read earlier in the line is no exemption for the code that follows it" {
+    local command
+    for command in "python3 .tooling/x.py; python3 -c '${WALK}'" \
+                   "bash .tooling/run.sh; python3 -c '${WALK}'" \
+                   "python3 .tooling/x.py && python3 <<'PY'
+${WALK}
+PY" \
+                   "python3 .tooling/x.py; bash <<'SH'
+python3 -c '${WALK}'
+SH"; do
+        bash_in "${command}"; refused || { echo "passed: ${command}"; return 1; }
+    done
+}
