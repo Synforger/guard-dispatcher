@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agent-hooks/claude-code/script_files.py (through area-guard.py and outgoing.py) — a file of code
+# agent-hooks/claude-code/calls (calls.read, through area-guard.py and outgoing.py) — a file of code
 # a command hands to a program is read as that code written into the command, by every reader: the
 # tickets folder, the guard's settings, the areas a call reads, a recursive read, a switch of the
 # guards, and a send.
