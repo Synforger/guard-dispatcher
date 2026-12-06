@@ -573,6 +573,18 @@ EXPANDED_NAME = "a file name the shell expands"
 # runs, or the file is not there until the command line makes it.
 FOLDER_UNKNOWN = "a file named from a folder only known when the command runs"
 FILE_ABSENT = "a file that is not there before the command runs"
+FOLDER_REMEDY = "Write the folder out in the command (`cd /path/to/folder`), or run the file by its absolute path"
+# A folder nothing is in: a file the words run is relative when it is looked for there.
+NOWHERE = "/nonexistent-guard-folder"
+# What the shell fills in: a name holding it is not known until the command runs.
+EXPANDED = re.compile(r"[$`]")
+# A program named by a path from the folder: plain names joined by slashes (a word with a space, a colon or a
+# star in it is text the reader took for a command, not a file to run).
+RELATIVE_PROGRAM = re.compile(r"[\w.+@-]+(?:/[\w.+@-]+)+")
+# The endings of a program's name that make it a file of code the reader would read when it is there; a
+# program with none (a build's output, a `.venv/bin/python`) may be machine code, which is never read.
+SCRIPT_SUFFIXES = frozenset({".sh", ".bash", ".zsh", ".command", ".py", ".rb", ".pl", ".php", ".js", ".cjs",
+                             ".mjs", ".ts", ".applescript", ".scpt"})
 # Bash's own sockets: a redirection to /dev/tcp/<host>/<port> (or udp) writes to that host.
 DEV_SOCKET = re.compile(r"""[<>]&?\s*["']?/dev/(?:tcp|udp)/([^/\s"']+)/\d+""")
 
@@ -1181,8 +1193,13 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
     (script_files) is that code: a shell script is a command line of its own, an osascript file
     sends to the applications it names, and an interpreter's file is read as its `-c` code. A
     relative file is looked for in every folder the command may stand in after the `cd`s before it
-    that are written out (CommandFolder), and each file found is read; after a `cd` to a folder only
-    known as it runs, it is looked for in the folders known before that `cd`.
+    that are written out (CommandFolder), and each file found is read; a file run by a relative
+    name after a `cd` to a folder only known as it runs is read in the folders known, and refused
+    when none of them holds it. A file of that name in the folder the `cd` goes to, with other
+    contents, is not read, and a name the shell fills in (`"$ROOT/lib.sh"`) is not taken as relative.
+    A `cd` to the git root is a `cd` to the root of the repository the command stands in; in the code
+    of a file read, a `cd` only known as it runs may go to the folder of the file or one above it up to
+    its repository's root, so those folders are looked in too (CommandFolder.with_script_in).
     A command line handed to a shell or to ssh's own commands is read in those folders."""
     try:
         commands = simple_commands(command)
@@ -1193,20 +1210,47 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
     for index, ((words, stdin), folder) in enumerate(zip(commands, CommandFolder.along(commands, cwd))):
         forms: list[tuple[str, str] | None] = [None]
         heard: list[Send] = []
+        read_in = folder
         if depth < NESTED:
             fed = fed_files(stdin, commands[index - 1] if index else None)
             forms = []
             for here in folder.paths:
                 forms += [form for form in script_files.ran(list(words), here, fed) if form not in forms]
+            on_disk = [script_files.ran_from_disk(list(words), here, fed) for here in folder.paths]
             # The words are read as they are typed unless the disk holds the file they run in every folder.
-            if any(script_files.ran_from_disk(list(words), here, fed) is None for here in folder.paths):
+            if None in on_disk:
                 forms.append(None)
+            # After a `cd` to a folder only known as it runs, a file run by a relative name is read in the
+            # folders known; where none of them holds it, nothing of it is read, and that is refused.
+            if folder.is_unknown and all(reading is None for reading in on_disk) and runs_relative_file(words, fed):
+                heard.append(Send(UNREAD, "", [], FOLDER_UNKNOWN, remedy=FOLDER_REMEDY))
+            # The code of a file found is read where it is: a `cd` in it that is only known as it runs may go
+            # to the folder of the file, or above it up to the root of its repository.
+            scripts = [file for here, reading in zip(folder.paths, on_disk) if reading is not None
+                       and (file := script_files.file_of(list(words), here, fed)) is not None]
+            read_in = folder.with_script_in(scripts) if scripts else folder
         for script in forms:
             # A send two readings of one file both find is one send.
-            heard += [send for send in _code_form_sends(words, stdin, script, bodies, folder, send_scan, depth)
+            heard += [send for send in _code_form_sends(words, stdin, script, bodies, read_in, send_scan, depth)
                       if send not in heard]
         out += heard
     return out
+
+
+def runs_relative_file(words: list[str], fed: list[str] | None) -> bool:
+    """Whether the words run a file of code (script_files) by a relative name: `bash run.sh`,
+    `source env.sh`, `./run.sh`, `scripts/run.sh`. A name the shell expands (`"$ROOT/lib.sh"`) is not
+    one: it is as likely to be absolute, and no folder can be searched for it. An interpreter named by a
+    path (`.venv/bin/python`) runs the file handed to it, not itself, and a program named by a path
+    counts only with the ending of a file of code (SCRIPT_SUFFIXES): one without may be machine code,
+    which is not read wherever it is."""
+    file = script_files.file_of(list(words), NOWHERE, fed)
+    if file is not None and file.is_relative_to(NOWHERE):
+        return not EXPANDED.search(str(file))
+    program = os.path.expanduser(words[0])
+    if script_files.kind_of(program) is not None:
+        return False
+    return RELATIVE_PROGRAM.fullmatch(program) is not None and Path(program).suffix in SCRIPT_SUFFIXES
 
 
 def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bodies: list[str],
