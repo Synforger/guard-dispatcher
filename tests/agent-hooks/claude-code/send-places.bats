@@ -224,3 +224,116 @@ pick_script() {
     done
 }
 
+
+# --- a script handed its folder as an argument -----------------------------------------------------
+
+# folder_script <line>... — a script of the lines, as ${H}/s.sh.
+folder_script() { printf '%s\n' '#!/bin/bash' "$@" > "${H}/s.sh"; }
+
+# takes_folder — a script that commits in the folder it is handed, after an optional `--force`.
+takes_folder() {
+    folder_script 'if [ "${1:-}" = "--force" ]; then' '    FORCE=1' '    shift' 'fi' 'D="${1:-}"' \
+        'D="${D/#\~/$HOME}"' 'cd "$D"' 'git commit -q -m x'
+}
+
+@test "send places: a script's send runs in the folder the command writes as its argument" {
+    takes_folder
+    ln -s "${TOOL}" "${H}/on"
+    ln -s "${HUSKY}" "${H}/off"
+    local c
+    for c in "bash ${H}/s.sh ${TOOL}" "bash ${H}/s.sh --force ${TOOL}" "bash ${H}/s.sh '~/on'" \
+             "W=${TOOL}; bash ${H}/s.sh \$W" "source ${H}/s.sh ${TOOL}"; do
+        bash_in "${AGENT}" "${c}"
+        passed || { echo "held: ${c}: ${output}"; return 1; }
+    done
+    for c in "bash ${H}/s.sh ${HUSKY}" "bash ${H}/s.sh --force ${HUSKY}" "bash ${H}/s.sh '~/off'"; do
+        bash_in "${TOOL}" "${c}"
+        denied && [[ "${output}" == *"overrides core.hooksPath"* ]] || { echo "not refused there: ${c}: ${output}"; return 1; }
+    done
+    folder_script 'cd "$1"' 'git -c core.hooksPath=.git/off commit -q -m x'
+    bash_in "${TOOL}" "bash ${H}/s.sh ${TOOL}"
+    denied && [[ "${output}" == *"git -c core.hooksPath"* ]] || { echo "not refused as going around: ${output}"; return 1; }
+}
+
+@test "send places: a folder handed to a script inside an area is judged by that area" {
+    git init -q "${H}/org/inside"
+    folder_script 'cd "$1"' 'git commit -q -m x'
+    export GUARD_WORK_FOLDER="${H}/repos"
+    bash_in "${TOOL}" "git -C ${H}/org/inside commit -q -m x"
+    denied
+    local written="${output}"
+    bash_in "${TOOL}" "bash ${H}/s.sh ${H}/org/inside"
+    denied && [[ "${output}" == *company* && "${written}" == *company* ]] || { echo "${output} / ${written}"; return 1; }
+    bash_in "${TOOL}" "bash ${H}/s.sh ${TOOL}"
+    passed || { echo "held: ${output}"; return 1; }
+}
+
+@test "send places: a folder a script's arguments do not tell stays only known as it runs" {
+    takes_folder
+    local c line
+    for c in "bash ${H}/s.sh \"\$ELSEWHERE\"" "bash ${H}/s.sh" "bash ${H}/s.sh '${H}/a folder'" \
+             "bash ${H}/s.sh ${H}/repos/*"; do
+        bash_in "${TOOL}" "${c}"
+        unread || { echo "not refused as unknown: ${c}: ${output}"; return 1; }
+    done
+    for line in 'eval true' 'set "$OTHER"' 'set -e "$OTHER"' 'while [ $# -gt 1 ]; do shift; done' \
+                'f() { :; }' 'case "$1" in -x) shift ;; esac' \
+                'if [ "$FLAG" = x ]; then' 'if [ "$1" = x ]; then shift; else shift; fi'; do
+        case "${line}" in
+            'if [ "$FLAG" = x ]; then') folder_script "${line}" '    shift' 'fi' 'cd "$1"' 'git commit -q -m x' ;;
+            *) folder_script "${line}" 'cd "$1"' 'git commit -q -m x' ;;
+        esac
+        bash_in "${TOOL}" "bash ${H}/s.sh ${TOOL}"
+        unread || { echo "not refused as unknown after: ${line}: ${output}"; return 1; }
+    done
+    # what this shell expands nothing in keeps its own parameters
+    folder_script 'D="$1"' "bash -c 'cd \"\$1\" && git commit -q -m x' _ \"\$OTHER\""
+    bash_in "${TOOL}" "bash ${H}/s.sh ${TOOL}"
+    unread || { echo "single quotes: ${output}"; return 1; }
+    folder_script "bash <<'E'" 'cd "$1"' 'git commit -q -m x' 'E'
+    bash_in "${TOOL}" "bash ${H}/s.sh ${TOOL}"
+    unread || { echo "quoted heredoc: ${output}"; return 1; }
+}
+
+@test "send places: options, comments and an if the words decide leave a script's arguments readable" {
+    folder_script '# set up, and shift nothing: it is the caller'"'"'s' 'set -euo pipefail' \
+        'if [ "$1" != "--keep" ]; then' '    shift' 'fi' 'N=$#' 'cd "$1"' 'git commit -q -m x'
+    bash_in "${AGENT}" "bash ${H}/s.sh --drop ${TOOL}"
+    passed || { echo "held: ${output}"; return 1; }
+    folder_script 'cd "${2:-$1}"' 'git commit -q -m x'
+    bash_in "${AGENT}" "bash ${H}/s.sh ${TOOL}"
+    unread || { echo "a default that is itself a parameter: ${output}"; return 1; }
+}
+
+@test "send places: parameters or HOME changed in a spelling the arguments do not tell leave a script's send unknown" {
+    ln -s "${TOOL}" "${H}/on"
+    printf 'set -- %s\n' "${HUSKY}" > "${H}/setargs.sh"
+    printf '%s\n' "${H}/repos" > "${H}/home.txt"
+    local line
+    for line in "'shift'" "sh''ift" 's\hift' $'x=shi\n${x}ft' $'false &&\nshift' 'shift 3' \
+                $'if [ "$1" = nothing ]; then\necho "fi"\nshift\nfi' $'while false; do\necho "done"\nshift\ndone' \
+                "builtin set ${HUSKY}" "command set ${HUSKY}" "s''et ${HUSKY}" ". ${H}/setargs.sh" \
+                "source ${H}/setargs.sh" "argv=(${HUSKY})" "argv[1]=${HUSKY}" "1=${HUSKY}" "read 1 < ${H}/home.txt" \
+                "IFS=/" "trap 'set -- ${HUSKY}' DEBUG" "read IFS < ${H}/home.txt" \
+                "noglob set ${HUSKY}" "nocorrect set ${HUSKY}" "- set ${HUSKY}" "{set,--,${HUSKY}}" \
+                "(( argv[1] = 5 ))" ": \${argv::=${HUSKY}}" ': $((argv=5))'; do
+        folder_script "${line}" 'cd "$1"' 'git commit -q -m x'
+        bash_in "${TOOL}" "bash ${H}/s.sh ${TOOL} ${HUSKY}"
+        unread || { echo "not refused as unknown after: ${line}: ${output}"; return 1; }
+    done
+    for line in "read -r HOME < ${H}/home.txt" "printf -v HOME %s ${H}/repos" $'n=HOME\nread -r "$n" < '"${H}/home.txt" \
+                ": \${HOME::=${H}/repos}" $'x=\nread -r "HO${x}ME" < '"${H}/home.txt"; do
+        folder_script 'D="$1"' "${line}" 'D="${D/#\~/$HOME}"' 'cd "$D"' 'git commit -q -m x'
+        bash_in "${TOOL}" "bash ${H}/s.sh '~/on'"
+        unread || { echo "not refused as unknown after: ${line}: ${output}"; return 1; }
+        bash_in "${TOOL}" "V='~/on'; ${line}; V=\"\${V/#\\~/\$HOME}\"; cd \"\$V\" && git commit -q -m x"
+        unread || { echo "not refused as unknown on the line after: ${line}: ${output}"; return 1; }
+    done
+    # a script the line runs once it has changed HOME reads that HOME
+    folder_script 'D="$1"' 'D="${D/#\~/$HOME}"' 'cd "$D"' 'git commit -q -m x'
+    bash_in "${TOOL}" "read -r HOME < ${H}/home.txt; bash ${H}/s.sh '~/on'"
+    unread || { echo "HOME changed on the line: ${output}"; return 1; }
+    # zsh writes the `~` of a pattern out, so only the escaped one stands for the character
+    bash_in "${TOOL}" "V='~/on'; V=\"\${V/#~/\$HOME}\"; cd \"\$V\" && git commit -q -m x"
+    unread || { echo "an unescaped ~ in the pattern: ${output}"; return 1; }
+}

@@ -1630,6 +1630,9 @@ class Branches:
             self._frames[-1]["told"] = None
         return words
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+#: `V="${V/#\~/$HOME}"`: V with a leading `~` written out, and the rest as it was. Only with the `~`
+#: escaped: zsh writes an unescaped one out in the pattern, which then matches no `~`.
+HOME_WRITTEN_OUT = re.compile(r"(?P<name>[A-Za-z_]\w*)=\$\{(?P=name)/#\\~/\$(?:HOME|\{HOME\})\}")
 UNKNOWN = re.compile(r"[$`]")
 # A string of inline code that may be a relative path: one word, with no quote inside.
 CODE_WORD = re.compile(r"""[^'"`\s]+""")
@@ -2919,8 +2922,22 @@ def fresh_folder(value: str) -> str | None:
     return str(Path(os.path.expanduser(parent)) / "mktemp.XXXXXX")
 
 
+#: What may change HOME while its name does not stand bare: zsh's `${HOME::=x}`, and a builtin given a
+#: name that is text and then a variable (`read "HO${x}ME"`).
+SETS_UNSEEN = re.compile(r"::=|\b(?:export|declare|typeset|readonly|local|read|printf\s+-v|mapfile|readarray|unset|getopts)\b"
+                         r"[^;&|\n]*?\s[\"']?\w+[$`]")
+
+
 @functools.lru_cache(maxsize=None)
-def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, str], ...] = ()) -> tuple[
+def moves_home(code: str) -> bool:
+    """Whether shell code may give HOME another value than the session's: rebinds, a builtin that sets a
+    name built as it runs, or SETS_UNSEEN."""
+    return rebinds(code, "HOME") or bool(BUILT_NAME.search(code) or SETS_UNSEEN.search(code))
+
+
+@functools.lru_cache(maxsize=None)
+def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, str], ...] = (),
+                home_moved: bool = False) -> tuple[
         tuple[tuple[Path, list[str]], ...], tuple[str, ...], tuple[str, ...], tuple[tuple[Path, str, str], ...]]:
     """(every send in a command -- git commit / push, a sending gh call -- as (repository it runs
     in, arguments naming its destination for corpus-scan), the words that leave a send's folder
@@ -2940,7 +2957,11 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     substitution after that (`cd $W` with W set elsewhere, `git -C "$(...)"`) cannot be read: a
     send that stands there goes to the second list, until a `cd` to a folder written out.
 
+    `home_moved`: the line that runs this code may have changed HOME (moves_home), so a `~` it writes
+    out names no folder that can be told.
+
     A call of the hook reads each command line from each folder once, and names each send once."""
+    home_moved = home_moved or moves_home(command)
     command = in_run_order(command)
     try:
         # Python written into the command is no command line: a quote it leaves open turns the words
@@ -2956,7 +2977,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     # A shell script read from standard input (`bash < run.sh`): the words below drop redirections.
     for program, code, here in ran_scripts(command, cwd, fed_only=True) if depth < NESTED else []:
         if SHELL_CODE.fullmatch(program):
-            sends, unreadable, skips, forces = send_places(code, here, depth + 1)
+            sends, unreadable, skips, forces = send_places(code, here, depth + 1, home_moved=home_moved)
             found += sends
             unread += unreadable
             skipping += skips
@@ -2993,12 +3014,21 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         argv = branches.step(argv)
         if not branches.live():
             return
+        as_written = argv
         argv = [filled(w) for w in argv]
         assigned = argv[argv[0] in DECLARES:] if argv else []
         if assigned and all(ASSIGNMENT.fullmatch(w) for w in assigned):
             # `W=/a/b` alone on its command (or after export / local): later words may spell it $W.
-            for word in assigned:
+            for word, raw in zip(assigned, as_written[len(argv) - len(assigned):]):
                 name, _, value = word.partition("=")
+                rewrite = HOME_WRITTEN_OUT.fullmatch(raw)
+                if rewrite and rewrite["name"] == name and name in values:
+                    if not values[name].startswith("~"):
+                        continue        # nothing to write out, whatever HOME holds
+                    if (values[name] == "~" or values[name].startswith("~/")) \
+                            and not home_moved and "HOME" not in once_unknown:
+                        values[name] = values.get("HOME", os.environ.get("HOME", "~")) + values[name][1:]
+                        continue
                 folder = fresh_folder(value)
                 if folder is not None and name not in once_unknown and name not in values:
                     values[name] = folder
@@ -3066,7 +3096,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             # A line that names BASH_ENV or ENV anywhere (`export BASH_ENV=…; X=… bash s.sh`) may have the
             # shell read a file of code first: the script is then not all it runs, and gets no value.
             handed = () if STARTUP_NAMED.search(command) else tuple(sorted(gives.items()))
-            sends, unreadable, skips, forces = send_places(code, str(here), depth + 1, handed)
+            sends, unreadable, skips, forces = send_places(code, str(here), depth + 1, handed, home_moved)
             found.extend([] if lost else sends)
             unread.extend([lost] * len(sends) if lost else [])
             unread.extend(unreadable)
@@ -3077,9 +3107,10 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             inner(code)
         if not argv:
             return
-        for program, code in script_files.ran(argv, str(here)):
+        for program, code, handed in script_files.ran_with_arguments(argv, str(here)):
             if SHELL_CODE.fullmatch(program):
-                inner(code)
+                filled_in = script_arguments.for_sends(code, handed)
+                inner(code if filled_in is None else filled_in)
         script = script_files.ran_from_disk(argv, str(here))
         if script is not None and SHELL_CODE.fullmatch(script[0]):
             pass                        # the words run that file: they are not read as a command of their own
