@@ -389,42 +389,80 @@ class _Reader:
         return False
 
     def _reads_in(self, node: ast.AST, active: frozenset[str]) -> bool:
-        for part in ast.walk(node):
-            if isinstance(part, ast.Name):
-                if part.id == "input" or (part.id not in active and any(
-                        self._reads_in(value, active | {part.id}) for value in self._values.get(part.id, ()))):
+        """Whether `node`, or a value one of its names was given, takes in a value as the program runs
+        (`input`, a read of the environment, of standard input, of a file). A name being read (one of
+        `active`, or one met before) is not read again: what it is given is read once, where it is
+        first met, so a name that is given itself, or a long chain of names, ends. The parts are read
+        with a stack of this function's own, so that how long a chain of names runs does not reach the
+        depth of the program's."""
+        pending: list[ast.AST] = [node]
+        read: set[int] = set()              # the nodes whose parts were read
+        names_read = set(active)            # the names whose values were taken up
+        while pending:
+            root = pending.pop()
+            if id(root) in read:
+                continue
+            read.add(id(root))
+            for part in ast.walk(root):
+                if isinstance(part, ast.Name):
+                    if part.id == "input":
+                        return True
+                    if part.id not in names_read:
+                        names_read.add(part.id)
+                        pending.extend(self._values.get(part.id, ()))
+                elif isinstance(part, ast.Attribute) and (part.attr in READ_IN_METHODS
+                                                          or self._dotted(part) in READ_IN_VALUES | READ_IN_CALLS):
                     return True
-            elif isinstance(part, ast.Attribute) and (part.attr in READ_IN_METHODS
-                                                      or self._dotted(part) in READ_IN_VALUES | READ_IN_CALLS):
-                return True
         return False
 
     def _held(self, node: ast.AST, active: frozenset[str]) -> bool:
         """Whether `node` is made of what the code holds: constants, names it gives a held value,
-        and calls it knows. `sys.argv`, a call it does not know and a name nothing gives are not."""
-        if isinstance(node, ast.Constant):
-            return True
-        if isinstance(node, ast.Name):
-            if node.id in active:
-                return True
-            if values := self._values.get(node.id):
-                return all(self._held(value, active | {node.id}) for value in values)
-            return node.id in self._functions or (self._dotted(node) or "") in PURE_FUNCTIONS
-        if isinstance(node, ast.Attribute):
-            name = self._dotted(node)
-            if name is not None:
-                return name != "sys.argv" and (_pure(name) or name in MODULE_VALUES)
-            return node.attr in VALUE_ATTRIBUTES and self._held(node.value, active)
-        if isinstance(node, ast.Call):
-            receiver = node.func.value if isinstance(node.func, ast.Attribute) and self._dotted(node.func) is None \
-                else None
-            return self._known(node) and all(
-                self._held(part, active) for part in [*node.args, *(k.value for k in node.keywords),
-                                                      *([receiver] if receiver is not None else [])])
-        children = [child for child in ast.iter_child_nodes(node)
-                    if isinstance(child, (ast.expr, ast.keyword, ast.comprehension))]
-        return all(self._held(child.value if isinstance(child, ast.keyword) else child, active)
-                   for child in children)
+        and calls it knows. `sys.argv`, a call it does not know and a name nothing gives are not.
+
+        It holds when every part `node` is made of, through the values of its names, is held. A name
+        being read (one of `active`, or one met before) holds as it stands: what it is given is read
+        once, where it is first met, so a name that is given itself, or a long chain of names, ends.
+        The parts are read with a stack of this function's own, so that how long an expression or a
+        chain of names runs does not reach the depth of the program's; each node is read once."""
+        pending: list[ast.AST] = [node]
+        read: set[int] = set()              # the nodes read
+        names_read = set(active)            # the names whose values were taken up
+        while pending:
+            part = pending.pop()
+            if id(part) in read:
+                continue
+            read.add(id(part))
+            if isinstance(part, ast.Constant):
+                continue
+            if isinstance(part, ast.Name):
+                if part.id in names_read:
+                    continue
+                names_read.add(part.id)
+                if values := self._values.get(part.id):
+                    pending.extend(values)
+                elif not (part.id in self._functions or (self._dotted(part) or "") in PURE_FUNCTIONS):
+                    return False
+            elif isinstance(part, ast.Attribute):
+                name = self._dotted(part)
+                if name is not None:
+                    if name == "sys.argv" or not (_pure(name) or name in MODULE_VALUES):
+                        return False
+                elif part.attr in VALUE_ATTRIBUTES:
+                    pending.append(part.value)
+                else:
+                    return False
+            elif isinstance(part, ast.Call):
+                if not self._known(part):
+                    return False
+                receiver = part.func.value if isinstance(part.func, ast.Attribute) \
+                    and self._dotted(part.func) is None else None
+                pending.extend([*part.args, *(k.value for k in part.keywords),
+                                *([receiver] if receiver is not None else [])])
+            else:
+                pending.extend(child.value if isinstance(child, ast.keyword) else child
+                               for child in ast.iter_child_nodes(part)
+                               if isinstance(child, (ast.expr, ast.keyword, ast.comprehension)))
+        return True
 
     def reaches_out(self) -> str | None:
         if (handed := self._hands_on_unknown()) is not None:
@@ -575,25 +613,44 @@ class _Reader:
 
     def _dotted(self, node: ast.AST) -> str | None:
         """The dotted name a call's function stands for when it reads off an imported module or is a
-        plain name (`osp.relpath` -> `os.path.relpath`), else None (a method of a value)."""
-        if isinstance(node, ast.Name):
-            if node.id in self._aliases and node.id not in self._resolving:
-                self._resolving.add(node.id)
-                try:
-                    return self._dotted(self._aliases[node.id])
-                finally:
-                    self._resolving.discard(node.id)
-            if node.id in self._rebound:
-                return None
-            return _canonical(self._modules[node.id]) if node.id in self._modules else node.id
-        if isinstance(node, ast.Attribute):
-            root = node
-            while isinstance(root, ast.Attribute):
-                root = root.value
-            if (isinstance(root, ast.Name) and root.id in self._modules and root.id not in self._values
-                    and root.id not in self._rebound):
-                return _canonical(f"{self._dotted(node.value)}.{node.attr}")
-        return None
+        plain name (`osp.relpath` -> `os.path.relpath`), else None (a method of a value).
+
+        A name an alias gives is followed to what it is given, and the attributes read off a module
+        are put on after, from the inside out. The two are followed with a stack of this function's
+        own (the attributes still to put on, and the aliases being followed, so a cycle stops), so
+        that how long a chain of aliases or attributes runs does not reach the depth of the program's."""
+        attributes: list[str] = []      # to put on the name found, the last to put on first
+        following: list[str] = []       # the aliases being followed
+        try:
+            while True:
+                if isinstance(node, ast.Name):
+                    if node.id in self._aliases and node.id not in self._resolving:
+                        self._resolving.add(node.id)
+                        following.append(node.id)
+                        node = self._aliases[node.id]
+                        continue
+                    if node.id in self._rebound:
+                        found = None
+                    else:
+                        found = _canonical(self._modules[node.id]) if node.id in self._modules else node.id
+                    break
+                chain: list[str] = []
+                root = node
+                while isinstance(root, ast.Attribute):
+                    chain.append(root.attr)
+                    root = root.value
+                if (isinstance(root, ast.Name) and root.id in self._modules and root.id not in self._values
+                        and root.id not in self._rebound):
+                    attributes += chain
+                    node = root
+                    continue
+                found = None
+                break
+            for attribute in reversed(attributes):
+                found = _canonical(f"{found}.{attribute}")
+            return found
+        finally:
+            self._resolving.difference_update(following)
 
     def _targets(self, call: ast.Call, *, known_writes_only: bool = False) -> list[ast.AST]:
         """What `call` writes (see the module's docstring); with `known_writes_only`, nothing for a
@@ -626,23 +683,49 @@ class _Reader:
     def _as_written(self, node: ast.AST, seen: set[int], names: list[str]) -> None:
         """Add to `names` each string `node` stands for as it is: a string constant, a path made of one
         string constant (`Path("a")`), such a path with strings joined on by `/`, or what a name is
-        given of those."""
-        if id(node) in seen:
-            return
-        seen.add(id(node))
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            names.append(node.value)
-        elif (isinstance(node, ast.Call) and len(node.args) == 1 and not node.keywords
-              and self._dotted(node.func) in PATH_MAKERS):
-            self._as_written(node.args[0], seen, names)
-        elif (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div)
-              and isinstance(node.right, ast.Constant) and isinstance(node.right.value, str)):
-            left: list[str] = []
-            self._as_written(node.left, seen, left)
-            names += [f"{base.rstrip('/')}/{node.right.value}" for base in left]
-        elif isinstance(node, ast.Name):
-            for value in self._values.get(node.id, []):
-                self._as_written(value, seen, names)
+        given of those.
+
+        The parts are read with a stack of this function's own, so that how long a chain of names or
+        of `/` runs does not reach the depth of the program's; each node, and each name's values
+        (however often the name is written), are read once. `seen` holds the nodes read and the
+        lists of values read whole."""
+        stack: list[tuple[Iterator[ast.AST], list[str], str | None, list[str]]] = []
+        unread: dict[int, Iterator[ast.AST]] = {}   # a name's values not yet read, shared by its places
+
+        def enter(part: ast.AST, into: list[str]) -> tuple[Iterator[ast.AST], list[str], str | None, list[str]] | None:
+            """What follows `part` as the parts to read, where they add to, the string a `/` puts on
+            what they gave, and where that goes; None when `part` was read or has no parts."""
+            if id(part) in seen:
+                return None
+            seen.add(id(part))
+            if isinstance(part, ast.Constant) and isinstance(part.value, str):
+                into.append(part.value)
+            elif (isinstance(part, ast.Call) and len(part.args) == 1 and not part.keywords
+                  and self._dotted(part.func) in PATH_MAKERS):
+                return iter([part.args[0]]), into, None, into
+            elif (isinstance(part, ast.BinOp) and isinstance(part.op, ast.Div)
+                  and isinstance(part.right, ast.Constant) and isinstance(part.right.value, str)):
+                return iter([part.left]), [], part.right.value, into
+            elif isinstance(part, ast.Name) and (values := self._values.get(part.id)) and id(values) not in seen:
+                return read_whole(values), into, None, into
+            return None
+
+        def read_whole(values: list[ast.AST]) -> Iterator[ast.AST]:
+            yield from unread.setdefault(id(values), iter(values))
+            seen.add(id(values))
+
+        if (frame := enter(node, names)) is not None:
+            stack.append(frame)
+        while stack:
+            parts, into, suffix, outer = stack[-1]
+            for part in parts:
+                if (inner := enter(part, into)) is not None:
+                    stack.append(inner)
+                    break
+            else:
+                stack.pop()
+                if suffix is not None:
+                    outer += [f"{base.rstrip('/')}/{suffix}" for base in into]
 
     def git_skip(self) -> str | None:
         calls = [node for node in ast.walk(self._tree) if isinstance(node, ast.Call)]

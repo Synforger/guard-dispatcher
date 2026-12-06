@@ -805,3 +805,75 @@ many_values() {
     many_values "${SETTING}"
     bash_call "python3 many.py ${settings}"; denied
 }
+
+# --- a long chain of names, and a long sum -------------------------------------------------------------
+
+# name_chain <what the first name is given> — a file of code that gives 1500 names one after the
+# other (`a1 = a0`, `a2 = a1`, ...) and writes through the last. Each name stands for the one before,
+# so the names were followed one inside the other, as deep as the chain is long.
+name_chain() {
+    local i
+    {
+        printf 'a0 = %s\n' "$1"
+        for i in $(seq 1 1500); do
+            printf 'a%d = a%d\n' "${i}" "$((i - 1))"
+        done
+        printf 'open(a1500, "w").write("x")\n'
+    } > "${TOOL}/chain.py"
+}
+
+# long_sum <the last piece> — a file of code that puts 500 strings together with `+` and writes
+# through the result. The sum nests to the left, one level per piece.
+long_sum() {
+    local i
+    {
+        printf 'path = "out"'
+        for i in $(seq 1 500); do
+            printf ' + "a"'
+        done
+        printf ' + %s\nopen(path, "w").write("x")\n' "$1"
+    } > "${TOOL}/sum.py"
+}
+
+# long_path <the last piece> — a file of code that joins a path with 500 `/` and writes through it.
+long_path() {
+    local i
+    {
+        printf 'from pathlib import Path\npath = Path("out")'
+        for i in $(seq 1 500); do
+            printf ' / "a"'
+        done
+        printf ' / %s\nopen(path, "w").write("x")\n' "$1"
+    } > "${TOOL}/path.py"
+}
+
+@test "script files: a chain of 1500 names is followed to what the first is given" {
+    name_chain '"out"'
+    bash_call "python3 chain.py"; passed
+    name_chain "\"${PLACE}/a.jsonl\""
+    bash_call "python3 chain.py"; denied
+}
+
+@test "script files: a chain of 1500 names is followed when the file is handed the settings folder" {
+    keep_files
+    local settings
+    settings="$(dirname "${SETTING}")"
+    name_chain '"out"'
+    bash_call "python3 chain.py ${settings}"; passed
+    name_chain "\"${SETTING}\""
+    bash_call "python3 chain.py ${settings}"; denied
+}
+
+@test "script files: a sum of 500 strings is read whole" {
+    long_sum '"b"'
+    bash_call "python3 sum.py"; passed
+    long_sum "\"${PLACE}/a.jsonl\""
+    bash_call "python3 sum.py"; denied
+}
+
+@test "script files: a path joined with 500 slashes is read whole" {
+    long_path '"b"'
+    bash_call "python3 path.py"; passed
+    long_path "\"${PLACE}/a.jsonl\""
+    bash_call "python3 path.py"; denied
+}
