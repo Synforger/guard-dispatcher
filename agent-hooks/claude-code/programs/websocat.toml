@@ -1,0 +1,5 @@
+# websocat: a WebSocket client
+names = ["websocat"]
+
+[[sends]]
+message_options = ["--execute", "-x"]

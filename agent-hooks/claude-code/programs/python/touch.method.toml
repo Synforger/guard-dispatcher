@@ -1,0 +1,5 @@
+# A path's .touch(): changes the file or folder it stands for
+call = ".touch"
+
+[[writes]]
+receiver = true

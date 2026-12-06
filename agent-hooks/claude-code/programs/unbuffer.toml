@@ -1,0 +1,4 @@
+# unbuffer: runs the words after it as a command
+names = ["unbuffer"]
+
+[[runs_rest]]

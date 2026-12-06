@@ -1,0 +1,5 @@
+# ld: writes its output to the file an option names
+names = ["ld"]
+
+[[writes]]
+output_options = ["-o"]

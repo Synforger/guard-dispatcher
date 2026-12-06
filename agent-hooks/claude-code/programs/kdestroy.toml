@@ -1,0 +1,5 @@
+# kdestroy: destroys Kerberos credentials
+names = ["kdestroy"]
+
+[[changes_credential]]
+always = true

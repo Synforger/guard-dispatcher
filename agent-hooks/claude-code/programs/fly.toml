@@ -1,0 +1,5 @@
+# fly: a service's command line
+names = ["fly"]
+
+[[changes_credential]]
+service = true

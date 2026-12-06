@@ -1,0 +1,16 @@
+# parallel (GNU): joins the words after its options into one command line for a shell, up to ::: and kin
+names = ["parallel"]
+
+[[code]]
+operand = "rest"
+options_with_value = [
+  "-j", "-P", "-S", "-a", "-n", "-N", "-L", "-l", "-C", "-d", "-E", "-I", "--jobs", "--sshlogin",
+  "--arg-file", "--max-args", "--colsep", "--delimiter", "--timeout", "--joblog", "--results",
+  "--tmpdir", "--eof", "--max-replace-args",
+]
+ends = [":::", "::::", ":::+", "::::+"]
+replace_options = ["-I"]
+
+[[code]]
+reads_text = true
+hands_input = true

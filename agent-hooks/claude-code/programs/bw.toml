@@ -1,0 +1,6 @@
+# bw: a service's command line
+names = ["bw"]
+
+[[changes_credential]]
+service = true
+password_store = true

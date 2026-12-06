@@ -1,0 +1,6 @@
+# less: prints files a page at a time
+names = ["less"]
+
+[[reads]]
+operand = "all"
+only = true

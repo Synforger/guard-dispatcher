@@ -1,0 +1,5 @@
+# gem: a service's command line
+names = ["gem"]
+
+[[changes_credential]]
+service = true

@@ -1,0 +1,7 @@
+# mise: runs a program of a package or a project
+names = ["mise"]
+
+[[runs_rest]]
+form = "subcommand"
+subcommands = ["exec", "x"]
+runner = true

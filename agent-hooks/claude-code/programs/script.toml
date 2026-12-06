@@ -1,0 +1,7 @@
+# script: runs a command
+names = ["script"]
+
+[[runs_rest]]
+form = "leading"
+words_taken = 1
+options_with_value = ["-F", "-t"]

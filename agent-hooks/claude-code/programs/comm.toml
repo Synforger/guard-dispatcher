@@ -1,0 +1,6 @@
+# comm: compares two sorted files line by line
+names = ["comm"]
+
+[[reads]]
+operand = "all"
+only = true

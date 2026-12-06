@@ -1,0 +1,5 @@
+# sentry-cli: a service's command line
+names = ["sentry-cli"]
+
+[[changes_credential]]
+service = true

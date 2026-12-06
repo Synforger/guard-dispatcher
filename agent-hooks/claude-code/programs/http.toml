@@ -1,0 +1,9 @@
+# http (HTTPie): sends an HTTP request
+names = ["http"]
+
+[[sends]]
+short_options_with_value = "ao"
+long_options_with_value = [
+  "--auth", "--auth-type", "--cert", "--cert-key", "--format-options", "--output", "--print",
+  "--proxy", "--session", "--session-read-only", "--style", "--timeout", "--verify",
+]

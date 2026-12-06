@@ -1,0 +1,11 @@
+# ssh: runs a command on another machine
+names = ["ssh"]
+
+[[sends]]
+short_options_with_value = "DEFIJLOQRSWbceilmopw"
+
+[[sends]]
+options_with_value = [
+  "-B", "-D", "-E", "-F", "-I", "-J", "-L", "-O", "-Q", "-R", "-S", "-W", "-b", "-c", "-e", "-i",
+  "-l", "-m", "-o", "-p", "-w",
+]

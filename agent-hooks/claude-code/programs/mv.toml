@@ -1,0 +1,17 @@
+# mv: moves files to the last operand
+names = ["mv"]
+
+[[writes]]
+operand = "last"
+
+[[writes]]
+copies_content = true
+options_with_value = ["--group", "--mode", "--owner", "--suffix", "-S", "-g", "-m", "-o"]
+folder_options = ["--target-directory", "-t"]
+
+[[moves]]
+operand = "all_but_last"
+
+[[reads]]
+operand = "all_but_last"
+copies = true

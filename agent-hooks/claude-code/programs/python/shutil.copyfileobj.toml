@@ -1,0 +1,5 @@
+# shutil.copyfileobj: reads what a file holds, or starts a program that may be handed files
+call = "shutil.copyfileobj"
+
+[[reads]]
+reads_file = true

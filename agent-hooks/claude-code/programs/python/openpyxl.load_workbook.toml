@@ -1,0 +1,5 @@
+# openpyxl.load_workbook: reads what a file holds, or starts a program that may be handed files
+call = "openpyxl.load_workbook"
+
+[[reads]]
+reads_file = true

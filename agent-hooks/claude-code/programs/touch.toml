@@ -1,0 +1,5 @@
+# touch: makes files and sets their times
+names = ["touch"]
+
+[[writes]]
+operand = "all"

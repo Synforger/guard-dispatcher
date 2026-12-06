@@ -1,0 +1,8 @@
+# trash: moves files to the Trash
+names = ["trash"]
+
+[[removes]]
+operand = "all"
+
+[[removes]]
+paths = "all"

@@ -1,0 +1,7 @@
+# realpath: prints the resolved path of a name
+names = ["realpath"]
+
+[[reads]]
+operand = "all"
+only = true
+attributes_only = true

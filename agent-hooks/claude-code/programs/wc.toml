@@ -1,0 +1,6 @@
+# wc: counts the lines, words and bytes of files
+names = ["wc"]
+
+[[reads]]
+operand = "all"
+only = true

@@ -1,0 +1,167 @@
+# The template of a file of the program table: copy it to `<program>.toml` (a program of the shell) or to
+# `<language>/<call>.toml` (one call of a language: `python/os.walk.toml`) and keep what the program does.
+# registry.py reads every `*.toml` here whose name does not begin with `_`; this file is not read.
+#
+# A file says what a program does with its arguments, and nothing else: no code, no verdict. What a
+# word of a command line means is asked of the table (registry.py: `names_with`, `words_of`, `entries`);
+# what to do about it (allow, refuse, wait for a yes) is the guard's line (area-guard.py and its modules).
+#
+# Each kind below is a table; write one `[[kind]]` per thing the program does. The keys under a kind
+# say how the arguments are used. A key that no reader asks for is not read: a reader asks for the
+# keys it names. A new kind is not added by writing it here: registry.py refuses a table that is not
+# one of the fifteen.
+
+# The names the program goes by (`names`), or for a call of a language its dotted name (`call`):
+# `".name"` for a method of an object (`".rglob"` is `path.rglob(...)`). Write one of the two.
+names = ["example", "example2"]
+# call = "os.walk"
+
+# Arguments that are read as values and not as paths (an option whose next word is a pattern,
+# `-name`; a subcommand whose words are no files, `open` of `tabs`).
+values = ["-name"]
+
+# --- Running other things ---------------------------------------------------------------------------
+
+# The program runs the words after its own options as a command (`sudo`, `env`, `timeout`, `xargs`, `find -exec`).
+[[runs_rest]]
+options_with_value = ["-u"]       # options that take the next word as their value
+words_before = 1                  # words after the options that are the program's own (`timeout 10 cmd`)
+option = ["-exec"]                # the options that run the words after them (`find`), up to `ends`
+ends = [";", "+"]                 # the words that end what an option runs
+replace_options = ["-I"]          # options that name the string replaced by what is read (`xargs`)
+chdir_options = ["-C"]            # options that run the command in another folder (`env -C`)
+form = "subcommand"               # absent: the words after the options. "subcommand": the words after a subcommand of
+                                  # `subcommands` (`npm exec`); "package": the program of a package (`npx`); "leading": a
+                                  # fixed number of words (`words_taken`) after an optional `verb` (`direnv exec DIR cmd`);
+                                  # "option": an option whose value is a program to run (`option_values_run`)
+subcommands = ["exec"]            # the subcommands of `form = "subcommand"`
+runner = true                     # the subcommand runs a program of a package or a project (credentials.py reads this)
+container = true                  # the command runs inside a container (`docker exec`)
+words_taken = 1                   # `form = "leading"`: the words that stand before the command
+verb = "exec"                     # `form = "leading"`: the word before them, when there is one
+option_values_run = ["--pre"]     # `form = "option"`: options whose value is a program the caller names
+passes_on = true                  # readers that look for the program of a line skip it (area-guard.py: `sudo cmd`)
+wrapper = true                    # a wrapper area-guard.py follows for `env -C`, and the options it takes a value for
+wrapper_options_with_value = ["-u"]
+children_wrapper = true           # a wrapper the children's rules skip
+in_this_shell = true              # what it runs, it runs in this shell (`exec`, `eval`, `source`)
+reads_text = true                 # it may turn the text it is fed into commands
+hands_input = true               # what it reads is handed on to the command (`xargs`)
+reading_subcommand_options = ["--ext-diff"]   # options of its reading subcommands that run a program (`git diff`)
+
+# The program takes a string and runs it as code of a language or as shell: `code`.
+[[code]]
+option = ["-e"]                   # options that hand it its code (`python -c`)
+interpreter = true                # the program is the interpreter of a language, and `option` hands it code
+shell_option = ["-c"]             # a shell and the option that hands it a command line
+operand = "rest"                  # the words after its options are the code, joined (`watch`, `parallel`)
+options_with_value = ["-n"]       # options before the code that take the next word
+direct_options = ["-x"]           # options that run the words as they are, not as a command line (`watch -x`)
+ends = [":::"]                    # the words that end the code
+replace_options = ["-I"]
+shell_calls = "\\bsystem\\b"      # a pattern: the calls in its code that hand a string to a shell to run
+uses_arguments = "ARGV"           # a pattern: how its code takes its arguments
+writes_calls = "\\bunlink\\b"     # a pattern: the calls in its code that write a file or run a program
+sends_in_code = true              # outgoing.py reads its code for what it sends
+reads_text = true
+in_this_shell = true
+hands_input = true
+
+# The program takes a file as code: `code_file`.
+[[code_file]]
+kind = "python"                   # the kind of code the readers name it by
+operand = 1                       # the file is the first operand after its options
+options_with_value = ["-W"]       # options before the file that take the next word as their value
+code_given_options = ["-c", "-m"] # options that hand the code another way (so no file follows)
+read_as = "python3"               # the program name the readers read the code as
+in_this_shell = true
+reads_text = true
+
+# The program reads the code from its standard input (not used by a reader yet).
+# stdin_code = "sh"
+
+# The program does not run what it is given (not used by a reader yet).
+# no_exec = ["-n"]
+
+# --- Changing files ---------------------------------------------------------------------------------
+
+# `writes`: the files it makes, fills or changes. `removes`, `moves`, `links` are the same for what it takes away,
+# moves and links; `unpacks_into` for what an archive is opened into. They carry the same keys.
+[[writes]]
+operand = "last"                  # which operands are written: "all", or "last" (the destination)
+remote = true                     # the last operand may be `host:path`
+when_option_prefix = ["-i"]       # it writes only with such an option (`sed -i`)
+copies_content = true             # a file put under another name keeps the source's content
+options_with_value = ["-m"]       # its options that take the next word (not a file)
+folder_options = ["-t"]           # options that name the folder it writes into, so the last operand is no destination
+output_options = ["-o"]           # options that name a file it writes its output to
+fetch = true                      # it writes a file whose text the command line does not hold
+fetch_options = ["-o"]            # the options of that kind that name where it goes
+changes_mode = true               # it changes the mode or owner of the files it is handed
+# The same kinds for the calls of a language:
+local = true                      # a function that changes only the files of this machine
+opens = true                      # a call that opens a file, for writing when its mode says so
+receiver = true                   # a method that changes the file its object stands for
+takes_target = true               # a move that names its target too
+# Sub-tables of a subcommand (`git config`, `git add`, `git commit`, `rclone copy`): `subcommand` names it and the
+# other keys are the subcommand's own words (`read_words`, `write_words`, `unset_words`, `elsewhere_options`,
+# `everything_letters`, `everything_long`, `unknown_letters`, `unknown_long`, `all_letter`, `all_long`, `subcommands`,
+# `subcommands_copy_to`).
+
+[[removes]]
+operand = "all"
+paths = "all"                     # credentials.py asks for the same programs by this key (srm is listed there alone)
+
+[[moves]]
+operand = "all_but_last"
+
+# --- Reading and walking ----------------------------------------------------------------------------
+
+# `reads`: the files it reads.
+[[reads]]
+operand = "all"
+only = true                       # it only reads what it is handed (no write)
+attributes_only = true            # it tells about the path, never what the file holds
+prints = "all"                    # it prints what files hold: "all", or "one" (one file alone, unnamed)
+copies = true                     # it copies what files hold and prints none of their names
+searches = true                   # one search that cannot write
+operands_are_values = true        # the operands after `subcommand` are values, not files
+subcommand = "open"
+reads_file = true                 # (a call of a language) it reads what a file holds
+prefix = true                     # (a call of a language) every call whose name begins with it
+option = ["-C"]                   # options that name a place it works in (`git -C DIR`), `position = "global"` before the subcommand
+every_remote = true               # (rclone) subcommands that read every remote argument; `takes_id`, `lists`: the others
+
+# `walks`: the folders under which it reads every file.
+[[walks]]
+operand = "all_but_last"          # the operands that are folders to read
+recursive_when = "option"         # "option": with a recursive option; "always"; "copy": a recursive copy
+options_with_value = ["-e"]       # its options that take the next word (no folder)
+descends = true                   # (a call of a language) goes down into everything under a folder
+lists = true                      # (a call of a language) lists the names in one folder
+glob = true                       # (a call of a language) matches a pattern
+argument = 0                      # (a call of a language) where it takes the folder (the place among the arguments),
+keyword = "top"                   # its keyword,
+default = "."                     # and what it walks when it is handed none
+
+# --- Sending and signing in ------------------------------------------------------------------------------
+
+# `sends`: what it puts out of this machine. The keys name the options outgoing.py reads for a body, a header, a
+# credential or a file, and the letters of the short options that take a value.
+[[sends]]
+body_options = ["-d"]
+short_options_with_value = "cFi"
+long_options_with_value = ["--rsh"]
+subcommands = ["send-keys"]
+
+# `changes_credential`: what changes how the operator signs in. The keys are the program's own words: `always` (any
+# call does), `service` (a service's tool read by the shared lines of credentials.py), and per program the
+# subcommands and options that read or change.
+[[changes_credential]]
+service = true
+
+# `skips_hooks`: the options that run git without its hooks (`git commit -n`), with the grammar of the options
+# that is needed to find them.
+[[skips_hooks]]
+subcommand = "commit"
+skip_long = "--no-verify"

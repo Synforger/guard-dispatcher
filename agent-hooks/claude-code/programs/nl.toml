@@ -1,0 +1,6 @@
+# nl: prints files with numbered lines
+names = ["nl"]
+
+[[reads]]
+operand = "all"
+only = true

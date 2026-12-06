@@ -1,0 +1,6 @@
+# od: prints files as octal and other forms
+names = ["od"]
+
+[[reads]]
+operand = "all"
+only = true

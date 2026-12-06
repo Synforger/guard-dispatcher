@@ -1,0 +1,8 @@
+# shred: overwrites files and removes them
+names = ["shred"]
+
+[[removes]]
+operand = "all"
+
+[[removes]]
+paths = "all"

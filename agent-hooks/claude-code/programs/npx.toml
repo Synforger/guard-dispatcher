@@ -1,0 +1,5 @@
+# npx: runs the program of a package
+names = ["npx"]
+
+[[runs_rest]]
+form = "package"

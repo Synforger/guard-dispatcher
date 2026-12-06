@@ -1,0 +1,5 @@
+# vncpasswd: sets a VNC password
+names = ["vncpasswd"]
+
+[[changes_credential]]
+always = true

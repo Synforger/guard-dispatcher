@@ -1,0 +1,5 @@
+# os.remove: changes local files
+call = "os.remove"
+
+[[removes]]
+local = true

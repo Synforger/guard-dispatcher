@@ -1,0 +1,6 @@
+# gopass: a service's command line
+names = ["gopass"]
+
+[[changes_credential]]
+service = true
+password_store = true

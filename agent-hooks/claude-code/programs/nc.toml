@@ -1,0 +1,5 @@
+# nc (netcat): opens a connection and passes data
+names = ["nc"]
+
+[[sends]]
+short_options_with_value = "IOTVXceipqswx"

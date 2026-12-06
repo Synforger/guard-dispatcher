@@ -1,0 +1,9 @@
+# tar: packs and unpacks archives
+names = ["tar"]
+
+[[walks]]
+operand = "all"
+recursive_when = "copy"
+options_with_value = [
+  "--exclude", "--files-from", "--include", "--rsh", "-C", "-T", "-e", "-f", "-x",
+]

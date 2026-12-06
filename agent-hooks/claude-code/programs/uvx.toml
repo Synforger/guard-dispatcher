@@ -1,0 +1,5 @@
+# uvx: runs the program of a package
+names = ["uvx"]
+
+[[runs_rest]]
+form = "package"

@@ -1,0 +1,6 @@
+# ls: lists files and folders
+names = ["ls"]
+
+[[reads]]
+operand = "all"
+only = true

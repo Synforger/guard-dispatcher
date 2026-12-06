@@ -1,0 +1,8 @@
+# diskutil: manages disks and volumes
+names = ["diskutil"]
+
+[[changes_credential]]
+change_subcommands = [
+  "changepassphrase", "changevolumepassphrase", "decryptvolume", "encryptvolume",
+  "setpassphrasehint",
+]

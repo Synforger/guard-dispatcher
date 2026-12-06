@@ -1,0 +1,4 @@
+# chronic: runs the words after it as a command
+names = ["chronic"]
+
+[[runs_rest]]

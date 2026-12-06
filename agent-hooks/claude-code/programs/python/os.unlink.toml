@@ -1,0 +1,5 @@
+# os.unlink: changes local files
+call = "os.unlink"
+
+[[removes]]
+local = true

@@ -1,0 +1,5 @@
+# A path's .lchmod(): changes the file or folder it stands for
+call = ".lchmod"
+
+[[writes]]
+receiver = true

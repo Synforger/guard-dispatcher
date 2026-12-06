@@ -1,0 +1,5 @@
+# pnpx: runs the program of a package
+names = ["pnpx"]
+
+[[runs_rest]]
+form = "package"

@@ -1,0 +1,5 @@
+# A path's .mkdir(): changes the file or folder it stands for
+call = ".mkdir"
+
+[[writes]]
+receiver = true

@@ -1,0 +1,5 @@
+# A path's .write_text(): changes the file or folder it stands for
+call = ".write_text"
+
+[[writes]]
+receiver = true

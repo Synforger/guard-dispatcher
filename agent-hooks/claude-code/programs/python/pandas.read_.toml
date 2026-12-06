@@ -1,0 +1,6 @@
+# pandas.read_*: reads a table from a file (pandas)
+call = "pandas.read_"
+
+[[reads]]
+reads_file = true
+prefix = true

@@ -1,0 +1,5 @@
+# huggingface-cli: a service's command line
+names = ["huggingface-cli"]
+
+[[changes_credential]]
+service = true
