@@ -1,0 +1,5 @@
+# os.rename: changes local files
+call = "os.rename"
+
+[[moves]]
+local = true

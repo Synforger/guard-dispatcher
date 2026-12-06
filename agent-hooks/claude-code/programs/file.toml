@@ -1,0 +1,6 @@
+# file: tells what kind of data a file holds
+names = ["file"]
+
+[[reads]]
+operand = "all"
+only = true

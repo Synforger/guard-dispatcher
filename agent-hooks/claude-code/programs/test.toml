@@ -1,0 +1,7 @@
+# test: tells whether a path exists and what it is
+names = ["test"]
+
+[[reads]]
+operand = "all"
+only = true
+attributes_only = true

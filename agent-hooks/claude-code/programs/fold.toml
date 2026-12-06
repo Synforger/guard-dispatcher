@@ -1,0 +1,5 @@
+# fold: wraps lines
+names = ["fold"]
+
+[[reads]]
+prints = "all"

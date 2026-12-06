@@ -1,0 +1,10 @@
+# time: runs the words after it as a command
+names = ["time"]
+
+[[runs_rest]]
+
+[[runs_rest]]
+passes_on = true
+
+[[runs_rest]]
+children_wrapper = true

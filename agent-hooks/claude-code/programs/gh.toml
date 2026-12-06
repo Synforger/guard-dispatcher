@@ -1,0 +1,14 @@
+# gh: GitHub's command line; a subcommand not of the read-only ones sends
+names = ["gh"]
+
+[[sends]]
+except_subcommands = [
+  "checks", "clone", "diff", "download", "list", "show", "status", "token", "view", "watch",
+]
+
+[[changes_credential]]
+service = true
+global_options_with_value = ["--hostname", "--repo", "-R"]
+
+[[changes_credential]]
+api_body_options = ["--field", "--input", "--raw-field", "-F", "-f"]

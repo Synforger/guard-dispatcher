@@ -1,0 +1,5 @@
+# terraform: a service's command line
+names = ["terraform"]
+
+[[changes_credential]]
+service = true

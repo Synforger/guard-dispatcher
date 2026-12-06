@@ -17,13 +17,12 @@ import shlex
 from pathlib import Path
 from typing import Callable, Iterable
 
+from programs import registry
 from shell_lines import with_line_breaks
 
 AREA_KIND = "area"
 TOOL_KIND = "tool"
-WRAPPERS = {"env", "sudo", "nohup", "command", "exec", "time"}
 MESSAGE_ENDPOINT = "/agent-messages"
-DOWNLOADERS = {"curl", "wget"}
 GUARD_ENTRY = "area-guard.py"
 BREAKS = set(";&|()")
 
@@ -50,7 +49,7 @@ def program_index(words: list[str]) -> int | None:
     """The index of the word that names the program: past assignments, options and wrappers."""
     for index, word in enumerate(words):
         is_assignment = "=" in word and not word.startswith("-") and "/" not in word.split("=", 1)[0]
-        if is_assignment or word.startswith("-") or Path(word).name in WRAPPERS:
+        if is_assignment or word.startswith("-") or Path(word).name in registry.names_with("runs_rest", children_wrapper=True):
             continue
         return index
     return None
@@ -143,6 +142,6 @@ def contact_refusal(given: dict, tool: str, args: dict, command: str,
             subcommand, rest = _subcommand(words, start + 1)
             if subcommand == "send" and _send_target(rest) != parent:
                 return f"area-guard: {hint}"
-        elif program in DOWNLOADERS and any(MESSAGE_ENDPOINT in word for word in words):
+        elif program in registry.names_with("sends", downloads=True) and any(MESSAGE_ENDPOINT in word for word in words):
             return f"area-guard: {hint}; the message endpoint is not called by hand"
     return None

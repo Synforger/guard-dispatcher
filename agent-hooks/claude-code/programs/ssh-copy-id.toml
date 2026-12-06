@@ -1,0 +1,5 @@
+# ssh-copy-id: installs a key on another machine
+names = ["ssh-copy-id"]
+
+[[changes_credential]]
+always = true

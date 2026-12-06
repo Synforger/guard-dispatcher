@@ -1,0 +1,5 @@
+# shutil.make_archive: walks a folder and everything under it
+call = "shutil.make_archive"
+
+[[walks]]
+descends = true

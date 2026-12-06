@@ -1,0 +1,5 @@
+# wandb: a service's command line
+names = ["wandb"]
+
+[[changes_credential]]
+service = true

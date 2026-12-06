@@ -1,0 +1,5 @@
+# stripe: a service's command line
+names = ["stripe"]
+
+[[changes_credential]]
+service = true

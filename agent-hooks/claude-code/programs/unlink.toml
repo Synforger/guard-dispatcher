@@ -1,0 +1,8 @@
+# unlink: removes one file
+names = ["unlink"]
+
+[[removes]]
+operand = "all"
+
+[[removes]]
+paths = "all"

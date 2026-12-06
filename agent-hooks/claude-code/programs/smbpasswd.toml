@@ -1,0 +1,5 @@
+# smbpasswd: changes a Samba password
+names = ["smbpasswd"]
+
+[[changes_credential]]
+always = true

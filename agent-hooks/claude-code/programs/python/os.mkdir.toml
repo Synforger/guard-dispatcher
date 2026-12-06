@@ -1,0 +1,5 @@
+# os.mkdir: changes local files
+call = "os.mkdir"
+
+[[writes]]
+local = true

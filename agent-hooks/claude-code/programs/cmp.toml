@@ -1,0 +1,6 @@
+# cmp: compares two files byte by byte
+names = ["cmp"]
+
+[[reads]]
+operand = "all"
+only = true

@@ -1,0 +1,5 @@
+# bioutil: Touch ID's command
+names = ["bioutil"]
+
+[[changes_credential]]
+change_options = ["--delete", "--purge", "--write-config", "-d", "-p", "-w"]

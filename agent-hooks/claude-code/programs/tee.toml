@@ -1,0 +1,5 @@
+# tee: writes its input into the files it is given
+names = ["tee"]
+
+[[writes]]
+operand = "all"

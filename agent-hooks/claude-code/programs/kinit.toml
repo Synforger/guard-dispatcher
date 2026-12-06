@@ -1,0 +1,5 @@
+# kinit: gets Kerberos credentials
+names = ["kinit"]
+
+[[changes_credential]]
+always = true

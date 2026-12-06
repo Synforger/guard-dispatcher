@@ -1,0 +1,5 @@
+# step: a service's command line
+names = ["step"]
+
+[[changes_credential]]
+service = true

@@ -1,0 +1,24 @@
+# rclone: copies and lists files on cloud remotes (`remote:path`)
+names = ["rclone"]
+
+[[reads]]
+every_remote = true
+subcommands = [
+  "bisync", "cat", "check", "checksum", "cmount", "cryptcheck", "hashsum", "ls", "lsd", "lsf",
+  "lsjson", "lsl", "md5sum", "mount", "ncdu", "nfsmount", "serve", "sha1sum", "size", "tree",
+]
+
+[[reads]]
+takes_id = true
+subcommands = ["copyid", "moveid"]
+
+[[reads]]
+subcommand = "backend"
+lists = ["query"]
+
+[[writes]]
+subcommands_copy_to = "last"
+subcommands = ["copy", "copyto", "move", "moveto", "sync"]
+
+[[changes_credential]]
+service = true

@@ -1,0 +1,20 @@
+# xargs: runs the words after its options as a command, with what it reads added to them
+names = ["xargs"]
+
+[[runs_rest]]
+options_with_value = [
+  "-I", "-n", "-P", "-L", "-s", "-d", "-E", "-a", "-J", "-R", "-S", "--max-args", "--max-procs",
+  "--max-lines", "--max-chars", "--arg-file", "--delimiter", "--replace", "--eof",
+]
+replace_options = ["-I", "--replace", "-J"]
+
+[[runs_rest]]
+reads_text = true
+hands_input = true
+
+[[runs_rest]]
+wrapper = true
+wrapper_options_with_value = [
+  "--arg-file", "--delimiter", "--eof", "--max-args", "--max-chars", "--max-lines", "--max-procs",
+  "--replace", "-E", "-I", "-L", "-P", "-a", "-d", "-n", "-s",
+]

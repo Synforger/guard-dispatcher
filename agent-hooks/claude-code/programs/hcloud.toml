@@ -1,0 +1,5 @@
+# hcloud: a service's command line
+names = ["hcloud"]
+
+[[changes_credential]]
+service = true

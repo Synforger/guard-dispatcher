@@ -1,0 +1,5 @@
+# codex: a service's command line
+names = ["codex"]
+
+[[changes_credential]]
+service = true

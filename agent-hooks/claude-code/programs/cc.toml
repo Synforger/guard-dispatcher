@@ -1,0 +1,5 @@
+# cc: writes its output to the file an option names
+names = ["cc"]
+
+[[writes]]
+output_options = ["-o"]

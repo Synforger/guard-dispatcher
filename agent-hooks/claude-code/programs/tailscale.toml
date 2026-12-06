@@ -1,0 +1,5 @@
+# tailscale: a service's command line
+names = ["tailscale"]
+
+[[changes_credential]]
+service = true

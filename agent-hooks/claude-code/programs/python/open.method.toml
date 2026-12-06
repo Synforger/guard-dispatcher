@@ -1,0 +1,5 @@
+# A path's or a file's .open(): reads what a file holds
+call = ".open"
+
+[[reads]]
+reads_file = true

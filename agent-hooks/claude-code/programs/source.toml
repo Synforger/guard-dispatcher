@@ -1,0 +1,7 @@
+# source: runs a file of shell in this shell (`.` is its other spelling)
+names = ["source", "."]
+
+[[code_file]]
+operand = 1
+in_this_shell = true
+reads_text = true

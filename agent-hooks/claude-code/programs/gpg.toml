@@ -1,0 +1,14 @@
+# gpg: GnuPG (gpg2 is its other spelling)
+names = ["gpg", "gpg2"]
+
+[[changes_credential]]
+change_options = [
+  "--card-edit", "--change-passphrase", "--change-pin", "--delete-key", "--delete-keys",
+  "--delete-secret-and-public-key", "--delete-secret-and-public-keys", "--delete-secret-key",
+  "--delete-secret-keys", "--edit-card", "--edit-key", "--fetch-keys", "--full-gen-key",
+  "--full-generate-key", "--gen-key", "--gen-revoke", "--generate-key", "--generate-revocation",
+  "--import", "--import-ownertrust", "--lsign-key", "--passwd", "--quick-add-key",
+  "--quick-add-uid", "--quick-gen-key", "--quick-generate-key", "--quick-lsign-key",
+  "--quick-revoke-sig", "--quick-revoke-uid", "--quick-set-expire", "--quick-set-primary-uid",
+  "--quick-sign-key", "--recv-key", "--recv-keys", "--sign-key",
+]

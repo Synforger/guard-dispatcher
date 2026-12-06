@@ -5,4 +5,4 @@
 
 bash:   ">=3.2"      # the bash macOS ships
 git:    ">=2.40"     # host
-python: ">=3.10"     # the repo template's scripts and docs check
+python: ">=3.11"     # tomllib (the program table of the entry guard), the repo template's scripts and docs check

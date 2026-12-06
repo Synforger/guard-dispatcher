@@ -1,0 +1,5 @@
+# pandoc: writes its output to the file an option names
+names = ["pandoc"]
+
+[[writes]]
+output_options = ["-o"]

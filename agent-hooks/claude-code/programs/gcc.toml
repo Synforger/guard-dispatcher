@@ -1,0 +1,5 @@
+# gcc: writes its output to the file an option names
+names = ["gcc"]
+
+[[writes]]
+output_options = ["-o"]

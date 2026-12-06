@@ -1,0 +1,7 @@
+# os.walk: walks a folder and everything under it
+call = "os.walk"
+
+[[walks]]
+descends = true
+argument = 0
+keyword = "top"

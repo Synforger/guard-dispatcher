@@ -1,0 +1,6 @@
+# timeout: runs the command after its options and its one duration word
+names = ["timeout", "gtimeout"]
+
+[[runs_rest]]
+options_with_value = ["-s", "--signal", "-k", "--kill-after"]
+words_before = 1

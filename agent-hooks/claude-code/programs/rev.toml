@@ -1,0 +1,5 @@
+# rev: prints lines reversed
+names = ["rev"]
+
+[[reads]]
+prints = "all"

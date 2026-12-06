@@ -1,0 +1,7 @@
+# head: prints the first lines of files
+names = ["head"]
+
+[[reads]]
+operand = "all"
+only = true
+prints = "one"

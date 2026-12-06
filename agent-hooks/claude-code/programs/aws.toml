@@ -1,0 +1,6 @@
+# aws: a service's command line
+names = ["aws"]
+
+[[changes_credential]]
+service = true
+global_options_with_value = ["--profile", "--region"]

@@ -1,0 +1,7 @@
+# builtin: runs the words after it as a command
+names = ["builtin"]
+
+[[runs_rest]]
+
+[[runs_rest]]
+wrapper = true

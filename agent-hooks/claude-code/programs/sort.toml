@@ -1,0 +1,8 @@
+# sort: sorts lines, -o writes them to a file
+names = ["sort"]
+
+[[reads]]
+prints = "all"
+
+[[writes]]
+output_options = ["-o"]

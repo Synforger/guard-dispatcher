@@ -1,0 +1,6 @@
+# vercel: a service's command line
+names = ["vercel"]
+
+[[changes_credential]]
+service = true
+env_tool = true
