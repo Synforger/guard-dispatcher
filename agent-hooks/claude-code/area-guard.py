@@ -3184,13 +3184,14 @@ def carried(target: Path, areas) -> list[str]:
     return [pattern for name in sorted(own) for pattern in lines.get(name, ())]
 
 
-def allowed(target: Path, marks: set[str], areas, held_here: list[str] | tuple = ()) -> bool:
+def allowed(target: Path, marks: set[str], areas, held_here: list[str] | tuple = (), around: bool = False) -> bool:
     """Whether a session with these marks may write or send to a place it resolved to (a public or
     personal destination is None and never reaches here). A place in no area passes: the guard stops
     what it knows leaves an area, not what is unlisted. A place in areas passes when it is inside
     every mark and in no other area, but an area around a mark (the company around its client).
     A mark that `held_here` names is one the place may hold the text of (see carried): it does not
-    count against the place."""
+    count against the place. With `around`, a place need not be inside every mark: one in the areas of
+    the marks and the areas around them passes too (a folder no repository holds, see may_write)."""
     if area_of(target, areas) == EXEMPT:
         return True
     held = {n for n, _ in areas if n not in (EXEMPT, NO_AREA) and inside(target, n, areas)}
@@ -3201,7 +3202,7 @@ def allowed(target: Path, marks: set[str], areas, held_here: list[str] | tuple =
         marks = {m for m in marks if not any(fnmatch.fnmatchcase(m, pattern) for pattern in held_here)}
         if not marks:
             return True
-    return (all(inside(target, m, areas) for m in marks)
+    return ((around or all(inside(target, m, areas) for m in marks))
             and all(h in marks or any(outer(h, m, areas) for m in marks) for h in held))
 
 
@@ -3722,16 +3723,18 @@ def publishes_outside(place: Path, areas) -> bool:
 
 
 def may_write(target: Path, marks: set[str], areas) -> bool:
-    """A marked session may write a file inside a git repository when the repository is allowed
-    where it sits, and -- for one in no area -- when what it pushes to is not outside every area
-    (a public repository, or one declared outside such as a personal account's).
+    """A marked session may write a file where the place is allowed to it. Outside a git repository
+    that is the areas of its marks and the areas around them (the company around its client): the text
+    stays on this machine, and what leaves it later is judged when it leaves. Inside one the place must
+    be inside every mark, and -- for a repository in no area -- what it pushes to must not be outside
+    every area (a public repository, or one declared outside such as a personal account's).
 
     A repository with no remote, in an area whose `_carries` line names other areas, may hold their
     text: a session that read them writes and commits there. It sends nothing anywhere, and what
     leaves it later (a push once it has a remote, a `gh` call, a message) is judged as before."""
     root = repo_root(target)
     if root is None:
-        return True
+        return allowed(target, marks, areas, around=True)
     if not allowed(target, marks, areas):
         held_here = carried(target, areas)
         if not held_here or has_remote(root) or not allowed(target, marks, areas, held_here):

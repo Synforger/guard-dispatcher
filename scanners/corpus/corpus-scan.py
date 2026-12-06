@@ -118,7 +118,9 @@ a public repository leaves the client all the same:
                                           print `order` when a push that rewrites history to <url> needs
                                           the operator's approval (the first `repo:` line that fits it
                                           ends with `order`), and nothing otherwise
-    corpus-scan.py --refresh              rebuild the fingerprints now
+    corpus-scan.py --refresh              rebuild the fingerprints now, in the folder of this version's PRINT_KEY
+                                          only: run from a copy of a version before it is deployed, it builds
+                                          what that version will need and leaves the running version's alone
     corpus-scan.py --refresh-public       rebuild the table of public text if it is not current, unless
                                           another process is at it (what a scan starts when it finds
                                           the table past its week)
@@ -177,16 +179,16 @@ class later:
 
 
 bisect, hashlib, heapq, html = later("bisect"), later("hashlib"), later("heapq"), later("html")
-subprocess, tempfile = later("subprocess"), later("tempfile")
+shutil, subprocess, tempfile = later("shutil"), later("subprocess"), later("tempfile")
 unicodedata, zipfile = later("unicodedata"), later("zipfile")
 sqlite_text = later("sqlite_text")
 # The word-list scan: what an outward role's name is checked with (outward_name_refusals).
 ANON_SCAN = Path(__file__).resolve().parents[1] / "words/anon-scan.sh"
 
-# How many consecutive characters count as copied. Twelve characters of
+# How many consecutive characters count as copied. Fourteen characters of
 # Japanese are a phrase; twelve of English are two common words ("machine with"),
 # so a run without any Japanese has to be much longer before it means anything.
-RUN = int(os.environ.get("GUARD_CORPUS_RUN", "12"))
+RUN = int(os.environ.get("GUARD_CORPUS_RUN", "14"))
 LATIN_RUN = int(os.environ.get("GUARD_CORPUS_LATIN_RUN", "40"))
 # How many consecutive whole lines of an area's code or data a sent file has to hold to be a hit.
 CODE_LINES = int(os.environ.get("GUARD_CORPUS_CODE_LINES", "2"))
@@ -196,7 +198,7 @@ JAPANESE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]")
 # ("README の見出し") counted, and a common phrase of six and six stopped a push.
 JAPANESE_SHARE = (2, 3)
 # A sent run counts as copied only when it carries this many characters that say what it is about: a
-# kanji, a katakana, a Latin letter or a digit. Twelve characters of kana and signs around a word or
+# kanji, a katakana, a Latin letter or a digit. Fourteen characters of kana and signs around a word or
 # two ("は直していません (= ") are how anyone ends a sentence, and an area's documents written by the
 # same agent hold them as often as its messages do: over 3919 lines an agent wrote outside every area,
 # the runs with four or fewer were all such endings but one pair of names, which its longer mentions
@@ -258,10 +260,28 @@ DATA_TABLES = {".csv", ".tsv"}
 THIRD_PARTY_NOTICES = re.compile(r"third[-_]?party[-_]?notices(?:[-_.].*)?", re.IGNORECASE)
 # Folders of a repository that hold someone else's code: public text, not the area's.
 VENDORED = {"vendor", "vendors", "external", "extern", "third_party", "thirdparty", "third-party", "3rdparty"}
-# Raised whenever a change to reading or printing makes the kept prints of an unchanged document wrong.
+# Raised when the code that reads or prints a document changes, so that the kept prints of an unchanged
+# document are wrong. A change of a value that decides what a print holds is not one: PRINT_KEY has them.
 PRINT_FORMAT = 5
-DOCS = CACHE / "docs"
+# Everything that decides what a kept print holds, as one word: the format and the lengths and share
+# that pick the runs. It names the folder every print is kept in and is in every document's stamp, so
+# prints made with other values (GUARD_CORPUS_RUN, GUARD_CORPUS_LATIN_RUN) are never reused, only made
+# again. RUN_CONTENT, CODE_LINES and MAX_FILE are left out: they act on what is sent, or on which
+# documents are read, and no kept print depends on them.
+PRINT_KEY = "-".join(str(value) for value in (PRINT_FORMAT, RUN, LATIN_RUN, *JAPANESE_SHARE))
+# Everything that depends on the key lives in this one folder: the prints of each document, the index
+# of them, the areas' tables, the summary, the table of public text and its locks. Two versions with
+# other keys neither read nor write each other's folder, so a version can be built (--refresh) before
+# it is deployed while the running one goes on. What does not depend on the key (the rates of reading,
+# what GitHub said of a repository, where the clones lie, the scratch copies of databases) stays in CACHE.
+PRINTS = CACHE / f"prints-{PRINT_KEY}"
+# The name of a store of any key: the key is numbers joined by "-".
+STORE_NAME = re.compile(r"prints-[0-9]+(?:-[0-9]+)*")
+# A store of another key that nothing has written to for this long is dropped by the next full build.
+STORE_KEEP_SECONDS = 7 * 24 * 3600
+DOCS = PRINTS / "docs"
 INDEX = DOCS / "index.json"
+SUMMARY = PRINTS / "summary.json"
 # How long each kind of document took to read, per document (read_estimate): kept apart from the
 # summary, which a walk writes anew.
 READ_RATES = CACHE / "read-rates.json"
@@ -343,8 +363,8 @@ def lock_file(wait: bool, name: str = BUILD_LOCK):
     Non-blocking unless `wait` (nothing usable exists yet, so there is nothing to fall back to,
     and this run must be the one that builds it). A process that loses a non-blocking race yields
     False having touched nothing -- it goes on to use whatever is already on disk."""
-    CACHE.mkdir(parents=True, exist_ok=True)
-    with open(CACHE / name, "a+") as fh:
+    PRINTS.mkdir(parents=True, exist_ok=True)
+    with open(PRINTS / name, "a+") as fh:
         try:
             fcntl.flock(fh.fileno(), fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
@@ -968,7 +988,7 @@ def has_remote(repo: Path) -> bool:
 
 def built_summary() -> dict | None:
     try:
-        return json.loads((CACHE / "summary.json").read_text())
+        return json.loads(SUMMARY.read_text())
     except (OSError, ValueError):
         return None
 
@@ -1028,7 +1048,7 @@ def fingerprints(text: str) -> set[int]:
 
 def line_print(line: str, kind: str = "line") -> int | None:
     """One print for a whole line of code ("line") or a row of data ("row"), long enough to mean
-    something on its own (the same bar as a run: 12 characters mostly Japanese, 40 otherwise).
+    something on its own (the same bar as a run: 14 characters mostly Japanese, 40 otherwise).
     Code is copied line by line, and printing every run of every line would hold hundreds of
     millions of values. The kinds are kept apart: a row is one hit, code takes CODE_LINES.
     A line with no letter and no digit in it (a banner of signs, an empty row) is no print, nor a
@@ -1195,9 +1215,9 @@ def document(path: Path, repos: Repos, repo: Path | None | bool = False, root: P
         return None
     if path.suffix.lower() in ANYWHERE and st.st_size <= ALIAS_MAX_BYTES and is_alias(path):
         return None
-    # How a document is read is part of its stamp: prints made the old way are never reused.
+    # How a document is read and printed is part of its stamp: prints made the old way are never reused.
     mtime_ns, size = content_stat(path, st)
-    return f"{PRINT_FORMAT}:{reader[0]}:{mtime_ns}:{size}", reader
+    return f"{PRINT_KEY}:{reader[0]}:{mtime_ns}:{size}", reader
 
 
 def is_alias(path: Path) -> bool:
@@ -1357,12 +1377,12 @@ def public_prints(name: str, text: str) -> set[int]:
 
 
 def public_table() -> Path:
-    # The format is in the name: public text read another way is never mistaken for the old table.
-    return CACHE / f"background-{PRINT_FORMAT}.bin"
+    # Kept in the folder of the key: public text printed another way is never mistaken for the old table.
+    return PRINTS / "background.bin"
 
 
 def public_id_path() -> Path:
-    return CACHE / f"background-{PRINT_FORMAT}.id"
+    return PRINTS / "background.id"
 
 
 def read_public_id() -> str:
@@ -1387,7 +1407,7 @@ def publish_public(table: array, ident: str, heads: dict[str, str] | None = None
 
 
 def public_heads_path() -> Path:
-    return CACHE / f"background-{PRINT_FORMAT}.heads"
+    return PRINTS / "background.heads"
 
 
 def published_heads(source: Path) -> dict[str, str]:
@@ -1443,7 +1463,7 @@ def build_public(source: Path) -> tuple[array, str]:
     copied from the old pack; only a new or changed one is read and printed. The table is the
     union of them all, put together from sorted runs of at most PUBLIC_RUN prints so that the
     whole of it is never held as one set."""
-    kept_in = CACHE / f"public-{PRINT_FORMAT}"
+    kept_in = PRINTS / "public"
     kept_in.mkdir(parents=True, exist_ok=True)
     index_path = kept_in / "index.json"
     try:
@@ -1635,7 +1655,7 @@ def build(areas: dict[str, list[Path]], full: bool = True, wait: bool = False) -
     walking beside whoever holds it. Waiting is only worth it when there is nothing on disk yet to
     fall back to (a fresh machine, or the cache wiped by --refresh), or when the build was asked
     for by hand (`wait`): a walk under way may be keeping the tables it found."""
-    have_index = (CACHE / "summary.json").is_file()
+    have_index = SUMMARY.is_file()
     with lock_file(wait=wait or not have_index) as acquired:
         if acquired:
             return _build_locked(areas, full)
@@ -1658,6 +1678,24 @@ def tables_mark(areas: dict[str, list[Path]]) -> str:
     return hashlib.sha256(json.dumps([allowed, ignored]).encode()).hexdigest()[:16]
 
 
+def remove_old_stores() -> None:
+    """Drop the stores of other print keys that nothing has written to for STORE_KEEP_SECONDS. A
+    version that is still running keeps its summary written (a walk at least every MAX_AGE), so a
+    store that was touched within the time is one that two versions are still sharing the machine with.
+    Only a folder named as a key names (STORE_NAME) is a store: CACHE may be pointed at a folder that
+    holds other things."""
+    now = time.time()
+    for folder in CACHE.glob("prints-*"):
+        if folder == PRINTS or not STORE_NAME.fullmatch(folder.name) or folder.is_symlink() or not folder.is_dir():
+            continue
+        try:
+            touched = (folder / "summary.json" if (folder / "summary.json").is_file() else folder).stat().st_mtime
+        except OSError:
+            continue
+        if now - touched > STORE_KEEP_SECONDS:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 def _build_locked(areas: dict[str, list[Path]], full: bool) -> dict:
     """Walk every area and reuse the runs of every document whose stamp holds. A full build merges
     each area's table anew; otherwise the documents that changed go to the area's delta table and
@@ -1673,7 +1711,7 @@ def _build_locked(areas: dict[str, list[Path]], full: bool) -> dict:
         allowed |= fingerprints(phrase)
     DOCS.mkdir(parents=True, exist_ok=True)
     old = json.loads(INDEX.read_text()) if INDEX.is_file() else {}
-    previous = json.loads((CACHE / "summary.json").read_text()) if (CACHE / "summary.json").is_file() else {}
+    previous = json.loads(SUMMARY.read_text()) if SUMMARY.is_file() else {}
     index: dict = {}
     ignored = ignored_folders(areas)
     repos = Repos()
@@ -1697,7 +1735,7 @@ def _build_locked(areas: dict[str, list[Path]], full: bool) -> dict:
             if fresh or (not full and old[key][-1] == "delta"):
                 index[key].append("delta")
                 changed.append(index[key][1])
-        base = CACHE / f"{name}.bin"
+        base = PRINTS / f"{name}.bin"
         # Prints in the table that no document gives now: the document left it or changed.
         stale = name in previous.get("stale", []) or any(
             entry[2] == name and entry[-1] != "delta"
@@ -1707,12 +1745,12 @@ def _build_locked(areas: dict[str, list[Path]], full: bool) -> dict:
                      and len(changed) <= MAX_DELTA and not stale and previous.get("settings") == mark)
         if keep_base:
             merged_all = False
-            atomic_write(CACHE / f"{name}.delta.bin", merged(changed, allowed, public).tobytes())
+            atomic_write(PRINTS / f"{name}.delta.bin", merged(changed, allowed, public).tobytes())
             count = len(read_table(base))
         else:
             table = merged(fids, allowed, public)
             atomic_write(base, table.tobytes())
-            (CACHE / f"{name}.delta.bin").unlink(missing_ok=True)
+            (PRINTS / f"{name}.delta.bin").unlink(missing_ok=True)
             for key, entry in index.items():
                 if entry[2] == name and entry[-1] == "delta":
                     entry.pop()
@@ -1726,7 +1764,9 @@ def _build_locked(areas: dict[str, list[Path]], full: bool) -> dict:
     # A table kept from before was merged against the table of public text of that time.
     summary["public"] = public_id() if merged_all else previous.get("public", "")
     summary["seconds"] = round(time.time() - started, 1)
-    atomic_write(CACHE / "summary.json", json.dumps(summary, indent=1))
+    atomic_write(SUMMARY, json.dumps(summary, indent=1))
+    if full:
+        remove_old_stores()
     return summary
 
 
@@ -1806,10 +1846,10 @@ def unvouched_changes(root: Path, known: dict) -> list[Path]:
 
 
 def stamp_stat(stamp: str) -> tuple[int, int] | None:
-    """(mtime_ns, size) a document's stamp holds, or None when this cannot parse it (an older
-    PRINT_FORMAT, or something malformed) -- then it is safest read as changed, not trusted."""
+    """(mtime_ns, size) a document's stamp holds, or None when this cannot parse it (made with another
+    PRINT_KEY, or something malformed) -- then it is safest read as changed, not trusted."""
     parts = stamp.split(":")
-    if len(parts) != 4 or parts[0] != str(PRINT_FORMAT):
+    if len(parts) != 4 or parts[0] != PRINT_KEY:
         return None
     try:
         return int(parts[2]), int(parts[3])
@@ -1985,7 +2025,7 @@ def catch_up(areas: dict[str, list[Path]], summary: dict) -> dict | None:
                 allowed |= fingerprints(phrase)
             public = background_prints()
             for name, fids in deltas.items():
-                atomic_write(CACHE / f"{name}.delta.bin", merged(fids, allowed, public).tobytes())
+                atomic_write(PRINTS / f"{name}.delta.bin", merged(fids, allowed, public).tobytes())
             for name in replaced:
                 fids = [v[1] for v in index.values() if v[2] == name]
                 if len(fids) > SMALL_AREA:
@@ -1994,8 +2034,8 @@ def catch_up(areas: dict[str, list[Path]], summary: dict) -> dict | None:
                     summary["stale"] = sorted(set(summary.get("stale", [])) | {name})
                     continue
                 table = merged(fids, allowed, public)
-                atomic_write(CACHE / f"{name}.bin", table.tobytes())
-                (CACHE / f"{name}.delta.bin").unlink(missing_ok=True)
+                atomic_write(PRINTS / f"{name}.bin", table.tobytes())
+                (PRINTS / f"{name}.delta.bin").unlink(missing_ok=True)
                 for entry in index.values():
                     if entry[2] == name and entry[-1] == "delta":
                         entry.pop()
@@ -2004,7 +2044,7 @@ def catch_up(areas: dict[str, list[Path]], summary: dict) -> dict | None:
         if touched or dropped:
             atomic_write(INDEX, json.dumps(index))
         summary["checked"] = started
-        atomic_write(CACHE / "summary.json", json.dumps(summary, indent=1))
+        atomic_write(SUMMARY, json.dumps(summary, indent=1))
         took = time.time() - began
         if took > SLOW_SAY:
             read = sum(counted.values())
@@ -2107,13 +2147,12 @@ def build_apart(areas: dict[str, list[Path]], wait: float = WALK_WAIT) -> dict:
 def load(areas: dict[str, list[Path]], refresh: bool, deadline: float | None = None) -> dict[str, list[array]]:
     """Per area, the tables a sent line is looked up in: the full build and what changed since.
     `deadline` is when the caller gives up on the scan (none: it waits WALK_WAIT for a walk)."""
-    summary_path = CACHE / "summary.json"
     summary = None
     # The table of public text first: an edited background.txt is read before the areas' tables
     # are held against it.
     public_now = public_id()
-    if summary_path.is_file() and not refresh:
-        summary = json.loads(summary_path.read_text())
+    if SUMMARY.is_file() and not refresh:
+        summary = json.loads(SUMMARY.read_text())
         if not fits(summary, areas):
             # Nothing on disk fits these areas: nothing to judge with until they are built anew.
             summary = None
@@ -2137,7 +2176,7 @@ def load(areas: dict[str, list[Path]], refresh: bool, deadline: float | None = N
         say_built(summary)
     elif summary is None:
         summary = build_apart(areas, walk_wait(deadline))
-    return {name: [read_table(CACHE / f"{name}.bin"), read_table(CACHE / f"{name}.delta.bin")]
+    return {name: [read_table(PRINTS / f"{name}.bin"), read_table(PRINTS / f"{name}.delta.bin")]
             for name in summary["areas"]}
 
 
@@ -2557,7 +2596,7 @@ def main(argv: list[str] | None = None) -> int:
                     areas = load_areas()
                 except ValueError:
                     areas = {}
-                if ident == before or not areas or not (CACHE / "summary.json").is_file():
+                if ident == before or not areas or not SUMMARY.is_file():
                     publish_public(table, ident, heads)
                     return 0
                 # What is public changed, and the areas' tables were merged against the old table.
@@ -2607,11 +2646,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.refresh or args.status or args.summary:
         if args.refresh:
-            for stale in ("visibility.json", "clones.json"):
-                (CACHE / stale).unlink(missing_ok=True)
             background_prints(wait=True)
             load(areas, refresh=True)
-        summary = json.loads((CACHE / "summary.json").read_text()) if (CACHE / "summary.json").is_file() else None
+        summary = json.loads(SUMMARY.read_text()) if SUMMARY.is_file() else None
         if summary:
             age = (time.time() - summary["built"]) / 3600
             built = f"fingerprints built {age:.1f}h ago (run {summary['run']}): "
