@@ -32,7 +32,7 @@ judgement in `scanners/destinations/send-scan.py`, which decides as for a push (
   compute and read or write this machine's files (code_writes.python.stays_here: every call one the
   reader knows) sends nothing, and a URL in it is text. A shell's `-c` string is read as a command
   line of its own. A file of code the command hands to a program (`python3 fix.py`, `bash run.sh`,
-  `./run.sh`, `osascript x.applescript`; script_files) is read as that code written into the command.
+  `./run.sh`, `osascript x.applescript`; calls.read) is read as that code written into the command.
 - A script for `osascript` (its `-e` lines, standard input, or the text file it names) sends
   Apple events to each application it names, `app:<name>` in lower case (`tell application
   "Calendar"`, `Application("com.apple.iCal")`); its payload is the script.
@@ -98,12 +98,12 @@ from urllib.parse import unquote_plus, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import apple_events  # noqa: E402
+import calls  # noqa: E402
 import code_writes  # noqa: E402
 import curl_options  # noqa: E402
 import destination_words  # noqa: E402
 import local_names  # noqa: E402
 import path_checks  # noqa: E402
-import script_files  # noqa: E402
 from programs import registry  # noqa: E402
 from command_folder import CommandFolder  # noqa: E402
 from service_reads import rclone_reads  # noqa: E402
@@ -1172,7 +1172,7 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
     """Code written into the command line: a shell's `-c` string is a command line of its own; an
     interpreter's `-c` / `-e` code, or a heredoc fed to one, sends to each host a URL in it names,
     unless it is Python that stays on this machine. A file of code the command hands to a program
-    (script_files) is that code: a shell script is a command line of its own, an osascript file
+    (calls.read) is that code: a shell script is a command line of its own, an osascript file
     sends to the applications it names, and an interpreter's file is read as its `-c` code. A
     relative file is looked for in every folder the command may stand in after the `cd`s before it
     that are written out (CommandFolder), and each file found is read; a file run by a relative
@@ -1194,22 +1194,24 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
         heard: list[Send] = []
         read_in = folder
         if depth < NESTED:
-            fed = fed_files(stdin, commands[index - 1] if index else None)
+            fed = tuple(fed_files(stdin, commands[index - 1] if index else None))
+            readings = [calls.read(calls.Call(tuple(words), here, fed)) for here in folder.paths]
             forms = []
-            for here in folder.paths:
-                forms += [form for form in script_files.ran(list(words), here, fed) if form not in forms]
-            on_disk = [script_files.ran_from_disk(list(words), here, fed) for here in folder.paths]
+            for reading in readings:
+                forms += [form for form in ((source.program, source.text) for source in reading.sources)
+                          if form not in forms]
+            on_disk = [reading.on_disk for reading in readings]
             # The words are read as they are typed unless the disk holds the file they run in every folder.
             if None in on_disk:
                 forms.append(None)
             # After a `cd` to a folder only known as it runs, a file run by a relative name is read in the
             # folders known; where none of them holds it, nothing of it is read, and that is refused.
-            if folder.is_unknown and all(reading is None for reading in on_disk) and runs_relative_file(words, fed):
+            if folder.is_unknown and all(reading is None for reading in on_disk) and runs_relative_file(words, list(fed)):
                 heard.append(Send(UNREAD, "", [], FOLDER_UNKNOWN, remedy=FOLDER_REMEDY))
             # The code of a file found is read where it is: a `cd` in it that is only known as it runs may go
             # to the folder of the file, or above it up to the root of its repository.
-            scripts = [file for here, reading in zip(folder.paths, on_disk) if reading is not None
-                       and (file := script_files.file_of(list(words), here, fed)) is not None]
+            scripts = [reading.file for reading, disk in zip(readings, on_disk)
+                       if disk is not None and reading.file is not None]
             read_in = folder.with_script_in(scripts) if scripts else folder
         for script in forms:
             # A send two readings of one file both find is one send.
@@ -1220,17 +1222,17 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
 
 
 def runs_relative_file(words: list[str], fed: list[str] | None) -> bool:
-    """Whether the words run a file of code (script_files) by a relative name: `bash run.sh`,
+    """Whether the words run a file of code (calls.read) by a relative name: `bash run.sh`,
     `source env.sh`, `./run.sh`, `scripts/run.sh`. A name the shell expands (`"$ROOT/lib.sh"`) is not
     one: it is as likely to be absolute, and no folder can be searched for it. An interpreter named by a
     path (`.venv/bin/python`) runs the file handed to it, not itself, and a program named by a path
     counts only with the ending of a file of code (SCRIPT_SUFFIXES): one without may be machine code,
     which is not read wherever it is."""
-    file = script_files.file_of(list(words), NOWHERE, fed)
+    file = calls.read(calls.Call(tuple(words), NOWHERE, tuple(fed or ()))).file
     if file is not None and file.is_relative_to(NOWHERE):
         return not EXPANDED.search(str(file))
     program = os.path.expanduser(words[0])
-    if script_files.kind_of(program) is not None:
+    if calls.language_of(program) is not None:
         return False
     return RELATIVE_PROGRAM.fullmatch(program) is not None and Path(program).suffix in SCRIPT_SUFFIXES
 

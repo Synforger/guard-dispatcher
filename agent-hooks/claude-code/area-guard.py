@@ -88,7 +88,7 @@ line. Marks are kept in `<marks>/<session_id>.json` (`~/.cache/area-guard/`, or
 `<root>/state/guard/marks/` under a platform root), so they outlive compaction.
 
 A script the agent runs from a file is read as the same code written into the command
-(script_files): what it writes, reads and sends is judged. Where the words handed to it go is not
+(calls.read): what it writes, reads and sends is judged. Where the words handed to it go is not
 known, so a script that writes where its arguments say asks before it writes:
 
     area-guard.py may-write <session_id> <path>...
@@ -122,6 +122,7 @@ import agent_roots  # noqa: E402
 import agent_tooling  # noqa: E402
 import area_marks  # noqa: E402
 import area_roles  # noqa: E402
+import calls  # noqa: E402
 import children  # noqa: E402
 import code_walks  # noqa: E402
 import code_writes  # noqa: E402
@@ -133,11 +134,10 @@ import force_push  # noqa: E402
 import guard_places  # noqa: E402
 import monitor_calls  # noqa: E402
 import path_checks  # noqa: E402
+from calls import Call  # noqa: E402
 from programs import registry  # noqa: E402
 import push_options  # noqa: E402
 import records  # noqa: E402
-import script_arguments  # noqa: E402
-import script_files  # noqa: E402
 import search_call  # noqa: E402
 from path_forms import resolved  # noqa: E402
 import orders_edit  # noqa: E402
@@ -1344,15 +1344,14 @@ def named_stretches(command: str, cwd: str, depth: int = 0, relative: bool = Tru
     where it is run. A file such a script runs is held to its own. A call of the hook reads each
     command line from each folder once, and gives each stretch once."""
     stretches = [each if relative else each._replace(kind=None) for each in said(command, cwd)]
-    for program, code, here, _, file in ran_scripts_with_arguments(command, cwd) if depth < NESTED else []:
-        if SHELL_CODE.fullmatch(program):
-            committed = file is not None \
-                and agent_tooling.is_committed_script(file, code, guard_places.agents_folder())
-            stretches += named_stretches(code, here, depth + 1, not committed)
+    for source, here in ran_scripts_with_arguments(command, cwd) if depth < NESTED else []:
+        if SHELL_CODE.fullmatch(source.program):
+            committed = source.file is not None \
+                and agent_tooling.is_committed_script(source.file, source.text, guard_places.agents_folder())
+            stretches += named_stretches(source.text, here, depth + 1, not committed)
         else:
-            written = script_files.is_written_by_command(file, code)
-            stretches += [Said(stretch, here, STRING_OF_CODE if whole and written else None)
-                          for stretch, whole in literals(code, globs=True)]
+            stretches += [Said(stretch, here, STRING_OF_CODE if whole and source.written_by_command else None)
+                          for stretch, whole in literals(source.text, globs=True)]
     return tuple(dict.fromkeys(stretches))
 
 
@@ -1873,7 +1872,7 @@ def named_with_folders(command: str, cwd: str,
     a shell, is a command line of its own, read the same way. Removed: the files of rm / unlink / rmdir /
     shred, and what mv moves away. A glob stands for the files it matches now. What stands
     before a command (`sudo`, `env`, a variable) is skipped. A file of code the command hands to
-    a program (`python3 fix.py`, `bash run.sh`, `./run.sh`; script_files) is read as that code
+    a program (`python3 fix.py`, `bash run.sh`, `./run.sh`; calls.read) is read as that code
     written into the command. A heredoc's body fed to anything else is not read (it is text, not
     commands).
 
@@ -2004,8 +2003,9 @@ def named_with_folders(command: str, cwd: str,
         if stdin is not None:
             run(tool, stdin, here)
         if depth < NESTED:
-            for script in script_files.ran([filled(words[0]), *args], here, [filled(f) for f in fed]):
-                run(*script, here, from_file=True)
+            call = Call((filled(words[0]), *args), here, tuple(filled(f) for f in fed))
+            for source in calls.read(call).sources:
+                run(source.program, source.text, here, from_file=True)
 
     # The command line is read in order, following where it stands, as sends_of does for a send:
     # `cd`, `pushd` / `popd` move it and a `( ... )` subshell gives the place back, so
@@ -2064,7 +2064,7 @@ def code_command_lines(program: str, code: str) -> list[str]:
     a command run (`os.system("…")`, `shell=True`, `["sh", "-c", "…"]`); for another language that
     calls a shell (the `shell_calls` of its program table row), every whole string of the code, since which
     one reaches the shell is not read."""
-    kind = script_files.kind_of(program)
+    kind = calls.language_of(program)
     if kind == "python":
         return code_writes.python.commands_run(code)
     # The calls in another language's code that hand a string to a shell to run; Python's are read with its
@@ -2086,16 +2086,17 @@ def fed_files(redirects: list[tuple[str, str]], previous: tuple | None) -> list[
 
 def ran_scripts(command: str, cwd: str, depth: int = 0, *, fed_only: bool = False) -> list[tuple[str, str, str]]:
     """(the program the code is read as, the code, the folder it runs in) for each file of code the
-    command hands to a program (script_files), in order, following where the command stands (Standing),
+    command hands to a program (calls.read), in order, following where the command stands (Standing),
     a shell's `-c` string and `eval` included. With `fed_only`, only the code a program reads from the
     files on its standard input (`bash < run.sh`, `cat run.sh | bash`)."""
-    return [found[:3] for found in ran_scripts_with_arguments(command, cwd, depth, fed_only=fed_only)]
+    return [(source.program, source.text, here)
+            for source, here in ran_scripts_with_arguments(command, cwd, depth, fed_only=fed_only)]
 
 
-#: A file of code a command runs, as ran_scripts_with_arguments gives it: (the program the code is
-#: read as, the code, the folder it runs in, the words it is handed, the file it was read from --
-#: None for code read from several).
-Ran = tuple[str, str, str, list[str], Path | None]
+#: A file of code a command runs, as ran_scripts_with_arguments gives it: (the code read -- the program it is
+#: read as, its text, the words it is handed, the file it was read from, None for code read from several --
+#: and the folder it runs in).
+Ran = tuple[calls.Source, str]
 
 
 @functools.lru_cache(maxsize=None)
@@ -2115,13 +2116,12 @@ def ran_scripts_with_arguments(command: str, cwd: str, depth: int = 0, *,
             found += ran_scripts_with_arguments(code, standing.here, depth + 1, fed_only=fed_only)
         if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
             tool, here = os.path.basename(rest[0]), standing.here
-            fed = fed_files(redirects, steps[index - 1] if index else None)
+            fed = tuple(fed_files(redirects, steps[index - 1] if index else None))
+            reading = calls.read(Call(tuple(rest), here, fed))
             # `fed_only` keeps the code a program reads from files: it is handed none by its words.
-            if not fed_only or (fed and script_files.ran_from_disk(rest, here) is None):
-                readings = script_files.ran_with_arguments(rest, here, fed)
-                file = script_files.file_of(rest, here, fed) if readings else None
-                found += [(*script[:2], here, script[2], file) for script in readings]
-            if script_files.ran_from_disk(rest, here, fed) is None and depth < NESTED and SHELL_CODE.fullmatch(tool):
+            if not fed_only or (fed and calls.read(Call(tuple(rest), here)).on_disk is None):
+                found += [(source, here) for source in reading.sources]
+            if reading.on_disk is None and depth < NESTED and SHELL_CODE.fullmatch(tool):
                 codes = [rest[at + 1] for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
                 for code in codes:
                     found += ran_scripts_with_arguments(code, here, depth + 1, fed_only=fed_only)
@@ -2153,10 +2153,10 @@ def read_or_run_paths(command: str, cwd: str, depth: int = 0) -> tuple[str, ...]
         if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
             tool, here = os.path.basename(rest[0]), standing.here
             found.append(rest[0])
-            fed = fed_files(redirects, steps[index - 1] if index else None)
-            if readings := script_files.ran_with_arguments(rest, here, fed):
+            fed = tuple(fed_files(redirects, steps[index - 1] if index else None))
+            if sources := calls.read(Call(tuple(rest), here, fed)).sources:
                 # Each reading takes the same words of the line as its arguments: they are counted once.
-                arguments = readings[0][2]
+                arguments = sources[0].arguments
                 at = len(rest) - len(arguments) - 1
                 handed = [rest[at]] if at > 0 else []
                 found += [word for word in [*handed, *arguments] if os.path.isfile(os.path.join(here, word))]
@@ -2365,7 +2365,7 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
     """(the paths, the orders on a folder) a file of code the command runs writes where its arguments say,
     when one of the words handed to it names what the agent may not write: a thing `kept` judges, or
     the folder of transcripts or one in it (`holds_transcripts`). A script that takes the path from its
-    arguments is read again with them in place (script_arguments): a Python file by `sys.argv`, a shell
+    arguments is read again with them in place (calls.arguments): a Python file by `sys.argv`, a shell
     script by `$1`, `$@`, a loop over them, a `shift` and a default, and what it runs in turn by the words
     it hands on. A script that uses its words where the text does not say, and writes, writes every one;
     so does the code of another interpreter that uses its arguments and spells a call that writes. A
@@ -2384,17 +2384,18 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
         return bool(kept(resolved, transcript, marks) or holds_transcripts(resolved, RECORDS)
                     or holds_transcripts(written, RECORDS) or (refuses is not None and refuses(resolved)))
 
-    def writes_all(words: list[str], here: str) -> None:
-        for word in script_arguments.candidates(words):
+    def writes_all(words: tuple[str, ...], here: str) -> None:
+        for word in calls.arguments.candidates(words):
             resolved, written = spelled(word, here)
             paths.append(resolved)
             orders.append(FolderOrder(resolved, written, RECORDS))
 
-    for program, code, here, words, _ in ran_scripts_with_arguments(command, cwd):
-        if not any(guarded(word, here) for word in script_arguments.candidates(words)):
+    for source, here in ran_scripts_with_arguments(command, cwd):
+        words = source.arguments
+        if not any(guarded(word, here) for word in calls.arguments.candidates(words)):
             continue
-        if SHELL_CODE.fullmatch(program):
-            texts, unreadable = script_arguments.shell_variants(code, words)
+        if SHELL_CODE.fullmatch(source.program):
+            texts, unreadable = calls.arguments.shell_variants(source)
             wrote = False
             for text in texts:
                 written, removed, folders = named_with_folders(text, here)
@@ -2408,17 +2409,17 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
                     orders += inner_orders
             if unreadable and wrote:
                 writes_all(words, here)
-        elif program.startswith("python"):
-            parts = code_writes.python.written_with_arguments(code, words)
+        elif source.program.startswith("python"):
+            parts = calls.arguments.python_written(source)
             for name in code_paths(parts, here):
                 resolved, written = spelled(name, here)
                 paths.append(resolved)
                 orders.append(FolderOrder(resolved, written, RECORDS))
-            for line in code_writes.python.commands_run(code_writes.python.with_arguments(code, words)):
+            for line in calls.arguments.python_runs(source):
                 written, removed, folders = named_with_folders(line, here)
                 paths += [*written, *removed]
                 orders += folders
-        elif script_arguments.writes_where_told(program, code):
+        elif calls.arguments.writes_where_told(source):
             writes_all(words, here)
     return paths, orders
 
@@ -2488,7 +2489,7 @@ def operator_file_handed(command: str, cwd: str, depth: int = 0) -> Path | None:
             # A program that only reads the files it is handed, or names them, may be handed a file only the operator
             # writes; a copy's file is judged as its destination or its source (named).
             reads_only = registry.names_with("reads", only=True) | registry.names_with("writes", operand="last", remote=None)
-            if tool not in reads_only and script_files.ran_from_disk(head, standing.here) is None:
+            if tool not in reads_only and calls.read(Call(tuple(head), standing.here)).on_disk is None:
                 for word in head[1:]:
                     for spelled in {each for part in {word, word.partition("=")[2]} - {""}
                                     for each in brace_expanded(part)}:
@@ -2571,7 +2572,7 @@ def recursive_reads(command: str, cwd: str, depth: int = 0) -> list[tuple[Path, 
     """The folders a Bash command reads every file under, each with the folder names its walk
     leaves out: what a recursive grep, rg, a `find` that runs a command on what it finds (or hands
     it to xargs), or a recursive copy is given, and the command's folder when it is given nothing.
-    A shell's `-c` string, and a shell script the command runs from a file (script_files), is
+    A shell's `-c` string, and a shell script the command runs from a file (calls.read), is
     followed the same way. A relative folder is the one the command stands
     in when it reaches it (= `cd /b && grep -r x .` reads /b; see Standing)."""
     written = spell_home(command)
@@ -2609,12 +2610,12 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
     ended_by = steps[index][3]
     found: list[tuple[Path, list[str]]] = []
     if depth < NESTED:
-        fed = fed_files(steps[index][1], steps[index - 1] if index else None)
-        for program, code in script_files.ran(rest, cwd, fed):
-            if SHELL_CODE.fullmatch(program):
-                found += recursive_reads(code, cwd, depth + 1)
-        script = script_files.ran_from_disk(rest, cwd, fed)
-        if script is not None and SHELL_CODE.fullmatch(script[0]):
+        fed = tuple(fed_files(steps[index][1], steps[index - 1] if index else None))
+        reading = calls.read(Call(tuple(rest), cwd, fed))
+        for source in reading.sources:
+            if SHELL_CODE.fullmatch(source.program):
+                found += recursive_reads(source.text, cwd, depth + 1)
+        if reading.on_disk is not None and SHELL_CODE.fullmatch(reading.on_disk.program):
             return found
     if SHELL_CODE.fullmatch(tool) and depth < NESTED:
         for at, word in enumerate(args[:-1]):
@@ -2722,7 +2723,7 @@ def python_runs(command: str, cwd: str, depth: int = 0,
                 source: Source = None) -> Iterator[tuple[str, list[str], str, Source]]:
     """(the code, the words it is handed, the folder it runs in, where it was read from) for the
     Python code a command runs, following where the command stands (Standing): a file of code
-    (script_files), a `-c` string, a heredoc or a here-string fed to Python, and the same inside the
+    (calls.read), a `-c` string, a heredoc or a here-string fed to Python, and the same inside the
     command lines and the shell code the command runs. `source` is where `command` itself was read
     from: code written into it comes from there."""
     if depth > NESTED:
@@ -2742,22 +2743,21 @@ def python_runs(command: str, cwd: str, depth: int = 0,
         if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
             here = standing.here
             if os.path.basename(rest[0]) == "uv":      # `uv run [options] python3 ...`
-                rest = rest[next((at for at, word in enumerate(rest) if script_files.kind_of(word) == "python"), 0):]
-            files = fed_files(redirects, steps[index - 1] if index else None)
-            readings = script_files.ran_with_arguments(rest, here, files)
-            file = script_files.file_of(rest, here, files) if readings else None
-            for program, code, arguments in readings:
-                read_from = None if file is None else (file, code)
-                if SHELL_CODE.fullmatch(program):
-                    yield from python_runs(code, here, depth + 1, read_from)
-                elif script_files.kind_of(program) == "python":
-                    yield code, arguments, here, read_from
+                rest = rest[next((at for at, word in enumerate(rest) if calls.language_of(word) == "python"), 0):]
+            files = tuple(fed_files(redirects, steps[index - 1] if index else None))
+            readings = calls.read(Call(tuple(rest), here, files)).sources
+            for reading in readings:
+                read_from = None if reading.file is None else (reading.file, reading.text)
+                if SHELL_CODE.fullmatch(reading.program):
+                    yield from python_runs(reading.text, here, depth + 1, read_from)
+                elif calls.language_of(reading.program) == "python":
+                    yield reading.text, list(reading.arguments), here, read_from
             tool = os.path.basename(rest[0])
             flag = next((at for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)), None)
             if not readings and SHELL_CODE.fullmatch(tool):
                 for code in [*([rest[flag + 1]] if flag else []), *given]:
                     yield from python_runs(code, here, depth + 1, source)
-            elif not readings and script_files.kind_of(tool) == "python":
+            elif not readings and calls.language_of(tool) == "python":
                 if flag:
                     yield rest[flag + 1], rest[flag + 2:], here, source
                 for code in given:
@@ -2864,7 +2864,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     `( ... )` subshell move it, and each git runs where the command stands at that point, moved
     again by its own `-C`. So `cd a; cd b && git push` pushes from b, and `(cd a); git commit`
     commits where it started. A shell's -c string, and a shell script the command runs from a file
-    (script_files), is read the same way from where it runs.
+    (calls.read), is read the same way from where it runs.
 
     A variable the command line set to a literal before (`W=/a/b; cd $W`) is written out, and one
     of the session's environment (`$HOME`) too. A folder still spelled with a variable or a
@@ -2994,13 +2994,14 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             return
         here = Path(standing.here)
 
-        def inner(code: str) -> None:
+        # A line that names BASH_ENV or ENV anywhere (`export BASH_ENV=…; X=… bash s.sh`) may have the
+        # shell read a file of code first: the script is then not all it runs, and gets no value.
+        handed = () if STARTUP_NAMED.search(command) else tuple(sorted(gives.items()))
+
+        def inner(code: str, environment: tuple[tuple[str, str], ...] = handed) -> None:
             if depth >= NESTED:
                 return
-            # A line that names BASH_ENV or ENV anywhere (`export BASH_ENV=…; X=… bash s.sh`) may have the
-            # shell read a file of code first: the script is then not all it runs, and gets no value.
-            handed = () if STARTUP_NAMED.search(command) else tuple(sorted(gives.items()))
-            sends, unreadable, skips, forces = send_places(code, str(here), depth + 1, handed)
+            sends, unreadable, skips, forces = send_places(code, str(here), depth + 1, environment)
             found.extend([] if lost else sends)
             unread.extend([lost] * len(sends) if lost else [])
             unread.extend(unreadable)
@@ -3011,11 +3012,12 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             inner(code)
         if not argv:
             return
-        for program, code in script_files.ran(argv, str(here)):
-            if SHELL_CODE.fullmatch(program):
-                inner(code)
-        script = script_files.ran_from_disk(argv, str(here))
-        if script is not None and SHELL_CODE.fullmatch(script[0]):
+        reading = calls.read(Call(tuple(argv), str(here), environment=handed))
+        for source in reading.sources:
+            if SHELL_CODE.fullmatch(source.program):
+                inner(source.text, source.environment)
+        script = reading.on_disk
+        if script is not None and SHELL_CODE.fullmatch(script.program):
             pass                        # the words run that file: they are not read as a command of their own
         elif name in registry.names_with("code", shell_option="-c") and "-c" in args[:-1]:
             inner(args[args.index("-c") + 1])
@@ -3541,7 +3543,7 @@ def unread_interpreter(words: list[str], here: str, handed_on: bool) -> bool:
     """Whether `words` run an interpreter's code that was not read (ran_scripts): a module run by its
     name (`python3 -m pkg`), or code in a file that a program before it hands on (`handed_on`)."""
     tool = os.path.basename(words[0]) if words else ""
-    if script_files.kind_of(tool) in (None, "shell") or script_files.ran_with_arguments(words, here):
+    if calls.language_of(tool) in (None, "shell") or calls.read(Call(tuple(words), here)).sources:
         return False
     if any(flag in words[1:] for flag in code_flags(tool)):
         return False        # the code is in the line: handed_code reads it
@@ -3590,7 +3592,7 @@ def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]
     may not read, inside one it reads, is not looked at (`skips`): what changes there is not named to
     a session that may not read it."""
     ran = ran_scripts_with_arguments(command, cwd)
-    run_codes = {code for _, code, _, _, _ in ran}
+    run_codes = {source.text for source, _ in ran}
     inline = [(program, code) for program, code, _ in handed_code(command, cwd) if code not in run_codes]
     unread = runs_unread_code(command, cwd)
     runs_code = bool(ran or inline or unread)
@@ -3602,12 +3604,12 @@ def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]
     targets = [target for target in [*write_targets(command, cwd), *said]
                if agents is None or not (target == agents or agents in target.parents)]
     unknown = unread \
-        or any(not SHELL_CODE.fullmatch(program) and (
-            code_writes.python.writes_where_unknown(code, words) if program.startswith("python") else True)
-            for program, code, _, words, _ in ran) \
+        or any(not SHELL_CODE.fullmatch(source.program) and (
+            calls.arguments.python_writes_where_unknown(source) if source.program.startswith("python") else True)
+            for source, _ in ran) \
         or any(code_writes.python.writes_where_unknown(code) if program.startswith("python") else True
                for program, code in inline) \
-        or any(UNKNOWN.search(word) for _, _, _, words, _ in ran for word in words)
+        or any(UNKNOWN.search(word) for source, _ in ran for word in source.arguments)
     if not targets and not unknown:
         return []
     home = work_folder() if unknown else None
@@ -3962,13 +3964,13 @@ def handed_code(command: str, cwd: str) -> list[tuple[str, str, str]]:
     found = [(program, code, here) for program, code, here in ran_scripts(command, cwd)
              if not SHELL_CODE.fullmatch(program)]
     line, fed = split_heredocs(command)
-    found += [(program, body, cwd) for program, body in fed if script_files.kind_of(program) not in (None, "shell")]
+    found += [(program, body, cwd) for program, body in fed if calls.language_of(program) not in (None, "shell")]
     for words, _, here_string, _ in read_steps(line, written=command):
         rest, lines, nested = program_words(words)
         for code in [*lines, *map(shlex.join, nested)]:
             found += [handed for handed in handed_code(code, cwd) if handed not in found]
         tool = os.path.basename(rest[0]) if rest else ""
-        if script_files.kind_of(tool) in (None, "shell"):
+        if calls.language_of(tool) in (None, "shell"):
             continue
         flags = code_flags(tool)
         found += [(tool, code, cwd) for flag, code in zip(rest[1:], rest[2:]) if flag in flags]
@@ -3986,7 +3988,7 @@ def runs_text(words: list[str], head: list[str]) -> bool:
     tool = os.path.basename(head[0]) if head else ""
     reads_text = registry.names_with_any(("runs_rest", "code", "code_file"), reads_text=True)
     return any(word in reads_text for word in leading) or bool(SHELL_CODE.fullmatch(tool)) \
-        or script_files.kind_of(tool) is not None or (bool(head) and "/" in head[0])
+        or calls.language_of(tool) is not None or (bool(head) and "/" in head[0])
 
 
 def command_texts(command: str, depth: int = 0) -> list[str]:
@@ -4038,7 +4040,7 @@ def bypass(command: str, cwd: str, areas, depth: int = 0) -> str | None:
         if SHELL_CODE.fullmatch(program) and (reason := bypass(lines, here, areas, depth + 1)):
             return reason
     for program, code, here in handed_code(command, cwd) if depth < NESTED else []:
-        if script_files.kind_of(program) == "python":
+        if calls.language_of(program) == "python":
             for line in code_writes.python.commands_run(code):
                 if reason := bypass(line, here, areas, depth + 1):
                     return f"{reason}, in a command the Python code runs"
@@ -4096,7 +4098,7 @@ def credential_change(command: str, cwd: str, depth: int = 0) -> str | None:
         if SHELL_CODE.fullmatch(program) and (reason := credential_change(lines, here, depth + 1)):
             return reason
     for program, code, here in handed_code(command, cwd) if depth < NESTED else []:
-        if script_files.kind_of(program) == "python":
+        if calls.language_of(program) == "python":
             for line in code_writes.python.commands_run(code):
                 if reason := credential_change(line, here, depth + 1):
                     return f"{reason}, in a command the Python code runs"
@@ -4376,7 +4378,7 @@ def main() -> int:
         areas, mending = [], True   # judged as a change of the settings, with the session's marks
     tool, args = monitor_calls.as_shell(tool, args)
     if tool == "Bash":
-        script_files.judging(args.get("command", ""), cwd)
+        calls.judging(args.get("command", ""), cwd)
     tab = os.environ.get("PWA_SID")
     if areas:
         children.registry.save_session(tab, session)
