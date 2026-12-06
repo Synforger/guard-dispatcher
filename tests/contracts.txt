@@ -30,6 +30,7 @@ _common/shell_commands.py                   | tests/_common/shell_commands.bats 
 
 # --- the agent's entry guard ---
 agent-hooks/claude-code/area-guard.py       | tests/agent-hooks/claude-code/area-guard.bats               | A session that read inside an area writes, commits, pushes and sends only where that area may go, and no session switches the guards off or around.
+agent-hooks/claude-code/area-guard.py       | tests/agent-hooks/claude-code/guard-places-by-link.bats     | The guard's own places (its marks, its switch, its installed hooks) are held by where a path leads as well as by how it is spelled: a link to them, or a name relative to where the command stands, does not reach them unseen.
 agent-hooks/claude-code/fail_closed.py      | tests/agent-hooks/claude-code/fail-closed.bats              | A guard that cannot judge a call (it raises, runs out of time, is half written or gone, or cannot read areas.txt) refuses it unless the call only reads, and areas.txt can still be mended.
 agent-hooks/claude-code/order.py            | tests/agent-hooks/claude-code/approval.bats                 | A change the guard keeps for the operator passes once, on the operator's yes to the very call shown, from a session that may read where it acts.
 agent-hooks/claude-code/area_roles.py       | tests/agent-hooks/claude-code/area-roles.bats               | A refused read names the role of the area that may read it and how to ask it, and a client is shown only the roles of the areas it reads.
