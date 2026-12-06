@@ -240,8 +240,11 @@ store_state() {
     printf '{}' > "${cache}/prints-recent/summary.json"
     printf 'x' > "${cache}/docs/older-layout.bin"
     printf '[]' > "${cache}/read-rates.json"
-    touch -t "$(date -v-8d +%Y%m%d%H%M)" "${cache}/prints-old/summary.json"
-    touch -t "$(date -v-2d +%Y%m%d%H%M)" "${cache}/prints-recent/summary.json"
+    # Set by python: `date -v` is BSD's and `date -d` GNU's, and the suite runs on both.
+    python3 -c 'import os, sys, time; t = time.time() - int(sys.argv[2]) * 86400; os.utime(sys.argv[1], (t, t))' \
+        "${cache}/prints-old/summary.json" 8
+    python3 -c 'import os, sys, time; t = time.time() - int(sys.argv[2]) * 86400; os.utime(sys.argv[1], (t, t))' \
+        "${cache}/prints-recent/summary.json" 2
     run python3 "${SCAN}" --refresh
     [ "$status" -eq 0 ]
     [ ! -e "${cache}/prints-old" ]
