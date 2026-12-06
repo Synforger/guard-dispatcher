@@ -639,6 +639,18 @@ d = sys.argv[1]'; do
         walks 'import tempfile' 'NAMED = Path.home() / "org"' "${made}" 'list(os.walk(d))'
         bash_in "python3 s.py src"; refused || { echo "not counted: ${made}"; return 1; }
     done
+    # A path that leaves the new folder by a `..` leads where the folder, not made yet, cannot say.
+    export TMPDIR="${H}/tmp"
+    mkdir -p "${TMPDIR}"
+    local maker leaving
+    for maker in 'base = tempfile.mkdtemp()' 'with tempfile.TemporaryDirectory() as base: pass'; do
+        for leaving in 'd = os.path.join(base, "..", "..", "org", "agents", "team", "projects", "acme")' \
+                       'd = str(Path(base) / ".." / ".." / "org/agents/team/projects/acme")' \
+                       'd = os.path.join(base, "../..", "org/agents/team/projects/acme")'; do
+            walks 'import tempfile' 'NAMED = Path.home() / "org"' "${maker}" "${leaving}" 'list(os.walk(d))'
+            bash_in "python3 s.py"; refused || { echo "not counted: ${maker} then ${leaving}"; return 1; }
+        done
+    done
 }
 
 @test "code walks: the folder composed for a new temporary folder is the folder tempfile makes, but for its random characters" {

@@ -10,7 +10,8 @@ and the folder the code runs in (`Path.cwd()`, `os.getcwd()`: `.`); a path made 
 and a name, for every value the code gives it: an assignment, a loop over a list the code writes
 out, the argument a call of a function of the code hands its parameter.
 Anything else -- a value only the run knows (`sys.argv`, `__file__`, what a call returns) -- composes
-to nothing, and so does a name given one such value among others.
+to nothing, and so does a name given one such value among others. So does a path that leaves a new
+temporary folder by a `..`: the folder is not there when the code is read, so where it leads is not.
 """
 
 from __future__ import annotations
@@ -66,7 +67,8 @@ class PathValues:
     def of(self, node: ast.expr) -> Paths:
         """The paths `node` stands for, or None when they cannot all be composed."""
         self._steps = 0
-        return self._of(node, frozenset())
+        found = self._of(node, frozenset())
+        return None if found is None or any(self._leaves_fresh_folder(path) for path in found) else found
 
     def dotted(self, node: ast.AST) -> str | None:
         """The dotted name of something read off an imported module (`osp.walk` -> `os.walk`), or None
@@ -208,6 +210,12 @@ class PathValues:
     def _given_or(self, node: ast.expr | None, default: str, following: frozenset[str]) -> Paths:
         """The strings `node` stands for, or `default` when no value or `None` is given."""
         return frozenset({default}) if self._is_none(node) else self._of(node, following)
+
+    def _leaves_fresh_folder(self, path: str) -> bool:
+        """Whether a path goes by a `..` after the name of a new temporary folder, which is not there to follow."""
+        names = path.split("/")
+        at = next((at for at, name in enumerate(names) if FRESH_FOLDER_RANDOM_PART in name), len(names))
+        return ".." in names[at + 1:]
 
     def _is_none(self, node: ast.expr | None) -> bool:
         return node is None or (isinstance(node, ast.Constant) and node.value is None)
