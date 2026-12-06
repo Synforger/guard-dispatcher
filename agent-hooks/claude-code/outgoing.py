@@ -1384,6 +1384,16 @@ def written_in(payload: str, command: str) -> bool:
     return all(line.strip() in command for line in payload.splitlines() if line.strip())
 
 
+def machine_of_areas(name: str, where: str, read_areas: set[str], judged) -> bool:
+    """Whether a file that cannot be scanned may go to `name`: a machine a destination line declares
+    as `where`, an area, when `read_areas` (what the session read inside, and where the file sits)
+    is that one area and no other. It goes as a file goes to a folder of the same area on this
+    machine. A path under a root of areas.txt on that machine is not the machine's line, and is
+    refused as before."""
+    return (name.lower().startswith("host:") and read_areas == {where} and where in judged.area_names()
+            and judged.remote_place(name)[1] is None)
+
+
 def check(tool: str, args: dict, cwd: str, send_scan: Path,
           marks: frozenset[str] = frozenset(), area_of=lambda path: None, tabs: dict | None = None,
           event: dict | None = None, state: Path | None = None, *, shown: dict | None = None) -> str | None:
@@ -1392,7 +1402,8 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
     A file whose text cannot be taken out (too large, or not text) cannot be scanned. It is
     refused when the session has read inside an area (`marks`) or the file itself sits inside
     one (`area_of`); a file a session that read nothing private sends from outside the areas —
-    an image it made — passes. A send to an undeclared destination passes before any of this.
+    an image it made — passes. So does one to a machine declared as the one area it read in or sits in
+    (`machine_of_areas`). A send to an undeclared destination passes before any of this.
 
     A send to a destination declared with `order` is first held to the operator's order, read
     from the hook's `event` (its transcript); once everything else has passed it takes one of
@@ -1433,7 +1444,7 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
                     f"so it cannot be scanned. {instead}")
         for path, why in unreadable:
             area = area_of(path)
-            if marks or area:
+            if (marks or area) and not machine_of_areas(name, where, {*marks, area} - {None}, judged):
                 because = (f"this session has read inside {', '.join(sorted(marks))}" if marks
                            else f"the file sits inside {area}")
                 return f"outgoing: not sent to {name}: {path} cannot be scanned ({why}), and {because}"
