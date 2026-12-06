@@ -3720,16 +3720,16 @@ def publishes_outside(place: Path, areas) -> bool:
 
 
 def may_write(target: Path, marks: set[str], areas) -> bool:
-    """A marked session may write a file inside a git repository when the repository is allowed
-    where it sits, and -- for one in no area -- when what it pushes to is not outside every area
-    (a public repository, or one declared outside such as a personal account's).
+    """A marked session may write a file where the place is allowed to it, inside a git repository or
+    outside one alike; inside one, also -- for a repository in no area -- when what it pushes to is not
+    outside every area (a public repository, or one declared outside such as a personal account's).
 
     A repository with no remote, in an area whose `_carries` line names other areas, may hold their
     text: a session that read them writes and commits there. It sends nothing anywhere, and what
     leaves it later (a push once it has a remote, a `gh` call, a message) is judged as before."""
     root = repo_root(target)
     if root is None:
-        return True
+        return allowed(target, marks, areas)
     if not allowed(target, marks, areas):
         held_here = carried(target, areas)
         if not held_here or has_remote(root) or not allowed(target, marks, areas, held_here):
