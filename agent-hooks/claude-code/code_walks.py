@@ -33,31 +33,61 @@ from typing import NamedTuple
 
 import nested_listings
 import path_values
+from programs import registry
 
-DESCENDING = frozenset({"os.walk", "os.fwalk", "shutil.copytree", "shutil.make_archive"})
-DESCENDING_METHODS = frozenset({"walk", "rglob"})
-GLOBS = frozenset({"glob.glob", "glob.iglob"})
-LISTING = frozenset({"os.listdir", "os.scandir"}) | GLOBS
-LISTING_METHODS = frozenset({"iterdir", "glob"})
-#: Calls that read what a file holds, besides every function and method named `open`: the copies of a
-#: file, the calls that open a document, a table or an archive, and those that start a program, which
-#: may be handed the files to read.
-READING = frozenset({
-    "open", "shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.copyfileobj",
-    "openpyxl.load_workbook", "pptx.Presentation", "docx.Document", "sqlite3.connect", "json.load",
-    "csv.reader", "csv.DictReader", "pypdf.PdfReader", "zipfile.ZipFile",
-    "subprocess.run", "subprocess.Popen", "subprocess.call", "subprocess.check_call", "subprocess.check_output",
-    "subprocess.getoutput", "subprocess.getstatusoutput", "os.system", "os.popen",
-})
-#: The names calls that read begin with (`pandas.read_csv`, `pd.read_excel`).
-READING_PREFIXES = ("pandas.read_", "pd.read_")
-READING_METHODS = frozenset({"open", "read_text", "read_bytes"})
+PYTHON = "python"
+
+
+# What the program table says of the calls of Python's code (programs/python/): the calls that walk down into
+# a folder (`os.walk`, `Path.rglob`), those that list one level, the globs among them, the calls that read what a
+# file holds besides every function and method named `open` (the copies of a file, the calls that open a document, a
+# table or an archive, and those that start a program, which may be handed the files to read), and the names that
+# calls that read begin with (`pandas.read_csv`, `pd.read_excel`).
+def _descending() -> frozenset[str]:
+    return registry.calls_with(["walks"], language=PYTHON, descends=True)
+
+
+def _descending_methods() -> frozenset[str]:
+    return registry.methods_with(["walks"], language=PYTHON, descends=True)
+
+
+def _globs() -> frozenset[str]:
+    return registry.calls_with(["walks"], language=PYTHON, glob=True)
+
+
+def _listing() -> frozenset[str]:
+    return registry.calls_with(["walks"], language=PYTHON, lists=True)
+
+
+def _listing_methods() -> frozenset[str]:
+    return registry.methods_with(["walks"], language=PYTHON, lists=True)
+
+
+def _reading() -> frozenset[str]:
+    return registry.calls_with(["reads"], language=PYTHON, reads_file=True, prefix=None)
+
+
+def _reading_prefixes() -> tuple[str, ...]:
+    return tuple(sorted(registry.calls_with(["reads"], language=PYTHON, reads_file=True, prefix=True)))
+
+
+def _reading_methods() -> frozenset[str]:
+    return registry.methods_with(["reads"], language=PYTHON, reads_file=True)
+
+
 #: Calls that move the code, after which a relative path is not read from where the command stands.
 MOVING = frozenset({"os.chdir", "contextlib.chdir"})
-#: Where each function takes the folder it walks: (its place among the arguments, its keyword,
-#: what it walks when it is handed none).
-FOLDER_ARGUMENT = {"os.walk": (0, "top", None), "os.fwalk": (0, "top", "."), "shutil.copytree": (0, "src", None),
-                   "os.listdir": (0, "path", "."), "os.scandir": (0, "path", ".")}
+
+
+def _folder_argument(function: str) -> tuple[int, str, str | None] | None:
+    """Where a function takes the folder it walks: (its place among the arguments, its keyword,
+    what it walks when it is handed none), or None for a function that takes none."""
+    for entry in registry.entries(function, "walks", language=PYTHON):
+        if "argument" in entry:
+            return entry["argument"], entry["keyword"], entry.get("default")
+    return None
+
+
 GLOB_CHARACTER = re.compile(r"[*?\[]")
 #: A call in code that does not parse: the dot of a method, and the name as it stands.
 CALLED = re.compile(r"(\.?)\b([A-Za-z_][\w.]*)\s*\(")
@@ -113,13 +143,13 @@ def walk_of(code: str) -> Walk | None:
         functions.update([function] if function else [])
         methods.update([method] if method else [])
         named.append((node, function, method))
-    recursive = any(values.dotted(call.func) in GLOBS and _recurses(call) for call in calls)
+    recursive = any(values.dotted(call.func) in _globs() and _recurses(call) for call in calls)
     descends = nested_listings.goes_down(tree, lambda node: _lists(node, values, imported))
     if not (descends or _walks(functions, methods, recursive)):
         return None
     every_level = descends or _reads(functions, methods)      # a listing of one level walks too
-    walking = DESCENDING | GLOBS | (LISTING if every_level else frozenset())
-    walking_methods = DESCENDING_METHODS | (LISTING_METHODS if every_level else frozenset())
+    walking = _descending() | _globs() | (_listing() if every_level else frozenset())
+    walking_methods = _descending_methods() | (_listing_methods() if every_level else frozenset())
     called = {id(call.func): call for call in calls}
     folders: list[str] = []
     patterns: list[str] = []
@@ -132,7 +162,7 @@ def walk_of(code: str) -> Walk | None:
         if call is None:
             complete = False          # handed on as a value: what it is pointed at is not in the code
             continue
-        if function in GLOBS and not every_level and not _recurses(call):
+        if function in _globs() and not every_level and not _recurses(call):
             continue                  # a glob that gives names, in code whose other glob goes down
         found = _pointed_at(call, function, method, values)
         pointed += 1
@@ -176,26 +206,26 @@ def fixed_front(pattern: str) -> str:
 
 
 def _walks(functions: set[str], methods: set[str], recursive: bool) -> bool:
-    if recursive or functions & DESCENDING or methods & DESCENDING_METHODS:
+    if recursive or functions & _descending() or methods & _descending_methods():
         return True
-    return bool((functions & LISTING or methods & LISTING_METHODS) and _reads(functions, methods))
+    return bool((functions & _listing() or methods & _listing_methods()) and _reads(functions, methods))
 
 
 def _reads(functions: set[str], methods: set[str]) -> bool:
-    return bool(functions & READING or methods & READING_METHODS
-                or any(name.endswith(".open") or name.startswith(READING_PREFIXES) for name in functions))
+    return bool(functions & _reading() or methods & _reading_methods()
+                or any(name.endswith(".open") or name.startswith(_reading_prefixes()) for name in functions))
 
 
 def _lists(node: ast.AST, values: path_values.PathValues, imported: dict[str, str]) -> bool:
     """Whether a name or an attribute stands for a call that lists folders."""
     if isinstance(node, ast.Name):
-        return imported.get(node.id) in LISTING | DESCENDING
+        return imported.get(node.id) in _listing() | _descending()
     if not isinstance(node, ast.Attribute):
         return False
     name = values.dotted(node)
     if name is None or name.startswith("pathlib."):
-        return node.attr in LISTING_METHODS | DESCENDING_METHODS
-    return name in LISTING | DESCENDING
+        return node.attr in _listing_methods() | _descending_methods()
+    return name in _listing() | _descending()
 
 
 def _pointed_at(call: ast.Call, function: str | None, method: str | None,
@@ -219,14 +249,14 @@ def _pointed_at(call: ast.Call, function: str | None, method: str | None,
     def folders(found: frozenset[str] | None) -> Pointed:
         return untold if found is None else Pointed(folders=found)
 
-    if function in FOLDER_ARGUMENT:
-        at, keyword, otherwise = FOLDER_ARGUMENT[function]
+    if function is not None and (found := _folder_argument(function)) is not None:
+        at, keyword, otherwise = found
         return folders(composed(argument(at, keyword), otherwise))
     if function == "shutil.make_archive":
         root, base = composed(argument(2, "root_dir"), "."), composed(argument(3, "base_dir"), ".")
         return folders(None if root is None or base is None else
                        frozenset(os.path.normpath(os.path.join(one, other)) for one in root for other in base))
-    if function in GLOBS:
+    if function in _globs():
         pattern, root = composed(argument(0, "pathname")), composed(argument(None, "root_dir"), "")
         if pattern is None or root is None:
             return untold

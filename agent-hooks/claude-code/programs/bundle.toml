@@ -1,0 +1,7 @@
+# bundle: runs a program of a package or a project
+names = ["bundle"]
+
+[[runs_rest]]
+form = "subcommand"
+subcommands = ["exec"]
+runner = true

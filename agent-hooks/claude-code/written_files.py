@@ -37,6 +37,7 @@ import re
 from pathlib import Path
 from typing import NamedTuple
 
+from programs import registry
 from shell_commands import ASSIGNMENT, PIPES, RUNTIME, VARIABLE, WRITES, Word, _tokens
 from shell_lines import HEREDOC
 
@@ -47,16 +48,8 @@ CONVERSION = re.compile(r"%[-+ #0]*\d*(?:\.\d+)?([a-zA-Z%])")
 READABLE_CONVERSIONS = frozenset("sbdi%")
 ESCAPE = re.compile(r"\\(?:([ntra\\e])|(0[0-7]{0,3})|x([0-9a-fA-F]{1,2}))")
 ESCAPED = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "e": "\x1b", "\\": "\\"}
-#: The programs that put a file under another name, whose content is the source's.
-COPIES = frozenset({"cp", "mv", "install"})
-#: The other programs that write a file whose text the line does not hold, with the options that name where it goes.
-FETCHES = {"curl": ("-o", "--output"), "wget": ("-O", "--output-document"), "rsync": (), "ditto": (), "ln": ()}
 #: The options of `echo` that change what it prints.
 ECHO_OPTIONS = re.compile(r"-[neE]+")
-#: The options of a copy whose next word is their value, not a file.
-COPY_VALUED = frozenset({"-m", "-o", "-g", "-S", "--mode", "--owner", "--group", "--suffix"})
-#: The options of a copy that name its folder, so the last operand is not the destination.
-COPY_INTO_FOLDER = frozenset({"-t", "--target-directory"})
 
 
 class Writes(NamedTuple):
@@ -257,10 +250,10 @@ def _file_writes(program: str, args: list[Word], fed: list[str] | None, place: _
                     out.unread.append(("tee", path))
                 else:
                     out.texts.setdefault(path, []).extend(fed)
-    elif program in COPIES:
-        _copied(program, args, _operands(args), place, values, out)
-    elif program in FETCHES:
-        options = FETCHES[program]
+    elif program in registry.names_with("writes", copies_content=True):      # put a file under another name, with the source's content
+        _copied(program, args, _operands(program, args), place, values, out)
+    elif program in registry.names_with("writes", fetch=True):      # write a file whose text the line does not hold
+        options = registry.words_of(program, "writes", "fetch_options")
         names = [args[at + 1] for at, word in enumerate(args[:-1]) if word in options] \
             or ([] if options else operands[-1:])
         out.unread.extend((program, path) for name in names if (path := _real(name, place.here, values)))
@@ -268,13 +261,14 @@ def _file_writes(program: str, args: list[Word], fed: list[str] | None, place: _
         out.unread.extend(("sed", path) for name in operands[1:] if (path := _real(name, place.here, values)))
 
 
-def _operands(args: list[Word]) -> list[Word]:
+def _operands(program: str, args: list[Word]) -> list[Word]:
     """The files a copy is given: its words that are no option and no option's value."""
+    valued = registry.words_of(program, "writes", "options_with_value")
     operands, skip = [], False
     for word in args:
         if skip:
             skip = False
-        elif word in COPY_VALUED:
+        elif word in valued:
             skip = True
         elif not word.startswith("-") or word == "-":
             operands.append(word)
@@ -284,7 +278,7 @@ def _operands(args: list[Word]) -> list[Word]:
 def _copied(program: str, args: list[Word], operands: list[Word], place: _Place, values: dict[str, str],
             out: Writes) -> None:
     """A copy puts each source's content at the destination (the last operand; under it when it is a folder)."""
-    if len(operands) < 2 or any(a in COPY_INTO_FOLDER or a.startswith("--target-directory=") for a in args):
+    if len(operands) < 2 or any(a in registry.words_of(program, "writes", "folder_options") or a.startswith("--target-directory=") for a in args):
         out.unread.extend((program, path) for name in operands[-1:] if (path := _real(name, place.here, values)))
         return
     destination = _real(operands[-1], place.here, values)

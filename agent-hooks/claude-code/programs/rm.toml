@@ -1,0 +1,8 @@
+# rm: removes files and folders
+names = ["rm"]
+
+[[removes]]
+operand = "all"
+
+[[removes]]
+paths = "all"

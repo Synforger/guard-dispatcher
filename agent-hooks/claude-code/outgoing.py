@@ -104,6 +104,7 @@ import destination_words  # noqa: E402
 import local_names  # noqa: E402
 import path_checks  # noqa: E402
 import script_files  # noqa: E402
+from programs import registry  # noqa: E402
 from command_folder import CommandFolder  # noqa: E402
 from service_reads import rclone_reads  # noqa: E402
 from path_forms import resolved  # noqa: E402
@@ -164,23 +165,12 @@ MAX_FILE = 8 * 1024 * 1024
 # git's own test of a binary: a NUL in this many bytes at the head of the file.
 TEXT_PROBE = 8192
 LOOPBACK = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
-CURL_BODY = {"-d", "--data", "--data-ascii", "--data-binary", "--data-raw", "--data-urlencode",
-             "-F", "--form", "--form-string", "--json", "-T", "--upload-file", "--url-query"}
-CURL_TAKES_VALUE = CURL_BODY | {"-X", "--request", "-H", "--header", "-o", "--output", "-u", "--user",
-                                "-A", "--user-agent", "-e", "--referer", "-b", "--cookie", "-c", "--cookie-jar",
-                                "--url", "-x", "--proxy", "-m", "--max-time", "-w", "--write-out",
-                                "-K", "--config"} | curl_options.VALUED
 # curl options whose value reaches the destination besides the body: a header, the user, the agent,
 # the referer, a cookie, the URL. A substitution or a variable there sends what is only known when
 # the command runs, except in a credential (`-u`, an `Authorization:` header), which the service
 # takes and keeps nowhere.
-CURL_SENT = {"-H", "--header", "-u", "--user", "-A", "--user-agent", "-e", "--referer", "-b", "--cookie", "--url"}
-CURL_CREDENTIALS = {"-u", "--user"}
 CREDENTIAL_HEADER = "authorization:"
 # curl options that read more options (a body, headers, the URL) from a file.
-CURL_CONFIG = {"-K", "--config"}
-CURL_PATTERNS_OFF = {"-g", "--globoff"}
-WGET_BODY = {"--post-data", "--post-file", "--body-data", "--body-file"}
 SENDING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 # Words of a shell command that end one command and start the next.
 SHELL_BREAK = {"&&", "||", ";", "|", "&", "|&", ";;", "(", ")"}
@@ -565,9 +555,14 @@ def form_file(ref: str) -> str:
 
 # Body values that send the command's standard input.
 STDIN_REFS = {"@-", "-", "<-"}
-# Options whose value is a file the command sends, and why a file named by a pattern is not known.
-FILE_BODY = {"-T", "--upload-file", "--post-file", "--body-file"}
+# Why a file named by a pattern is not known.
 EXPANDED_NAME = "a file name the shell expands"
+
+
+def _file_body_options() -> frozenset[str]:
+    """The options whose value is a file the command sends (`curl -T`, `wget --post-file`)."""
+    return registry.words_of("curl", "sends", "file_body_options") | registry.words_of("wget", "sends", "file_body_options")
+
 # Why a relative file name cannot be read: the folder a `cd` moved to is only known as the command
 # runs, or the file is not there until the command line makes it.
 FOLDER_UNKNOWN = "a file named from a folder only known when the command runs"
@@ -603,8 +598,8 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list[
         tool = os.path.basename(words[0])
         if tool not in ("curl", "wget"):
             continue
-        body_flags = CURL_BODY if tool == "curl" else WGET_BODY
-        takes_value = CURL_TAKES_VALUE if tool == "curl" else WGET_BODY
+        body_flags = registry.words_of(tool, "sends", "body_options")
+        takes_value = body_flags | curl_options.valued() if tool == "curl" else body_flags
         j, body, unreadable, urls, method, unknown = 1, [], [], [], None, None
         patterns_off = next_transfer = False
         if tool == "curl":
@@ -621,7 +616,7 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list[
                 ref = value.split("=", 1)[1] if flag in ("-F", "--form") and "=" in value else value
                 if expands(value):
                     unknown = "a substitution or a variable"
-                elif globs(value) and (flag in FILE_BODY or ref[:1] in ("@", "<")):
+                elif globs(value) and (flag in _file_body_options() or ref[:1] in ("@", "<")):
                     unknown = EXPANDED_NAME
                 elif ref in STDIN_REFS or (tool == "wget" and value == "-"):
                     kind, source = stdin or ("text", "")
@@ -642,10 +637,10 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list[
                     unknown = unknown or why
             elif flag in ("-X", "--request") and value:
                 method = value.upper()
-            elif tool == "curl" and flag in CURL_CONFIG and value is not None:
+            elif tool == "curl" and flag in registry.words_of("curl", "sends", "config_options") and value is not None:
                 # A config holds options as a command line does, and may name more files to send.
                 unknown = "options read from a config file"
-            elif tool == "curl" and flag in CURL_SENT and value is not None:
+            elif tool == "curl" and flag in registry.words_of("curl", "sends", "sent_options") and value is not None:
                 if flag == "--url":
                     urls.append(value)
                 from_file = (flag in ("-H", "--header") and value.startswith("@")) or \
@@ -659,10 +654,10 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list[
                     unknown = unknown or why
                 elif from_file:
                     unknown = "headers read from the standard input"
-                elif expands(value) and flag not in CURL_CREDENTIALS and \
+                elif expands(value) and flag not in registry.words_of("curl", "sends", "credential_options") and \
                         not value.strip().lower().startswith(CREDENTIAL_HEADER):
                     unknown = "a substitution or a variable"
-            elif tool == "curl" and w in CURL_PATTERNS_OFF:
+            elif tool == "curl" and w in registry.words_of("curl", "sends", "patterns_off_options"):
                 patterns_off = True
             elif tool == "curl" and w == "--next":
                 next_transfer = True
@@ -702,25 +697,20 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list[
 # curl body: the text it carries, the files it uploads (a folder counts as a file that cannot be
 # scanned), and its standard input.
 
-# Options that take a value, per command (the value is not a path or a destination).
-VALUED = {
-    "scp": set("cFiJloPS"),
-    "ssh": set("bcDEeFIiJLlmOopQRSWw"),
-    "rsync": {"e", "f", "B", "M", "T"},
-    "nc": set("epsiwxXqTOIVc"),
-    "mail": {"s", "c", "b", "r", "a"},
-    "http": {"a", "o"},
-    "osascript": {"e", "l", "s"},
-}
-RSYNC_VALUED = {"--rsh", "--exclude", "--include", "--filter", "--exclude-from", "--include-from",
-                "--files-from", "--password-file", "--port", "--log-file", "--temp-dir", "--chmod",
-                "--chown", "--rsync-path", "--timeout", "--bwlimit"}
-HTTP_VALUED = {"--auth", "--session", "--session-read-only", "--output", "--verify", "--cert",
-               "--cert-key", "--auth-type", "--proxy", "--timeout", "--print", "--style", "--format-options"}
 SOCKET_ADDRESS = re.compile(r"(?i)^(tcp|tcp4|tcp6|udp|udp4|udp6|ssl|openssl|sctp)[\w-]*:([^:,]+)")
 
 
-def split_options(words: list[str], short_valued: set[str], long_valued: set[str] = frozenset()):
+def valued_letters(tool: str) -> frozenset[str]:
+    """The short options of a command that take a value (the value is not a path or a destination)."""
+    return registry.letters_of(tool, "sends", "short_options_with_value")
+
+
+def valued_long(tool: str) -> frozenset[str]:
+    """The long options of a command that take a value, where it has any that are not read as flags."""
+    return registry.words_of(tool, "sends", "long_options_with_value")
+
+
+def split_options(words: list[str], short_valued: frozenset[str], long_valued: frozenset[str] = frozenset()):
     """(options, positionals) of a command's arguments; an option's value is kept with it."""
     options, positional, j = [], [], 0
     while j < len(words):
@@ -817,11 +807,11 @@ def remote_paths(command: str, cwd: str, send_scan: Path) -> list[tuple[str, str
     for (words, stdin), folder in zip(commands, CommandFolder.along(commands, cwd)):
         tool, args = os.path.basename(words[0]), words[1:]
         if tool in ("scp", "rsync"):
-            _, paths = split_options(args, VALUED[tool], RSYNC_VALUED if tool == "rsync" else frozenset())
+            _, paths = split_options(args, valued_letters(tool), valued_long(tool) if tool == "rsync" else frozenset())
             paths = [destination_words.filled(a, values) for a in paths]
             found += [(h, p) for a in paths if (h := remote_host(a)) and (p := remote_path(a))]
         elif tool == "ssh":
-            _, positional = split_options(args, VALUED["ssh"])
+            _, positional = split_options(args, valued_letters("ssh"))
             if positional:
                 text = stdin_payload(stdin, folder, send_scan)[0]
                 host = destination_words.filled(positional[0], values).rsplit("@", 1)[-1]
@@ -969,7 +959,7 @@ def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Pa
     """scp / rsync: local sources copied to a remote destination (the last path). `values` are the
     variables whose value the command line leaves in no doubt: they are written out in the paths.
     `moving` is what in the command line can take it to another machine than the destination's (moving_word)."""
-    options, paths = split_options(words, VALUED[tool], RSYNC_VALUED if tool == "rsync" else frozenset())
+    options, paths = split_options(words, valued_letters(tool), valued_long(tool) if tool == "rsync" else frozenset())
     paths = [destination_words.filled(path, values) for path in paths]
     if len(paths) < 2:
         return []
@@ -999,7 +989,7 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
     """ssh host [command] / nc host port: the command's words and standard input. `values` are the
     variables whose value the command line leaves in no doubt: the host is written out. `moving` is
     what in the command line can take it to another machine than the one named (moving_word)."""
-    options, positional = split_options(words, VALUED["ssh" if tool == "ssh" else "nc"])
+    options, positional = split_options(words, valued_letters("ssh" if tool == "ssh" else "nc"))
     flags = {o for o, _ in options}
     if not positional or (tool != "ssh" and ("-l" in flags)):
         return []
@@ -1029,7 +1019,7 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
 
 def mail_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path) -> list[Send]:
     """mail / mailx / sendmail: each recipient's domain; the subject, attachments and body."""
-    options, positional = split_options(words, VALUED["mail"])
+    options, positional = split_options(words, valued_letters("mail"))
     recipients = [p for p in positional if "@" in p] + [v for o, v in options if o in ("-c", "-b") and v]
     text, unreadable, unknown = stdin_payload(stdin, folder, send_scan)
     texts = [v for o, v in options if o == "-s" and v] + [text]
@@ -1049,7 +1039,7 @@ def osascript_sends(words: list[str], stdin, command: str, folder: CommandFolder
     """osascript: each application its script names; the script is the payload. The script is its
     `-e` lines, or standard input when there are none and no script file is named (a text file it
     names is read by code_sends). A script only known when it runs is sent to `app:?`."""
-    options, positional = split_options(words, VALUED["osascript"])
+    options, positional = split_options(words, valued_letters("osascript"))
     codes = [v for o, v in options if o == "-e" and v]
     unknown = None
     # A heredoc's lines reach the shell reader as words after the command: they name no script file.
@@ -1066,7 +1056,7 @@ def osascript_sends(words: list[str], stdin, command: str, folder: CommandFolder
 
 def http_sends(words: list[str], stdin, folder: CommandFolder, send_scan: Path) -> list[Send]:
     """HTTPie (`http` / `https` / `xh`): the request items after the URL, and standard input."""
-    options, positional = split_options(words, VALUED["http"], HTTP_VALUED)
+    options, positional = split_options(words, valued_letters("http"), valued_long("http"))
     if positional and positional[0].isupper():
         method, positional = positional[0], positional[1:]
     else:
@@ -1153,7 +1143,6 @@ def socat_sends(words: list[str]) -> list[Send]:
 
 # WebSocket clients: a `ws://` or `wss://` address among the words, and wscat's message to send.
 WS_ADDRESS = re.compile(r"(?i)^wss?://\S+$")
-WS_MESSAGE = {"-x", "--execute"}
 
 
 def ws_sends(words: list[str], stdin, folder: CommandFolder, send_scan: Path) -> list[Send]:
@@ -1162,7 +1151,8 @@ def ws_sends(words: list[str], stdin, folder: CommandFolder, send_scan: Path) ->
     still reaches the host."""
     addresses = [w for w in words if WS_ADDRESS.match(w)]
     places = list(dict.fromkeys(p for a in addresses for p in places_of(a, send_scan)))
-    said = [words[i + 1] for i, w in enumerate(words[:-1]) if w in WS_MESSAGE]
+    message_options = registry.words_of("websocat", "sends", "message_options") | registry.words_of("wscat", "sends", "message_options")
+    said = [words[i + 1] for i, w in enumerate(words[:-1]) if w in message_options]
     text, unreadable, unknown = stdin_payload(stdin, folder, send_scan)
     if any(expands(w) for w in said):
         unknown = unknown or "a substitution or a variable"
@@ -1174,10 +1164,6 @@ def ws_sends(words: list[str], stdin, folder: CommandFolder, send_scan: Path) ->
 
 
 # tmux commands that type into a pane, as whoever sits at that terminal would.
-TMUX_TYPES = {"send-keys", "send", "send-prefix", "paste-buffer", "pasteb", "pipe-pane", "pipep"}
-TMUX_TYPES_INSIDE = re.compile(r"(?<![\w-])(send-keys|send-prefix|paste-buffer|pasteb|pipe-pane|pipep)(?![\w-])")
-TMUX_SERVER_VALUED = {"-L", "-S", "-f", "-c", "-T"}
-TMUX_VALUED = {"-t", "-N", "-c", "-b", "-s"}
 
 
 def tmux_session(server: list[str], target: str | None) -> str:
@@ -1206,7 +1192,7 @@ def tmux_sends(words: list[str]) -> list[Send]:
     ends one tmux command and starts the next."""
     server, j = [], 0
     while j < len(words) and words[j].startswith("-"):
-        take = 2 if words[j] in TMUX_SERVER_VALUED else 1
+        take = 2 if words[j] in registry.words_of("tmux", "sends", "server_options_with_value") else 1
         server += words[j:j + take]
         j += take
     out, command = [], []
@@ -1222,13 +1208,13 @@ def tmux_sends(words: list[str]) -> list[Send]:
 def tmux_command(server: list[str], words: list[str]) -> list[Send]:
     """The send of one tmux command, after the server's options (tmux_sends)."""
     verb, rest = words[0], words[1:]
-    if verb not in TMUX_TYPES:
-        inside = [w for w in rest if TMUX_TYPES_INSIDE.search(w)]
+    if verb not in registry.words_of("tmux", "sends", "subcommands"):
+        inside = [w for w in rest if registry.regex("tmux", "sends", "inside_pattern").search(w)]
         return [Send("tmux:?", "\n".join(inside), [])] if inside else []
     target, keys, k = None, [], 0
     while k < len(rest):
         w = rest[k]
-        if w in TMUX_VALUED and k + 1 < len(rest):
+        if w in registry.words_of("tmux", "sends", "options_with_value") and k + 1 < len(rest):
             target = rest[k + 1] if w == "-t" else target
             k += 2
             continue
@@ -1240,8 +1226,6 @@ def tmux_command(server: list[str], words: list[str]) -> list[Send]:
     return [Send(f"tmux:{tmux_session(server, target)}", "\n".join(keys), [])]
 
 
-INTERPRETERS = {"python", "python3", "node", "ruby", "perl", "deno", "bun", "php"}
-SHELLS = {"bash", "sh", "zsh", "dash"}
 CODE_FLAGS = {"-c", "-e", "--eval", "-E", "-r"}
 URL = re.compile(r"(?i)\b(?:https?|wss?|ftp)://[A-Za-z0-9.-]+(?::\d+)?(?:/[^\s'\"`\\)<>]*)?")
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(.*?)\n\s*\2\s*(?:\n|$)", re.S)
@@ -1255,10 +1239,10 @@ def local_commands(tool: str, args: list[str]) -> list[str]:
     """The command lines ssh, scp, sftp or rsync runs on this machine: an ssh option that runs one
     (`-o ProxyCommand=...`), and rsync's remote shell (`-e`, `--rsh`), itself a command line."""
     if tool == "rsync":
-        options, _ = split_options(args, VALUED["rsync"], RSYNC_VALUED)
+        options, _ = split_options(args, valued_letters("rsync"), valued_long("rsync"))
         return [v for o, v in options if v and o in ("-e", "--rsh")] + \
             [o.split("=", 1)[1] for o, _ in options if o.startswith("--rsh=")]
-    options, _ = split_options(args, VALUED["scp" if tool in ("scp", "sftp") else "ssh"])
+    options, _ = split_options(args, valued_letters("scp" if tool in ("scp", "sftp") else "ssh"))
     return [m.group(1) for o, v in options if o == "-o" and v and (m := LOCAL_COMMAND.match(v))]
 
 
@@ -1351,7 +1335,7 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
     out: list[Send] = []
     if script is not None:
         program, text = script
-        if program in SHELLS:
+        if program in registry.names_with("code", shell_option="-c"):
             out += sends("Bash", {"command": text}, folder, send_scan, depth=depth + 1, outer=context)
             return out
         if program == "osascript":
@@ -1359,7 +1343,7 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
             return out
         tool, words = program, [program, "-c", text]
     codes = [words[i + 1] for i, w in enumerate(words[:-1]) if w in CODE_FLAGS]
-    if tool in SHELLS and depth < NESTED:
+    if tool in registry.names_with("code", shell_option="-c") and depth < NESTED:
         for code in codes:
             out += sends("Bash", {"command": code}, folder, send_scan, depth=depth + 1, outer=context)
         return out
@@ -1367,7 +1351,7 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
         for code in local_commands(tool, words[1:]):
             out += sends("Bash", {"command": code}, folder, send_scan, depth=depth + 1, outer=context)
         return out
-    if tool not in INTERPRETERS and not tool.startswith("python"):
+    if tool not in registry.names_with("code", sends_in_code=True) and not tool.startswith("python"):
         return out
     if stdin and stdin[0] == "text":
         codes.append(stdin[1])
@@ -1424,7 +1408,7 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, context
         elif tool == "tmux":
             out += tmux_sends(args)
         elif tool == "sftp":
-            hosts = [p.rsplit("@", 1)[-1].split(":", 1)[0] for p in split_options(args, VALUED["scp"])[1]]
+            hosts = [p.rsplit("@", 1)[-1].split(":", 1)[0] for p in split_options(args, valued_letters("scp"))[1]]
             out += [Send(f"host:{h}", "", [], "sftp takes its commands as it runs") for h in hosts[:1]]
         elif tool == "osascript":
             out += osascript_sends(args, stdin, command, folder, send_scan)

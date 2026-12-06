@@ -1,0 +1,5 @@
+# vault: a service's command line
+names = ["vault"]
+
+[[changes_credential]]
+service = true

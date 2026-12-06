@@ -1,0 +1,5 @@
+# srm: removes files
+names = ["srm"]
+
+[[removes]]
+paths = "all"

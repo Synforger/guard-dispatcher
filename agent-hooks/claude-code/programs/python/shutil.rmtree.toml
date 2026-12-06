@@ -1,0 +1,5 @@
+# shutil.rmtree: changes local files
+call = "shutil.rmtree"
+
+[[removes]]
+local = true

@@ -1,0 +1,5 @@
+# rustc: writes its output to the file an option names
+names = ["rustc"]
+
+[[writes]]
+output_options = ["-o"]

@@ -1,0 +1,6 @@
+# tabs: the client's tab commands; the words after `open` name a tier, not a file
+names = ["tabs"]
+
+[[reads]]
+subcommand = "open"
+operands_are_values = true

@@ -1,0 +1,21 @@
+# cp: copies files into the last operand
+names = ["cp"]
+
+[[writes]]
+operand = "last"
+
+[[writes]]
+copies_content = true
+options_with_value = ["--group", "--mode", "--owner", "--suffix", "-S", "-g", "-m", "-o"]
+folder_options = ["--target-directory", "-t"]
+
+[[reads]]
+operand = "all_but_last"
+copies = true
+
+[[walks]]
+operand = "all_but_last"
+recursive_when = "copy"
+options_with_value = [
+  "--exclude", "--files-from", "--include", "--rsh", "-C", "-T", "-e", "-f", "-x",
+]

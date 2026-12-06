@@ -1,0 +1,5 @@
+# base64: encodes and decodes base64
+names = ["base64"]
+
+[[reads]]
+prints = "all"

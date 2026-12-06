@@ -1,0 +1,6 @@
+# dscl: edits the directory service
+names = ["dscl"]
+
+[[changes_credential]]
+edit_options = ["-append", "-change", "-create", "-delete", "-merge"]
+password_attribute = "(?i)password|authenticationauthority|shadowhash"

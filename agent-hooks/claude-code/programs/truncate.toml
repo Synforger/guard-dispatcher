@@ -1,0 +1,5 @@
+# truncate: sets the size of files
+names = ["truncate"]
+
+[[writes]]
+operand = "all"

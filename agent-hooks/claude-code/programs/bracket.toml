@@ -1,0 +1,6 @@
+# [ and [[: the shell's tests, reading the paths they are given
+names = ["[", "[["]
+
+[[reads]]
+operand = "all"
+only = true

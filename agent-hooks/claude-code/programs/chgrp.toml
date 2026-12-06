@@ -1,0 +1,5 @@
+# chgrp: changes the mode or owner of files
+names = ["chgrp"]
+
+[[writes]]
+changes_mode = true

@@ -1,0 +1,10 @@
+# ggrep: GNU grep under its Homebrew name
+names = ["ggrep"]
+
+[[walks]]
+operand = "all"
+recursive_when = "option"
+options_with_value = [
+  "--after-context", "--before-context", "--context", "--devices", "--directories", "--file",
+  "--max-count", "--regexp", "-A", "-B", "-C", "-D", "-d", "-e", "-f", "-m",
+]

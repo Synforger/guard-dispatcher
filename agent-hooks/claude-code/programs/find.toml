@@ -1,0 +1,7 @@
+# find: -exec and its kin run the words up to a `;` (or `+`) for each file found
+names = ["find"]
+values = ["-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex"]
+
+[[runs_rest]]
+option = ["-exec", "-execdir", "-ok", "-okdir"]
+ends = [";", "+"]

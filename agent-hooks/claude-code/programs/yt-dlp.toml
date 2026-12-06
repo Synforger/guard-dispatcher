@@ -1,0 +1,5 @@
+# yt-dlp: writes its output to the file an option names
+names = ["yt-dlp"]
+
+[[writes]]
+output_options = ["-o"]

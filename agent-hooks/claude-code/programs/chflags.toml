@@ -1,0 +1,5 @@
+# chflags: changes the mode or owner of files
+names = ["chflags"]
+
+[[writes]]
+changes_mode = true

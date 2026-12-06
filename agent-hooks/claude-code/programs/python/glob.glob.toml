@@ -1,0 +1,6 @@
+# glob.glob: lists the names in a folder
+call = "glob.glob"
+
+[[walks]]
+lists = true
+glob = true

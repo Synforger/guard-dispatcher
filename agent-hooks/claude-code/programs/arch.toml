@@ -1,0 +1,7 @@
+# arch: runs a command
+names = ["arch"]
+
+[[runs_rest]]
+form = "leading"
+words_taken = 0
+options_with_value = ["-arch", "-e"]

@@ -1,0 +1,24 @@
+# uv: runs Python programs and tools in their own environments
+names = ["uv"]
+
+[[runs_rest]]
+form = "subcommand"
+subcommands = ["run"]
+runner = true
+options_with_value = [
+  "--cache-dir", "--color", "--config-file", "--config-setting", "--default-index", "--directory",
+  "--env-file", "--exclude-newer", "--extra", "--extra-index-url", "--find-links", "--group",
+  "--index", "--index-strategy", "--index-url", "--keyring-provider", "--link-mode",
+  "--no-binary-package", "--no-build-package", "--no-group", "--only-group", "--package",
+  "--prerelease", "--project", "--python", "--python-platform", "--refresh-package",
+  "--reinstall-package", "--resolution", "--upgrade-package", "--with", "--with-editable",
+  "--with-requirements", "-C", "-P", "-f", "-p",
+]
+
+[[runs_rest]]
+form = "subcommand"
+subcommands = ["run"]
+runner = true
+
+[[changes_credential]]
+service = true

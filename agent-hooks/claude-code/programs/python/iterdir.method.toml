@@ -1,0 +1,5 @@
+# A path's .iterdir(): lists the names in a folder
+call = ".iterdir"
+
+[[walks]]
+lists = true

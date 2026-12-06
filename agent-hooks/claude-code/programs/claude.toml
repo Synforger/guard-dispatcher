@@ -1,0 +1,6 @@
+# claude: a service's command line
+names = ["claude"]
+
+[[changes_credential]]
+service = true
+global_options_with_value = ["--append-system-prompt", "--model", "--print", "--resume", "-p", "-r"]

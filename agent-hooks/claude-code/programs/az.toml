@@ -1,0 +1,6 @@
+# az: a service's command line
+names = ["az"]
+
+[[changes_credential]]
+service = true
+global_options_with_value = ["--subscription"]

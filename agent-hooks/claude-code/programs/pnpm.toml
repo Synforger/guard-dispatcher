@@ -1,0 +1,10 @@
+# pnpm: runs a program of a package or a project
+names = ["pnpm"]
+
+[[changes_credential]]
+service = true
+
+[[runs_rest]]
+form = "subcommand"
+subcommands = ["dlx", "exec"]
+runner = true

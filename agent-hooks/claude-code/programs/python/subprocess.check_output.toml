@@ -1,0 +1,5 @@
+# subprocess.check_output: reads what a file holds, or starts a program that may be handed files
+call = "subprocess.check_output"
+
+[[reads]]
+reads_file = true

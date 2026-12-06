@@ -1,0 +1,9 @@
+# zip: packs files into an archive
+names = ["zip"]
+
+[[walks]]
+operand = "all"
+recursive_when = "copy"
+options_with_value = [
+  "--exclude", "--files-from", "--include", "--rsh", "-C", "-T", "-e", "-f", "-x",
+]

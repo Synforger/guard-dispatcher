@@ -1,0 +1,5 @@
+# shutil.move: changes local files
+call = "shutil.move"
+
+[[moves]]
+local = true

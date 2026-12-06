@@ -1,0 +1,6 @@
+# ssh-keygen: makes and changes ssh keys
+names = ["ssh-keygen"]
+
+[[changes_credential]]
+change_letters = "AHRckps"
+read_letters = "BDFGLMQTYeilry"

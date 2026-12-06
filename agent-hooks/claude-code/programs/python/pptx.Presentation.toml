@@ -1,0 +1,5 @@
+# pptx.Presentation: reads what a file holds, or starts a program that may be handed files
+call = "pptx.Presentation"
+
+[[reads]]
+reads_file = true

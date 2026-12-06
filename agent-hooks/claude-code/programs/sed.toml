@@ -1,0 +1,9 @@
+# sed: edits a stream of text, a file in place with -i
+names = ["sed"]
+
+[[writes]]
+operand = "all"
+when_option_prefix = ["-i", "--in-place"]
+
+[[reads]]
+prints = "all"
