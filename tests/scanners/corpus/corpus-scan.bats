@@ -4,11 +4,11 @@
 #
 # Every test builds its own areas under $BATS_TEST_TMPDIR — a company, a client
 # nested inside it, and a personal repo outside both — so no operator document
-# is ever read. Sentences are made up and long enough to form 12-character runs.
+# is ever read. Sentences are made up and long enough to form 14-character runs.
 
 load ../../_internal/helpers
 
-# Japanese counts as copied from 12 characters (two thirds of them Japanese), any other text from 40
+# Japanese counts as copied from 14 characters (two thirds of them Japanese), any other text from 40
 # (twelve characters of English are two common words).
 CLIENT_TEXT="the calibration table reads seventeen at dawn"
 COMPANY_TEXT="quarterly planning keeps the bench schedule"
@@ -124,37 +124,48 @@ mk_repo_at() {
     [ "$status" -eq 1 ]
 }
 
-@test "corpus: 12 copied characters of Japanese are caught, 11 pass" {
+@test "corpus: 14 copied characters of Japanese are caught, 13 pass" {
     mk_repo other
-    commit_line "メモ: 三段目は夜明けに読み直す"
+    commit_line "メモ: 三段目は夜明けに読み直すこと"
     scan_last
     [ "$status" -eq 1 ]
-    commit_line "メモ: 三段目は夜明けに読み"
+    commit_line "メモ: 三段目は夜明けに読み直すこ"
     scan_last
     [ "$status" -eq 0 ]
 }
 
-@test "corpus: 12 characters count as Japanese from two thirds: six of Japanese around English pass, eight are caught" {
-    printf '%s\n' "接続の状態を見る via Drive api" >> "${CLIENT}/received/notes.md"
+@test "corpus: a run of 13 characters that two different sentences share passes, 14 are caught" {
+    printf '%s\n' "この表の見出しを揃えてから棚卸しの結果を台帳へ書き戻す" >> "${CLIENT}/received/notes.md"
     mk_repo other
-    commit_line "の状態を見る via D"
+    commit_line "各列の見出しを揃えてから棚卸し、次へ進む"      # の見出しを揃えてから棚卸し: 13
     scan_last
     [ "$status" -eq 0 ]
-    commit_line "接続の状態を見る via"
+    commit_line "各列の見出しを揃えてから棚卸しの数を数える"    # の見出しを揃えてから棚卸しの: 14
     scan_last
     [ "$status" -eq 1 ]
 }
 
-@test "corpus: twelve copied characters of kana and signs around a word or two pass, five that say what it is about are caught" {
-    printf '%s\n' "その後で、環境を作り直してから表を見る" "台帳は直していません (= 確認済み)" >> "${CLIENT}/received/notes.md"
+@test "corpus: 14 characters count as Japanese from two thirds: nine of Japanese around English pass, ten are caught" {
+    printf '%s\n' "Drive 接続の状態を見る手順" >> "${CLIENT}/received/notes.md"
     mk_repo other
-    commit_line "ので、環境を作り直してか"      # 環境作直: four
+    commit_line "rive 接続の状態を見る手"
     scan_last
     [ "$status" -eq 0 ]
-    commit_line "帳は直していません (= "      # 帳直: two
+    commit_line "ive 接続の状態を見る手順"
+    scan_last
+    [ "$status" -eq 1 ]
+}
+
+@test "corpus: fourteen copied characters of kana and signs around a word or two pass, five that say what it is about are caught" {
+    printf '%s\n' "そのうえで、環境を作り直してから、もう一度やり直す" "台帳は直していません (= 確認済み)" >> "${CLIENT}/received/notes.md"
+    mk_repo other
+    commit_line "のうえで、環境を作り直してか"      # 環境作直: four
     scan_last
     [ "$status" -eq 0 ]
-    commit_line "環境を作り直してから表を"      # 環境作直表: five
+    commit_line "帳は直していません (= 確"      # 帳直確: three
+    scan_last
+    [ "$status" -eq 0 ]
+    commit_line "環境を作り直してから、もう一"      # 環境作直一: five
     scan_last
     [ "$status" -eq 1 ]
 }

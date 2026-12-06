@@ -183,10 +183,10 @@ sqlite_text = later("sqlite_text")
 # The word-list scan: what an outward role's name is checked with (outward_name_refusals).
 ANON_SCAN = Path(__file__).resolve().parents[1] / "words/anon-scan.sh"
 
-# How many consecutive characters count as copied. Twelve characters of
+# How many consecutive characters count as copied. Fourteen characters of
 # Japanese are a phrase; twelve of English are two common words ("machine with"),
 # so a run without any Japanese has to be much longer before it means anything.
-RUN = int(os.environ.get("GUARD_CORPUS_RUN", "12"))
+RUN = int(os.environ.get("GUARD_CORPUS_RUN", "14"))
 LATIN_RUN = int(os.environ.get("GUARD_CORPUS_LATIN_RUN", "40"))
 # How many consecutive whole lines of an area's code or data a sent file has to hold to be a hit.
 CODE_LINES = int(os.environ.get("GUARD_CORPUS_CODE_LINES", "2"))
@@ -196,7 +196,7 @@ JAPANESE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]")
 # ("README の見出し") counted, and a common phrase of six and six stopped a push.
 JAPANESE_SHARE = (2, 3)
 # A sent run counts as copied only when it carries this many characters that say what it is about: a
-# kanji, a katakana, a Latin letter or a digit. Twelve characters of kana and signs around a word or
+# kanji, a katakana, a Latin letter or a digit. Fourteen characters of kana and signs around a word or
 # two ("は直していません (= ") are how anyone ends a sentence, and an area's documents written by the
 # same agent hold them as often as its messages do: over 3919 lines an agent wrote outside every area,
 # the runs with four or fewer were all such endings but one pair of names, which its longer mentions
@@ -1028,7 +1028,7 @@ def fingerprints(text: str) -> set[int]:
 
 def line_print(line: str, kind: str = "line") -> int | None:
     """One print for a whole line of code ("line") or a row of data ("row"), long enough to mean
-    something on its own (the same bar as a run: 12 characters mostly Japanese, 40 otherwise).
+    something on its own (the same bar as a run: 14 characters mostly Japanese, 40 otherwise).
     Code is copied line by line, and printing every run of every line would hold hundreds of
     millions of values. The kinds are kept apart: a row is one hit, code takes CODE_LINES.
     A line with no letter and no digit in it (a banner of signs, an empty row) is no print, nor a
