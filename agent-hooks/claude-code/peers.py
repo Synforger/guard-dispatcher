@@ -269,7 +269,8 @@ def typed_in(to: str, sender: str) -> tuple[int, str]:
 def answers_only(text: str) -> bool:
     """Whether `text` is one approving phrase or one order phrase of orders.txt and nothing else, as a
     bare yes is: it holds no word of any document. A closing mark (not `?`, which asks) and the spaces
-    around it do not count; with no phrase in orders.txt nothing matches."""
+    around it do not count. With no orders.txt nothing matches; an orders.txt with no `+` line approves
+    with the built-in phrases (order.APPROVALS), as a yes to a held change does."""
     orders, _tails, _relays, _far, approvals = order.settings()
     return text.strip().rstrip(CLOSING_MARKS).strip() in {*orders, *approvals} - {""}
 

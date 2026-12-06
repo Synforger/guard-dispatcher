@@ -167,6 +167,13 @@ def file_of(words: list[str], here: str, fed: list[str] | None = None) -> Path |
     return _resolved(name, here)
 
 
+def is_written_by_command(file: Path | None, code: str) -> bool:
+    """Whether `code`, read from `file`, is a text the command line being judged puts there, not what
+    the disk holds in it: a script it writes and then runs is code written into the command. None of
+    the files (code read from several, or from none) is such."""
+    return file is not None and _disk_text(file) != code
+
+
 def kind_of(program: str) -> str | None:
     """The kind of code a program runs (a key of VALUED), from its name or path, or None."""
     name = os.path.basename(program)

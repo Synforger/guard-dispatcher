@@ -120,6 +120,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "git-hooks" / "_internal"))
 import agent_roots  # noqa: E402
 import agent_tooling  # noqa: E402
+import area_marks  # noqa: E402
 import area_roles  # noqa: E402
 import children  # noqa: E402
 import code_walks  # noqa: E402
@@ -1342,7 +1343,8 @@ def mentioned_paths(command: str, areas, cwd: str) -> list[Path]:
 def named_stretches(command: str, cwd: str, depth: int = 0, relative: bool = True) -> tuple[Said, ...]:
     """Each stretch that can name a file, of a Bash command (said) and of the code of a file it runs
     (ran_scripts): a shell script's as a command's, other code's as code written into the command,
-    but for its relative strings, which name a file only where its calls reach (walked_reads).
+    but for its relative strings, which name a file only where its calls reach (walked_reads); a script
+    the command writes and runs is code written into the command, and its strings are as a `-c` string's.
     Without `relative`, nothing the command itself writes names a file by a relative name: the code
     of a script of an agent's tools as that agent committed it (agent_tooling), which looks over
     where it is run. A file such a script runs is held to its own. A call of the hook reads each
@@ -1354,7 +1356,9 @@ def named_stretches(command: str, cwd: str, depth: int = 0, relative: bool = Tru
                 and agent_tooling.is_committed_script(file, code, guard_places.agents_folder())
             stretches += named_stretches(code, here, depth + 1, not committed)
         else:
-            stretches += [Said(stretch, here) for stretch, _ in literals(code, globs=True)]
+            written = script_files.is_written_by_command(file, code)
+            stretches += [Said(stretch, here, STRING_OF_CODE if whole and written else None)
+                          for stretch, whole in literals(code, globs=True)]
     return tuple(dict.fromkeys(stretches))
 
 
@@ -3603,6 +3607,100 @@ def area_words_refusal(tool: str, args: dict, cwd: str, areas) -> str | None:
     return None
 
 
+#: Programs that hand the files they are given to the program after them: the file such a program
+#: hands on is not in the line, so it is not read (`echo run.py | xargs python3`).
+HANDS_FILES_ON = frozenset({"xargs", "parallel"})
+
+
+def unread_interpreter(words: list[str], here: str, handed_on: bool) -> bool:
+    """Whether `words` run an interpreter's code that was not read (ran_scripts): a module run by its
+    name (`python3 -m pkg`), or code in a file that a program before it hands on (`handed_on`)."""
+    tool = os.path.basename(words[0]) if words else ""
+    if script_files.kind_of(tool) in (None, "shell") or script_files.ran_with_arguments(words, here):
+        return False
+    if any(flag in words[1:] for flag in code_flags(tool)):
+        return False        # the code is in the line: handed_code reads it
+    return handed_on or any(word.startswith("-m") for word in words[1:])
+
+
+def runs_unread_code(command: str, cwd: str, depth: int = 0) -> bool:
+    """Whether a command runs code of an interpreter that the guard could not read before the call: a
+    module run by its name (`python3 -m pkg`), a file `xargs` or `find -exec` hands to it. Where such
+    code writes cannot be told."""
+    written = spell_home(in_run_order(command))
+    line, _ = split_heredocs(written)
+    standing = Standing(cwd)
+    for words, _, _, ended_by in read_steps(line, written=written):
+        rest, lines, nested = program_words(words)
+        inside = [*lines, *map(shlex.join, nested)]
+        if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
+            here = standing.here
+            if unread_interpreter(rest, here, os.path.basename(words[0]) in HANDS_FILES_ON) \
+                    or any(unread_interpreter(inner, here, True) for inner in nested):
+                return True
+            if SHELL_CODE.fullmatch(os.path.basename(rest[0])):
+                inside += [rest[at + 1] for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
+        if depth < NESTED and any(runs_unread_code(code, standing.here, depth + 1) for code in inside):
+            return True
+        if ended_by == "(":
+            standing.open()
+        elif ended_by == ")":
+            standing.close()
+    return False
+
+
+def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]:
+    """The folders of areas that keep a word list of their own that this command may write text into,
+    for the check after the call (area_after): what code writes is made when it runs, and what a copy
+    writes is in a file the line only names, so the words are in no line the guard reads before. The
+    folders are those that hold a path the command names as written (write_targets), or a script writes
+    where its arguments say (script_argument_orders), and, when code writes where it does not say
+    (`open(os.environ["DEST"], "w")`, another language's code, code the guard did not read, a path made
+    of a shell variable), those that hold this session's work folder. A path in an agent's own folder,
+    its notes, is none of them. Where code is run, the folder of a file it names is looked at in full:
+    the code may write below it; for a copy only the folder it names. A folder of an area the session
+    may not read, inside one it reads, is not looked at (`skips`): what changes there is not named to
+    a session that may not read it."""
+    ran = ran_scripts_with_arguments(command, cwd)
+    run_codes = {code for _, code, _, _, _ in ran}
+    inline = [(program, code) for program, code, _ in handed_code(command, cwd) if code not in run_codes]
+    unread = runs_unread_code(command, cwd)
+    runs_code = bool(ran or inline or unread)
+    lists = guard_places.words_folder()
+    agents = guard_places.agents_folder()
+    # what the code writes where the words handed to it say is a target too (`python3 fix.py <path>`)
+    said = script_argument_orders(command, cwd, None, refuses=lambda path: bool(area_word_lists([path], areas)))[0] \
+        if ran else []
+    targets = [target for target in [*write_targets(command, cwd), *said]
+               if agents is None or not (target == agents or agents in target.parents)]
+    unknown = unread \
+        or any(not SHELL_CODE.fullmatch(program) and (
+            code_writes.python.writes_where_unknown(code, words) if program.startswith("python") else True)
+            for program, code, _, words, _ in ran) \
+        or any(code_writes.python.writes_where_unknown(code) if program.startswith("python") else True
+               for program, code in inline) \
+        or any(UNKNOWN.search(word) for _, _, _, words, _ in ran for word in words)
+    if not targets and not unknown:
+        return []
+    home = work_folder() if unknown else None
+    reachable = reach(areas)
+    marks = []
+    for name, folder in areas:
+        if not (words := lists / f"{name}.txt").is_file():
+            continue
+        walks = [(target, True) if path_checks.is_dir(target, untold=True) else (target.parent, runs_code)
+                 for target in targets if target == folder or folder in target.parents]
+        if home is not None and (home == folder or folder in home.parents):
+            walks.append((home, True))
+        if walks:
+            skips = tuple(inner for other, inner in areas if inner != folder and folder in inner.parents
+                          and reachable is not None and other not in reachable and other not in (EXEMPT, NO_AREA))
+            named = tuple(target for target in targets if (target == folder or folder in target.parents)
+                          and not path_checks.is_dir(target, untold=True))
+            marks.append(area_marks.AreaMark(name, str(folder), str(words), walks, skips, named))
+    return marks
+
+
 def has_head(repo: Path) -> bool:
     import subprocess
     return subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "-q", "HEAD"],
@@ -3885,6 +3983,29 @@ def marks_names() -> set[str]:
 
 
 MARKS_REWRITE = "removes or rewrites the entry guard's marks"
+HOOKS_REMOVED = "removes the guards' installed hooks"
+
+
+def guards_reached(command: str, cwd: str) -> str | None:
+    """Which of the guard's own places a command writes or removes by where its paths lead, not by how
+    they are spelled: MARKS_REWRITE, the switch, or HOOKS_REMOVED; None when it reaches none. The
+    lines of `bypass` read the spelling; a link to the folder of marks, or a name relative to the
+    folder the command stands in, spells none of them (`named_with_folders` gives each path as it
+    leads). The spelled and the led-to path are both held against the place. Only the command line is
+    read (at the depth where named_with_folders follows no file the line runs and no line inside it), as
+    the spellings are: every Bash call is judged so, and reading the code of each file a line runs costs
+    seconds for a large one."""
+    written, removed, _ = named_with_folders(command, cwd, NESTED)
+    folders = {*(Path(os.path.abspath(p)) for p in (STATE, GRANTS)), real(STATE), real(GRANTS)}
+    switches = {Path(os.path.abspath(OFF)), real(OFF)}
+    hooks = {real(Path.home() / ".git-hooks"), real(Path.home() / ".git-hooks" / "agent-hooks")}
+    for path in [*written, *removed]:
+        if path in folders or any(folder in path.parents for folder in folders):
+            return MARKS_REWRITE
+    for path in written:
+        if any(same_file(path, switch) for switch in switches):
+            return "switches the entry guard off"
+    return HOOKS_REMOVED if any(path in hooks for path in removed) else None
 
 
 def setting_area(path: Path) -> str | None:
@@ -4003,13 +4124,17 @@ def bypass(command: str, cwd: str, areas, depth: int = 0) -> str | None:
             return f"{program} code that runs git with {m.group(0)} (only Python's commands are read)"
     texts = command_texts(command)
     marks = "|".join(re.escape(name) for name in sorted(marks_names()))
-    if any(re.search(rf"\b(rm|mv|cp|truncate|tee|touch|ln)\b[^|;&]*(?:{marks})|>\s*\S*(?:{marks})", text)
-           for text in texts):
+    reached = guards_reached(command, cwd)
+    if reached == MARKS_REWRITE or any(
+            re.search(rf"\b(rm|mv|cp|truncate|tee|touch|ln)\b[^|;&]*(?:{marks})|>\s*\S*(?:{marks})", text)
+            for text in texts):
         return MARKS_REWRITE
-    if any(re.search(r"\b(mv|cp|tee|touch|ln|install)\b[^|;&]*agent-off|>\s*\S*agent-off", text) for text in texts):
+    if reached == "switches the entry guard off" or any(
+            re.search(r"\b(mv|cp|tee|touch|ln|install)\b[^|;&]*agent-off|>\s*\S*agent-off", text) for text in texts):
         return "switches the entry guard off"
-    if any(re.search(r"\b(rm|mv|unlink|ln)\b[^|;&]*\.git-hooks(/agent-hooks)?/?(\s|$|[;&|])", text) for text in texts):
-        return "removes the guards' installed hooks"
+    if reached == HOOKS_REMOVED or any(
+            re.search(r"\b(rm|mv|unlink|ln)\b[^|;&]*\.git-hooks(/agent-hooks)?/?(\s|$|[;&|])", text) for text in texts):
+        return HOOKS_REMOVED
     ordered_line = in_run_order(command)
     if config_writes_guard_key(ordered_line) and not writes_derived_scope(ordered_line, cwd):
         return "a git config that switches the hooks off"
@@ -4428,6 +4553,8 @@ def main() -> int:
     if areas and (why := area_words_refusal(tool, args, cwd, areas)):
         deny(why)
         return 0
+    if areas and tool == "Bash":
+        area_marks.leave(session, event.get("tool_use_id"), code_write_marks(args.get("command", ""), cwd, areas))
 
     if tool == "Bash" and ticket_places.lists_every_place(args.get("command", "")):
         deny("area-guard: `peers.py --places` without `--session` prints the folder of every area's tickets, "
