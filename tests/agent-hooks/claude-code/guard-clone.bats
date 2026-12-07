@@ -88,7 +88,7 @@ refused_as_clone() { denied && [[ "${output}" == *"written only by the guard's o
     agent Write file_path "${WT}/new.py"; passed
 }
 
-@test "guard clone: a git that changes the clone's tree, index, refs or settings is refused" {
+@test "guard clone: a git that changes the clone's tree, index or refs is refused" {
     local c
     for c in "git -C ${G} checkout FETCH_HEAD -- a.txt" "git -C ${G} restore --source=FETCH_HEAD a.txt" \
              "git -C ${G} pull /tmp/x develop" "git -C ${G} fetch /tmp/x develop:refs/remotes/origin/develop" \
@@ -99,8 +99,15 @@ refused_as_clone() { denied && [[ "${output}" == *"written only by the guard's o
              "git -C ${G} merge --ff-only other" "git -C ${G} branch trial" "git -C ${G} branch -D feature" \
              "git -C ${G} stash" "git -C ${G} stash pop" "git -C ${G} clean -fd" "git -C ${G} add -A" \
              "git -C ${G} config core.hooksPath /dev/null" "git -C ${G} config --unset core.bare" \
-             "git -C ${G} remote set-url origin /tmp/x" "git -C ${G} tag v1" "git -C ${G} rebase develop" \
-             "cd ${G} && git commit --allow-empty -m x" "cd ${G}/agent-hooks && git checkout -b trial" \
+             "git -C ${G} remote set-url origin /tmp/x" "git -C ${G} tag v1" "git -C ${G} rebase develop"; do
+        bash_in "${H}" "${c}"
+        refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: a git told to run in the clone by a folder, a git dir, a work tree or the environment is refused" {
+    local c
+    for c in "cd ${G} && git commit --allow-empty -m x" "cd ${G}/agent-hooks && git checkout -b trial" \
              "git --git-dir=${G}/.git update-ref refs/heads/x HEAD" "git --git-dir ${G}/.git commit --allow-empty -m x" \
              "git --git-dir=${G}/.git --work-tree=${G} checkout -- ." "GIT_DIR=${G}/.git git commit --allow-empty -m x" \
              "export GIT_WORK_TREE=${G}; git checkout -- ." "(cd ${G} && git reset --hard HEAD~1)" \
@@ -111,18 +118,26 @@ refused_as_clone() { denied && [[ "${output}" == *"written only by the guard's o
     done
 }
 
-@test "guard clone: the deployment's own git, and a git that only reads, pass in the clone" {
+@test "guard clone: the deployment's own git passes in the clone" {
     local c
     for c in "git -C ${G} fetch -q origin develop" "git -C ${G} fetch origin" "git -C ${G} fetch --quiet origin develop" \
              "git -C ${G} checkout -q -B develop origin/develop" "git -C ${G} checkout -B develop origin/develop" \
              "git -C ${G} reset --hard origin/develop" "git -C ${G} merge --ff-only origin/develop" \
-             "git -C ${G} status --porcelain" "git -C ${G} log --oneline origin/develop..develop" "git -C ${G} log -1 --format=%h" \
+             "git -C ${G} push origin develop" "git -C ${G} worktree list" \
+             "git -C ${G} worktree add -q -b other ${H}/tools/guard.worktrees/other"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: a git that only reads passes in the clone" {
+    local c
+    for c in "git -C ${G} status --porcelain" "git -C ${G} log --oneline origin/develop..develop" "git -C ${G} log -1 --format=%h" \
              "git -C ${G} diff" "git -C ${G} rev-parse HEAD" "git -C ${G} show HEAD" "git -C ${G} ls-files" \
              "git -C ${G} config --get remote.origin.url" "git -C ${G} config remote.origin.url" "git -C ${G} config --list" \
              "git -C ${G} branch --show-current" "git -C ${G} branch --list" "git -C ${G} branch -vv" "git -C ${G} tag --list" \
              "git -C ${G} stash list" "git -C ${G} remote -v" "git -C ${G} remote show origin" "git -C ${G} blame a.txt" \
-             "cd ${G} && git status" "git --git-dir=${G}/.git log -1" "git -C ${G} push origin develop" \
-             "git -C ${G} worktree list" "git -C ${G} worktree add -q -b other ${H}/tools/guard.worktrees/other"; do
+             "cd ${G} && git status" "git --git-dir=${G}/.git log -1"; do
         bash_in "${H}" "${c}"
         passed || { echo "refused: ${c}: ${output}"; return 1; }
     done
