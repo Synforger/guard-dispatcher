@@ -1,5 +1,0 @@
-# gcp: GNU cp under its Homebrew name
-names = ["gcp"]
-
-[[writes]]
-operand = "last"

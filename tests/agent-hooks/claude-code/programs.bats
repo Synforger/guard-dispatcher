@@ -58,10 +58,12 @@ ask() {
 
 @test "programs: the table answers what the readers ask of it" {
     ask "
-assert R.names_with('removes', operand='all') == {'rm', 'unlink', 'rmdir', 'shred', 'trash'}
+assert R.names_with('removes', operand='all') == {'rm', 'srm', 'unlink', 'rmdir', 'shred', 'trash'}
 assert R.words_of('find', 'runs_rest', 'option') == {'-exec', '-execdir', '-ok', '-okdir'}
 assert R.words_of('timeout', 'runs_rest', 'options_with_value') >= {'-s', '-k'}
 assert R.row('gtimeout') is R.row('timeout')
+assert R.row('gcp') is R.row('cp') and R.row('gmv') is R.row('mv')
+assert R.entries('gcp', 'walks') and R.entries('gmv', 'reads')
 assert R.calls_with(['walks'], language='python', descends=True) == {'os.walk', 'os.fwalk', 'shutil.copytree', 'shutil.make_archive'}
 assert R.row('nothing-of-the-kind') is None
 print('ok')"

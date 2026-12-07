@@ -5,4 +5,6 @@ names = ["ln"]
 operand = "last"
 
 [[writes]]
-fetch = true
+copies_content = true
+options_with_value = ["--suffix", "-S"]
+folder_options = ["--target-directory", "-t"]

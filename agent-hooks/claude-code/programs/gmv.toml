@@ -1,8 +1,0 @@
-# gmv: GNU mv under its Homebrew name
-names = ["gmv"]
-
-[[writes]]
-operand = "last"
-
-[[moves]]
-operand = "all_but_last"
