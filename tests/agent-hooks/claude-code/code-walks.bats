@@ -583,33 +583,47 @@ PY
 
 # --- a new temporary folder is a folder of no area -----------------------------
 
-@test "code walks: a new temporary folder the code makes is walked as one of no area, by every form that makes it" {
+# Every form in "$@" makes a new temporary folder, and every walk of it is one of no area.
+walks_of_fresh_folders_pass() {
     export TMPDIR="${H}/tmp"
     mkdir -p "${TMPDIR}"
     local made walking
-    for made in 'd = tempfile.mkdtemp(prefix="x-")' \
-                'd = tempfile.mkdtemp()' \
-                'd = tempfile.mkdtemp(".s", "p-", None)' \
-                'd = tempfile.gettempdir()' \
-                'd = tempfile.TemporaryDirectory(prefix="x-").name' \
-                'g = tempfile.TemporaryDirectory(suffix="-s"); d = g.name' \
-                'with tempfile.TemporaryDirectory(prefix="x-") as d: pass' \
-                'with open("f") as f, tempfile.TemporaryDirectory() as d: pass' \
-                'd = str(Path(tempfile.mkdtemp(prefix="x-")))' \
-                'd = os.path.join(tempfile.mkdtemp(prefix="x-"), "inner")' \
-                'd = tempfile.mkdtemp(dir=Path.home() / "work")' \
-                'from tempfile import mkdtemp; d = mkdtemp(prefix="x-")' \
-                'from tempfile import mkdtemp as make; d = make(prefix="x-")' \
-                'from tempfile import gettempdir; d = gettempdir()' \
-                'from tempfile import TemporaryDirectory
-with TemporaryDirectory() as d: pass' \
-                'import tempfile as tf; d = tf.mkdtemp(prefix="x-")'; do
+    for made in "$@"; do
         for walking in 'list(os.walk(d))' 'list(Path(d).rglob("*.md"))' 'list(Path(d).glob("*/*.md"))' \
                        'list(glob.glob(os.path.join(d, "**", "*.md"), recursive=True))'; do
             walks 'import tempfile' 'NAMED = Path.home() / "org"' "${made}" "${walking}"
             bash_in "python3 s.py"; passed || { echo "counted: ${made} then ${walking}"; return 1; }
         done
     done
+}
+
+@test "code walks: a new temporary folder mkdtemp or gettempdir gives is walked as one of no area" {
+    walks_of_fresh_folders_pass 'd = tempfile.mkdtemp(prefix="x-")' \
+                                'd = tempfile.mkdtemp()' \
+                                'd = tempfile.mkdtemp(".s", "p-", None)' \
+                                'd = tempfile.gettempdir()'
+}
+
+@test "code walks: a new temporary folder TemporaryDirectory gives is walked as one of no area" {
+    walks_of_fresh_folders_pass 'd = tempfile.TemporaryDirectory(prefix="x-").name' \
+                                'g = tempfile.TemporaryDirectory(suffix="-s"); d = g.name' \
+                                'with tempfile.TemporaryDirectory(prefix="x-") as d: pass' \
+                                'with open("f") as f, tempfile.TemporaryDirectory() as d: pass'
+}
+
+@test "code walks: a path made from a new temporary folder is walked as one of no area" {
+    walks_of_fresh_folders_pass 'd = str(Path(tempfile.mkdtemp(prefix="x-")))' \
+                                'd = os.path.join(tempfile.mkdtemp(prefix="x-"), "inner")' \
+                                'd = tempfile.mkdtemp(dir=Path.home() / "work")' \
+                                'import tempfile as tf; d = tf.mkdtemp(prefix="x-")'
+}
+
+@test "code walks: a new temporary folder made by a name imported from tempfile is walked as one of no area" {
+    walks_of_fresh_folders_pass 'from tempfile import mkdtemp; d = mkdtemp(prefix="x-")' \
+                                'from tempfile import mkdtemp as make; d = make(prefix="x-")' \
+                                'from tempfile import gettempdir; d = gettempdir()' \
+                                'from tempfile import TemporaryDirectory
+with TemporaryDirectory() as d: pass'
 }
 
 @test "code walks: a new temporary folder made in a folder of an area is walked as one in the area" {
