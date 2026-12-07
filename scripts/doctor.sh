@@ -94,6 +94,21 @@ check_global() {
     fi
 
     check_agent "${areas}"
+    check_local_names
+}
+
+# The names a proxy gives this machine's endpoints (local-names.txt) against what it serves now: a line
+# gone stale holds nothing, and a name served with no line reaches a blocked endpoint unblocked.
+check_local_names() {
+    local said rc
+    said="$(python3 "${GUARD_ROOT}/scripts/_internal/local_names_check.py")"
+    rc=$?
+    case "${rc}" in
+        3) ;;
+        0) printf '  %s✓%s %s\n' "${GRN}" "${NC}" "${said}" ;;
+        *) printf '%s\n' "${said}" | while IFS= read -r line; do printf '  %s✗%s %s\n' "${RED}" "${NC}" "${line}"; done
+           findings=$((findings + 1)) ;;
+    esac
 }
 
 # The copy of what the entry guard runs inside (install.sh lays it out of the clone). A clone that

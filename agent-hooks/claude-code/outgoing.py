@@ -100,6 +100,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import apple_events  # noqa: E402
 import calls  # noqa: E402
 import code_writes  # noqa: E402
+import connected  # noqa: E402
 import curl_options  # noqa: E402
 import destination_words  # noqa: E402
 import local_names  # noqa: E402
@@ -213,6 +214,13 @@ def places_of(word: str, send_scan: Path, *, globbing: bool = False) -> list[str
     return list(dict.fromkeys(names))
 
 
+def addresses_of(word: str, *, globbing: bool) -> list[str]:
+    """The addresses a word stands for: with `globbing`, those curl expands it to as far as they can be
+    listed, else the word as it is written."""
+    expansion = destination_words.expand(word) if globbing else None
+    return expansion.urls if expansion else [word]
+
+
 def names_of(url: str, send_scan: Path) -> list[str]:
     """The destination names of one address, one for each way its host reads."""
     if name := blocked_here(url, send_scan):
@@ -237,6 +245,12 @@ def blocked_here(url: str, send_scan: Path) -> str | None:
         return next((name for name in candidates if judged.where(name) == judged.BLOCK), None)
     except judged.Broken:
         return candidates[0]        # the check then refuses it for the file that cannot be read
+
+
+def blocked_connections(tool: str, words: list[str], command: str, urls: list[str], send_scan: Path) -> list[str]:
+    """The names a line blocks, of where a call is told to connect other than its addresses (connected)."""
+    return list(dict.fromkeys(name for address in connected.addresses(tool, words, command, urls)
+                              if (name := blocked_here(address, send_scan))))
 
 
 @functools.cache
@@ -671,6 +685,11 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list[
             (True,) if not patterns_off else (True, False)
         places = list(dict.fromkeys(name for u in urls for globbing in readings
                                     for name in places_of(u, send_scan, globbing=globbing)))
+        # The paths a call told to connect elsewhere asks for are those of its addresses as curl expands them.
+        expanded = [address for u in urls for globbing in readings
+                    for address in addresses_of(u, globbing=globbing)]
+        places += [name for name in blocked_connections(tool, words, command, expanded, send_scan)
+                   if name not in places]
         # A POST whose path reads (a search, a query) to a service out of this machine: its body
         # and its URL still reach the service and are scanned, but it changes nothing there. An
         # endpoint of this machine is an action here whatever its path says.
@@ -696,7 +715,9 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list[
 # curl body: the text it carries, the files it uploads (a folder counts as a file that cannot be
 # scanned), and its standard input.
 
-SOCKET_ADDRESS = re.compile(r"(?i)^(tcp|tcp4|tcp6|udp|udp4|udp6|ssl|openssl|sctp)[\w-]*:([^:,]+)")
+SOCKET_ADDRESS = re.compile(r"(?i)^(tcp|tcp4|tcp6|udp|udp4|udp6|ssl|openssl|sctp)[\w-]*:(\[[^\]/]*:[^\]/]*\]|[^:,]+)")
+# An IPv6 host as scp, rsync and sftp take it, its colons in brackets (the brackets kept: see copy_sends).
+BRACKETED_ADDRESS = re.compile(r"^(?:[^@/\[]*@)?(\[[^\]/]*:[^\]/]*\])")
 
 
 def valued_letters(tool: str) -> frozenset[str]:
@@ -893,6 +914,9 @@ def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Pa
         return [Send(UNREAD, "\n".join(texts), unreadable, unknown or MACHINE_UNKNOWN)]
     # The path it lands at decides where it sits when a root on that machine holds it (send-scan)
     landing = remote_path(paths[-1])
+    if bracketed := BRACKETED_ADDRESS.match(paths[-1]):
+        # its colons are not the one before a path: the whole address is the machine, and no root is named so
+        host, landing = bracketed.group(1), None
     return [Send(f"host:{host}:{landing}" if landing else f"host:{host}", "\n".join(texts), unreadable, unknown)]
 
 
@@ -964,7 +988,7 @@ def osascript_sends(words: list[str], stdin, command: str, folder: CommandFolder
     return [Send(f"app:{name}", code, []) for name in apple_events.applications(code)]
 
 
-def http_sends(words: list[str], stdin, folder: CommandFolder, send_scan: Path) -> list[Send]:
+def http_sends(words: list[str], stdin, folder: CommandFolder, send_scan: Path, command: str = "") -> list[Send]:
     """HTTPie (`http` / `https` / `xh`): the request items after the URL, and standard input."""
     options, positional = split_options(words, valued_letters("http"), valued_long("http"))
     if positional and positional[0].isupper():
@@ -974,7 +998,10 @@ def http_sends(words: list[str], stdin, folder: CommandFolder, send_scan: Path) 
     if not positional:
         return []
     url, items = positional[0], positional[1:]
-    places = places_of(f"http://localhost{url}" if url.startswith(":") else url, send_scan)
+    url_read = f"http://localhost{url}" if url.startswith(":") else url
+    places = places_of(url_read, send_scan)
+    places += [name for name in blocked_connections("http", words, command, [url_read], send_scan)
+               if name not in places]
     texts, unreadable, unknown_file = [], [], None
     for item in items:
         m = re.match(r"^([^=:@]*)(:=@|=@|@|:=|==|=|:)(.*)$", item)
@@ -1303,7 +1330,7 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list
         elif tool in ("mail", "mailx", "sendmail"):
             out += mail_sends(tool, args, stdin, folder, send_scan)
         elif tool in ("http", "https", "xh", "xhs"):
-            out += http_sends(args, stdin, folder, send_scan)
+            out += http_sends(args, stdin, folder, send_scan, command)
         elif tool in ("aws", "gcloud", "gsutil", "rclone"):
             out += bucket_sends(tool, words, stdin, folder, send_scan)
             if tool == "rclone":
@@ -1315,7 +1342,8 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list
         elif tool == "tmux":
             out += tmux_sends(args)
         elif tool == "sftp":
-            hosts = [p.rsplit("@", 1)[-1].split(":", 1)[0] for p in split_options(args, valued_letters("scp"))[1]]
+            hosts = [m.group(1) if (m := BRACKETED_ADDRESS.match(p)) else p.rsplit("@", 1)[-1].split(":", 1)[0]
+                     for p in split_options(args, valued_letters("scp"))[1]]
             out += [Send(f"host:{h}", "", [], "sftp takes its commands as it runs") for h in hosts[:1]]
         elif tool == "osascript":
             out += osascript_sends(args, stdin, command, folder, send_scan)

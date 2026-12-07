@@ -25,6 +25,10 @@ On a `repo:` line `order` means something else: a push that rewrites that reposi
 operator's approval, shown in a ```guard block; every other push goes as before. Both entry points
 see it: area-guard.py before the command runs, and the pre-push hook for a force it did not see.
 
+A host written as a number (a decimal IPv4 address, an IPv6 one in any spelling) is also read as
+the address it is, and so is a `host:` line written as one. That reading only blocks: where the
+first line naming the address is a `block`, the send is blocked; it never places a send in an area.
+
 A destination no line names is undeclared and passes unscanned: the guard stops what it knows
 leaves an area, and a server or a service at work (a build machine, an internal API) is not
 stopped for being unlisted. What publishes to the internet or to a personal account is outside
@@ -82,6 +86,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "_common"))
 import guard_places  # noqa: E402
+import host_numbers  # noqa: E402
 
 DESTINATIONS = guard_places.setting("destinations.txt")
 CORPUS = HERE.parent / "corpus/corpus-scan.py"
@@ -222,12 +227,22 @@ def remote_place(name: str) -> tuple[str, str | None]:
 def find(name: str) -> tuple[str, bool]:
     """(where name sits, whether its sends need the operator's order): the first line that matches.
     A path on another machine sits in the area of the root holding it; its order, and where a path
-    in no root sits, come from the machine's own line (`host:<host>`)."""
-    name, area = remote_place(name)
+    in no root sits, come from the machine's own line (`host:<host>`). What that leaves open is
+    blocked when the address the name is a spelling of is (blocked_by_number)."""
+    machine, area = remote_place(name)
+    lines = rules() + DEFAULTS
+    target, ordered = first_line(machine, lines)
     if area is not None:
-        return area, find(name)[1]
+        return area, ordered
+    if target != BLOCK and blocked_by_number(name, lines):
+        return BLOCK, False
+    return target, ordered
+
+
+def first_line(name: str, lines: list[tuple[str, str, bool]]) -> tuple[str, bool]:
+    """What the first line matching name as it is written says."""
     kind = next((k for k in ON_THIS_MACHINE if name.lower().startswith(k)), None)
-    for pattern, target, ordered in rules() + DEFAULTS:
+    for pattern, target, ordered in lines:
         if kind and not pattern.lower().startswith(kind):
             continue
         if fnmatch.fnmatchcase(name.lower(), pattern.lower()):
@@ -235,10 +250,26 @@ def find(name: str) -> tuple[str, bool]:
     return UNDECLARED, False
 
 
+def blocked_by_number(name: str, lines: list[tuple[str, str, bool]]) -> bool:
+    """Whether a name is a spelling of an address whose first line is a block (host_numbers)."""
+    if not name.lower().startswith(HOST):
+        return False
+
+    def names_it(pattern: str, number) -> bool:
+        if pattern.lower().startswith(HOST):
+            return host_numbers.matches(pattern[len(HOST):], number)
+        return fnmatch.fnmatchcase(f"{HOST}{number}", pattern.lower())
+
+    return any(next((target for pattern, target, _ in lines if names_it(pattern, number)), None) == BLOCK
+               for number in host_numbers.of_destination(name[len(HOST):]))
+
+
 def host_named(name: str) -> bool:
     """Whether a `host:` line names this host (`host:<host>`). A fetch is named by the host it
     reads only then: a line for every destination (`*`) or for the tool itself does not move it."""
-    return any(p.lower().startswith(HOST) and fnmatch.fnmatchcase(name.lower(), p.lower()) for p, _, _ in rules())
+    lines = rules()
+    return any(p.lower().startswith(HOST) and fnmatch.fnmatchcase(name.lower(), p.lower()) for p, _, _ in lines) \
+        or blocked_by_number(name, lines)
 
 
 def where(name: str) -> str:
