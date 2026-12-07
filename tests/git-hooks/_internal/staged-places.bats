@@ -126,6 +126,32 @@ stage() {
     [[ "$output" == *"projects/beta/picture.md lies in another tab's work folder"* ]]
 }
 
+@test "staged places: in a tree of orgs, each tier's tab commits its own folder, and another tier's or a tab beside stops it" {
+    # The agent's tree with orgs: an org, its projects and their subprojects, beside the root projects/ another agent keeps.
+    mkdir -p orgs/acme/projects/dev/subprojects/one orgs/acme/projects/dev/subprojects/two \
+        orgs/home/projects/tools projects/other
+    printf '%s\n' "${REPO}/projects/*" "${REPO}/projects/*/**/subprojects/*" "${REPO}/orgs/*" \
+        "${REPO}/orgs/*/projects/*" "${REPO}/orgs/*/projects/*/**/subprojects/*" > "${GUARD_CONFIG_DIR}/work-folders.txt"
+    local folder
+    for folder in orgs/acme orgs/acme/projects/dev orgs/acme/projects/dev/subprojects/one orgs/home/projects/tools \
+                  projects/other; do
+        export GUARD_WORK_FOLDER="${REPO}/${folder}"
+        stage "${folder}/notes.md"
+        commit
+        [ "$status" -eq 0 ] || { echo "refused in ${folder}: ${output}"; return 1; }
+    done
+    export GUARD_WORK_FOLDER="${REPO}/orgs/acme/projects/dev/subprojects/one"
+    stage orgs/acme/projects/dev/subprojects/two/memo.md
+    commit
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"memo.md lies in another tab's work folder ${REPO}/orgs/acme/projects/dev/subprojects/two"* ]]
+    git reset -q
+    stage orgs/acme/vision.md
+    commit
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"orgs/acme/vision.md lies in the work folder ${REPO}/orgs/acme, a tier above or below"* ]]
+}
+
 @test "staged places: in another worktree of the repository, the session's folder is the same place there" {
     local base
     base="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)/agent"

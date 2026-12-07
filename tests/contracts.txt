@@ -27,6 +27,7 @@
 # --- shared readers ---
 _common/guard_places.py                     | tests/_common/places.bats                                   | The guard finds its settings, marks and caches in the platform's folders, or in the standard places when there is no platform.
 _common/shell_commands.py                   | tests/_common/shell_commands.bats                           | A command line is read as the shell runs it: each simple command, past what runs it, with the quotes the shell takes away.
+_common/shell_tree.py                       | tests/_common/shell_tree.bats                               | A command line is read into the steps of its syntax tree as bash runs it, and a line with no tree is refused saying why: no shfmt, no answer in time, or not bash.
 
 # --- the agent's entry guard ---
 agent-hooks/claude-code/area-guard.py       | tests/agent-hooks/claude-code/area-guard.bats               | A session that read inside an area writes, commits, pushes and sends only where that area may go, and no session switches the guards off or around.
@@ -51,6 +52,7 @@ agent-hooks/claude-code/outgoing.py         | tests/agent-hooks/claude-code/outg
 agent-hooks/claude-code/peers.py            | tests/agent-hooks/claude-code/peers.bats                    | A message to another session is judged by where that session has read; a local endpoint or a tmux session is reached only through a line that names it.
 agent-hooks/claude-code/area-guard.py       | tests/agent-hooks/claude-code/reach.bats                    | `area-guard.py reach` prints the areas a session of a work folder may read inside, one per line.
 agent-hooks/claude-code/calls/call_reading.py | tests/agent-hooks/claude-code/script-files.bats             | A file of code a command hands to a program is read as that code written into the command, by every reader.
+agent-hooks/claude-code/code_writes/python.py | tests/agent-hooks/claude-code/python-reader.bats | A file of Python is read for what it writes through names, sums and words however long or deep they run, and the ordinary shapes of code write nothing.
 agent-hooks/claude-code/code_walks.py      | tests/agent-hooks/claude-code/code-walks.bats               | A folder the Python code of a command walks under is read as every file under it, the areas inside it and the conversation records included.
 agent-hooks/claude-code/nested_listings.py | tests/agent-hooks/claude-code/code-walks.bats               | Python code that points a listing at what a listing gave walks the folders it starts from, whatever it does with what it finds.
 agent-hooks/claude-code/agent_tooling.py   | tests/agent-hooks/claude-code/agent-tooling.bats            | The folder a script is run in, walked by itself or named from it, is read, but for a script of an agent's tools as its git committed it.
@@ -87,3 +89,4 @@ scripts/install.sh                          | tests/scripts/install.bats        
 scripts/self-test.sh                        | tests/scripts/self-test.bats                                | self-test.sh exits 1, naming the call form, when the checkout's entry guard raises, hangs or answers with what is not JSON, and leaves no mark.
 scripts/hook-verdicts.sh                    | tests/scripts/hook-verdicts.bats                            | `hook-verdicts.sh` prints each command's verdict under a fixed trial session id with the kind of its reason (area, records, settings) and never the reason, and stops when the guard's sentences that tell the kinds are gone.
 agent-hooks/claude-code/area-guard.py       | tests/agent-hooks/claude-code/guard-clone.bats              | The guard's deployed clone is written, and changed by git, only by the guard's own deployment: every other write, removal and git change in it is refused, with a mark or none; its reads and the deployment's own git pass.
+scripts/tree-parallel.sh                    | tests/scripts/tree-parallel.bats                            | `tree-parallel.sh` keeps each command the guard's reader and the tree reader read differently as an HMAC under the machine's key, its length and its kinds, never its text, and reads only the calls after its last run.

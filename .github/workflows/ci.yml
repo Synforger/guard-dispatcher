@@ -4,9 +4,16 @@ name: CI
 # Taskfile / .tooling and run offline; this workflow only gives GitHub
 # a trigger to run the same `task ci` on pull requests, so external
 # contributors get a status check without owning the guard machinery.
+# A push to the repository's base branch (`base_branch` of .tooling/repo/repo-choices.yaml) runs the same
+# `task ci` with TEST_SELECT=all, so every test runs once after each merge, whatever a pull request selected.
+# With `ci_shards: N` above 1 the gates run as N jobs, each with TEST_SHARD=<k>/<N>: the bats runner runs the k-th
+# of N shards of the selected test files, and the checks that are no test run in every job.
 #
 # Distributed by the template: change it in the template repository. What a
-# repository needs installed goes into .github/actions/setup/action.yml.
+# repository needs installed goes into .github/actions/setup/action.yml, and the
+# runner of the gates and their count of shards into .tooling/repo/repo-choices.yaml. The job that reads
+# those choices checks out nothing else, so it reads the lines with shell in place;
+# `task pr:create` reads `base_branch` the same way.
 #
 # Visibility guard: public-repo runner minutes are free; on a private
 # repository this workflow refuses to run so it can never consume the
@@ -14,20 +21,90 @@ name: CI
 
 on:
   pull_request:
+  push:
   workflow_dispatch:
 
+# A run after a push to the base branch is the record of that merge: the next push does not cancel it.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:
   contents: read
 
 jobs:
-  gates:
+  # `runs-on` is decided before a job starts, so a job of its own reads the repository's choice.
+  choices:
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ci_runner: ${{ steps.read.outputs.ci_runner }}
+      base_branch: ${{ steps.base.outputs.base_branch }}
+      ci_shards: ${{ steps.shards.outputs.ci_shards }}
+      shards: ${{ steps.shards.outputs.shards }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: .tooling/repo/repo-choices.yaml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Read the runner of the gates
+        id: read
+        run: |
+          file=.tooling/repo/repo-choices.yaml
+          runner=ubuntu-latest
+          if line="$(grep '^ci_runner:' "${file}" 2>/dev/null)"; then
+            runner="$(printf '%s\n' "${line}" \
+              | sed -nE "s/^ci_runner:[[:space:]]*[\"']?([A-Za-z0-9._-]+)[\"']?[[:space:]]*(#.*)?$/\1/p")"
+            case "${runner}" in
+              ''|*[[:space:]]*) echo "::error file=${file}::ci_runner is not one runner label: ${line}"; exit 1 ;;
+            esac
+          fi
+          echo "ci_runner=${runner}" >> "${GITHUB_OUTPUT}"
+      - name: Read the base branch
+        id: base
+        run: |
+          file=.tooling/repo/repo-choices.yaml
+          base=develop
+          if line="$(grep '^base_branch:' "${file}" 2>/dev/null)"; then
+            base="$(printf '%s\n' "${line}" \
+              | sed -nE "s/^base_branch:[[:space:]]*[\"']?([^\"'#[:space:]]+)[\"']?[[:space:]]*(#.*)?$/\1/p")"
+            case "${base}" in
+              ''|*[[:space:]]*) echo "::error file=${file}::base_branch is not one branch name: ${line}"; exit 1 ;;
+            esac
+          fi
+          echo "base_branch=${base}" >> "${GITHUB_OUTPUT}"
+      - name: Read the count of shards
+        id: shards
+        run: |
+          file=.tooling/repo/repo-choices.yaml
+          count=1
+          if line="$(grep '^ci_shards:' "${file}" 2>/dev/null)"; then
+            count="$(printf '%s\n' "${line}" \
+              | sed -nE "s/^ci_shards:[[:space:]]*[\"']?([0-9]+)[\"']?[[:space:]]*(#.*)?$/\1/p")"
+            case "${count}" in
+              [1-9]|1[0-9]|20) ;;
+              *) echo "::error file=${file}::ci_shards is not a whole number from 1 to 20: ${line}"; exit 1 ;;
+            esac
+          fi
+          list=1 shard=1
+          while [ "${shard}" -lt "${count}" ]; do shard=$((shard + 1)); list="${list},${shard}"; done
+          echo "ci_shards=${count}" >> "${GITHUB_OUTPUT}"
+          echo "shards=[${list}]" >> "${GITHUB_OUTPUT}"
+
+  gates:
+    needs: choices
+    # A push runs the gates only on the base branch.
+    if: ${{ !github.event.repository.private && (github.event_name != 'push' || github.ref_name == needs.choices.outputs.base_branch) }}
+    # One job keeps the name `gates`; N jobs are `gates (k/N)`, each a check of its own.
+    name: ${{ needs.choices.outputs.ci_shards == '1' && 'gates' || format('gates ({0}/{1})', matrix.shard, needs.choices.outputs.ci_shards) }}
+    runs-on: ${{ needs.choices.outputs.ci_runner }}
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.choices.outputs.shards) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -37,16 +114,37 @@ jobs:
       - name: Install go-task
         env:
           TASK_VERSION: v3.54.0
-          TASK_SHA256: 680859dbb4d881a9c72d4d9a8f510825450849af8567deacd7302c01124416fb
         run: |
+          case "${RUNNER_OS}-${RUNNER_ARCH}" in
+            Linux-X64)
+              platform=linux_amd64
+              checksum=680859dbb4d881a9c72d4d9a8f510825450849af8567deacd7302c01124416fb ;;
+            Linux-ARM64)
+              platform=linux_arm64
+              checksum=d7189d439d4a6058e39e1b2acd7c8b27acd4856691b408f23b242e4294e1df5b ;;
+            macOS-ARM64)
+              platform=darwin_arm64
+              checksum=12a69fcf37bb8d5bc9150c44f9a936775b73e59ff044c2c245232f198c135637 ;;
+            macOS-X64)
+              platform=darwin_amd64
+              checksum=0543b0844a725814c0412d3f4bed12873ce9ed0da207b15775f63a97d734aac0 ;;
+            *) echo "::error::no pinned go-task archive for a ${RUNNER_OS} ${RUNNER_ARCH} runner"; exit 1 ;;
+          esac
           curl --fail --silent --show-error --location --retry 5 --retry-all-errors --output task.tar.gz \
-            "https://github.com/go-task/task/releases/download/${TASK_VERSION}/task_linux_amd64.tar.gz"
-          echo "${TASK_SHA256}  task.tar.gz" | sha256sum --check -
-          sudo tar --extract --gzip --file task.tar.gz --directory /usr/local/bin task
+            "https://github.com/go-task/task/releases/download/${TASK_VERSION}/task_${platform}.tar.gz"
+          echo "${checksum}  task.tar.gz" | shasum -a 256 --check -
+          mkdir -p "${RUNNER_TEMP}/bin"
+          tar -xzf task.tar.gz -C "${RUNNER_TEMP}/bin" task
+          echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
           rm task.tar.gz
       - name: Set up the repository's tools and dependencies
         uses: ./.github/actions/setup
       - name: Check the template's files
         run: python3 .tooling/template/check_drift.py
       - name: Run the local gate suite
+        env:
+          # After a push to the base branch every test runs; for a pull request the tests a change needs.
+          TEST_SELECT: ${{ github.event_name == 'push' && 'all' || '' }}
+          # The k-th of N shards of the selected tests; empty with one job, which runs them all.
+          TEST_SHARD: ${{ needs.choices.outputs.ci_shards != '1' && format('{0}/{1}', matrix.shard, needs.choices.outputs.ci_shards) || '' }}
         run: task ci

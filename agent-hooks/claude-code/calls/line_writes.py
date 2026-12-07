@@ -277,21 +277,48 @@ def _operands(program: str, args: list[Word]) -> list[Word]:
 
 def _copied(program: str, args: list[Word], operands: list[Word], place: _Place, values: dict[str, str],
             out: Writes) -> None:
-    """A copy puts each source's content at the destination (the last operand; under it when it is a folder)."""
-    if len(operands) < 2 or any(a in registry.words_of(program, "writes", "folder_options") or a.startswith("--target-directory=") for a in args):
+    """A copy puts each source's content at the destination (the last operand; under it when it is a folder).
+    A symbolic link reads its source from the folder the link stands in, as the system resolves it; it takes
+    the folder a `-t` option names too."""
+    folder_options = registry.words_of(program, "writes", "folder_options")
+    symbolic = _is_symbolic(program, args)
+    named = _target_folder(args, folder_options) if symbolic else None
+    if named is not None:
+        destination_name, sources = named[0], _operands(program, named[1])
+    elif len(operands) < 2 or any(a in folder_options or a.startswith("--target-directory=") for a in args):
         out.unread.extend((program, path) for name in operands[-1:] if (path := _real(name, place.here, values)))
         return
-    destination = _real(operands[-1], place.here, values)
+    else:
+        destination_name, sources = operands[-1], operands[:-1]
+    destination = _real(destination_name, place.here, values)
     if destination is None:
         return
-    folder = os.path.isdir(destination) or operands[-1].endswith("/")
-    for name in operands[:-1]:
-        source = _real(name, place.here, values)
+    folder = named is not None or os.path.isdir(destination) or destination_name.endswith("/")
+    link_folder = destination if folder else os.path.dirname(destination)
+    for name in sources:
+        source = _real(name, link_folder if symbolic else place.here, values)
         if source is None:
             out.unread.append((program, destination))
             continue
         target = os.path.join(destination, os.path.basename(source)) if folder else destination
         out.copies.setdefault(target, []).append(source)
+
+
+def _is_symbolic(program: str, args: list[Word]) -> bool:
+    """Whether the command makes symbolic links (`ln -s`, `-sf`, `--symbolic`), whose source is read from the link's folder."""
+    letters = registry.letters_of(program, "writes", "symbolic_letters")
+    long_options = registry.words_of(program, "writes", "symbolic_long")
+    return any(a in long_options or (re.fullmatch(r"-[A-Za-z]+", a) and letters & set(a[1:])) for a in args)
+
+
+def _target_folder(args: list[Word], options: frozenset[str]) -> tuple[str, list[Word]] | None:
+    """The folder a `-t` / `--target-directory` option names, with the words that are left; None when none does."""
+    for at, word in enumerate(args):
+        if word in options and at + 1 < len(args):
+            return args[at + 1], args[:at] + args[at + 2:]
+        if word.startswith("--target-directory="):
+            return word.partition("=")[2], args[:at] + args[at + 1:]
+    return None
 
 
 def _real(name: str, here: str, values: dict[str, str]) -> str | None:
