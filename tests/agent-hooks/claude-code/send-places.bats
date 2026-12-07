@@ -214,6 +214,23 @@ pick_script() {
     done
 }
 
+@test "send places: a path that leaves a folder mktemp makes by .. is a place not told" {
+    export TMPDIR="${H}/tmp"
+    local c
+    for c in 'T=$(mktemp -d); git -C "$T/../../repos/tool" commit -m x' \
+             'T=$(mktemp -d); cd "$T/../../repos/tool" && git commit -m x' \
+             'T=$(mktemp -d); R="$T/sub/../../../repos/tool"; git -C "$R" commit -m x' \
+             'T=$(mktemp -d -t guard); git -C "${T}/../../repos/tool" commit -m x'; do
+        bash_in "${TOOL}" "${c}"
+        unread || { echo "judged where the .. lands: ${c}: ${output}"; return 1; }
+    done
+    # any `..` after the folder's name counts, one that comes back down too; one before it is as ever
+    bash_in "${TOOL}" 'T=$(mktemp -d); git -C "$T/a/../r" commit -m x'
+    unread
+    bash_in "${TOOL}" 'git -C "'"${H}"'/tmp/../repos/tool" commit -m x'
+    passed
+}
+
 @test "send places: a push from a folder mktemp makes, and a commit in a file it makes, stay unknown until they run" {
     export TMPDIR="${H}/tmp"
     local c

@@ -989,6 +989,24 @@ cat ${c}/received/memo.md" "[ -d ${c} ] && cat ${c}/received/memo.md" "[ -d ${c}
     denied
 }
 
+@test "area-guard: a path that goes up by .. from a variable names the folder it comes down to" {
+    local c
+    for c in 'T=$(mktemp -d); grep -r x "$T/../../../../../../../..'"${CASE}"'/received"' \
+             'T=$(mktemp -d); cat "$T/../../../../../../../..'"${CASE}"'/received/memo.md"' \
+             'D=/tmp/q; grep -r x "${D}/../../../../../../../..'"${CASE}"'/received"' \
+             'tar -C "$T/../../../../../../../..'"${CASE}"'/received" -cf /dev/null .' \
+             'cp --target-directory=$T/../../../../../../../..'"${CASE}"'/received /dev/null' ; do
+        rm -rf "${AREA_GUARD_STATE}"
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+        [ "$(jq -c .areas "${AREA_GUARD_STATE}/s1.json" 2>/dev/null)" = '["client"]' ] || { echo "not marked: ${c}"; return 1; }
+    done
+    # a variable alone, or with a name under it, names nothing
+    rm -rf "${AREA_GUARD_STATE}"
+    bash_in "${H}" 'T=$(mktemp -d); grep -r x "$T/sub/a.txt"'
+    [ ! -e "${AREA_GUARD_STATE}/s1.json" ]
+}
+
 @test "area-guard: a lone check run from inside an area still marks by its folder" {
     bash_in "${CASE}" "test -d received"
     write_to "${PERSONAL}/a.py"; denied

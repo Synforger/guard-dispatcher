@@ -653,8 +653,10 @@ def brace_expanded(word: str) -> list[str]:
 
 # Where a path begins when a stretch of a command names it by itself: at the start of the stretch,
 # or after what joins it to an option, a variable, a remote or an upload (`--file=/a`, `A=/a:/b`,
-# `host:/a`, `-d @/a`), a short flag (`-C/a`), a file mode (`</a`) or `file://`.
-STANDS = re.compile(r"(?:^|[=:,@]|^-\w|^[<>|+]+|^file://)(?=/)")
+# `host:/a`, `-d @/a`), a short flag (`-C/a`), a file mode (`</a`) or `file://`. A variable whose value is
+# not told, and `..` after it, go up to wherever the value lies: what follows is a path from the root
+# for as many `..` as the folder is deep (`"$T/../../../../a/b"`), so it is named as one.
+STANDS = re.compile(r"(?:^|[=:,@]|^-\w|^[<>|+]+|^file://|(?:^|[=:,@])\$\{?[A-Za-z_]\w*\}?(?:/\.\.)+)(?=/)")
 
 
 def standing(stretch: str) -> list[str]:
@@ -2816,6 +2818,19 @@ UNQUOTED_MKTEMP = re.compile(r"(?<![\w\"'])([A-Za-z_][A-Za-z0-9_]*=)(\$\(\s*mkte
 MKTEMP_WORD = re.compile(r"\$\(\s*(mktemp\b[^()`$]*)\)|`\s*(mktemp\b[^()`$]*)`")
 
 
+#: The name `fresh_folder` gives a folder mktemp makes: the random part of the real name is not known.
+FRESH_FOLDER_NAME = "mktemp.XXXXXX"
+
+
+def leaves_fresh_folder(path: str) -> bool:
+    """Whether a path goes by a `..` after the name `fresh_folder` gives a new folder. The folder is not
+    there when the command is read and the place it will lie in is a guess (`$TMPDIR` may be set by the
+    command itself), so what the `..` reaches is not told."""
+    names = path.split("/")
+    at = next((at for at, name in enumerate(names) if name == FRESH_FOLDER_NAME), len(names))
+    return ".." in names[at + 1:]
+
+
 def fresh_folder(value: str) -> str | None:
     """The folder a variable set to `$(mktemp -d ...)` names, as a path in the folder mktemp makes it in
     (the template's folder, `-p`/`--tmpdir`, else `$TMPDIR`), or None when the value is not that. The
@@ -2847,7 +2862,7 @@ def fresh_folder(value: str) -> str | None:
         parent = os.path.dirname(templates[-1])
     if UNKNOWN.search(parent):
         return None
-    return str(Path(os.path.expanduser(parent)) / "mktemp.XXXXXX")
+    return str(Path(os.path.expanduser(parent)) / FRESH_FOLDER_NAME)
 
 
 @functools.lru_cache(maxsize=None)
@@ -2910,8 +2925,10 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     pushed: list[str | None] = []
 
     def filled(word: str) -> str:
-        """The word with the variables this command line set to a literal, and the environment's, written out."""
-        return os.path.expandvars(VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), word))
+        """The word with the variables this command line set to a literal, and the environment's, written out;
+        as it was written when that leaves a new folder by a `..` (leaves_fresh_folder): a place not told."""
+        written = os.path.expandvars(VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), word))
+        return word if leaves_fresh_folder(written) else written
 
     def unknown(place: str, before: str | None) -> str | None:
         """What leaves a folder unread once the command goes to `place` from where `before` left it."""
