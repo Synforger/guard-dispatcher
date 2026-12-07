@@ -2942,16 +2942,24 @@ def changes_a_repository(sub: str, rest: tuple[str, ...]) -> bool:
     return False
 
 
+#: The options a fetch of origin may carry and still write only origin's refs (no `--upload-pack`, no `--refmap`,
+#: no `-u`, which lets it write the branch the clone has out).
+FETCH_READS = frozenset({"-q", "--quiet", "-p", "--prune", "--tags", "--no-tags", "-v", "--verbose"})
+
+
 def deploys(sub: str, rest: tuple[str, ...]) -> bool:
     """Whether `git <sub> <rest>` is the shape the guard's deployment (`guard-update.sh`) takes a clone to
-    develop with: `fetch [-q] origin [develop]`, `checkout [-q] -B develop origin/develop`, and the
-    fast-forward or reset to `origin/develop`. A source named for a fetch (a path, a URL), a refspec, and
-    any other branch or commit are not."""
+    develop with: a fetch of origin, `checkout [-q] -B develop origin/develop`, and the fast-forward or
+    reset to `origin/develop`. A fetch of origin (`fetch`, `fetch -q origin <branch>`) writes only origin's own
+    refs and FETCH_HEAD, so it passes for any branch; a source named for a fetch (a path, a URL), a refspec
+    that writes a ref (`a:b`, `+a`), an option that is not in FETCH_READS, and any other branch or commit for
+    the checkout, the reset and the merge are not."""
     flags = [word for word in rest if word.startswith("-")]
     words = [word for word in rest if not word.startswith("-")]
     quiet = {"-q", "--quiet"}
     if sub == "fetch":
-        return set(flags) <= quiet and words[:1] == ["origin"] and words[1:] in ([], ["develop"])
+        return set(flags) <= FETCH_READS and words[:1] in ([], ["origin"]) \
+            and not any(":" in word or word.startswith("+") for word in words)
     if sub == "checkout":
         return tuple(word for word in rest if word not in quiet) == ("-B", "develop", "origin/develop")
     if sub == "reset":

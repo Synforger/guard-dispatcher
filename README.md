@@ -1017,9 +1017,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   table's cache or a `__pycache__` file named as a path, and not by a git that changes its working tree,
   index, refs or settings (`checkout`, `restore`, `reset`, `pull`, `commit`, `update-ref`, `branch`, `stash`,
   `clean`, `config` that writes, a fetch from a source or with a refspec), wherever the git is told to run:
-  `-C`, `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`, `cd`. What passes is the shape `guard-update.sh`
-  takes (`fetch [-q] origin [develop]`, `checkout [-q] -B develop origin/develop`, a fast-forward or reset
-  to `origin/develop`) and every read (`status`, `log`, `diff`, `show`, `rev-parse`, `ls-files`, `config --get`,
+  `-C`, `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`, `cd`. What passes is a fetch of origin with no
+  refspec that writes a ref (it writes only origin's refs and `FETCH_HEAD`), the shape `guard-update.sh` takes
+  (`checkout [-q] -B develop origin/develop`, a fast-forward or reset to `origin/develop`) and every read (`status`, `log`, `diff`, `show`, `rev-parse`, `ls-files`, `config --get`,
   `branch --list`). The 10-minute catch-up runs outside the hooks. A git whose folder only the run knows
   (`git -C "$G" …`) is not judged: the deployment script finds the clone that way.
 - **A transcript holds what its session read.** Every session's transcript sits under the

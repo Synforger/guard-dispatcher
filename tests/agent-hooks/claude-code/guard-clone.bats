@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # agent-hooks/claude-code/area-guard.py — the guard's deployed clone is written only by the guard's own
 # deployment: no write, removal or git that changes it passes, with or without marks; the deployment's own
-# git (a fetch of origin, the checkout of develop, the fast-forward to origin/develop) and every read pass.
+# git (any fetch of origin, the checkout of develop, the fast-forward to origin/develop) and every read pass.
 #
 # A throwaway HOME holds a clone of the guard (`~/.git-hooks/scripts` leads into it, as the bootstrap links
 # it), a worktree of it beside the clone, and an ordinary repository.
@@ -99,7 +99,9 @@ refused_as_clone() { denied && [[ "${output}" == *"written only by the guard's o
              "git -C ${G} merge --ff-only other" "git -C ${G} branch trial" "git -C ${G} branch -D feature" \
              "git -C ${G} stash" "git -C ${G} stash pop" "git -C ${G} clean -fd" "git -C ${G} add -A" \
              "git -C ${G} config core.hooksPath /dev/null" "git -C ${G} config --unset core.bare" \
-             "git -C ${G} remote set-url origin /tmp/x" "git -C ${G} tag v1" "git -C ${G} rebase develop"; do
+             "git -C ${G} remote set-url origin /tmp/x" "git -C ${G} tag v1" "git -C ${G} rebase develop" \
+             "git -C ${G} fetch /tmp/x develop" "git -C ${G} fetch -u origin develop" \
+             "git -C ${G} fetch --upload-pack=/tmp/x origin" "git -C ${G} fetch --refmap=x origin develop"; do
         bash_in "${H}" "${c}"
         refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
     done
@@ -118,9 +120,10 @@ refused_as_clone() { denied && [[ "${output}" == *"written only by the guard's o
     done
 }
 
-@test "guard clone: the deployment's own git passes in the clone" {
+@test "guard clone: the deployment's own git, and any fetch of origin, pass in the clone" {
     local c
     for c in "git -C ${G} fetch -q origin develop" "git -C ${G} fetch origin" "git -C ${G} fetch --quiet origin develop" \
+             "git -C ${G} fetch -q" "git -C ${G} fetch" "git -C ${G} fetch -q origin feature/other" "git -C ${G} fetch --prune" \
              "git -C ${G} checkout -q -B develop origin/develop" "git -C ${G} checkout -B develop origin/develop" \
              "git -C ${G} reset --hard origin/develop" "git -C ${G} merge --ff-only origin/develop" \
              "git -C ${G} push origin develop" "git -C ${G} worktree list" \
