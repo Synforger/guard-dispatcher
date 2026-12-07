@@ -26,8 +26,12 @@
 .tooling/local-ci/release-cut.sh
 .tooling/local-ci/setup-lib.sh
 .tooling/local-ci/version-bump.sh
+.tooling/runners/bats_file.py
+.tooling/runners/change_source.py
 .tooling/runners/run_bats.py
 .tooling/runners/run_scripts.py
+.tooling/runners/select_rules.py
+.tooling/runners/select_tests.py
 .tooling/template/check_drift.py
 .tooling/template/manifest.py
 .tooling/template/paths.base.txt
@@ -35,6 +39,8 @@
 CONTRIBUTING.md
 
 ?.github/actions/setup/action.yml  # the repository's tools and dependencies; the shipped ci.yml calls it
+?.tooling/repo/test-select-command  # the one command that prints the selection's line without running a test, for the time guard; the repository's own after that
+?.tooling/repo/test-select.txt  # the template's lines of what decides which tests a change runs; the repository's own after that
 ?docs/internals/verification.md  # the repository's own ways of checking; the shipped CONTRIBUTING.md points to it
 
 !.editorconfig  # editor settings, written once
@@ -47,6 +53,7 @@ CONTRIBUTING.md
 !.gitleaks.toml  # the repository's allowlist
 !.tooling/repo/bump-targets.yaml  # the repository's version and its files
 !.tooling/repo/docs-check-ignore.txt  # the repository's docs-check exceptions
+!.tooling/repo/repo-choices.yaml  # the repository's CI runner and pull request base
 !.tooling/repo/template-paths.txt  # the repository's exclusions
 !.tooling/repo/test-areas.txt  # where the repository's contract tables are
 !.tooling/repo/versions.yaml  # the repository's toolchain floors

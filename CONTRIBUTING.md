@@ -19,3 +19,19 @@ By contributing you agree that your contribution is licensed under the terms in 
 - To keep sections written by hand in `THIRD_PARTY_NOTICES.md`, put a line `<!-- generated:start -->` and a line `<!-- generated:end -->` in it: `task gen-notices` then writes only its table between them. Without these lines it writes the whole file.
 - The files listed in `.tooling/template/paths.base.txt` come from the template, [Synforger/personal-template](https://github.com/Synforger/personal-template). Change them there (in its `_core/` folder), not in a repository made from it.
 - What is particular to checking this repository is written in [`docs/internals/verification.md`](docs/internals/verification.md).
+
+### Running only the tests a change needs
+
+A repository that hands the output of `.tooling/runners/select_tests.py` to its test command runs the tests a change needs, not all of them. The selector compares the work tree (staged, unstaged and new files included) with the merge-base of `origin/<base_branch>`, fetched first (the `base_branch` choice of the repository, `develop` without one). It prints one line, then the test files one on each line, and names the paths no declaration covers:
+
+```
+test-select: kind=<none|part|all> areas=<area names, separated by commas, or -> files=<number of test files>
+```
+
+- `none`: no test needs to run (only documents changed). `part`: the tests of the areas named. `all`: every test.
+- An area is a line of `.tooling/repo/test-areas.txt`, named by the path of its table. A change to a test file or under an area's folder runs that area. A change to a path that no area holds and no line of `.tooling/repo/test-select.txt` names runs every test, and the selection names the path: add a line for it.
+- What decides a selection beyond the areas is declared in `.tooling/repo/test-select.txt` (its header explains each line): the paths whose change runs every test, the documents that run none, the test files that run by themselves, and the folders an area uses beyond its own. The tables, `test-areas.txt` and that file always run every test.
+- Every test runs when the base branch cannot be fetched, and when `TEST_SELECT=all` is set. The shipped `ci.yml` sets it after a push to the base branch, so every merge is followed by a run of everything.
+- `task test:select` prints the selection without running a test. `.tooling/repo/test-select-command` is the one command that prints the line alone, without fetching, for a tool that wants the kind before a run.
+
+`.tooling/runners/run_bats.py --selection -` runs the selected bats files, each in its own process, as many at a time as the machine has CPUs. A test past its time limit while other files ran runs again with its file by itself, and only a test past the limit again is red. It prints the kind, the files run and not run, the seconds and the slowest tests. It exits 69 when `bats` or `timeout` is not installed, which is no red test. A stack that is not bats hands the list of `select_tests.py --files` to its own command, as the comment of `test:unit` in the `Taskfile.yml` shows.
