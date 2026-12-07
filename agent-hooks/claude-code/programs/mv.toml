@@ -1,5 +1,5 @@
-# mv: moves files to the last operand
-names = ["mv"]
+# mv: moves files to the last operand; gmv is GNU mv under its Homebrew name
+names = ["mv", "gmv"]
 
 [[writes]]
 operand = "last"

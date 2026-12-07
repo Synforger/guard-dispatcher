@@ -280,6 +280,16 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
         "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}gmv fix.py copy.py"
 }
 
+@test "written files: gcp walks a folder with -r as cp does" {
+    # the home folder holds the company: a recursive copy of it reads every file under it
+    export GUARD_WORK_FOLDER="${TOOL}"
+    mkdir -p "${H}/org/clients"
+    : > "${H}/org/clients/memo.md"
+    judged denied \
+        "cd ${H} && cp -r . x" "cd ${H} && gcp -r . x" "cd ${H} && gcp -R . x" "cd ${H} && gcp --recursive . x"
+    judged passed "cd scripts && gcp -r . ../x" "gcp -r scripts x" "gmv scripts/a.py x"
+}
+
 # --- a program the table names as one that removes files ---------------------------------------------
 
 @test "written files: srm takes away what rm does, by every operand it is given" {
