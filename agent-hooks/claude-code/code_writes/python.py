@@ -19,9 +19,12 @@ Code that hands on, other than by calling it, something of a module this module 
 gives itself whole too: a known call may call what it is handed.
 
 A file of code is handed words by the command that runs it. `written_with_arguments` reads it with
-those words as `sys.argv`: `sys.argv[n]` is the n-th word, as a string, wherever the code takes it. Code
-that takes them another way (`argparse`, a loop over `sys.argv`) and writes where it cannot be told from
-the code alone is taken to write every word.
+those words as `sys.argv`: `sys.argv[n]` is the n-th word, as a string, wherever the code takes it. A name
+a tuple of names takes from them (`_, rec, out = sys.argv`) stands for the word at its place, and so does an
+option of an `argparse` parser built the plain way (`args.out`, `vars(args)["out"]`; see `_Arguments`), so
+what the code writes through is the word it stands for and a word it only reads is none of its targets. Code
+that takes them another way (a name that takes the rest of them, `parse_known_args`, a parser it hands on, a
+loop over `sys.argv`) and writes where it cannot be told from the code alone is taken to write every word.
 
 The same reading tells outgoing.py whether code reaches past this machine (stays_here): code whose
 every call is known as above holds its URLs as text and sends nothing.
@@ -29,6 +32,7 @@ every call is known as above holds its URLs as text and sends nothing.
 
 from __future__ import annotations
 
+import argparse
 import ast
 import functools
 import importlib
@@ -36,6 +40,7 @@ import re
 import shlex
 import sys
 import types
+import typing
 import warnings
 from collections.abc import Iterator
 
@@ -155,6 +160,7 @@ PATH_MAKERS = frozenset({"pathlib.Path", "pathlib.PurePath", "pathlib.PosixPath"
                          "Path", "PurePath", "PosixPath", "PurePosixPath"})
 #: The letters of a mode that writes a file.
 WRITING_MODE = re.compile(r"[wax+]")
+
 
 
 # What the program table says of the calls of Python's code (programs/python/): the methods of a path that write the
@@ -978,14 +984,39 @@ class _Reader:
                 stack.pop()
 
 
+#: The keywords of `ArgumentParser(...)` that change nothing in how the words are taken.
+_PARSER_KEYWORDS = frozenset({"prog", "description", "epilog", "usage", "formatter_class", "add_help",
+                              "allow_abbrev"})
+#: The keywords of `add_argument(...)` the reading of a parser follows (`help` and `metavar` change nothing
+#: in how the words are taken; `type` is followed for the types that leave a word as it is).
+_ARGUMENT_KEYWORDS = frozenset({"dest", "nargs", "action", "default", "const", "required", "choices", "type",
+                                "help", "metavar"})
+_ARGUMENT_ACTIONS = ("store", "store_const", "store_true", "store_false", "append", "count")
+
+
+class _WordsRefused(Exception):
+    """The parser the reading built would have refused the words it was given (argparse exits)."""
+
+
+class _WordParser(argparse.ArgumentParser):
+    """An `argparse` parser that raises instead of printing and exiting, so the words can be tried on it."""
+
+    def error(self, message: str) -> typing.NoReturn:
+        raise _WordsRefused(message)
+
+
 class _Arguments(ast.NodeTransformer):
-    """Writes `sys.argv[n]` and `sys.argv[a:b]` (also `argv` taken from `sys`) out as the word or the
-    words they stand for; `sys.argv[0]` is the script's name, which is none of the words."""
+    """Writes the words a command hands the code out as the strings they stand for: `sys.argv[n]` and
+    `sys.argv[a:b]` (also `argv` taken from `sys`), the names a tuple of names takes from them
+    (`_, rec, out = sys.argv`), and the options of an `argparse` parser (`args.out`, `vars(args)["out"]`).
+    `sys.argv[0]` is the script's name, which is none of the words. What the reading cannot follow
+    (a name that takes the rest of the words, a parser built another way or passed on) is left as it is."""
 
     def __init__(self, words: list[str]) -> None:
         self._argv = ["", *words]
         self._modules: set[str] = set()
         self._names: set[str] = set()
+        self._spaces: dict[str, dict[str, ast.expr]] = {}   # a name given parse_args() -> option name -> its word
 
     def visit_Module(self, node: ast.Module) -> ast.AST:
         for found in ast.walk(node):
@@ -993,9 +1024,40 @@ class _Arguments(ast.NodeTransformer):
                 self._modules.update(alias.asname or alias.name for alias in found.names if alias.name == "sys")
             elif isinstance(found, ast.ImportFrom) and found.module == "sys":
                 self._names.update(alias.asname or alias.name for alias in found.names if alias.name == "argv")
+        self._spaces = self._parsed_options(node)
+        return self.generic_visit(node)
+
+    def visit_Assign(self, node: ast.Assign) -> ast.AST | list[ast.stmt]:
+        """`a, b = sys.argv[1:]` as an assignment for each name, with the word at its place. A name that
+        takes the rest (`_, *rest = sys.argv`) is given what the whole was given, which no word is told from."""
+        target = node.targets[0] if len(node.targets) == 1 else None
+        words = self._words_of(node.value)
+        if not isinstance(target, (ast.Tuple, ast.List)) or words is None or not all(
+                isinstance(element, ast.Name) or (isinstance(element, ast.Starred) and isinstance(element.value, ast.Name))
+                for element in target.elts):
+            return self.generic_visit(node)
+        starred = [at for at, element in enumerate(target.elts) if isinstance(element, ast.Starred)]
+        before = starred[0] if starred else len(target.elts)
+        after = len(target.elts) - before - 1 if starred else 0
+        if len(starred) > 1 or (len(words) < before + after if starred else len(words) != before):
+            return self.generic_visit(node)
+        given: list[tuple[ast.expr, ast.expr]] = [
+            *((element, ast.Constant(words[at])) for at, element in enumerate(target.elts[:before])),
+            *(((target.elts[before].value, node.value),) if starred else ()),
+            *((element, ast.Constant(words[len(words) - after + at]))
+              for at, element in enumerate(target.elts[before + 1:]))]
+        return [ast.copy_location(ast.Assign(targets=[ast.Name(name.id, ast.Store())], value=value), node)
+                for name, value in given]
+
+    def visit_Attribute(self, node: ast.Attribute) -> ast.AST:
+        if (isinstance(node.ctx, ast.Load) and isinstance(node.value, ast.Name)
+                and node.attr in self._spaces.get(node.value.id, {})):
+            return self._spaces[node.value.id][node.attr]
         return self.generic_visit(node)
 
     def visit_Subscript(self, node: ast.Subscript) -> ast.AST:
+        if (named := self._vars_name(node)) is not None:
+            return self._spaces[named[0]][named[1]]
         if self._is_argv(node.value):
             index = node.slice
             if isinstance(index, ast.Constant) and isinstance(index.value, int):
@@ -1003,14 +1065,8 @@ class _Arguments(ast.NodeTransformer):
                     return ast.Constant(self._argv[index.value])
                 except IndexError:
                     return ast.Constant("")
-            if isinstance(index, ast.Slice) and all(
-                    bound is None or (isinstance(bound, ast.Constant) and isinstance(bound.value, int))
-                    for bound in (index.lower, index.upper, index.step)):
-                bounds = [bound.value if bound is not None else None for bound in (index.lower, index.upper, index.step)]
-                try:
-                    return ast.List([ast.Constant(word) for word in self._argv[slice(*bounds)]], ast.Load())
-                except ValueError:
-                    return ast.List([], ast.Load())
+            if (words := self._words_of(node)) is not None:
+                return ast.List([ast.Constant(word) for word in words], ast.Load())
         return self.generic_visit(node)
 
     def _is_argv(self, node: ast.AST) -> bool:
@@ -1018,6 +1074,167 @@ class _Arguments(ast.NodeTransformer):
             return node.id in self._names
         return (isinstance(node, ast.Attribute) and node.attr == "argv"
                 and isinstance(node.value, ast.Name) and node.value.id in self._modules)
+
+    def _words_of(self, node: ast.AST) -> list[str] | None:
+        """The words `node` stands for when it is `sys.argv` or a slice of it with literal bounds, else None."""
+        if self._is_argv(node):
+            return list(self._argv)
+        if isinstance(node, ast.Subscript) and self._is_argv(node.value) and isinstance(node.slice, ast.Slice) \
+                and (bounds := _slice_of(node.slice)) is not None:
+            return self._argv[bounds]
+        return None
+
+    def _vars_name(self, node: ast.Subscript) -> tuple[str, str] | None:
+        """The name and the option of `vars(name)["option"]` when the reading knows that option's word."""
+        call, key = node.value, node.slice
+        if (isinstance(node.ctx, ast.Load) and isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+                and call.func.id == "vars" and len(call.args) == 1 and not call.keywords
+                and isinstance(call.args[0], ast.Name) and isinstance(key, ast.Constant)
+                and key.value in self._spaces.get(call.args[0].id, {})):
+            return call.args[0].id, key.value
+        return None
+
+    def _parsed_options(self, tree: ast.Module) -> dict[str, dict[str, ast.expr]]:
+        """The word each option of an `argparse` parser takes from the words, by the name of the result of its
+        `parse_args()`. The parser must be built the plain way: made once, given its options by `add_argument`
+        statements of literal arguments that stand in the same body as the `parse_args()` and are not
+        inside a branch, a loop or a `try`, and used for nothing else; the result must be used only for its
+        options (`args.out`, `vars(args)["out"]`) and never bound again. The words are tried on a parser
+        built from those calls, which is what argparse takes from them (a default, a flag, an
+        abbreviation). Empty when any of that is not so, or the parser would refuse the words."""
+        counts = _binding_counts(tree)
+        imported = _import_names(tree)
+        parents = {id(child): parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+
+        def imports(node: ast.AST) -> str | None:
+            """The dotted name of the module's thing `node` reads off an import bound once."""
+            if isinstance(node, ast.Name):
+                return imported.get(node.id) if counts.get(node.id) == 1 else None
+            if isinstance(node, ast.Attribute) and (owner := imports(node.value)) is not None:
+                return f"{owner}.{node.attr}"
+            return None
+
+        def text_type(node: ast.AST) -> bool:
+            """Whether `node` is a type that leaves a word as the text it is (`str`, `Path`)."""
+            return (isinstance(node, ast.Name) and node.id == "str" and "str" not in counts) \
+                or imports(node) == "pathlib.Path"
+
+        makers = [call for call in ast.walk(tree)
+                  if isinstance(call, ast.Call) and imports(call.func) == "argparse.ArgumentParser"]
+        if len(makers) != 1:
+            return {}
+        maker = makers[0]
+        made = parents[id(maker)]
+        scope = parents[id(made)]
+        if not (isinstance(made, ast.Assign) and len(made.targets) == 1 and isinstance(made.targets[0], ast.Name)
+                and isinstance(scope, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef))) \
+                or maker.args or any(keyword.arg not in _PARSER_KEYWORDS for keyword in maker.keywords):
+            return {}
+        parser_name = made.targets[0].id
+        abbreviations = next((k.value for k in maker.keywords if k.arg == "allow_abbrev"), ast.Constant(True))
+        if counts.get(parser_name) != 1 or not (isinstance(abbreviations, ast.Constant)
+                                                and isinstance(abbreviations.value, bool)):
+            return {}
+        additions: list[ast.Call] = []
+        parses: list[ast.Call] = []
+        for use in (n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == parser_name):
+            method, call = parents[id(use)], parents.get(id(parents[id(use)]))
+            if isinstance(use.ctx, ast.Store):
+                if made.targets[0] is not use:
+                    return {}
+            elif (isinstance(method, ast.Attribute) and method.attr in ("add_argument", "parse_args")
+                  and isinstance(call, ast.Call) and call.func is method):
+                (additions if method.attr == "add_argument" else parses).append(call)
+            else:
+                return {}
+        if len(parses) != 1 or not additions:
+            return {}
+        parse = parses[0]
+        result = parents[id(parse)]
+        if not (isinstance(result, ast.Assign) and len(result.targets) == 1 and isinstance(result.targets[0], ast.Name)
+                and parents[id(result)] is scope and counts.get(result.targets[0].id) == 1 and not parse.keywords
+                and (not parse.args or (len(parse.args) == 1 and self._words_of(parse.args[0]) == self._argv[1:]))):
+            return {}
+        position = [(node.lineno, node.col_offset) for node in (made, *(parents[id(add)] for add in additions), result)]
+        if position != sorted(position) or any(
+                not isinstance(parents[id(add)], ast.Expr) or parents[id(parents[id(add)])] is not scope
+                for add in additions):
+            return {}
+        parser = _WordParser(add_help=False, allow_abbrev=abbreviations.value)
+        for add in additions:
+            names = [argument.value for argument in add.args if isinstance(argument, ast.Constant)
+                     and isinstance(argument.value, str)]
+            keywords: dict[str, object] = {}
+            try:
+                for keyword in add.keywords:
+                    if keyword.arg not in _ARGUMENT_KEYWORDS or (keyword.arg == "type" and not text_type(keyword.value)):
+                        return {}
+                    if keyword.arg not in ("help", "metavar", "type"):
+                        keywords[keyword.arg] = ast.literal_eval(keyword.value)
+                if len(names) != len(add.args) or keywords.get("action", "store") not in _ARGUMENT_ACTIONS:
+                    return {}
+                parser.add_argument(*names, **keywords)
+            except (LookupError, ValueError, TypeError, AttributeError, SyntaxError, RecursionError,
+                    argparse.ArgumentError):
+                return {}
+        try:
+            values = {option: _constant_of(value) for option, value in vars(parser.parse_args(self._argv[1:])).items()}
+        except (_WordsRefused, SystemExit, LookupError, ValueError, TypeError, AttributeError):
+            return {}
+        name = result.targets[0].id
+        if any(node is None for node in values.values()):
+            return {}
+
+        def only_an_option(use: ast.Name) -> bool:
+            """Whether `use` of the result is the binding itself, `name.option` or `vars(name)["option"]`."""
+            owner = parents[id(use)]
+            if isinstance(use.ctx, ast.Store):
+                return result.targets[0] is use
+            if isinstance(owner, ast.Attribute):
+                return isinstance(owner.ctx, ast.Load) and owner.attr in values
+            keyed = parents.get(id(owner))
+            return (isinstance(owner, ast.Call) and isinstance(owner.func, ast.Name) and owner.func.id == "vars"
+                    and "vars" not in counts and len(owner.args) == 1 and not owner.keywords
+                    and isinstance(keyed, ast.Subscript) and keyed.value is owner and isinstance(keyed.ctx, ast.Load)
+                    and isinstance(keyed.slice, ast.Constant) and keyed.slice.value in values)
+
+        if not all(only_an_option(use) for use in ast.walk(tree) if isinstance(use, ast.Name) and use.id == name):
+            return {}
+        return {name: {option: node for option, node in values.items() if node is not None}}
+
+
+def _slice_of(index: ast.Slice) -> slice | None:
+    """The slice a slice of literal integers (or none) stands for, else None."""
+    bounds = (index.lower, index.upper, index.step)
+    if not all(bound is None or (isinstance(bound, ast.Constant) and isinstance(bound.value, int)) for bound in bounds):
+        return None
+    try:
+        return slice(*(bound.value if bound is not None else None for bound in bounds))
+    except ValueError:
+        return None
+
+
+def _constant_of(value: object) -> ast.expr | None:
+    """The node that writes a value an option took out (text, a number, a flag, `None`, a list of those), else None."""
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return ast.Constant(value)
+    if isinstance(value, list):
+        items = [_constant_of(part) for part in value]
+        return ast.List(items, ast.Load()) if None not in items else None
+    return None
+
+
+def _import_names(tree: ast.Module) -> dict[str, str]:
+    """The dotted name each import binds its name to (`import a.b as c` -> `c`: `a.b`, `from a import b` -> `b`: `a.b`)."""
+    names: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                names[alias.asname or alias.name.split(".")[0]] = alias.name if alias.asname else alias.name.split(".")[0]
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            for alias in node.names:
+                names[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    return names
 
 
 def _outside_standard_library(module: str) -> bool:
@@ -1115,11 +1332,9 @@ def _string_annotations(function: ast.FunctionDef | ast.AsyncFunctionDef) -> lis
             if isinstance(a, ast.Constant) and isinstance(a.value, str)]
 
 
-def _aliases(tree: ast.Module) -> dict[str, ast.expr]:
-    """The names one plain assignment of a name or an attribute binds and nothing else binds
-    (`esc = html.escape`): such a name stands for what it is given, wherever it is called. A name any
-    other binding also touches (a second assignment, a loop, a parameter, `global`, `del`, a def, an
-    import) is not one."""
+def _binding_counts(tree: ast.Module) -> dict[str, int]:
+    """How many bindings each name has: an assignment, a loop, a parameter, `global` (counted twice, since
+    it reaches another scope), `del`, an `except`, a pattern, a class, a def or an import."""
     bindings: dict[str, int] = {}
 
     def bind(name: str) -> None:
@@ -1145,6 +1360,15 @@ def _aliases(tree: ast.Module) -> dict[str, ast.expr]:
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             for alias in node.names:
                 bind(alias.asname or alias.name.split(".")[0])
+    return bindings
+
+
+def _aliases(tree: ast.Module) -> dict[str, ast.expr]:
+    """The names one plain assignment of a name or an attribute binds and nothing else binds
+    (`esc = html.escape`): such a name stands for what it is given, wherever it is called. A name any
+    other binding also touches (a second assignment, a loop, a parameter, `global`, `del`, a def, an
+    import) is not one."""
+    bindings = _binding_counts(tree)
     return {node.targets[0].id: node.value for node in ast.walk(tree)
             if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
             and isinstance(node.value, (ast.Name, ast.Attribute)) and bindings.get(node.targets[0].id) == 1}
