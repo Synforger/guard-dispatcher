@@ -10,6 +10,7 @@ With `AGENT_PLATFORM_ROOT` set, everything sits under that root, in a folder per
     <root>/config/guard/exit/         allow.txt, destinations.txt, orders.txt, openings.txt, words/
     <root>/config/guard/audit/        weekly-audit.conf, known/
     <root>/state/guard/marks/         what each session has read
+    <root>/state/guard/word-tables/   which words may go where, one table per area (words_file.py)
     <root>/state/guard/audit/         the weekly audit's logs
     <root>/cache/guard/corpus/        the tables of the areas' text
 
@@ -28,6 +29,8 @@ import sys
 from pathlib import Path
 
 ROOT_VARIABLE = "AGENT_PLATFORM_ROOT"
+#: The folder of the word tables, beside the folder of the marks.
+WORD_TABLES = "word-tables"
 
 #: Each setting by the name it has in the flat folder, and where it sits under `<root>/config/guard/`.
 SETTINGS = {
@@ -126,6 +129,12 @@ def marks_folder() -> Path:
     return root / "state/guard/marks"
 
 
+def word_tables_folder() -> Path:
+    """Where the tables of which words may go where are written, one per area: next to the folder of
+    the session marks, which an agent may not write into either."""
+    return marks_folder().parent / WORD_TABLES
+
+
 def audit_logs_folder() -> Path:
     """Where the weekly audit writes its logs."""
     root = platform_root()
@@ -157,6 +166,7 @@ PLACES = {
     "words": words_folder,
     "master-words": master_words,
     "marks": marks_folder,
+    "word-tables": word_tables_folder,
     "audit-logs": audit_logs_folder,
     "corpus": corpus_folder,
     "agents": agents_folder,

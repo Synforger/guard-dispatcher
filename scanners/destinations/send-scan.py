@@ -87,6 +87,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "_common"))
 import guard_places  # noqa: E402
 import host_numbers  # noqa: E402
+import words_file  # noqa: E402
 
 DESTINATIONS = guard_places.setting("destinations.txt")
 CORPUS = HERE.parent / "corpus/corpus-scan.py"
@@ -98,8 +99,6 @@ OUTSIDE = "outside"
 BLOCK = "block"
 UNDECLARED = "undeclared"
 ORDER = "order"
-#: The line a word-list refusal shows under its hits: the command that prints which words may go where.
-WORDS_HINT = "which words may go where: python3 ~/.git-hooks/agent-hooks/claude-code/area-guard.py words"
 # How many word-list hits a refusal shows; the rest are counted.
 SHOWN_HITS = 5
 # The seconds the private-document scan is given: corpus-scan.py waits for a walk only in what is
@@ -177,6 +176,16 @@ def area_names() -> set[str]:
         return set(module.load_areas(areas)) - module.UNSCANNED if areas.is_file() else set()
     except ValueError as error:
         raise Broken(str(error)) from error
+
+
+def words_hint() -> str:
+    """The line a word-list refusal shows under its hits: the word table to read (words_file.hint)."""
+    areas = guard_places.setting("areas.txt")
+    try:
+        named = corpus_module().load_areas(areas) if areas.is_file() else {}
+    except Exception:  # noqa: BLE001 — areas that cannot be read place no session; the line names the folder
+        named = None
+    return words_file.hint(named)
 
 
 def rules() -> list[tuple[str, str, bool]]:
@@ -328,7 +337,7 @@ def judge(name: str, payload: Path, reading: bool = False, handles: Path | None 
             # agent that wrote it rewrites that word, not a guess at it.
             for line in word_hits(r.stdout, payload, handles):
                 print(f"    {line}", file=sys.stderr)
-            print(f"    {WORDS_HINT}", file=sys.stderr)
+            print(f"    {words_hint()}", file=sys.stderr)
             return 1, f"not sent to {name} ({place}): it carries a flagged identifier (word list)"
     if (held and not reading) or name.lower().startswith(FILE):
         # 人に届く前に operator が中身を見る (= 指示の枠に出した呼び、 operator が送る下書き、 operator が

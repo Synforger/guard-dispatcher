@@ -1,6 +1,7 @@
 """The table of which words may go where, built from the settings, for a session that was stopped
-by a word list (`area-guard.py words`). A word stops where a list that holds it is held to the
-send: the operator's list (`master`) outside every area, an area's own list (`<area>.txt`) inside
+by a word list: area-guard.py writes it per area into the file the refusal names (`export-words`,
+words_file.py), and prints it for the operator (`area-guard.py words`). A word stops where a list
+that holds it is held to the send: the operator's list (`master`) outside every area, an area's own list (`<area>.txt`) inside
 that area. It passes everywhere else. Only the areas the session may read are named. Judging
 only: the caller reads the files and hands their lines in."""
 
