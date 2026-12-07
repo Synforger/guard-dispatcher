@@ -5,6 +5,8 @@ printed:
 
   python3 .tooling/runners/run_bats.py --limit <seconds> [--jobs N] [bats flags] <files or folders>
   python3 .tooling/runners/select_tests.py | python3 .tooling/runners/run_bats.py --limit <seconds> --selection -
+  TEST_SHARD=2/3 python3 .tooling/runners/run_bats.py --limit <seconds> ...      (or --shard 2/3)
+  python3 .tooling/runners/run_bats.py --limit <seconds> --write-seconds .tooling/repo/test-seconds.txt tests/
 
 The limit is the repository's value. Flags of bats that take no value (such as `--no-tempdir-cleanup`) go to every
 bats process. Each file runs in its own bats process, `--jobs` of them at a time (the
@@ -12,14 +14,19 @@ number of CPUs without it); the files `alone` in `.tooling/repo/test-select.txt`
 A test that ran past the limit while the machine was busy runs again, its file by itself; only a test that runs past
 the limit again is red. Every run prints the kind of the selection, the files run and not run, the seconds and the
 slowest tests (in pytest's `--durations` form).
-Exit codes: 0 green, 1 red, 2 a command line or selection this cannot use, 69 `bats` or `timeout` (`gtimeout` on a
-Mac) is not installed.
+With a shard `k/N` the files (after the selection) are split into N shards of about the same weight, and only the k-th
+runs: a CI job each. A file weighs its seconds in `.tooling/repo/test-seconds.txt`, or the count of its tests when that
+file does not name it (shards.py). `--write-seconds <file>` writes each file's seconds of the run into that file, beside
+the lines of the files that did not run; a repository runs it on its own machine and commits the file.
+Exit codes: 0 green, 1 red, 2 a command line, selection, shard or seconds file this cannot use, 69 `bats` or
+`timeout` (`gtimeout` on a Mac) is not installed.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import sys
 import threading
@@ -31,8 +38,12 @@ sys.dont_write_bytecode = True
 
 import bats_file  # noqa: E402
 import select_rules  # noqa: E402
+import shards  # noqa: E402
 
 SELECT_FILE = ".tooling/repo/test-select.txt"
+SECONDS_FILE = ".tooling/repo/test-seconds.txt"
+SHARD_VARIABLE = "TEST_SHARD"
+TEST_LINE = re.compile(r"^\s*@test\b", re.MULTILINE)
 SLOWEST_COUNT = 10
 EXIT_RED = 1
 EXIT_USAGE = 2
@@ -64,6 +75,43 @@ def read_alone_globs(root: Path) -> tuple[str, ...]:
     if not declaration.is_file():
         return ()
     return select_rules.parse_declaration(declaration.read_text(encoding="utf-8"), SELECT_FILE)[0].alone
+
+
+def repo_path(path: str, root: Path) -> str:
+    """The path as the seconds file names it: from the repository's root when it lies inside it."""
+    absolute = Path(path).absolute()
+    return absolute.relative_to(root.absolute()).as_posix() if absolute.is_relative_to(root.absolute()) else path
+
+
+def read_seconds(path: Path, source: str) -> dict[str, float]:
+    """The seconds a weights file names; none when there is no such file."""
+    return shards.parse_seconds(path.read_text(encoding="utf-8"), source) if path.is_file() else {}
+
+
+def count_tests(path: str) -> int:
+    """The count of the `@test` lines of a bats file, 0 when it cannot be read."""
+    try:
+        return len(TEST_LINE.findall(Path(path).read_text(encoding="utf-8", errors="replace")))
+    except OSError:
+        return 0
+
+
+def take_shard(files: list[str], shard: shards.Shard, root: Path) -> list[str]:
+    """The files of one shard, printing the share of the run it holds."""
+    seconds = read_seconds(root / SECONDS_FILE, SECONDS_FILE)
+    weights = {path: seconds.get(repo_path(path, root), float(count_tests(path))) for path in files}
+    taken = shards.split(weights, shard.count)[shard.index - 1]
+    print(f"bats: shard={shard.label()} runs {len(taken)} of {len(files)} files, weight "
+          f"{sum(weights[path] for path in taken):.1f} of {sum(weights.values()):.1f}", flush=True)
+    return taken
+
+
+def write_seconds(target: Path, previous: dict[str, float], results: list[bats_file.FileResult], root: Path) -> None:
+    """Write each file's seconds of this run over the previous lines, dropping lines of files no longer there."""
+    seconds = {path: value for path, value in previous.items() if (root / path).is_file()}
+    seconds.update({repo_path(result.path, root): result.seconds for result in results})
+    target.write_text(shards.format_seconds(seconds), encoding="utf-8")
+    print(f"bats: wrote the seconds of {len(results)} files to {target}")
 
 
 def print_file(result: bats_file.FileResult, note: str, print_lock: threading.Lock) -> None:
@@ -109,12 +157,14 @@ def run_all(files: list[str], alone: tuple[str, ...], jobs: int, environment: di
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False,
-                                     usage="%(prog)s --limit SECONDS [--jobs N] [--selection FILE|-] [bats options] "
-                                           "[files or folders]")
+                                     usage="%(prog)s --limit SECONDS [--jobs N] [--selection FILE|-] [--shard K/N] "
+                                           "[--write-seconds FILE] [bats options] [files or folders]")
     parser.add_argument("--limit", type=int, required=True, help="seconds one test may take")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="files run at a time [the CPU count]")
     parser.add_argument("--selection", help="the output of select_tests.py, from a file or `-` for the input")
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="the repository's root [the current folder]")
+    parser.add_argument("--shard", help=f"run only the k-th of N shards of the files, as `k/N` [${SHARD_VARIABLE}]")
+    parser.add_argument("--write-seconds", type=Path, help="write each file's seconds of this run into this file")
     arguments, rest = parser.parse_known_args(argv)
     bats_options = [argument for argument in rest if argument.startswith("-")]
     paths = [argument for argument in rest if not argument.startswith("-")]
@@ -122,6 +172,14 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--jobs is one or more")
     if bool(arguments.selection) == bool(paths):
         parser.error("name the bats files or folders to run, or --selection, and not both")
+    shard_text = arguments.shard if arguments.shard is not None else os.environ.get(SHARD_VARIABLE, "")
+    try:
+        shard = shards.parse_shard(shard_text) if shard_text.strip() else None
+        previous_seconds = (read_seconds(arguments.write_seconds, str(arguments.write_seconds))
+                            if arguments.write_seconds else {})
+    except shards.ShardError as error:
+        print(f"run_bats: {error}", file=sys.stderr)
+        return EXIT_USAGE
 
     selection = None
     if arguments.selection:
@@ -137,6 +195,12 @@ def main(argv: list[str] | None = None) -> int:
     files = list(selection.files) if selection else expand(paths)
     if not files and not selection:
         parser.error("no bats file under the paths named")
+    if shard:
+        try:
+            files = take_shard(files, shard, arguments.root)
+        except shards.ShardError as error:
+            print(f"run_bats: {error}", file=sys.stderr)
+            return EXIT_USAGE
 
     started = time.monotonic()
     results: list[bats_file.FileResult] = []
@@ -153,10 +217,13 @@ def main(argv: list[str] | None = None) -> int:
     red = [result for result in results if result.exit_code != 0]
     kind = selection.kind if selection else select_rules.KIND_ALL
     not_selected_count = selection.not_selected_count if selection else 0
-    print(f"bats: kind={kind} files={len(files)} not-selected={not_selected_count} red={len(red)} "
+    shard_field = f" shard={shard.label()}" if shard else ""
+    print(f"bats: kind={kind}{shard_field} files={len(files)} not-selected={not_selected_count} red={len(red)} "
           f"again-by-itself={rerun_count} jobs={arguments.jobs} seconds={time.monotonic() - started:.1f}")
     for result in red:
         print(f"bats: red: {result.path}")
+    if arguments.write_seconds:
+        write_seconds(arguments.write_seconds, previous_seconds, results, arguments.root)
     return EXIT_RED if red else 0
 
 

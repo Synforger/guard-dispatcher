@@ -32,6 +32,7 @@
 .tooling/runners/run_scripts.py
 .tooling/runners/select_rules.py
 .tooling/runners/select_tests.py
+.tooling/runners/shards.py
 .tooling/template/check_drift.py
 .tooling/template/manifest.py
 .tooling/template/paths.base.txt

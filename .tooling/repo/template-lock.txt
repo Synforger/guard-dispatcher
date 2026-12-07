@@ -1,7 +1,7 @@
-# template: 5bcdc0d1e27a0351124cf1e5256f981c6fa1d7b2
+# template: 944edd24413d24b4947592cb64a5c1047ff0facf
 100755 d8138126eba21cf35204698cbeb7e0737cf51d07 .githooks/pre-commit
 100644 23e74516fb29122f270e8bc40f7bf16d139e95fd .github/workflows/README.md
-100644 ba535656923acbbe5c4242bf33eab7c36a805b5a .github/workflows/ci.yml
+100644 4223fa4444bf4608eb9f92e37e884e51fd0b33ad .github/workflows/ci.yml
 100644 3ea0cf0466a440fce2340b261ef4da977c4a9421 .tooling/Taskfile.yml
 100644 c1b69cb8ce4f0b13979aa0e2167c4b31fee1e309 .tooling/generate/gen_third_party_notices.py
 100755 868c315d3d7a31f4e3e9b1164b794af6d135b36e .tooling/github/post-init-github-settings.sh
@@ -9,7 +9,7 @@
 100755 9ce81f120cb71630042dc9182098def093c17002 .tooling/local-ci/audit.sh
 100644 86661aed9b098da489b08b739e7ee0ecf66865e3 .tooling/local-ci/check_test_contracts.py
 100755 25868c96e4b03e80cc1e9b382ffaf1721a7e4faa .tooling/local-ci/clean.sh
-100644 6d98cd1a957960fdbf430b90be02a97113686265 .tooling/local-ci/docs-check-ignore.base.txt
+100644 23834ab2459ff28d425f4bc1422e46a4c62188f5 .tooling/local-ci/docs-check-ignore.base.txt
 100755 3ad0d5f510f3928056cdfc896126e8c063591fcc .tooling/local-ci/docs-check.sh
 100755 bb09cc113e3603c97a16e7d96228849d19122a40 .tooling/local-ci/doctor.sh
 100755 496f7108b47df619bf80cff142a88549da0ed48f .tooling/local-ci/lint-versions.sh
@@ -19,12 +19,13 @@
 100755 04fdd5e7148362b1eff635a0e7f0189a2a49c4d3 .tooling/local-ci/version-bump.sh
 100644 374cd1687b7ce059bb29cf6a059c21c2b2f35ced .tooling/runners/bats_file.py
 100644 b56cfb7e2b086d00bbca2eeacb22cb82496f6818 .tooling/runners/change_source.py
-100644 e0b911a7f20282a41367164ed19e142dbb8dfd04 .tooling/runners/run_bats.py
+100644 d77736a4480146b97439a4c6d3e0835ce5ced53e .tooling/runners/run_bats.py
 100644 80541e7eced69e9da983d877acc9d5cf4d176759 .tooling/runners/run_scripts.py
 100644 a2df86749a7d083cc3c7941a1aa9aed3f57f1a35 .tooling/runners/select_rules.py
 100644 69ec82995bc0a0ad439604529f4339886baacecd .tooling/runners/select_tests.py
+100644 da8c05cedc0f4b98d2b690a41b030d91617bb9da .tooling/runners/shards.py
 100644 90d9a7eb243dbcacede97f47ab3ea58d191db998 .tooling/template/check_drift.py
 100644 da38b6c865a8d7a4931426136e2210b826fdde02 .tooling/template/manifest.py
-100644 9bffa0f410a54728fd1c9972b9fb4a9e267aec72 .tooling/template/paths.base.txt
+100644 1303ba73a5aeba645909d85f0e6bd17e92fc53f9 .tooling/template/paths.base.txt
 100644 34e0f2cbc779708305729b4467a161cf99bbfd53 .tooling/template/sync.py
-100644 2a4aa9cdd035533c9402d0828ee900f050ed227f CONTRIBUTING.md
+100644 75bb31f30b734b8664b3f53797b3db2f26f5c125 CONTRIBUTING.md
