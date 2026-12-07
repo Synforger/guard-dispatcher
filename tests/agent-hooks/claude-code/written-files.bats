@@ -262,10 +262,16 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
 
 @test "written files: gcp, gmv, ln and ln -s put a written file under another name, and what runs is the text written" {
     local tool
-    for tool in "cp" "gcp" "mv" "gmv" "ln" "ln -s" "ln -sf"; do
+    for tool in "cp" "gcp" "mv" "gmv" "ln"; do
         judged denied \
             "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}${tool} fix.py copy.py && python3 copy.py" \
             "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}${tool} fix.py scripts/ && python3 scripts/fix.py" \
+            "echo \"${ONE_LINE}\" > fix.py; ${tool} fix.py copy.py; python3 copy.py" || return 1
+    done
+    # a symbolic link's source is read from the link's folder: a file beside the link is named as it is
+    for tool in "ln -s" "ln -sf"; do
+        judged denied \
+            "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}${tool} fix.py copy.py && python3 copy.py" \
             "echo \"${ONE_LINE}\" > fix.py; ${tool} fix.py copy.py; python3 copy.py" || return 1
     done
 }
@@ -278,6 +284,35 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
         "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -s fix.py copy.py" \
         "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}gcp fix.py copy.py" \
         "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}gmv fix.py copy.py"
+}
+
+@test "written files: a symbolic link's relative source is read from the folder the link stands in" {
+    judged denied \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}mkdir sub; ln -s ../fix.py sub/link.py && python3 sub/link.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -sf ../fix.py scripts/link.py && python3 scripts/link.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln --symbolic ../fix.py scripts/link.py && python3 scripts/link.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -s ../fix.py scripts/ && python3 scripts/fix.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -s -t scripts ../fix.py && python3 scripts/fix.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -s --target-directory=scripts ../fix.py && python3 scripts/fix.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}cd scripts && ln -s ../fix.py link.py && python3 link.py"
+}
+
+@test "written files: a symbolic link's source is not read as the file of the same name beside where the command stands" {
+    # ${TOOL}/../fix.py is where the command stands, one folder up: harmless. The link's ../fix.py is ${TOOL}/fix.py.
+    script "../fix.py" "${HARMLESS_CODE}"
+    judged denied \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -s ../fix.py scripts/link.py && python3 scripts/link.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -s -t scripts ../fix.py && python3 scripts/fix.py"
+}
+
+@test "written files: a hard link, and a symbolic link to a source with no path, are read from where the command stands" {
+    script "../fix.py" "${TICKET_CODE}"
+    judged denied \
+        "ln ../fix.py scripts/link.py && python3 scripts/link.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln fix.py scripts/link.py && python3 scripts/link.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -s ${TOOL}/fix.py scripts/link.py && python3 scripts/link.py"
+    # the system resolves this link's ../fix.py to ${TOOL}/fix.py, which holds nothing
+    judged passed "ln -s ../fix.py scripts/link.py && python3 scripts/link.py"
 }
 
 @test "written files: gcp walks a folder with -r as cp does" {
