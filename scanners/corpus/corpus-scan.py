@@ -2485,7 +2485,10 @@ def hit(line: str, tables: list[array], allowed: list[str] = (), public: array =
 
     Phrases that are fine to send are taken out of the line first, so a run reaching one character
     past an allowed phrase is not a hit either. A whole line all of whose runs are public text (a
-    license wrapped differently in each copy) is not the area's."""
+    license wrapped differently in each copy) is not the area's, nor is a line a published file holds
+    as it is: a public file gives only whole lines of its code (public_prints), so a run of it that an
+    area's prose also holds -- the tool's error message pasted into the area's notes -- is not cleared
+    from the area's table, and the line moving to another file of the same tool would carry it."""
     # normalize() is idempotent, so the line is folded again only after a phrase came out of it.
     folded = False
     for phrase in allowed:
@@ -2493,6 +2496,9 @@ def hit(line: str, tables: list[array], allowed: list[str] = (), public: array =
             line, folded = normalize(line), True
         if phrase in line:
             line, folded = line.replace(phrase, " "), False
+    if (whole := line_print(line)) is not None and present(public, whole):
+        return None
+
     def is_public() -> bool:
         # A comment marker is how a file holds the text, not the text: `# THIS SOFTWARE IS ...`
         # is still the license.
