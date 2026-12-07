@@ -360,6 +360,8 @@ class _Reader:
         self._classes: dict[str, ast.ClassDef] = {}
         self._counts: dict[str, int] = {}        # name -> how many bindings it has (_binding_counts)
         self._splatted = False                   # some call is handed `*arguments` or `**options`
+        self._bound = False                      # the parameters were bound to the arguments of the calls
+        self._handed: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = {}   # _handed_functions, once bound
         self._rebound: set[str] = set()          # names something other than one def or one import binds
         self._aliases: dict[str, ast.expr] = {}  # a name one plain assignment alone binds -> what it is given
         self._resolving: set[str] = set()        # the aliases being followed, so a cycle stops
@@ -620,6 +622,7 @@ class _Reader:
                         grown = True
             if not grown:
                 break
+        self._bound = True
 
     def _bind(self, target: ast.AST, value: ast.AST) -> None:
         if isinstance(target, (ast.Tuple, ast.List)):
@@ -662,21 +665,33 @@ class _Reader:
         if not isinstance(node, ast.Name) or self._splatted or node.id not in self._rebound \
                 or node.id in self._functions or node.id in self._classes or self._dotted(node) is not None:
             return []
-        return self._functions_given(node.id, frozenset()) or []
+        if self._bound and node.id in self._handed:
+            return self._handed[node.id]
+        found = self._functions_given(node.id)
+        if self._bound:
+            self._handed[node.id] = found
+        return found
 
-    def _functions_given(self, name: str, seen: frozenset[str]) -> list[ast.FunctionDef | ast.AsyncFunctionDef] | None:
-        """The functions the values of `name` are, or None when one of them is not a function the code defines
-        or a name that stands for such functions (a name met again adds none)."""
-        values = [value for value in self._values.get(name, []) if not (isinstance(value, ast.Name) and value.id in seen | {name})]
+    def _functions_given(self, name: str) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
+        """The functions the values of `name` are, or none when one of them is not a function the code defines
+        or a name that stands for such functions. The names are followed with a stack of this function's own,
+        and a name met again adds none."""
         found: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
-        for value in values:
-            if isinstance(value, ast.Name) and (function := self._function(value)) is not None:
-                found.append(function)
-            elif isinstance(value, ast.Name) and (inner := self._functions_given(value.id, seen | {name})) is not None:
-                found += inner
-            else:
-                return None
-        return list(dict.fromkeys(found)) if found else None
+        met = {name}
+        pending = [name]
+        while pending:
+            values = self._values.get(pending.pop(), [])
+            if not values:
+                return []
+            for value in values:
+                if not isinstance(value, ast.Name):
+                    return []
+                if (function := self._function(value)) is not None:
+                    found.append(function)
+                elif value.id not in met:
+                    met.add(value.id)
+                    pending.append(value.id)
+        return list(dict.fromkeys(found))
 
     def _plain_class(self, node: ast.AST) -> bool:
         """Whether `node` is a class the code defines whose making runs no code of its own: no base but a
@@ -698,30 +713,44 @@ class _Reader:
     def _replaces_text_or_date(self, call: ast.Call, receiver: ast.AST) -> bool:
         """Whether a `replace` is a string's or a date's: it is given the old and the new text, or only the
         parts of a date, or its receiver is a value that is no path. A path's takes the one place it goes to."""
-        return (len(call.args) >= 2
-                or (not call.args and bool(call.keywords) and all(k.arg in DATE_PARTS for k in call.keywords))
-                or self._not_a_path(receiver, frozenset()))
+        return self._replaces_by_arguments(call) or self._not_a_path(receiver)
 
-    def _not_a_path(self, node: ast.AST, seen: frozenset[str]) -> bool:
+    @staticmethod
+    def _replaces_by_arguments(call: ast.Call) -> bool:
+        """Whether the arguments of a `replace` are a string's (the old and the new text) or a date's (parts)."""
+        return len(call.args) >= 2 or (not call.args and bool(call.keywords)
+                                       and all(keyword.arg in DATE_PARTS for keyword in call.keywords))
+
+    def _not_a_path(self, node: ast.AST) -> bool:
         """Whether `node` is text, a date or a number: a constant, a sum, a call that gives one of those, or
-        a name that is given only such values. A name met again is one the values of which are being read."""
-        if isinstance(node, (ast.Constant, ast.JoinedStr)):
-            return True
-        if isinstance(node, ast.BinOp):
-            return not isinstance(node.op, ast.Div)
-        if isinstance(node, ast.Name):
-            values = self._values.get(node.id, [])
-            return node.id in seen or (bool(values) and all(self._not_a_path(value, seen | {node.id})
-                                                            for value in values))
-        if not isinstance(node, ast.Call):
-            return False
-        if (name := self._dotted(node.func)) is not None:
-            return name in TEXT_OR_DATE_CALLS
-        if isinstance(node.func, ast.Attribute):
-            method = node.func.attr
-            return method in TEXT_OR_DATE_METHODS or (
-                method == "replace" and self._replaces_text_or_date(node, node.func.value))
-        return False
+        a name that is given only such values. The parts are read with a stack of this function's own, and a
+        name met again adds none."""
+        pending = [node]
+        met: set[str] = set()
+        while pending:
+            part = pending.pop()
+            if isinstance(part, (ast.Constant, ast.JoinedStr)):
+                continue
+            if isinstance(part, ast.BinOp) and not isinstance(part.op, ast.Div):
+                continue
+            if isinstance(part, ast.Name) and part.id not in met and self._values.get(part.id):
+                met.add(part.id)
+                pending.extend(self._values[part.id])
+            elif isinstance(part, ast.Name) and part.id in met:
+                continue
+            elif isinstance(part, ast.Call) and (name := self._dotted(part.func)) is not None:
+                if name not in TEXT_OR_DATE_CALLS:
+                    return False
+            elif isinstance(part, ast.Call) and isinstance(part.func, ast.Attribute):
+                if part.func.attr in TEXT_OR_DATE_METHODS or (
+                        part.func.attr == "replace" and self._replaces_by_arguments(part)):
+                    continue
+                if part.func.attr != "replace":
+                    return False
+                pending.append(part.func.value)
+            else:
+                return False
+        return True
 
     def _function(self, node: ast.AST) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
         """The function the code defines that a name stands for, through its aliases (`g = f`)."""
@@ -1149,7 +1178,7 @@ class _Arguments(ast.NodeTransformer):
         target = node.targets[0] if len(node.targets) == 1 else None
         words = self._words_of(node.value)
         if not isinstance(target, (ast.Tuple, ast.List)) or words is None or not all(
-                isinstance(element, ast.Name) or (isinstance(element, ast.Starred) and isinstance(element.value, ast.Name))
+                isinstance(element.value if isinstance(element, ast.Starred) else element, ast.Name)
                 for element in target.elts):
             return self.generic_visit(node)
         starred = [at for at, element in enumerate(target.elts) if isinstance(element, ast.Starred)]
@@ -1283,7 +1312,9 @@ class _Arguments(ast.NodeTransformer):
             keywords: dict[str, object] = {}
             try:
                 for keyword in add.keywords:
-                    if keyword.arg not in _ARGUMENT_KEYWORDS or (keyword.arg == "type" and not text_type(keyword.value)):
+                    if keyword.arg not in _ARGUMENT_KEYWORDS:
+                        return {}
+                    if keyword.arg == "type" and not text_type(keyword.value):
                         return {}
                     if keyword.arg not in ("help", "metavar", "type"):
                         keywords[keyword.arg] = ast.literal_eval(keyword.value)
@@ -1341,12 +1372,14 @@ def _constant_of(value: object) -> ast.expr | None:
 
 
 def _import_names(tree: ast.Module) -> dict[str, str]:
-    """The dotted name each import binds its name to (`import a.b as c` -> `c`: `a.b`, `from a import b` -> `b`: `a.b`)."""
+    """The dotted name each import binds its name to (`import a.b as c`: `c` is `a.b`; `from a import b`:
+    `b` is `a.b`)."""
     names: dict[str, str] = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                names[alias.asname or alias.name.split(".")[0]] = alias.name if alias.asname else alias.name.split(".")[0]
+                first = alias.name.split(".")[0]
+                names[alias.asname or first] = alias.name if alias.asname else first
         elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
             for alias in node.names:
                 names[alias.asname or alias.name] = f"{node.module}.{alias.name}"
