@@ -499,13 +499,13 @@ def load_carries() -> dict[str, list[str]]:
 
 
 def area_of(path: Path, areas) -> str | None:
-    """The innermost area holding path, or None. A word table (`<area>.txt` among WORD_TABLES) lies in
-    its area wherever the folder is, and `_none.txt` in none."""
-    if path.parent == WORD_TABLES and path.suffix == ".txt":
-        if path.stem == words_file.NONE:
+    """The innermost area holding path, or None. A file among WORD_TABLES lies in the area its name
+    begins with (`<area>.txt`, and `.<area>.txt.<pid>` while it is written), wherever the folder is,
+    and `_none.txt` in none: the table of an area that is gone names no area a session may read."""
+    if path.parent == WORD_TABLES:
+        if path.name == f"{words_file.NONE}.txt":
             return None
-        if path.stem not in (EXEMPT, NO_AREA) and any(name == path.stem for name, _ in areas):
-            return path.stem
+        return path.name.lstrip(".").partition(".txt")[0] or path.name
     for name, root in areas:
         if path == root or root in path.parents:
             return None if name == NO_AREA else name
@@ -2971,11 +2971,10 @@ def python_runs(command: str, cwd: str, depth: int = 0,
 def roots_under(folders: list[tuple[Path, list[str]]], areas) -> list[Path]:
     """The roots of the areas that lie inside the folders given, past the folder names each walk
     leaves out (an area the folder itself is inside is named by the folder already), and the word
-    table of each area when the folder holds WORD_TABLES (area_of places it in its area)."""
+    table of each area when the folder holds WORD_TABLES (area_of places each file there in its area)."""
     tables = []
-    if any(folder in WORD_TABLES.parents or folder == WORD_TABLES for folder, _ in folders):
-        tables = [table for name in dict.fromkeys(name for name, _ in areas) if name not in (EXEMPT, NO_AREA)
-                  and (table := WORD_TABLES / f"{name}.txt").is_file()]
+    if WORD_TABLES.is_dir() and any(folder in WORD_TABLES.parents or folder == WORD_TABLES for folder, _ in folders):
+        tables = [table for table in WORD_TABLES.iterdir() if table.name != f"{words_file.NONE}.txt"]
     found = []
     for folder, excluded in folders:
         for name, root in [*areas, *((None, table) for table in tables)]:
