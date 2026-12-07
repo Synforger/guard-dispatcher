@@ -1,7 +1,7 @@
 """The program table: what each program does with its arguments, read from the TOML files beside this one.
 
 One file per program (`tar.toml`), one per call of a language (`python/os.walk.toml`). A file says
-which of the fifteen kinds of work the program does and how its arguments are used (see
+which of the sixteen kinds of work the program does and how its arguments are used (see
 `_template.toml`); no code is written for a program. The readers of the guard (area-guard.py,
 outgoing.py, credentials.py, ...) ask this module instead of keeping a list of names of their own.
 
@@ -25,7 +25,7 @@ FOLDER = Path(__file__).resolve().parent
 #: The kinds of work a program does, with the key every kind of entry may carry. A file that names any
 #: other table is refused, so a new kind is a decision here and in `_template.toml`, not a typo.
 KINDS = ("runs_rest", "code", "code_file", "stdin_code", "no_exec", "writes", "removes", "moves", "links",
-         "unpacks_into", "reads", "walks", "sends", "changes_credential", "skips_hooks")
+         "unpacks_into", "archive", "reads", "walks", "sends", "changes_credential", "skips_hooks")
 #: The fields of a file that are not a kind.
 FIELDS = ("names", "call", "values")
 

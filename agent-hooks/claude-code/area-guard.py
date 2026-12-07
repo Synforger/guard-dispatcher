@@ -1826,29 +1826,91 @@ def downloaded(tool: str, args: list[str]) -> list[str]:
     return [os.path.join(base, name) for name in names if name]
 
 
+class ArchiveUse(NamedTuple):
+    """What a call of an archive program does (see archive_use)."""
+
+    mode: str | None            # "write" (makes, adds to or changes an archive), "unpack", "read" (lists, tests), or None
+    archive: str | None         # the archive a "write" names, None when it goes to the standard output
+    folder: str | None          # the folder an "unpack" puts the files in, None for the one the command stands in
+
+
+def archive_options(tool: str, args: list[str], valued: frozenset[str]) -> list[tuple[str, str | None]]:
+    """The options of a tar call in order, each as (`-c` for a letter, `--create` for a long option; its value or None).
+    The mode may stand first without a dash (`cf a.tar dir`), and its letters that take a word (`valued`) take
+    the words that follow it in turn; a dashed bundle's letter takes the rest of the bundle, or the next word."""
+    args = list(args)
+    found: list[tuple[str, str | None]] = []
+    if args and not args[0].startswith("-"):
+        bundle, args = args[0], args[1:]
+        for letter in bundle:
+            taken = args.pop(0) if f"-{letter}" in valued and args else None
+            found.append((f"-{letter}", taken))
+    at = 0
+    while at < len(args):
+        word = args[at]
+        at += 1
+        if word == "--":
+            break
+        if word.startswith("--"):
+            flag, eq, value = word.partition("=")
+            if flag in valued and not eq and at < len(args):
+                value, at = args[at], at + 1
+            found.append((flag, value if flag in valued else None))
+        elif word.startswith("-") and len(word) > 1:
+            for place, letter in enumerate(word[1:], 2):
+                if f"-{letter}" in valued:
+                    value = word[place:] or (args[at] if at < len(args) else None)
+                    at += 0 if word[place:] or at >= len(args) else 1
+                    found.append((f"-{letter}", value))
+                    break
+                found.append((f"-{letter}", None))
+    return found
+
+
+def archive_use(tool: str, args: list[str]) -> ArchiveUse:
+    """What a call of an archive program (the table's `archive` rows: tar, zip, unzip) does, told in this one place.
+    tar's mode is a letter or a long option (`write_modes`: `-c`, `-r`, `-u`, `--create`, ...; `unpack_modes`:
+    `-x`; `read_modes`: `-t`), and its archive and folder follow `-f` / `--file` and `-C` / `--directory`. zip has
+    no mode: it writes the archive it names first. unzip opens one into `-d`'s folder unless an option only lists
+    or tests it."""
+    def listed(key: str) -> frozenset[str]:
+        return registry.words_of(tool, "archive", key)
+
+    folder_options, default = listed("folder_options"), next(iter(listed("default_mode")), None)
+    if default is not None:
+        reads = listed("read_options")
+        reading = any(a in reads or (re.fullmatch(r"-[A-Za-z]{2,}", a) is not None and any(f"-{c}" in reads for c in a[1:]))
+                      for a in args)
+        mode = "read" if reading else default
+        operands = _operands(args, listed("options_with_value"))
+        # one an option names (`zip -O out.zip in.zip`) is written as the program's output options say
+        named = any(word.partition("=")[0] in registry.words_of(tool, "writes", "output_options") for word in args)
+        archive = operands[0] if mode == "write" and listed("archive_operand") and operands and not named else None
+        folder = next((args[at + 1] for at, word in enumerate(args[:-1]) if word in folder_options), None)
+        folder = folder or next((word[2:] for word in args if re.fullmatch(r"-[A-Za-z].+", word) and word[:2] in folder_options), None)
+        return ArchiveUse(mode, archive, folder if mode == "unpack" else None)
+    file_options = listed("file_options")
+    mode = archive = folder = None
+    for key, value in archive_options(tool, args, file_options | folder_options | listed("valued_options")):
+        name = key if key.startswith("--") else key[1:]
+        mode = mode or next((kind for kind in ("write", "unpack", "read") if name in listed(f"{kind}_modes")), None)
+        if key in file_options:
+            archive = value
+        elif key in folder_options:
+            folder = value
+    return ArchiveUse(mode, archive if mode == "write" and archive != "-" else None, folder if mode == "unpack" else None)
+
+
 def unpacks_into(tool: str, args: list[str]) -> str | None:
-    """The folder `tar -x` or `unzip` puts the files of an archive in (`-C`, `-d`; the folder the
-    command stands in without), or None when the command does not unpack."""
-    if tool == "tar":
-        mode = args[0] if args and not args[0].startswith("-") else ""
-        if not (re.search(r"x", mode) or any(re.fullmatch(r"-[A-Za-z]*x[A-Za-z]*|--extract|--get", a) for a in args)):
-            return None
-        for at, word in enumerate(args):
-            if word in ("-C", "--directory") and at + 1 < len(args):
-                return args[at + 1]
-            if word.startswith("--directory="):
-                return word.partition("=")[2]
-            if re.fullmatch(r"-C.+", word):
-                return word[2:]
-        return "."
-    if any(re.fullmatch(r"-[A-Za-z]*[lptvZz][A-Za-z]*", a) for a in args):
-        return None
-    for at, word in enumerate(args):
-        if word == "-d" and at + 1 < len(args):
-            return args[at + 1]
-        if re.fullmatch(r"-d.+", word):
-            return word[2:]
-    return "."
+    """The folder an archive program opens an archive into (`tar -C`, `unzip -d`; the folder the command stands
+    in without), or None when the command does not unpack."""
+    use = archive_use(tool, args)
+    return None if use.mode != "unpack" else use.folder or "."
+
+
+def archive_written(tool: str, args: list[str]) -> str | None:
+    """The archive a call of tar or zip makes, adds to or changes, or None."""
+    return archive_use(tool, args).archive
 
 
 def named(command: str, cwd: str, depth: int = 0) -> tuple[list[Path], list[Path]]:
@@ -1984,9 +2046,12 @@ def named_with_folders(command: str, cwd: str,
         elif tool == "find" and (roots := find_deletes(args)):
             removed.extend((root, here) for root in roots)
             folder_orders.extend((root, here, ABOVE_HOME) for root in roots)
-        elif tool in ("tar", "unzip") and (unpacked := unpacks_into(tool, args)) is not None:
+        elif tool in registry.names_with("archive") and (unpacked := unpacks_into(tool, args)) is not None:
             written.append((unpacked, here))
             folder_orders.append((unpacked, here, CONFIG_HOMES))
+        elif tool in registry.names_with("archive") and (archive := archive_written(tool, args)) is not None:
+            written.append((archive, here))
+            folder_orders.append((archive, here, RECORDS))
         elif tool in registry.names_with("removes", operand="all"):
             removed.extend((p, here) for p in paths)
             folder_orders.extend((p, here, ABOVE_HOME) for p in operands)

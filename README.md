@@ -780,7 +780,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   where a write of the same place is.
   The shell's writes are the paths a command names as written (a `>` / `>>`
   redirection, `tee`, `touch`, `truncate`, the destination of `cp` / `mv` /
-  `install` / `ln`, `sed -i`, `dd of=`, the file an option names as output: `--output`,
+  `install` / `ln`, `sed -i`, `dd of=`, the archive `tar` makes, adds to or changes (`-c`, `-r`, `-u`, `-A`,
+  `--delete`, with or without a dash: `cf`, `czf`; its `-f` / `--file`) and the one `zip` names first (every call of
+  it but `-T` and `-sf`), the folder `tar -x` and `unzip` open an archive into (`tar -t`, `unzip -l` read), the file an option names as output: `--output`,
   `--output-file`, `--log-file` and the like for any program, and the short ones of a
   program that means so, `curl -o`, `wget -O`, `sort -o`, a compiler's `-o`; the file a
   download is named after its URL in, the folder the command stands in or `--output-dir` /

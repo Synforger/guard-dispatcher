@@ -59,7 +59,7 @@ refused_as_clone() { denied && [[ "${output}" == *"written only by the guard's o
              "echo '{}' > ${G}/agent-hooks/cache.json" "mkdir -p ${G}/agent-hooks/__pycache__ && : > ${G}/agent-hooks/__pycache__/x.pyc" \
              "cd ${G} && echo x > a.txt" "bash -c 'echo x > ${G}/a.txt'" \
              "python3 -c \"open('${G}/a.py','w').write('x')\"" "sed -i '' s/a/b/ ${G}/agent-hooks/cache.json" \
-             "ln -s /etc/hosts ${G}/link"; do
+             "ln -s /etc/hosts ${G}/link" "tar cf ${G}/a.tar ." "tar -czf ${G}/a.tgz ." "zip ${G}/a.zip a" "zip -r ${G}/a.zip ."; do
         bash_in "${H}" "${c}"
         refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
     done

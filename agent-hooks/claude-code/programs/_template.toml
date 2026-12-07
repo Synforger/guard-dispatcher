@@ -110,6 +110,20 @@ paths = "all"                     # credentials.py asks for the same programs by
 [[moves]]
 operand = "all_but_last"
 
+# `archive`: a program that makes, opens or lists an archive (`tar`, `zip`, `unzip`). One reader (archive_use in
+# area-guard.py) tells from these rows what a call does: the archive it writes and the folder it opens one into.
+[[archive]]
+write_modes = ["c", "r", "u", "--create", "--append"]   # tar's modes that make, add to or change an archive: a letter, or a long option
+unpack_modes = ["x", "--extract"]                       # tar's modes that open one
+read_modes = ["t", "--list"]                            # tar's modes that only read one
+file_options = ["-f", "--file"]                         # tar: the options that name the archive
+folder_options = ["-C", "--directory"]                  # the options that name the folder an archive is opened into (`unzip -d`)
+valued_options = ["-b"]                                 # tar: other options that take the next word, so it is no mode letter's value
+default_mode = "write"                                  # a program with no mode word: "write" (`zip`) or "unpack" (`unzip`)
+archive_operand = "first"                               # `zip`: the archive is the first operand
+read_options = ["-T"]                                   # options of such a program that only read the archive (`zip -T`, `unzip -l`)
+options_with_value = ["-b"]                             # such a program's options that take the next word
+
 # --- Reading and walking ----------------------------------------------------------------------------
 
 # `reads`: the files it reads.

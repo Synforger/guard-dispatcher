@@ -957,6 +957,49 @@ cat ${c}/received/memo.md" "[ -d ${c} ] && cat ${c}/received/memo.md" "[ -d ${c}
     done
 }
 
+@test "area-guard: a client reader cannot make, add to or change a tar archive where it cannot write" {
+    mkdir -p "${H}/scratch"
+    printf 'x\n' > "${PERSONAL}/old.tar"
+    read_case
+    local c
+    for c in "tar cf ${PERSONAL}/x.tar ." "tar czf ${PERSONAL}/x.tgz ." "tar -cf ${PERSONAL}/x.tar ." \
+             "tar -czf ${PERSONAL}/x.tgz ." "tar --create --file=${PERSONAL}/x.tar ." "tar --create --file ${PERSONAL}/x.tar ." \
+             "tar -c -f ${PERSONAL}/x.tar ." "tar -cvf ${PERSONAL}/x.tar -C ${H}/scratch ." "tar -C ${H}/scratch -cf ${PERSONAL}/x.tar ." \
+             "tar rf ${PERSONAL}/old.tar a" "tar -uf ${PERSONAL}/old.tar a" "tar --append -f ${PERSONAL}/old.tar a" \
+             "tar --update --file=${PERSONAL}/old.tar a" "tar -Af ${PERSONAL}/old.tar b.tar" "tar --delete -f ${PERSONAL}/old.tar a" \
+             "cd ${PERSONAL} && tar cf x.tar ." "bash -c 'tar cf ${PERSONAL}/x.tar .'"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+    done
+}
+
+@test "area-guard: a client reader cannot make or change a zip archive where it cannot write" {
+    printf 'x\n' > "${PERSONAL}/old.zip"
+    read_case
+    local c
+    for c in "zip ${PERSONAL}/x.zip a" "zip -r ${PERSONAL}/x.zip ." "zip -r -9 ${PERSONAL}/x.zip . -x '*.o'" "zip -d ${PERSONAL}/old.zip a" \
+             "zip -u ${PERSONAL}/old.zip a" "zip -g ${PERSONAL}/old.zip a" "zip -m ${PERSONAL}/old.zip a" "zip -f ${PERSONAL}/old.zip" \
+             "zip -O ${PERSONAL}/new.zip ${H}/scratch/old.zip" "cd ${PERSONAL} && zip x.zip a" "bash -c 'zip ${PERSONAL}/x.zip a'"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+    done
+}
+
+@test "area-guard: a client reader still opens, lists and tests an archive, and makes one where it may write" {
+    mkdir -p "${H}/scratch"
+    printf 'x\n' > "${PERSONAL}/old.tar"
+    read_case
+    local c
+    for c in "tar -xf ${PERSONAL}/old.tar -C ${H}/scratch" "tar xzf ${PERSONAL}/old.tgz -C ${CASE}/received" "tar -tf ${PERSONAL}/old.tar" \
+             "tar tvf ${PERSONAL}/old.tar" "tar -df ${PERSONAL}/old.tar" "unzip -l ${PERSONAL}/old.zip" "unzip -p ${PERSONAL}/old.zip" \
+             "unzip ${PERSONAL}/old.zip -d ${H}/scratch" "zip -T ${PERSONAL}/old.zip" "zipinfo ${PERSONAL}/old.zip" \
+             "tar cf ${H}/scratch/x.tar ${PERSONAL}" "tar czf ${CASE}/received/x.tgz ." "tar -cf - ${PERSONAL} | wc -c" \
+             "zip ${H}/scratch/x.zip ${PERSONAL}/old.tar" "zip -r ${CASE}/received/x.zip ."; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: a client reader still writes from the shell inside the client, the notes and outside repositories" {
     read_case
     local c
