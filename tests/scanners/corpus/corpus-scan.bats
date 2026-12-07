@@ -137,6 +137,16 @@ mk_repo_at() {
     [ "$status" -eq 1 ]
 }
 
+@test "corpus: a re-typing in other case is folded and still caught" {
+    mk_repo other
+    commit_line "THE CALIBRATION TABLE READS SEVENTEEN AT DAWN"
+    scan_last
+    [ "$status" -eq 1 ]
+    commit_line "The Calibration Table Reads Seventeen At Dawn"
+    scan_last
+    [ "$status" -eq 1 ]
+}
+
 @test "corpus: 14 copied characters of Japanese are caught, 13 pass" {
     mk_repo other
     commit_line "メモ: 三段目は夜明けに読み直すこと"
@@ -1729,6 +1739,30 @@ os.utime(sys.argv[1], ns=(status.st_atime_ns, status.st_mtime_ns))
     commit_line "${CODE_LINE}"
     scan_last
     [ "$status" -eq 0 ]
+}
+
+@test "corpus: a line a published file holds as it is passes, though an area's prose holds a run of it" {
+    PUBLISHED_LINE="raise RangeError(f\"{what}: ${CLIENT_TEXT} -- more room\")"
+    git init -q --bare "${BATS_TEST_TMPDIR}/remote.git"
+    mkdir -p "${BATS_TEST_TMPDIR}/mine"
+    git clone -q "${BATS_TEST_TMPDIR}/remote.git" "${BATS_TEST_TMPDIR}/mine/kit" 2>/dev/null
+    cd "${BATS_TEST_TMPDIR}/mine/kit"
+    git config user.email "${ALLOWED_EMAIL}"
+    git config user.name "Fixture"
+    git config commit.gpgsign false
+    printf 'def check(what):\n    %s\n' "${PUBLISHED_LINE}" > chart.py
+    git add . && commit_bypassing_hooks "a kit"
+    git -c core.hooksPath=/dev/null push -q origin HEAD
+    git remote set-head origin -a >/dev/null
+    printf 'published %s\n' "${BATS_TEST_TMPDIR}/mine" > "${GUARD_CONFIG_DIR}/background.txt"
+    mk_repo other
+    commit_line "        ${PUBLISHED_LINE}"
+    scan_last
+    [ "$status" -eq 0 ]
+    commit_line "raise RangeError(\"${CLIENT_TEXT}\")"
+    scan_last
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"client text"* ]]
 }
 
 # published_notes — an agent's own notes, pushed to a remote of its own, with a tier folder for the
