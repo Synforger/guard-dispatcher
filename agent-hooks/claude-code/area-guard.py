@@ -2861,7 +2861,8 @@ def walked_reads(command: str, cwd: str) -> WalkedReads:
     files: what each glob that goes down into no folder matches, as a glob a command names does
     (glob_paths); past what is looked at, everything under the folder it starts in. The folder the
     code runs in, walked by itself, is left out for the committed code of an agent's own tools
-    (agent_tooling)."""
+    (agent_tooling). Where what the code walks is not all told, the folders a glob matches count as
+    folders it names, as named_folders are."""
     folders: list[Path] = []
     files: list[Path] = []
     for code, words, here, source in python_runs(command, cwd):
@@ -2875,7 +2876,10 @@ def walked_reads(command: str, cwd: str) -> WalkedReads:
         folders += [] if walk.complete else named_folders(code)
         for pattern in walk.patterns:
             spelled = os.path.join(glob.escape(here), pattern)
-            files += glob_paths(spelled)
+            matched = glob_paths(spelled)
+            files += matched
+            # Where what the code walks is not all told, a folder its glob matches is one it names.
+            folders += [] if walk.complete else [path for path in matched if os.path.isdir(path)]
             front = code_walks.fixed_front(pattern)
             if overflows(spelled) and not left_out(front, source):
                 folders.append(real(front, here))
