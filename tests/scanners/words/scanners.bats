@@ -31,6 +31,22 @@ WIDE_SENTINEL='ＸＬＥＡＫＸ７ｑ３ｚ'
     [ "$status" -eq 0 ]
 }
 
+# --- anon-scan.sh: the paths into the folder the text is written in --------------
+
+@test "anon-scan: with ANON_OWN_PATHS a match of it is not read, in text and in the text of a binary, and the lines are kept" {
+    mk_repo other
+    local own="(?<![A-Za-z0-9_.~\$/-])/own-${SENTINEL}(?:/[^[:space:]]*)?"
+    printf 'a /own-%s/x.md here\nb %s\n' "${SENTINEL}" "${SENTINEL}" > text.txt
+    printf '/own-%s/x.md is a path of twenty characters\0\0' "${SENTINEL}" > bin.dat
+    ANON_OWN_PATHS="${own}" ANON_SHOW_MATCH=1 ANON_SCAN_PATHS="$(pwd)/text.txt" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+    [ "$status" -ne 0 ]
+    [[ "${output}" == *"text.txt:2:"* && "${output}" != *"text.txt:1:"* ]]
+    ANON_OWN_PATHS="${own}" ANON_SCAN_PATHS="$(pwd)/bin.dat" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+    [ "$status" -eq 0 ]
+    ANON_SCAN_PATHS="$(pwd)/bin.dat" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+    [ "$status" -ne 0 ]
+}
+
 # --- files that define the pattern --------------------------------------------
 # A scanner cannot flag the file whose job is to name what must not appear: the
 # word list does it, and so does the configuration of any other guard that bans

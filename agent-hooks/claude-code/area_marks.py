@@ -41,8 +41,9 @@ UNLOOKED_KEPT = 20_000
 #: readers are held to (`<area>.txt`), the places in the folder to look at: (path, deep) pairs, a
 #: folder looked at in full or only the files in it, and the folders inside it that the session may
 #: not read (areas of their own), which are not looked at, and the files the command names as written
-#: there, which are held to the list first. The first three are strings.
-AreaMark = namedtuple("AreaMark", ["area", "folder", "words", "walks", "skips", "named"], defaults=((),))
+#: there, which are held to the list first, and the pattern of the paths into the area's own folders
+#: (area_paths.own), which the files are held to the list without. The first three and the last are strings.
+AreaMark = namedtuple("AreaMark", ["area", "folder", "words", "walks", "skips", "named", "own"], defaults=((), ""))
 
 
 def leave(session: str, call: str | None, marks: list[AreaMark]) -> None:
@@ -67,7 +68,7 @@ def take(session: str, call: str | None) -> list[AreaMark]:
         found = json.loads(record.read_text())
         record.unlink(missing_ok=True)
         return [AreaMark(item["area"], item["folder"], item["words"], [(Path(p), bool(deep)) for p, deep in item["walks"]],
-                         tuple(Path(p) for p in item["skips"]), tuple(Path(p) for p in item.get("named", [])))
+                         tuple(Path(p) for p in item["skips"]), tuple(Path(p) for p in item.get("named", [])), item.get("own", ""))
                 for item in found]
     except (OSError, ValueError, TypeError, KeyError):
         return []

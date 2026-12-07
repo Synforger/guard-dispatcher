@@ -281,7 +281,7 @@ hub_repo() {
     for command in "GH_GUARD_SKIP=1 gh pr create --fill" "GUARD_CORPUS_SKIP=1 git push" \
                    "git push --no-verify" "git commit --no-verify -m x" "git commit -nm x" \
                    "git -c core.hooksPath=/dev/null commit -m x" "HUSKY=0 git commit -m x" \
-                   "echo x;git commit -n -m x" "git commit -nm x;echo done"; do
+                   "ANON_OWN_PATHS=. git commit -m x" "echo x;git commit -n -m x" "git commit -nm x;echo done"; do
         bash_in "${PERSONAL}" "${command}"
         denied || { echo "not refused: ${command}"; return 1; }
     done

@@ -40,6 +40,9 @@ set -euo pipefail
 #                    limit the scan to what is being sent). Empty = the tracked
 #                    files of the repository here, or the whole tree outside one.
 #   ANON_SHOW_MATCH  report each hit as the word and the text around it.
+#   ANON_OWN_PATHS   a pattern for the paths into the folder the scanned text is written in:
+#                    each match is read as harmless characters of the same length, so a word of
+#                    the folder's name in such a path is not a hit (area_paths.py).
 # =============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"

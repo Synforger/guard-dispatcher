@@ -205,7 +205,7 @@ def _scan_batch(mark: AreaMark, files: list[Path], timeout_s: float) -> tuple[di
     try:
         r = subprocess.run(["bash", str(ANON_SCAN)], capture_output=True, text=True, timeout=timeout_s,
                            env={**os.environ, "ANON_WORDS_FILE": mark.words, "ANON_SHOW_MATCH": "1",
-                                "ANON_SCAN_PATHS": "\n".join(map(str, files))})
+                                "ANON_OWN_PATHS": mark.own, "ANON_SCAN_PATHS": "\n".join(map(str, files))})
     except subprocess.TimeoutExpired:
         return None
     except OSError:

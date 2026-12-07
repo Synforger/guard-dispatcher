@@ -11,6 +11,9 @@
 # With ANON_SHOW_MATCH set, `<text>` is the word hit, a tab, and the text around it: a refusal of
 # a send names the word to rewrite (send-scan.py).
 # Compressed bytes are never read as text: three letters of a word list fall in them by chance.
+# With ANON_OWN_PATHS set (a pattern, agent-hooks/claude-code/area_paths.py), each match of it is
+# read as a run of `_` of the same length before the word list is held to the line: a path into
+# the folder the file lies in names a place, and a word of that folder's name is not one the text says.
 # One process reads every file: started once per file, it spent most of a repository of many
 # small assets starting up.
 use strict;
@@ -39,6 +42,8 @@ my $ZIP = "PK\x03\x04";
 
 my $pattern = NFKC(decode("UTF-8", $ENV{ANON_PATTERN} // ""));
 my $re = qr/(?i)$pattern/;
+my $own_text = NFKC(decode("UTF-8", $ENV{ANON_OWN_PATHS} // ""));
+my $own = length($own_text) ? qr/$own_text/ : undef;
 my $SHOW_MATCH = $ENV{ANON_SHOW_MATCH} // "";
 binmode STDOUT, ":encoding(UTF-8)";
 binmode STDERR, ":encoding(UTF-8)";
@@ -57,6 +62,14 @@ sub unreadable {
     $found = 1;
 }
 
+# The text as the word list is held to it: folded, and without the paths into the owner's own folder.
+sub folded_text {
+    my ($text) = @_;
+    my $folded = NFKC($text);
+    $folded =~ s{$own}{'_' x length($&)}ge if $own;
+    return $folded;
+}
+
 # The word a match of $re in $folded hit, a tab, and the text around it (ANON_SHOW_MATCH).
 sub matched {
     my ($folded) = @_;
@@ -70,7 +83,7 @@ sub scan_lines {
     while (defined(my $line = $next_line->())) {
         $n++;
         my $text = decode("UTF-8", $line);
-        my $folded = NFKC($text);
+        my $folded = folded_text($text);
         next unless $folded =~ $re;
         report($label, $n, $SHOW_MATCH ? matched($folded) : $text);
     }
@@ -91,7 +104,7 @@ sub scan_runs {
         }
         for my $run (sort { $a->[0] <=> $b->[0] } @runs) {
             $count++;
-            my $folded = NFKC($run->[1]);
+            my $folded = folded_text($run->[1]);
             next unless $folded =~ $re;
             my $from = $-[0] > $LEAD ? $-[0] - $LEAD : 0;
             report($label, "text $count", $SHOW_MATCH ? matched($folded) : substr($folded, $from, $SHOWN));

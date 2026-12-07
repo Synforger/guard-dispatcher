@@ -121,6 +121,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "git-hooks" / "_int
 import agent_roots  # noqa: E402
 import agent_tooling  # noqa: E402
 import area_marks  # noqa: E402
+import area_paths  # noqa: E402
 import area_roles  # noqa: E402
 import children  # noqa: E402
 import code_walks  # noqa: E402
@@ -3585,7 +3586,7 @@ def area_words_refusal(tool: str, args: dict, cwd: str, areas) -> str | None:
             try:
                 r = subprocess.run(["bash", str(ANON_SCAN)], capture_output=True, text=True, timeout=60,
                                    env={**os.environ, "ANON_WORDS_FILE": str(words), "ANON_SHOW_MATCH": "1",
-                                        "ANON_SCAN_PATHS": fh.name})
+                                        "ANON_OWN_PATHS": area_paths.own(area, areas), "ANON_SCAN_PATHS": fh.name})
             except (OSError, subprocess.TimeoutExpired) as error:
                 return (f"area-guard: what this call writes into {target} could not be held to {area}'s word list "
                         f"({error}), so it is not written")
@@ -3697,7 +3698,8 @@ def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]
                           and reachable is not None and other not in reachable and other not in (EXEMPT, NO_AREA))
             named = tuple(target for target in targets if (target == folder or folder in target.parents)
                           and not path_checks.is_dir(target, untold=True))
-            marks.append(area_marks.AreaMark(name, str(folder), str(words), walks, skips, named))
+            marks.append(area_marks.AreaMark(name, str(folder), str(words), walks, skips, named,
+                                             area_paths.own(name, areas)))
     return marks
 
 
@@ -3809,7 +3811,7 @@ def may_write(target: Path, marks: set[str], areas) -> bool:
     return area_of(target, areas) is not None or not publishes_outside(target, areas)   # in an area, or the exempt notes
 
 
-BYPASS_ENV = re.compile(r"(?<![\w-])(GH_GUARD_SKIP|GUARD_[A-Z_]+|ANON_WORDS_FILE|HUSKY"
+BYPASS_ENV = re.compile(r"(?<![\w-])(GH_GUARD_SKIP|GUARD_[A-Z_]+|ANON_WORDS_FILE|ANON_OWN_PATHS|HUSKY"
                         r"|GIT_CONFIG_(?:PARAMETERS|COUNT|KEY_\d+|VALUE_\d+|GLOBAL|SYSTEM|NOSYSTEM))=")
 # A repository's own hooks run only where the machine trusts them (`guard.localHooks`, `guard.hookOwners`):
 # writing either widens that trust, so it is a guard key as `guard.scope` is.
