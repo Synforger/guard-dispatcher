@@ -65,7 +65,7 @@ many_values() {
 
 @test "python reader: a file that gives one name 1000 values is read whole" {
     many_values "${TRANSCRIPT}"
-    bash_call "python3 many.py"; denied
+    bash_call "python3 many.py"; denied; says "${TRANSCRIPT_REASON}"
 }
 
 # --- a long chain of names, and a long sum -------------------------------------------------------------
@@ -111,17 +111,17 @@ long_path() {
 
 @test "python reader: a chain of 1500 names is followed to what the first is given" {
     name_chain "\"${TRANSCRIPT}\""
-    bash_call "python3 chain.py"; denied
+    bash_call "python3 chain.py"; denied; says "${TRANSCRIPT_REASON}"
 }
 
 @test "python reader: a sum of 500 strings is read whole" {
     long_sum "\"${TRANSCRIPT}\""
-    bash_call "python3 sum.py"; denied
+    bash_call "python3 sum.py"; denied; says "${TRANSCRIPT_REASON}"
 }
 
 @test "python reader: a path joined with 500 slashes is read whole" {
     long_path "\"${TRANSCRIPT}\""
-    bash_call "python3 path.py"; denied
+    bash_call "python3 path.py"; denied; says "${TRANSCRIPT_REASON}"
 }
 
 # --- the words a file is handed: what is written is the word the code writes through ---------------
