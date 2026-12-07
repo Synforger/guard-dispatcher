@@ -14,8 +14,10 @@ say which tab staged a change, so a path is judged by the innermost work folder 
 - any other work folder (a tier beside it): another tab's, named or not.
 
 Paths outside every work folder (the files every tab shares) are not judged. A commit made in
-another worktree of the repository (a child's, beside the main checkout) judges by the session's
-folder moved to the same place in that worktree (worktree_places.py).
+another worktree of the repository (a child's, beside the checkout or inside a tier's folder of it)
+judges its paths where they stand in the checkout the session's folder is named in
+(worktree_places.py): the work folders are written for that checkout's tree, and a worktree inside a
+tier's folder lies below that tier, so its own folders fit no pattern.
 
 The work folders are the lines of `work-folders.txt` among the guard's settings: one path pattern
 per line, `~` for home, `*` for one folder's name and `**` for any number of folders, `#` starts a
@@ -40,7 +42,7 @@ from commit_scope import commit_scope  # noqa: E402
 from path_forms import composed, resolved  # noqa: E402
 
 from commit_command import CommitCommand, running_commit  # noqa: E402
-from worktree_places import same_place, worktree_tops  # noqa: E402
+from worktree_places import checkout_of, worktree_tops  # noqa: E402
 
 #: The environment variable that names the folder the session works in (set by the agent's launcher).
 WORK_FOLDER = "GUARD_WORK_FOLDER"
@@ -100,14 +102,16 @@ def foreign(paths: list[Path], home: Path, patterns: list[list[str]],
     return found
 
 
-def named_paths(command: CommitCommand | None) -> set[Path]:
-    """The files a commit names after `commit` (as git reads its words), each as a full path."""
+def named_paths(command: CommitCommand | None, top: Path, checkout: Path) -> set[Path]:
+    """The files a commit names after `commit` (as git reads its words), each as a full path where it
+    stands in `checkout` (the repository's worktree `top` is the one the commit is made in)."""
     if command is None:
         return set()
     scope = commit_scope(command.arguments)
     if scope is None:
         return set()
-    return {composed(resolved(command.folder / pathspec)) for pathspec in scope[1]}
+    names = {composed(resolved(command.folder / pathspec)) for pathspec in scope[1]}
+    return {checkout / name.relative_to(top) for name in names if name == top or top in name.parents}
 
 
 def main(argv: list[str]) -> int:
@@ -119,13 +123,14 @@ def main(argv: list[str]) -> int:
     if not work or not patterns:
         return 0
     top = resolved(argv[0])
-    staged = [composed(top / name) for name in sys.stdin.read().split("\0") if name]
     home = resolved(work)
+    checkout = top
     if home != top and top not in home.parents:
-        home = same_place(home, top, worktree_tops(top))
-    found = foreign(staged, home, patterns, lambda: named_paths(running_commit()))
+        checkout = checkout_of(home, worktree_tops(top)) or top
+    staged = [composed(checkout / name) for name in sys.stdin.read().split("\0") if name]
+    found = foreign(staged, home, patterns, lambda: named_paths(running_commit(), top, checkout))
     for path, folder, related in found:
-        name = path.relative_to(top)
+        name = path.relative_to(checkout)
         if related:
             print(f"[pre-commit] {name} lies in the work folder {folder}, a tier above or below this "
                   f"session's ({work}), and the commit does not name it: a tab working there may have "

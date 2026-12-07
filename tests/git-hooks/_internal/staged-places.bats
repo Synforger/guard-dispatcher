@@ -175,7 +175,49 @@ stage() {
     stage subprojects/two/memo.md
     commit -- subprojects/two/memo.md
     [ "$status" -ne 0 ]
-    [[ "$output" == *"subprojects/two/memo.md lies in another tab's work folder ${base}/projects/alpha-wt-x/subprojects/two"* ]]
+    [[ "$output" == *"subprojects/two/memo.md lies in another tab's work folder ${base}/projects/alpha/subprojects/two"* ]]
+}
+
+# cut_tier_worktree: a child's worktree of the agent's repository, cut inside the tier's folder at
+# projects/alpha/_wt/fix (the tree inside it repeats the agent's, below the tier's folder), with the
+# session working in projects/alpha; cd into it.
+cut_tier_worktree() {
+    export GUARD_WORK_FOLDER="${REPO}/projects/alpha"
+    stage projects/alpha/vision.md projects/beta/picture.md rules/always.md
+    commit_unguarded
+    git worktree add -q projects/alpha/_wt/fix -b child/fix
+    cd projects/alpha/_wt/fix
+}
+
+# change <path...>: append to files the fixture already holds, and stage them.
+change() {
+    local path
+    for path in "$@"; do
+        echo "more" >> "${path}"
+        git add -- "${path}"
+    done
+}
+
+@test "staged places: in a worktree cut inside the tier's own folder, the tier's and shared files pass unnamed" {
+    cut_tier_worktree
+    change projects/alpha/vision.md rules/always.md
+    commit
+    [ "$status" -eq 0 ] || { echo "refused: ${output}"; return 1; }
+    mkdir -p projects/alpha/subprojects/one
+    stage projects/alpha/subprojects/one/notes.md
+    commit
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"subprojects/one/notes.md lies in the work folder ${REPO}/projects/alpha/subprojects/one, a tier above or below"* ]]
+    commit -- projects/alpha/subprojects/one/notes.md
+    [ "$status" -eq 0 ]
+}
+
+@test "staged places: in a worktree cut inside the tier's own folder, a file of a tier beside stops even when named" {
+    cut_tier_worktree
+    change projects/beta/picture.md
+    commit -- projects/beta/picture.md
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"projects/beta/picture.md lies in another tab's work folder ${REPO}/projects/beta"* ]]
 }
 
 @test "staged places: an exempt repository is judged too" {
