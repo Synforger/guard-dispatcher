@@ -59,7 +59,7 @@ passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ] || { echo "not passed: ${
 # refused — the call is denied because it reads inside the client.
 refused() {
     [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]] \
-        && [[ "${output}" == *"this call reads inside client"* ]] || { echo "not refused: ${output}"; return 1; }
+        && [[ "${output}" == *"this call reads inside 1 area"* ]] || { echo "not refused: ${output}"; return 1; }
 }
 
 @test "agent tooling: a committed script of an agent's tools walks the folder it is run in" {
