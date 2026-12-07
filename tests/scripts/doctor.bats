@@ -84,3 +84,40 @@ setup() {
     [ "$(grep -c '^outside' "${kept}")" -eq 0 ]
     [ ! -e "${kept}.new" ]
 }
+
+@test "doctor: local-names.txt is held to what this machine serves now" {
+    mkdir -p "${H}/bin"
+    cat > "${H}/bin/tailscale" <<'SH'
+#!/bin/sh
+case "$1" in
+    serve) echo '{"TCP":{"443":{"HTTPS":true}},"Web":{"box.example.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8766"}}}}}' ;;
+    *) echo '{"Self":{"DNSName":"box.example.ts.net.","TailscaleIPs":["192.0.2.7","2001:db8::7"]}}' ;;
+esac
+SH
+    chmod +x "${H}/bin/tailscale"
+    export PATH="${H}/bin:${PATH}"
+
+    # no file: this machine declares nothing, and nothing is said
+    run bash "${DOCTOR}" "${H}/notes"
+    [[ "$output" != *"local-names.txt"* ]]
+
+    local names="${GUARD_CONFIG_DIR}/local-names.txt"
+    printf '%s 443 8766\n' box.example.ts.net box 3221225991 2001:db8:0::7 > "${names}"
+    run bash "${DOCTOR}" "${H}/notes"
+    [[ "$output" == *"local-names.txt says what this machine serves"* ]]
+
+    printf 'box.example.ts.net 9443 8080\n' >> "${names}"
+    run bash "${DOCTOR}" "${H}/notes"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"local-names.txt: 1 line(s) no longer served (9443 -> 8080)"* ]]
+
+    printf 'box.example.ts.net 443 8766\n' > "${names}"
+    run bash "${DOCTOR}" "${H}/notes"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"local-names.txt: 3 name(s) served with no line (443 -> 8766)"* ]]
+
+    printf 'box.example.ts.net https 8766\n' > "${names}"
+    run bash "${DOCTOR}" "${H}/notes"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"local-names.txt:1 is not"* ]]
+}

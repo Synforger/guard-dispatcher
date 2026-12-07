@@ -3,7 +3,8 @@ place_of, which takes one of them only when a line blocks it: a name found here 
 closed and opens nothing.
 
 No name is looked up on the network: an address is this machine's by its number, by the name every system
-keeps for it, by the hosts file, or by being the machine's own host name. A host with a character outside
+keeps for it, by the hosts file, by being the machine's own host name, or, with a port, by a line of the
+operator's local-names.txt (what a proxy in front of this machine's services takes to which port). A host with a character outside
 ASCII may be any name once a client has prepared it, by tables that change with Unicode's versions: it
 counts as this machine's, which closes only the port and path a line blocks.
 """
@@ -11,16 +12,19 @@ counts as this machine's, which closes only the port and path a line blocks.
 from __future__ import annotations
 
 import functools
-import ipaddress
 import posixpath
 import re
 import socket
+import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+import guard_places  # noqa: E402
+import host_numbers  # noqa: E402
+
+PORTS = range(1, 65536)
 HOSTS = Path("/etc/hosts")
-# What inet_aton is handed: it stops reading at a space, so nothing but the characters of a number.
-NUMERIC = re.compile(r"[0-9a-fx.]+")
 SLASHES_AFTER_SCHEME = re.compile(r"(?i)^(https?|wss?):/*(?=[^/])")
 # An address in code: as far as the string or the word it stands in runs, whatever it is written with.
 IN_CODE = re.compile(r"(?i)\b(?:https?|wss?):[\\/]*[^\s'\"`<>]+")
@@ -50,12 +54,39 @@ def _names(url: str) -> list[str]:
     try:
         parts = urlsplit(address)
         host = unquote(parts.hostname or "").lower().rstrip(".")
-        if not host or not _is_this_machine(host):
-            return []
         port = parts.port or DEFAULT_PORTS.get(parts.scheme.lower(), HTTP_PORT)
     except ValueError:
         return []
-    return [f"local:{port}{path}" for path in _paths(parts.path or "/")]
+    if not host:
+        return []
+    ports = [port] if _is_this_machine(host) else []
+    ports += [local for named, outer, local in declared() if outer == port and _same_host(host, named)]
+    return [f"local:{reached}{path}" for reached in ports for path in _paths(parts.path or "/")]
+
+
+@functools.cache
+def declared() -> tuple[tuple[str, int, int], ...]:
+    """The lines of local-names.txt: (host, the port it is reached at, the port of this machine it goes to).
+    Raises ValueError on a line it cannot read, so the check refuses and sends nothing past it."""
+    path = guard_places.setting("local-names.txt")
+    if not path.is_file():
+        return ()
+    found = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        words = line.split("#", 1)[0].split()
+        if not words:
+            continue
+        if len(words) != 3 or not all(w.isdecimal() and int(w) in PORTS for w in words[1:]):
+            raise ValueError(f"local-names.txt:{number} is not `<host> <port> <local port>`")
+        found.append((words[0].lower().strip("[]").rstrip("."), int(words[1]), int(words[2])))
+    return tuple(found)
+
+
+def _same_host(host: str, named: str) -> bool:
+    """Whether two spellings name one host: an address by its number. A host outside ASCII may be any name."""
+    if not host.isascii() or host == named:
+        return True
+    return bool(set(host_numbers.numbers(host)) & set(host_numbers.numbers(named)))
 
 
 def _paths(path: str) -> list[str]:
@@ -73,27 +104,7 @@ def _squashed(path: str) -> str:
 def _is_this_machine(host: str) -> bool:
     if not host.isascii() or host == "localhost" or host.endswith(".localhost") or host in _own_names():
         return True
-    readings = [host]
-    if NUMERIC.fullmatch(host):
-        parts = ["0" if part == "0x" else part for part in host.split(".")]     # `0x` alone reads as nought
-        # a leading zero is octal to one resolver and nothing to another
-        readings += [".".join(parts), ".".join((p.lstrip("0") or "0") if p.isdigit() else p for p in parts)]
-    for address in filter(None, map(_address, readings)):
-        address = getattr(address, "ipv4_mapped", None) or address
-        if address.is_loopback or address.is_unspecified:
-            return True
-    return False
-
-
-def _address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
-    try:
-        if ":" in host:
-            return ipaddress.IPv6Address(host.split("%", 1)[0])
-        if NUMERIC.fullmatch(host):
-            return ipaddress.IPv4Address(socket.inet_aton(host))
-    except (OSError, ValueError):
-        pass
-    return None
+    return any(address.is_loopback or address.is_unspecified for address in host_numbers.numbers(host))
 
 
 @functools.cache
@@ -106,6 +117,6 @@ def _own_names() -> frozenset[str]:
         lines = []
     for line in lines:
         number, *listed = line.split("#", 1)[0].lower().split() or [""]
-        if listed and (address := _address(number)) is not None and (address.is_loopback or address.is_unspecified):
+        if listed and (address := host_numbers.address(number)) is not None and (address.is_loopback or address.is_unspecified):
             found.update(listed)
     return frozenset(found)

@@ -464,6 +464,107 @@ AREAS
     done
 }
 
+@test "local: a blocked endpoint is blocked through a name and port the operator declared for it" {
+    declare_also 'local:8766/pty/* block'
+    printf '%s\n' '# host port local-port' 'box.example.ts.net 443 8766' '100.64.0.7 443 8766' 'fd7a:115c:a1e0::7 443 8766' \
+        > "${GUARD_CONFIG_DIR}/local-names.txt"
+    local url
+    for url in https://box.example.ts.net/pty/s/send https://BOX.example.ts.net.:443/pty/s/send \
+               https://1681915911/pty/s/send 'https://[fd7a:115c:a1e0:0:0:0:0:7]/pty/s/send'; do
+        bash_call "curl -s '${url}'"
+        denied || { echo "not refused: ${url}"; return 1; }
+    done
+    for url in https://box.example.ts.net/sessions https://box.example.ts.net:8443/pty/s/send http://box.example.ts.net/pty/s/send \
+               https://other.example.ts.net/pty/s/send; do
+        bash_call "curl -s '${url}'"
+        passed || { echo "refused: ${url}"; echo "${output}"; return 1; }
+    done
+    printf '%s\n' 'box.example.ts.net https 8766' > "${GUARD_CONFIG_DIR}/local-names.txt"
+    bash_call "curl -s https://box.example.ts.net/sessions"
+    denied
+}
+
+@test "local: a blocked endpoint is blocked when a call is told to connect to it" {
+    declare_also 'local:8766/pty/* block'
+    bash_call "curl -s --resolve a.example:8766:127.0.0.1 http://a.example:8766/pty/s/send"
+    denied
+    # the other forms are judged in one process: a hook for each would be most of the suite's time
+    python3 - "${GUARD_ROOT}" <<'PY'
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root / "agent-hooks/claude-code"))
+import outgoing
+scan = root / "scanners/destinations/send-scan.py"
+judged = outgoing.send_scan_module(scan)
+def closed(command):
+    sent = outgoing.sends("Bash", {"command": command}, str(root), scan)
+    return any(judged.where(send.dest) == judged.BLOCK for send in sent)
+held = """curl -s --resolve=a.example:8766:::1 http://a.example:8766/pty/s/send
+curl -s --connect-to a.example:80:127.0.0.1:8766 http://a.example/pty/s/send
+curl -s --connect-to ::127.0.0.1: http://a.example:8766/pty/s/send
+curl -s -x 127.0.0.1:8766 http://a.example/pty/s/send
+curl -sxlocalhost:8766 http://a.example/pty/s/send
+curl -s --socks5 localhost:8766 http://a.example/pty/s/send
+curl -s --request-target /pty/s/send http://127.0.0.1:8766/sessions
+http_proxy=http://127.0.0.1:8766 curl -s http://a.example/pty/s/send
+export ALL_PROXY=127.1:8766; curl -s http://a.example/pty/s/send
+wget -q -e use_proxy=yes -e http_proxy=127.0.0.1:8766 http://a.example/pty/s/send
+http --proxy=http:http://127.0.0.1:8766 GET http://a.example/pty/s/send
+curl -s --connect-to ::127.0.0.1:8766 'http://a.example/{api,pty}/s/send'"""
+free = """curl -s --resolve a.example:8766:127.0.0.1 http://a.example:8766/sessions
+curl -s --resolve a.example:9999:127.0.0.1 http://a.example:9999/pty/s/send
+curl -s -x 127.0.0.1:3128 http://a.example/pty/s/send
+http_proxy=http://proxy.example:8766 curl -s http://a.example/pty/s/send
+curl -s -g --connect-to ::127.0.0.1:8766 'http://a.example/{api,pty}/s/send'"""
+wrong = [c for c in held.splitlines() if not closed(c)] + [c for c in free.splitlines() if closed(c)]
+assert not wrong, wrong
+PY
+}
+
+@test "host: a line written as an address blocks that address and no other" {
+    declare_also 'host:198.51.100.9 company' 'host:192.0.2.7 block' 'host:[2001:db8::7] block' \
+        'host:2001:db8::5 block' 'host:198.51.100.* block'
+    bash_call "curl -s -X POST -d hi http://[2001:db8::5]/x"
+    denied
+    python3 - "${GUARD_ROOT}" <<'PY'
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root / "agent-hooks/claude-code"))
+import outgoing
+scan = root / "scanners/destinations/send-scan.py"
+judged = outgoing.send_scan_module(scan)
+def closed(tool, args):
+    sent = outgoing.sends(tool, args, str(root), scan)
+    return any(judged.where(send.dest) == judged.BLOCK for send in sent)
+held = """curl -s http://3221225991/x
+curl -s 'http://[::ffff:192.0.2.7]/x'
+curl -s 'http://[2001:db8:0:0:0:0:0:7%25en0]/x'
+curl -s 'http://[::ffff:198.51.100.4]/x'
+ssh 2001:db8::7 uptime
+ssh me@2001:db8::5 uptime
+scp notes 'me@[2001:db8::7]:/srv/x'
+socat - 'TCP6:[2001:db8::5]:22'
+sftp 'me@[2001:db8::7]:x'
+echo hi > /dev/tcp/2001:db8::5/22"""
+free = """curl -s http://3221225992/x
+curl -s 'http://[2001:db8::8]/x'
+curl -s http://198.51.100.9/x
+curl -s http://3325256713/x
+curl -s http://build.example/x
+curl -s http://127.1:8766/sessions
+curl -s 'http://[::1]:8766/sessions'
+ssh 2001 uptime
+scp notes 'me@[2001:db8::8]:/srv/x'"""
+wrong = [c for c in held.splitlines() if not closed("Bash", {"command": c})]
+wrong += [c for c in free.splitlines() if closed("Bash", {"command": c})]
+fetch = {"url": "http://[2001:db8::5]/x", "prompt": "read"}
+wrong += [] if closed("WebFetch", fetch) else ["WebFetch"]
+assert not wrong, wrong
+PY
+}
+
 @test "local: an address no line blocks keeps the name it is written with" {
     declare_also 'local:8766/pty/* block'
     local url
