@@ -315,6 +315,90 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
     passed
 }
 
+# a client area inside the company's folder that the session reads, with a list of its own (a word the
+# company's list does not hold); the session works in the client's folder.
+reading_client() {
+    mkdir -p "${H}/org/clients/acme"
+    printf 'client ~/org/clients/acme\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    CLIENT_WORD="quokkalantern"
+    printf '%s\n' "${CLIENT_WORD}" > "${H}/.config/anon-words/client.txt"
+    printf '%s\n' "${CLIENT_WORD}" >> "${ANON_TRUTH_PATH}"
+    printf 'notes: %s\n' "${CLIENT_WORD}" > "${TOOL}/notes-client.txt"
+    export GUARD_WORK_FOLDER="${H}/org/clients/acme"
+}
+
+# write_call <file> <text> — the entry guard on a Write of <text> to <file>, before it runs.
+write_call() {
+    local event
+    event="$(jq -n --arg f "$1" --arg t "$2" --arg d "${TOOL}" --arg s "${SESSION:-s1}" \
+        '{session_id: $s, tool_name: "Write", tool_input: {file_path: $f, content: $t}, cwd: $d,
+          tool_use_id: "toolu_w", hook_event_name: "PreToolUse"}')"
+    run python3 "${HOOK}" <<< "${event}"
+}
+
+@test "after-call: a file of an inner area the session reads is held to that area's list only, not to the list of the area around it" {
+    reading_client
+    command="python3 build.py ${H}/org/clients/acme/plan.txt notes-dirty.txt"
+    before "${command}"
+    passed
+    ran "${command}"
+    after
+    passed
+    command="python3 build.py ${H}/org/clients/acme/plan2.txt notes-client.txt"
+    before "${command}" toolu_2
+    passed
+    ran "${command}"
+    after toolu_2
+    reported
+    [[ "${output}" == *"org/clients/acme/plan2.txt"* ]]
+    [[ "${output}" == *"client.txt"* ]]
+    [[ "${output}" != *"company.txt"* ]]
+}
+
+@test "after-call: a path that leads out of the inner area, by .. or a link, is held to the list of the area around it" {
+    reading_client
+    ln -s "${H}/org/team" "${H}/org/clients/acme/team-link"
+    command="python3 build.py ${H}/org/clients/acme/../../team/up.txt notes-dirty.txt"
+    before "${command}"
+    passed
+    ran "${command}"
+    after
+    reported
+    [[ "${output}" == *"org/team/up.txt"* ]]
+    [[ "${output}" == *"company.txt"* ]]
+    command="python3 build.py ${H}/org/clients/acme/team-link/linked.txt notes-dirty.txt"
+    before "${command}" toolu_2
+    passed
+    ran "${command}"
+    after toolu_2
+    reported
+    [[ "${output}" == *"org/team/linked.txt"* ]]
+    [[ "${output}" == *"company.txt"* ]]
+}
+
+@test "after-call: a copy from the inner area into the area around it is held to the list of the area around it" {
+    reading_client
+    printf 'plan %s\n' "${SENTINEL}" > "${H}/org/clients/acme/plan.txt"
+    command="cp ${H}/org/clients/acme/plan.txt ${H}/org/team/copied.txt"
+    before "${command}"
+    passed
+    ran "${command}"
+    after
+    reported
+    [[ "${output}" == *"org/team/copied.txt"* ]]
+    [[ "${output}" == *"company.txt"* ]]
+}
+
+@test "before a write: text for an inner area's file is held to that area's list only, and the area around it to its own" {
+    reading_client
+    write_call "${H}/org/clients/acme/plan.md" "plan ${SENTINEL}"
+    passed
+    write_call "${H}/org/clients/acme/plan.md" "plan ${CLIENT_WORD}"
+    [[ "${output}" == *'"permissionDecision": "deny"'* ]]
+    write_call "${H}/org/team/plan.md" "plan ${SENTINEL}"
+    [[ "${output}" == *'"permissionDecision": "deny"'* ]]
+}
+
 @test "after-call: a file moved in with its old time, copied with it, or set back to it is reported" {
     printf 'prepared: %s\n' "${SENTINEL}" > "${TOOL}/prepared.txt"
     touch -t 202001010000 "${TOOL}/prepared.txt"

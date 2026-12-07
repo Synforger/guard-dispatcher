@@ -3288,21 +3288,32 @@ def written_text(tool: str, args: dict) -> str:
 
 
 def area_word_lists(targets: list[Path], areas) -> dict[str, tuple[Path, Path]]:
-    """area -> (its word list, the first target inside it) for the areas whose folders hold a
-    target and that keep a list of their own beside the operator's (`company.txt`): the words that
-    area's readers must not meet. A target in an agent's own folder is the agent's notes, which
-    hold its own names, and is left out."""
+    """area -> (its word list, the first target inside it) for the area each target is held to
+    (list_holder): the innermost area around it that keeps a list of its own beside the operator's
+    (`company.txt`), the words that area's readers must not meet. A target in an agent's own folder
+    is the agent's notes, which hold its own names, and is left out."""
     lists = guard_places.words_folder()
     agents = guard_places.agents_folder()
     found: dict[str, tuple[Path, Path]] = {}
     for target in targets:
         if agents is not None and (target == agents or agents in target.parents):
             continue
-        for name, folder in areas:
-            if name not in found and (target == folder or folder in target.parents) \
-                    and (words := lists / f"{name}.txt").is_file():
-                found[name] = (words, target)
+        if (name := list_holder(target, areas, lists)) is not None and name not in found:
+            found[name] = (lists / f"{name}.txt", target)
     return found
+
+
+def list_holder(target: Path, areas, lists: Path) -> str | None:
+    """The area whose word list `target` is held to: of the areas whose roots hold it, the innermost
+    that keeps a list. An area inside another that keeps a list of its own is read by its own readers,
+    who may meet what the readers around it may not, so the list around it does not reach it; one with
+    no list of its own is held to the list around it. Where the target lies is where its path leads
+    (a link followed, `..` folded): a path that leads out of an inner area is held to the area around."""
+    here = resolved(target)
+    holding = [(len(folder.parts), name) for name, folder in areas
+               if name not in (EXEMPT, NO_AREA) and (here == folder or folder in here.parents)
+               and (lists / f"{name}.txt").is_file()]
+    return max(holding)[1] if holding else None
 
 
 # Words at the head of a command that open and close a compound command. What feeds a loop or a group
@@ -3591,7 +3602,8 @@ def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]
     its notes, is none of them. Where code is run, the folder of a file it names is looked at in full:
     the code may write below it; for a copy only the folder it names. A folder of an area the session
     may not read, inside one it reads, is not looked at (`skips`): what changes there is not named to
-    a session that may not read it."""
+    a session that may not read it. Nor is one inside it that keeps a list of its own: a path is held
+    to one list only, that of the innermost area around it that keeps one (list_holder)."""
     ran = ran_scripts_with_arguments(command, cwd)
     run_codes = {source.text for source, _ in ran}
     inline = [(program, code) for program, code, _ in handed_code(command, cwd) if code not in run_codes]
@@ -3620,13 +3632,17 @@ def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]
         if not (words := lists / f"{name}.txt").is_file():
             continue
         walks = [(target, True) if path_checks.is_dir(target, untold=True) else (target.parent, runs_code)
-                 for target in targets if target == folder or folder in target.parents]
-        if home is not None and (home == folder or folder in home.parents):
+                 for target in targets if list_holder(target, areas, lists) == name]
+        if home is not None and list_holder(home, areas, lists) == name:
             walks.append((home, True))
         if walks:
+            # Not looked at for this list: the areas inside it the session may not read, and those that
+            # keep a list of their own (each has a mark of its own, for its own list).
             skips = tuple(inner for other, inner in areas if inner != folder and folder in inner.parents
-                          and reachable is not None and other not in reachable and other not in (EXEMPT, NO_AREA))
-            named = tuple(target for target in targets if (target == folder or folder in target.parents)
+                          and other not in (EXEMPT, NO_AREA)
+                          and ((reachable is not None and other not in reachable)
+                               or (lists / f"{other}.txt").is_file()))
+            named = tuple(target for target in targets if list_holder(target, areas, lists) == name
                           and not path_checks.is_dir(target, untold=True))
             marks.append(area_marks.AreaMark(name, str(folder), str(words), walks, skips, named))
     return marks
