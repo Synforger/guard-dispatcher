@@ -1386,7 +1386,8 @@ def written_in(payload: str, command: str) -> bool:
 
 def check(tool: str, args: dict, cwd: str, send_scan: Path,
           marks: frozenset[str] = frozenset(), area_of=lambda path: None, tabs: dict | None = None,
-          event: dict | None = None, state: Path | None = None, *, shown: dict | None = None) -> str | None:
+          event: dict | None = None, state: Path | None = None, *, shown: dict | None = None,
+          owed: list | None = None) -> str | None:
     """The one-line refusal for this call, or None when every send in it passes.
 
     A file whose text cannot be taken out (too large, or not text) cannot be scanned. It is
@@ -1397,7 +1398,8 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
     A send to a destination declared with `order` is first held to the operator's order, read
     from the hook's `event` (its transcript); once everything else has passed it takes one of
     the order's shown blocks, kept under `state`. The order is held against `shown`, the call as it
-    is typed, where `args` is the call as the guard reads it."""
+    is typed, where `args` is the call as the guard reads it. With `owed`, the block is not taken but
+    added to it, for the caller to take once the call has passed."""
     judged = send_scan_module(send_scan)
     typed = args if shown is None else shown
 
@@ -1465,7 +1467,9 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
                         "in this session first, so the page's host names the destination")
             hits = [line.strip() for line in r.stderr.splitlines() if line.startswith("    ")]
             return "outgoing: " + why.removeprefix("send-scan: ") + "".join(f"\n  {hit}" for hit in hits)
-        if ordered is not None:
+        if ordered is not None and owed is not None:
+            owed.append(ordered)
+        elif ordered is not None:
             why = order_module().spend(ordered, event, state) if state is not None \
                 else "the guard has nowhere to keep what the order lets through"
             if why:

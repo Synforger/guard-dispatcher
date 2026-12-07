@@ -658,12 +658,18 @@ def ordered(tool: str, args: dict, event: dict | None, kind: str = SEND) -> tupl
     return None, Ordered(str(history[last].get("uuid") or last), digest_of(tool, args), matching, failed - {None})
 
 
+#: The orders this process has spent a block of: a call that needs the same block twice takes it once.
+_SPENT: list[Ordered] = []
+
+
 def spend(found: Ordered, event: dict | None, state: Path) -> str | None:
     """Take one of the order's blocks for this call: None when it got one, else why not. Each
     call leaves a file named after it; the calls still standing (not shown as failed) may not
     outnumber the blocks. A call made after another always sees the other's file, so two calls
     racing for one block never both pass. An order the operator gave in another tab is kept with
     that tab's session, so the block is spent once in either."""
+    if found in _SPENT:
+        return None
     event = event or {}
     folder = state / f"{found.session or event.get('session_id') or 'unknown'}.orders"
     import uuid
@@ -678,6 +684,7 @@ def spend(found: Ordered, event: dict | None, state: Path) -> str | None:
     if sum(1 for call in standing if call not in found.failed) > found.shown:
         (folder / (prefix + mine)).unlink(missing_ok=True)
         return "this order has already been spent on the same call: one shown block, one send"
+    _SPENT.append(found)
     return None
 
 

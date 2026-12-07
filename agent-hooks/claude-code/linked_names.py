@@ -1,11 +1,10 @@
-"""The names a command line gives to places by linking them in the same line, for the entry guard
-(`area-guard.py`, command_through_links).
+"""The names a command line gives to places by linking them in the same line (`ln -s T L`), for the entry
+guard (`area-guard.py`, command_through_links; the walk of a line is `line_walk.py`).
 
 A link that does not exist yet cannot be followed when the line is read: `ln -s <settings folder> zz &&
-echo x >> zz/areas.txt` writes a setting, and `zz` leads nowhere before the line runs. `links_of` reads
-the links one command makes (`ln -s T L`, `ln -sf T`, `ln -s T... DIR`, `ln -s -t DIR T...`), and
-`through` writes the rest of the line as if each name stood for the place it links to, so that the
-line can be judged by that spelling as well as by the one it is written in.
+echo x >> zz/areas.txt` writes a setting, and `zz` leads nowhere before the line runs. `links_of` reads the
+links one command makes (`ln -s T L`, `-f`, `-n`, a name left out, a folder, `-t`), and `led_by` says where
+a path leads through the links the line made so far, a link of a link included.
 
 A link whose target is only known as the command runs (a variable, a substitution) is not followed: the
 line is judged as it is written. Nothing here touches a file but to tell a folder from a file.
@@ -15,32 +14,28 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Collection
 from typing import NamedTuple
 
 #: The characters that make a word only known as the command runs.
 UNKNOWN = re.compile(r"[$`*?\[{]")
-#: What may not stand before or after a name for it to be one: a longer name or the middle of a path.
-BEFORE = r"(?<![\w./~-])"
-AFTER = r"(?=/|$|[\s'\"`;|&)<>])"
 
 
 class Link(NamedTuple):
-    """One name a command links to a place: the name as the command writes it, and as a full path, the
-    place, and the word of the `ln` command it is read from (the name, or the folder it is made in)."""
+    """One name a command links to a place: the name as a full path, and the place it leads to."""
 
-    spelled: str
     name: str
     place: str
-    anchor: str
 
 
-def links_of(words: list[str], here: str) -> list[Link]:
+def links_of(words: list[str], here: str, made_folders: Collection[str] = ()) -> list[Link]:
     """The links the command `words` (from its program on) makes, a relative name read from `here`.
-    A link of a variable or a pattern, and a command that makes none, give none."""
+    `made_folders` are folders the line made before (`mkdir`). A link of a variable or a pattern, and a
+    command that makes none, give none."""
     if not words or os.path.basename(words[0]) != "ln":
         return []
     options, operands, folder = _split(words[1:])
-    if not any(word.startswith("--symbolic") or (word[1:2] != "-" and "s" in word[1:]) for word in options):
+    if not _has(options, "s", "symbolic"):
         return []
     if not operands or any(UNKNOWN.search(word) for word in [*operands, *([folder] if folder else [])]):
         return []
@@ -50,27 +45,26 @@ def links_of(words: list[str], here: str) -> list[Link]:
         targets, made_in = operands, "."        # `ln -s T` makes `./<T's name>`
     else:
         targets, made_in = operands[:-1], operands[-1]
-    is_folder = folder is not None or len(operands) == 1 or len(targets) > 1 \
-        or os.path.isdir(_full(made_in, here))
-    names = [os.path.join(made_in, os.path.basename(target.rstrip("/"))) if is_folder else made_in
+    # `-n` / `-h` take a link to a folder as the name to replace, not as the folder to make the link in.
+    replaces = _has(options, "n", "no-dereference") or _has(options, "h", "no-dereference")
+    is_folder = folder is not None or len(operands) == 1 or len(targets) > 1 or made_in.endswith("/") \
+        or (not replaces and _is_folder(full_path(made_in, here), made_folders))
+    names = [full_path(os.path.join(made_in, os.path.basename(target.rstrip("/"))) if is_folder else made_in, here)
              for target in targets]
-    anchor = operands[0] if len(operands) == 1 and folder is None else made_in
-    return [Link(name, _full(name, here), _target(target, _full(name, here)), anchor)
-            for target, name in zip(targets, names)]
+    return [Link(name, _target(target, name)) for target, name in zip(targets, names)]
 
 
-def through(command: str, links: list[Link]) -> str:
-    """The command with each linked name, wherever it stands after the command that links it, written
-    as the place it links to. The name is the one as written and as the full path."""
-    for link in links:
-        made = re.search(r"\bln\b[^;&|\n]*?" + re.escape(link.anchor), command)
-        if made is None:
-            continue
-        head, rest = command[:made.end()], command[made.end():]
-        for spelling in dict.fromkeys([link.spelled, os.path.normpath(link.spelled), link.name]):
-            rest = re.sub(BEFORE + re.escape(spelling) + AFTER, lambda _: link.place, rest)
-        command = head + rest
-    return command
+def led_by(path: str, links: list[Link]) -> str:
+    """The full path `path` leads to through the links, a name that stands first or inside a link written
+    as the place it links to, until no link is left to go through (a link of a link)."""
+    for _ in range(len(links) + 1):
+        for link in reversed(links):
+            if path == link.name or path.startswith(link.name + os.sep):
+                path = os.path.normpath(link.place + path[len(link.name):])
+                break
+        else:
+            return path
+    return path
 
 
 def _split(args: list[str]) -> tuple[list[str], list[str], str | None]:
@@ -98,7 +92,15 @@ def _split(args: list[str]) -> tuple[list[str], list[str], str | None]:
     return options, operands, folder
 
 
-def _full(path: str, here: str) -> str:
+def _has(options: list[str], short: str, long: str) -> bool:
+    return any(word == f"--{long}" or (word[1:2] != "-" and short in word[1:]) for word in options)
+
+
+def _is_folder(path: str, made_folders: Collection[str]) -> bool:
+    return path in made_folders or os.path.isdir(path)
+
+
+def full_path(path: str, here: str) -> str:
     return os.path.normpath(os.path.join(here, os.path.expanduser(path)))
 
 

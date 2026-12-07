@@ -133,7 +133,7 @@ import commit_scope  # noqa: E402
 import word_table  # noqa: E402
 import force_push  # noqa: E402
 import guard_places  # noqa: E402
-import linked_names  # noqa: E402
+import line_walk  # noqa: E402
 import monitor_calls  # noqa: E402
 import path_checks  # noqa: E402
 import push_options  # noqa: E402
@@ -4018,10 +4018,11 @@ def setting_area(path: Path) -> str | None:
     return parts[1] if len(parts) > 2 and parts[0] == "areas" else None
 
 
-def approval(tool: str, args: dict, event: dict, places: list[Path], areas) -> str | None:
+def approval(tool: str, args: dict, event: dict, places: list[Path], areas, *, owed: list | None = None) -> str | None:
     """None when the operator said yes to this very call and every place it acts on lies where
     this session may read; else why it does not pass. The agent shows the call in a ```guard block
-    and asks (order.py): the operator answers in the chat, and types no command."""
+    and asks (order.py): the operator answers in the chat, and types no command. With `owed`, the yes
+    is not spent but added to it, for the caller to spend."""
     reachable = reach(areas)
     acted = {a for p in places if (a := setting_area(p) or area_of(real(p), areas)) and a != EXEMPT}
     if reachable is not None and (beyond := acted - reachable):
@@ -4029,7 +4030,10 @@ def approval(tool: str, args: dict, event: dict, places: list[Path], areas) -> s
                 f"(it works in {work_folder()}). "
                 f"{ask_whom(beyond, areas, set(load_state(event.get('session_id', 'unknown'))['areas']))}")
     why, found = order_module().ordered(tool, args, event, kind=order_module().CHANGE)
-    return why or order_module().spend(found, event, STATE)
+    if why or owed is None:
+        return why or order_module().spend(found, event, STATE)
+    owed.append(found)
+    return None
 
 
 def handed_code(command: str, cwd: str) -> list[tuple[str, str, str]]:
@@ -4218,19 +4222,20 @@ def forced_push_needs_order(url: str) -> bool:
     return r.returncode != 0 or r.stdout.strip() == corpus_module().ORDER
 
 
-def forced_push_refusal(tool: str, args: dict, event: dict, cwd: str, areas,
-                        approved: bool) -> tuple[str | None, list[tuple[Path, str]]]:
+def forced_push_refusal(tool: str, args: dict, event: dict, cwd: str, areas, approved: bool, *,
+                        asked: dict | None = None, owed: list | None = None) -> tuple[str | None, list[tuple[Path, str]]]:
     """(why a command's forced push does not pass, or None; the grants it earns). A push that forces
     its refs (push_options) to a repository marked `order` passes on the operator's yes to this very
     call, shown in a ```guard block (`approval`, which `approved` says the call has had already), and
     that yes is kept for the pre-push hook as a grant of each such repository (force_push.give): the
     hook stops a rewrite the command line did not show. The caller gives the grants only once every
-    other judgement has passed the call, so a call refused later leaves none behind."""
+    other judgement has passed the call, so a call refused later leaves none behind. `args` is the call
+    as it is read; the yes is held against `asked`, the call as it is written (`args` when not given)."""
     held = [(repo, url, form) for repo, url, form in send_places(args.get("command", ""), cwd)[3]
             if forced_push_needs_order(url)]
     if not held:
         return None, []
-    if not approved and (why := approval(tool, args, event, [repo for repo, _, _ in held], areas)):
+    if not approved and (why := approval(tool, asked or args, event, [repo for repo, _, _ in held], areas, owed=owed)):
         named = ", ".join(f"{form} to {url}" for _, url, form in held)
         return (f"area-guard: an agent does not push with {named}: the destination's history is held to the "
                 f"operator's approval (`order` on its repo: line in destinations.txt): {why}"), []
@@ -4437,42 +4442,64 @@ def main() -> int:
     event = json.load(sys.stdin)
     command = (event.get("tool_input") or {}).get("command")
     if event.get("tool_name") == "Bash" and isinstance(command, str):
-        # A link the command makes and goes through is judged by the place it leads to as well.
+        # A link the command makes and goes through is judged by the place it leads to as well: first, as a
+        # reading that writes nothing, then the call itself, which writes.
         linked = command_through_links(command, event.get("cwd", os.getcwd()))
         if linked != command:
-            printed = io.StringIO()
-            with contextlib.redirect_stdout(printed):
-                judged = judge({**event, "tool_input": {**event["tool_input"], "command": linked}})
-            if printed.getvalue():
-                sys.stdout.write(printed.getvalue())
-                return judged
+            return judge_through_links(event, linked)
     return judge(event)
 
 
+def judge_through_links(event: dict, linked: str) -> int:
+    """`judge` of a call whose command makes a link and goes through it, with the command `linked` (the
+    words that lead through the link written as the place) read as well. Either refuses. The operator's yes
+    is asked for, and held against, the call as it is written; the reading of `linked` writes nothing, so a
+    call the call itself refuses leaves no mark, grant or spent yes behind. The yes the reading found is
+    spent once the call has passed."""
+    reading = Reading(linked, [])
+    for judged_event, judging in ((event, reading), (event, None)):
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            judged = judge(judged_event, reading=judging)
+        if printed.getvalue():
+            sys.stdout.write(printed.getvalue())
+            return judged
+    for found in reading.owed:
+        if why := order_module().spend(found, event, STATE):
+            deny(f"area-guard: this call goes through a link it makes, and the operator's yes to it cannot be "
+                 f"spent: {why}")
+            return 0
+    return 0
+
+
+#: A command line that may make a link (see command_through_links).
+LINKS = re.compile(r"\bln\b")
+
+
+class Reading(NamedTuple):
+    """What `judge` reads of a call in place of its own command, writing nothing: the command to read, and
+    the operator's yes it found for the call (see order.Ordered), which the caller spends if the call passes."""
+
+    command: str
+    owed: list
+
+
 def command_through_links(command: str, cwd: str) -> str:
-    """The command with each name it links to a place (`ln -s T L`, see linked_names) written as that
-    place from where it links it on, or the command itself when it links none. A link that is not there
-    when the line is read leads nowhere to the readers, which follow the links that are."""
+    """The command with each word that leads through a link it makes (`ln -s T L`, see linked_names and
+    line_walk) written as the place the link leads to, or the command itself when no word does. A link that
+    is not there when the line is read leads nowhere to the readers, which follow the links that are."""
     written = spell_home(in_run_order(command))
-    line, _ = split_heredocs(written)
-    made: list[linked_names.Link] = []
-    standing = Standing(cwd)
-    for words, _, _, ended_by in read_steps(line, written=written):
-        rest = program_words(words)[0]
-        if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
-            made += linked_names.links_of(rest, standing.here)
-        if ended_by == "(":
-            standing.open()
-        elif ended_by == ")":
-            standing.close()
-    spelled = spell_home(command)
-    through = linked_names.through(spelled, made)
-    return through if through != spelled else command
+    if not LINKS.search(written):
+        return command
+    through = line_walk.through(written, Standing(cwd), program_words)
+    return through if through != written else command
 
 
-def judge(event: dict) -> int:
+def judge(event: dict, reading: Reading | None = None) -> int:
     """The hook's judgement of one tool call (the event Claude Code sends): 0, with a refusal printed
-    when the call may not run."""
+    when the call may not run. With a `reading`, the call's command is read as the reading's command and
+    nothing is written (no session, mark, grant or spent yes); the operator's yes is still held against the
+    call as it is written, and the ones it finds are kept in `reading.owed`."""
     if OFF.exists():
         return 0
     tool, args, cwd = event.get("tool_name", ""), event.get("tool_input", {}), event.get("cwd", os.getcwd())
@@ -4480,6 +4507,10 @@ def judge(event: dict) -> int:
     shown = monitor_calls.as_shell(tool, args)[1]       # what the operator is shown, and says yes to
     if tool == "Bash" and "command" in args:
         args = {**args, "command": syntax_checks.as_reads(args["command"])}
+    asked = args
+    owed = reading.owed if reading else None
+    if reading:
+        args = {**args, "command": syntax_checks.as_reads(reading.command)}
     # A message from another machine holds the session until the operator types, areas or none.
     if tool not in HELD_RUNS and order_module().held(event.get("transcript_path")):
         deny(HELD)
@@ -4495,7 +4526,7 @@ def judge(event: dict) -> int:
     if tool == "Bash":
         script_files.judging(args.get("command", ""), cwd)
     tab = os.environ.get("PWA_SID")
-    if areas:
+    if areas and not reading:
         children.registry.save_session(tab, session)
     child = children.registry.registration_of(tab) if areas else None
     state = load_state(session) if areas or mending else {"areas": [], "tabs": {}}
@@ -4514,14 +4545,15 @@ def judge(event: dict) -> int:
     if tool == "Bash" and (reason := bypass(args.get("command", ""), cwd, areas)):
         command = args.get("command", "")
         places = [real(cwd), *mentioned_paths(command, areas, cwd), *(t for t, _ in sends_of(command, cwd))]
-        if reason == MARKS_REWRITE or (why := approval(tool, shown, event, places, areas)):
+        if reason == MARKS_REWRITE or (why := approval(tool, shown, event, places, areas, owed=owed)):
             deny(f"area-guard: an agent does not switch the guards off or around ({reason})"
                  + ("" if reason == MARKS_REWRITE else f": {why}"))
             return 0
         approved = True
     # A push that rewrites the history of a repository whose destination line says `order` is the
     # operator's to approve, on every machine, as a change of the guards is.
-    why, grants = forced_push_refusal(tool, args, event, cwd, areas, approved) if tool == "Bash" else (None, [])
+    why, grants = forced_push_refusal(tool, args, event, cwd, areas, approved, asked=asked, owed=owed) \
+        if tool == "Bash" else (None, [])
     if why:
         deny(why)
         return 0
@@ -4529,7 +4561,8 @@ def judge(event: dict) -> int:
     def passed() -> int:
         """The call passes every judgement: the forced pushes it was approved for are granted now."""
         for repo, url in grants:
-            force_push.give(repo, url)
+            if not reading:
+                force_push.give(repo, url)
         return 0
 
     if tool == "Bash" and children.rules.runs_registration(in_run_order(args.get("command", ""))):
@@ -4574,7 +4607,7 @@ def judge(event: dict) -> int:
             paths = [Path(written)]
         else:
             paths = [p for found in named(args.get("command", ""), cwd) for p in found if in_settings(p)]
-        why = approval(tool, shown, event, paths or [real(cwd)], areas) if is_setting else None
+        why = approval(tool, shown, event, paths or [real(cwd)], areas, owed=owed) if is_setting else None
         if not is_setting or why:
             deny(f"area-guard: an agent does not write or remove {what[0]}: {what[1]} "
                  f"(code written into a command counts as writing every path it names)"
@@ -4587,14 +4620,14 @@ def judge(event: dict) -> int:
     changed = credential_change(args.get("command", ""), cwd) if tool == "Bash" else \
         f"writes {written}, which keeps a password, a key or a token" \
         if tool in WRITES and credentials.credential_file(Path(written), real(str(Path.home()))) else None
-    if changed and (why := approval(tool, shown, event, [real(cwd)], areas)):
+    if changed and (why := approval(tool, shown, event, [real(cwd)], areas, owed=owed)):
         deny(f"area-guard: an agent does not change how the operator signs in ({changed}): {why}")
         return 0
 
     if areas and (why := area_words_refusal(tool, args, cwd, areas)):
         deny(why)
         return 0
-    if areas and tool == "Bash":
+    if areas and tool == "Bash" and not reading:
         area_marks.leave(session, event.get("tool_use_id"), code_write_marks(args.get("command", ""), cwd, areas))
 
     if tool == "Bash" and ticket_places.lists_every_place(args.get("command", "")):
@@ -4621,7 +4654,7 @@ def judge(event: dict) -> int:
     tabs = state.setdefault("tabs", {})
     try:
         reason = outgoing_module().check(tool, args, cwd, SEND_SCAN, frozenset(marks), private_area, tabs,
-                                         event, STATE, shown=shown)
+                                         event, STATE, shown=shown, owed=owed)
     except Exception as error:  # noqa: BLE001 — a check that breaks sends nothing
         where = error.__traceback__
         while where.tb_next:
@@ -4635,7 +4668,8 @@ def judge(event: dict) -> int:
     # A browser call that opens a tab at a page names that page for the tab's later calls.
     if areas and (host := outgoing_module().opened_host(tool, args)):
         tabs.update({tab: host for tab in outgoing_module().tab_ids(args)})
-        save_state(session, state)
+        if not reading:
+            save_state(session, state)
     if not areas:
         return passed()
     touched: list[Path] = []
@@ -4713,7 +4747,7 @@ def judge(event: dict) -> int:
              f"{' (a conversation record holds what its session read inside)' if beyond & recorded else ''}. "
              f"{ask_whom(beyond, areas, marks)}")
         return 0
-    if new - marks:
+    if new - marks and not reading:
         state["areas"] = sorted(read_marks | new)
         save_state(session, state)
     return passed()
