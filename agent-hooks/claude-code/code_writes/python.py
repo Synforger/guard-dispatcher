@@ -10,6 +10,11 @@ target: a path handed to it is text. A name is followed back to every value assi
 local function's parameters to the arguments of its calls), so `p = Path("a"); p.write_text(x)`
 gives the source of `p` and of `Path("a")`. Code that does not parse gives itself whole.
 
+Calls that only make a value or run code of the file are no target either: making a value of a class the
+file defines whose making runs no code of its own (a dataclass), calling a parameter that every call of
+its function hands a function of the file (what that function writes is in its own body), and a
+`replace` of a string or a date (a path's `replace` writes the file it names).
+
 A name is read by what it stands for only while nothing rebinds it: a name the code loops over, takes
 as a parameter or binds twice is a call this module does not know. A name one plain assignment alone
 binds stands for what it is given (`esc = html.escape` is `html.escape`; `print = shutil.copy` is
@@ -19,9 +24,15 @@ Code that hands on, other than by calling it, something of a module this module 
 gives itself whole too: a known call may call what it is handed.
 
 A file of code is handed words by the command that runs it. `written_with_arguments` reads it with
-those words as `sys.argv`: `sys.argv[n]` is the n-th word, as a string, wherever the code takes it. Code
-that takes them another way (`argparse`, a loop over `sys.argv`) and writes where it cannot be told from
-the code alone is taken to write every word.
+those words as `sys.argv`: `sys.argv[n]` is the n-th word, as a string, wherever the code takes it. A name
+a tuple of names takes from them (`_, rec, out = sys.argv`) stands for the word at its place, and so does an
+option of an `argparse` parser built the plain way (`args.out`, `vars(args)["out"]`; see `_Arguments`), so
+what the code writes through is the word it stands for and a word it only reads is none of its targets. An
+option of `type=str` (or no type) is the word as text; one of `type=pathlib.Path` is the path made of it, so
+its `replace` moves that file. Code that may change `sys.argv` before it takes them (binds it again, changes a
+part of it, hands it on) is read with no word at any place. Code that takes them another way (a name that
+takes the rest of them, `parse_known_args`, a parser it hands on, a loop over `sys.argv`) and writes where it
+cannot be told from the code alone is taken to write every word.
 
 The same reading tells outgoing.py whether code reaches past this machine (stays_here): code whose
 every call is known as above holds its URLs as text and sends nothing.
@@ -29,14 +40,18 @@ every call is known as above holds its URLs as text and sends nothing.
 
 from __future__ import annotations
 
+import argparse
 import ast
+import copy
 import functools
 import importlib
 import re
 import shlex
 import sys
 import types
+import typing
 import warnings
+from collections.abc import Iterator
 
 from programs import registry
 
@@ -60,7 +75,8 @@ _MODULE_FUNCTIONS = {
     "fnmatch": ("fnmatch", "fnmatchcase", "filter", "translate"),
     "glob": ("glob", "iglob", "escape"),
     "json": ("dumps", "loads", "dump", "load"),
-    "shlex": ("split", "quote", "join"),
+    "shlex": ("split", "quote", "join", "shlex"),
+    "dataclasses": ("dataclass", "field", "asdict", "astuple", "fields", "is_dataclass"),
     "urllib.parse": ("quote", "quote_plus", "unquote", "unquote_plus", "urlparse", "urlsplit", "urlunparse",
                      "urlunsplit", "urlencode", "urljoin", "urldefrag", "parse_qs", "parse_qsl"),
     "html": ("escape", "unescape"),
@@ -121,6 +137,9 @@ MODULE_VALUES = frozenset({
                                     "octdigits", "punctuation", "whitespace", "printable")),
     *(f"typing.{name}" for name in ("Any", "Optional", "Union", "List", "Dict", "Tuple", "Set", "FrozenSet",
                                     "Iterable", "Iterator", "Callable", "Sequence", "Mapping", "Literal")),
+    "typing.NamedTuple", "enum.Enum", "enum.IntEnum",
+    *(f"collections.abc.{name}" for name in ("Iterable", "Iterator", "Callable", "Sequence", "Mapping",
+                                             "MutableMapping", "MutableSequence", "Set", "Collection", "Generator")),
 })
 #: What hands a program text it did not hold when it was written: the environment, standard input,
 #: and (by method name) what a file or a stream holds.
@@ -154,6 +173,21 @@ PATH_MAKERS = frozenset({"pathlib.Path", "pathlib.PurePath", "pathlib.PosixPath"
                          "Path", "PurePath", "PosixPath", "PurePosixPath"})
 #: The letters of a mode that writes a file.
 WRITING_MODE = re.compile(r"[wax+]")
+#: The bases of a class that add nothing to what making one runs (a class of values: `NamedTuple`, an `Enum`).
+PLAIN_BASES = frozenset({"object", "typing.NamedTuple", "enum.Enum", "enum.IntEnum"})
+#: The methods a class may define that run when one is made or when a value is put on it: a class that has one
+#: runs the code of the method where it is made, which is not as a class of values is.
+RUNS_ON_MAKING = frozenset({"__init__", "__new__", "__post_init__", "__init_subclass__", "__set_name__",
+                            "__set__", "__get__", "__delete__", "__class_getitem__", "_missing_"})
+#: The names of the parts of a date that its `replace` takes (a path's `replace` takes only where it goes).
+DATE_PARTS = frozenset({"year", "month", "day", "hour", "minute", "second", "microsecond", "tzinfo", "fold"})
+#: The calls that make text, a date or a number, and the methods that give text or a date: a value they give is no path.
+TEXT_OR_DATE_CALLS = frozenset({"str", "repr", "format", "int", "float", "bool", "bytes", "len"}
+                               | {f"datetime.{name}" for name in _MODULE_FUNCTIONS["datetime"]})
+TEXT_OR_DATE_METHODS = frozenset({
+    "format", "join", "strip", "lstrip", "rstrip", "lower", "upper", "title", "casefold", "capitalize", "swapcase",
+    "zfill", "expandtabs", "center", "ljust", "rjust", "removeprefix", "removesuffix", "encode", "decode",
+    "translate", "read_text", "read_bytes", "isoformat", "strftime", "hexdigest", "astimezone", "timestamp"})
 
 
 # What the program table says of the calls of Python's code (programs/python/): the methods of a path that write the
@@ -327,6 +361,11 @@ class _Reader:
         self._modules: dict[str, str] = {}       # a name bound by an import -> the dotted name it stands for
         self._values: dict[str, list[ast.AST]] = {}
         self._functions: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
+        self._classes: dict[str, ast.ClassDef] = {}
+        self._counts: dict[str, int] = {}        # name -> how many bindings it has (_binding_counts)
+        self._splatted = False                   # some call is handed `*arguments` or `**options`
+        self._bound = False                      # the parameters were bound to the arguments of the calls
+        self._handed: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = {}   # _handed_functions, once bound
         self._rebound: set[str] = set()          # names something other than one def or one import binds
         self._aliases: dict[str, ast.expr] = {}  # a name one plain assignment alone binds -> what it is given
         self._resolving: set[str] = set()        # the aliases being followed, so a cycle stops
@@ -388,42 +427,83 @@ class _Reader:
         return False
 
     def _reads_in(self, node: ast.AST, active: frozenset[str]) -> bool:
-        for part in ast.walk(node):
-            if isinstance(part, ast.Name):
-                if part.id == "input" or (part.id not in active and any(
-                        self._reads_in(value, active | {part.id}) for value in self._values.get(part.id, ()))):
+        """Whether `node`, or a value one of its names was given, takes in a value as the program runs
+        (`input`, a read of the environment, of standard input, of a file). A name being read (one of
+        `active`, or one met before) is not read again: what it is given is read once, where it is
+        first met, so a name that is given itself, or a long chain of names, ends. The parts are read
+        with a stack of this function's own, so that how long a chain of names runs does not reach the
+        depth of the program's."""
+        pending: list[ast.AST] = [node]
+        read: set[int] = set()              # the nodes whose parts were read
+        names_read = set(active)            # the names whose values were taken up
+        while pending:
+            root = pending.pop()
+            if id(root) in read:
+                continue
+            read.add(id(root))
+            for part in ast.walk(root):
+                if isinstance(part, ast.Name):
+                    if part.id == "input":
+                        return True
+                    if part.id not in names_read:
+                        names_read.add(part.id)
+                        pending.extend(self._values.get(part.id, ()))
+                elif isinstance(part, ast.Attribute) and (part.attr in READ_IN_METHODS
+                                                          or self._dotted(part) in READ_IN_VALUES | READ_IN_CALLS):
                     return True
-            elif isinstance(part, ast.Attribute) and (part.attr in READ_IN_METHODS
-                                                      or self._dotted(part) in READ_IN_VALUES | READ_IN_CALLS):
-                return True
         return False
 
     def _held(self, node: ast.AST, active: frozenset[str]) -> bool:
         """Whether `node` is made of what the code holds: constants, names it gives a held value,
-        and calls it knows. `sys.argv`, a call it does not know and a name nothing gives are not."""
-        if isinstance(node, ast.Constant):
-            return True
-        if isinstance(node, ast.Name):
-            if node.id in active:
-                return True
-            if values := self._values.get(node.id):
-                return all(self._held(value, active | {node.id}) for value in values)
-            return node.id in self._functions or (self._dotted(node) or "") in PURE_FUNCTIONS
-        if isinstance(node, ast.Attribute):
-            name = self._dotted(node)
-            if name is not None:
-                return name != "sys.argv" and (_pure(name) or name in MODULE_VALUES)
-            return node.attr in VALUE_ATTRIBUTES and self._held(node.value, active)
-        if isinstance(node, ast.Call):
-            receiver = node.func.value if isinstance(node.func, ast.Attribute) and self._dotted(node.func) is None \
-                else None
-            return self._known(node) and all(
-                self._held(part, active) for part in [*node.args, *(k.value for k in node.keywords),
-                                                      *([receiver] if receiver is not None else [])])
-        children = [child for child in ast.iter_child_nodes(node)
-                    if isinstance(child, (ast.expr, ast.keyword, ast.comprehension))]
-        return all(self._held(child.value if isinstance(child, ast.keyword) else child, active)
-                   for child in children)
+        and calls it knows. `sys.argv`, a call it does not know and a name nothing gives are not.
+
+        It holds when every part `node` is made of, through the values of its names, is held; a name an
+        import binds too holds only when what the import gives does (`from sys import argv` does not). A name
+        being read (one of `active`, or one met before) holds as it stands: what it is given is read
+        once, where it is first met, so a name that is given itself, or a long chain of names, ends.
+        The parts are read with a stack of this function's own, so that how long an expression or a
+        chain of names runs does not reach the depth of the program's; each node is read once."""
+        pending: list[ast.AST] = [node]
+        read: set[int] = set()              # the nodes read
+        names_read = set(active)            # the names whose values were taken up
+        while pending:
+            part = pending.pop()
+            if id(part) in read:
+                continue
+            read.add(id(part))
+            if isinstance(part, ast.Constant):
+                continue
+            if isinstance(part, ast.Name):
+                if part.id in names_read:
+                    continue
+                names_read.add(part.id)
+                if values := self._values.get(part.id):
+                    if part.id in self._modules and not _held_by_module(_canonical(self._modules[part.id])):
+                        return False
+                    pending.extend(values)
+                elif not (part.id in self._functions or (self._dotted(part) or "") in PURE_FUNCTIONS):
+                    return False
+            elif isinstance(part, ast.Attribute):
+                name = self._dotted(part)
+                if name is not None:
+                    if not _held_by_module(name):
+                        return False
+                elif part.attr in VALUE_ATTRIBUTES:
+                    pending.append(part.value)
+                else:
+                    return False
+            elif isinstance(part, ast.Call):
+                if not self._known(part):
+                    return False
+                receiver = part.func.value if isinstance(part.func, ast.Attribute) \
+                    and self._dotted(part.func) is None else None
+                pending.extend([*part.args, *(k.value for k in part.keywords),
+                                *([receiver] if receiver is not None else [])])
+            else:
+                pending.extend(child.value if isinstance(child, ast.keyword) else child
+                               for child in ast.iter_child_nodes(part)
+                               if isinstance(child, (ast.expr, ast.keyword, ast.comprehension)))
+        return True
 
     def reaches_out(self) -> str | None:
         if (handed := self._hands_on_unknown()) is not None:
@@ -458,8 +538,8 @@ class _Reader:
             method = call.func.attr
             return (method in _receiver_writes() or method == "open" or method in PURE_METHODS
                     or method in GROWS or method.startswith("is_"))
-        return name is not None and (name in _opens() or name in _local_writes() or name in self._functions
-                                     or _pure(name))
+        return self._defined_call(call) or (name is not None and (
+            name in _opens() or name in _local_writes() or name in self._functions or _pure(name)))
 
     def _hands_on_unknown(self) -> ast.AST | None:
         """The first part of the code that names, other than as the function of a call, something of an
@@ -501,6 +581,7 @@ class _Reader:
     def _read_bindings(self) -> None:
         self._rebound = _rebound_names(self._tree)
         self._aliases = _aliases(self._tree)
+        self._counts = _binding_counts(self._tree)
         for node in ast.walk(self._tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -511,6 +592,8 @@ class _Reader:
                     self._modules[alias.asname or alias.name] = f"{node.module}.{alias.name}"
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 self._functions[node.name] = node
+            elif isinstance(node, ast.ClassDef):
+                self._classes[node.name] = node
             elif isinstance(node, ast.Assign):
                 for target in node.targets:
                     self._bind(target, node.value)
@@ -524,14 +607,29 @@ class _Reader:
                 for item in node.items:
                     if item.optional_vars is not None:
                         self._bind(item.optional_vars, item.context_expr)
-        for node in ast.walk(self._tree):
-            if not isinstance(node, ast.Call):
-                continue
+        calls = [node for node in ast.walk(self._tree) if isinstance(node, ast.Call)]
+        for node in calls:
             if (function := self._function(node.func)) is not None:
                 self._bind_parameters(function, node)
             elif isinstance(node.func, ast.Attribute) and node.func.attr in GROWS:
                 for arg in [*node.args, *(k.value for k in node.keywords)]:
                     self._bind(node.func.value, arg)
+        self._splatted = any(isinstance(arg, ast.Starred) for node in calls for arg in node.args) \
+            or any(keyword.arg is None for node in calls for keyword in node.keywords)
+        # A function a call hands to another may call it in turn, so each call of a name that stands for
+        # functions binds their parameters; the arguments of one call can give another name its functions.
+        bound: set[tuple[int, int]] = set()
+        while True:
+            grown = False
+            for node in calls:
+                for function in self._handed_functions(node.func):
+                    if (id(node), id(function)) not in bound:
+                        bound.add((id(node), id(function)))
+                        self._bind_parameters(function, node)
+                        grown = True
+            if not grown:
+                break
+        self._bound = True
 
     def _bind(self, target: ast.AST, value: ast.AST) -> None:
         if isinstance(target, (ast.Tuple, ast.List)):
@@ -566,6 +664,101 @@ class _Reader:
             return f"{base}.{node.attr}"
         return None
 
+    def _handed_functions(self, node: ast.AST) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
+        """The functions the code defines that a name stands for when it is a parameter every call hands one
+        of them to (`def apply(function, argument): function(argument)` and `apply(put, x)`), directly or
+        through another parameter, else none. With a call handed `*arguments` or `**options` the parameter
+        may be given what no call shows."""
+        if not isinstance(node, ast.Name) or self._splatted or node.id not in self._rebound \
+                or node.id in self._functions or node.id in self._classes or self._dotted(node) is not None:
+            return []
+        if self._bound and node.id in self._handed:
+            return self._handed[node.id]
+        found = self._functions_given(node.id)
+        if self._bound:
+            self._handed[node.id] = found
+        return found
+
+    def _functions_given(self, name: str) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
+        """The functions the values of `name` are, or none when one of them is not a function the code defines
+        or a name that stands for such functions. The names are followed with a stack of this function's own,
+        and a name met again adds none."""
+        found: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
+        met = {name}
+        pending = [name]
+        while pending:
+            values = self._values.get(pending.pop(), [])
+            if not values:
+                return []
+            for value in values:
+                if not isinstance(value, ast.Name):
+                    return []
+                if (function := self._function(value)) is not None:
+                    found.append(function)
+                elif value.id not in met:
+                    met.add(value.id)
+                    pending.append(value.id)
+        return list(dict.fromkeys(found))
+
+    def _plain_class(self, node: ast.AST) -> bool:
+        """Whether `node` is a class the code defines whose making runs no code of its own: no base but a
+        plain one, no keyword (a metaclass), no decorator but `dataclass`, no method that runs when one
+        is made (RUNS_ON_MAKING). Making one gives a value and writes nothing, as `dict(...)` does."""
+        cls = self._classes.get(node.id) if isinstance(node, ast.Name) else None
+        return (cls is not None and self._counts.get(cls.name) == 1 and not cls.keywords
+                and all(self._dotted(base) in PLAIN_BASES for base in cls.bases)
+                and all(self._dotted(item.func if isinstance(item, ast.Call) else item) == "dataclasses.dataclass"
+                        for item in cls.decorator_list)
+                and not any(isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name in RUNS_ON_MAKING
+                            for item in cls.body))
+
+    def _defined_call(self, call: ast.Call) -> bool:
+        """Whether `call` makes a plain class's value or calls a function the code defines that a parameter
+        stands for: what it does is in code that was read, so what it is handed is not a target."""
+        return self._plain_class(call.func) or bool(self._handed_functions(call.func))
+
+    def _replaces_text_or_date(self, call: ast.Call, receiver: ast.AST) -> bool:
+        """Whether a `replace` is a string's or a date's: it is given the old and the new text, or only the
+        parts of a date, or its receiver is a value that is no path. A path's takes the one place it goes to."""
+        return self._replaces_by_arguments(call) or self._not_a_path(receiver)
+
+    @staticmethod
+    def _replaces_by_arguments(call: ast.Call) -> bool:
+        """Whether the arguments of a `replace` are a string's (the old and the new text) or a date's (parts)."""
+        return len(call.args) >= 2 or (not call.args and bool(call.keywords)
+                                       and all(keyword.arg in DATE_PARTS for keyword in call.keywords))
+
+    def _not_a_path(self, node: ast.AST) -> bool:
+        """Whether `node` is text, a date or a number: a constant, a sum, a call that gives one of those, or
+        a name that is given only such values. The parts are read with a stack of this function's own, and a
+        name met again adds none."""
+        pending = [node]
+        met: set[str] = set()
+        while pending:
+            part = pending.pop()
+            if isinstance(part, (ast.Constant, ast.JoinedStr)):
+                continue
+            if isinstance(part, ast.BinOp) and not isinstance(part.op, ast.Div):
+                continue
+            if isinstance(part, ast.Name) and part.id not in met and self._values.get(part.id):
+                met.add(part.id)
+                pending.extend(self._values[part.id])
+            elif isinstance(part, ast.Name) and part.id in met:
+                continue
+            elif isinstance(part, ast.Call) and (name := self._dotted(part.func)) is not None:
+                if name not in TEXT_OR_DATE_CALLS:
+                    return False
+            elif isinstance(part, ast.Call) and isinstance(part.func, ast.Attribute):
+                if part.func.attr in TEXT_OR_DATE_METHODS or (
+                        part.func.attr == "replace" and self._replaces_by_arguments(part)):
+                    continue
+                if part.func.attr != "replace":
+                    return False
+                pending.append(part.func.value)
+            else:
+                return False
+        return True
+
     def _function(self, node: ast.AST) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
         """The function the code defines that a name stands for, through its aliases (`g = f`)."""
         if not isinstance(node, ast.Name):
@@ -574,25 +767,44 @@ class _Reader:
 
     def _dotted(self, node: ast.AST) -> str | None:
         """The dotted name a call's function stands for when it reads off an imported module or is a
-        plain name (`osp.relpath` -> `os.path.relpath`), else None (a method of a value)."""
-        if isinstance(node, ast.Name):
-            if node.id in self._aliases and node.id not in self._resolving:
-                self._resolving.add(node.id)
-                try:
-                    return self._dotted(self._aliases[node.id])
-                finally:
-                    self._resolving.discard(node.id)
-            if node.id in self._rebound:
-                return None
-            return _canonical(self._modules[node.id]) if node.id in self._modules else node.id
-        if isinstance(node, ast.Attribute):
-            root = node
-            while isinstance(root, ast.Attribute):
-                root = root.value
-            if (isinstance(root, ast.Name) and root.id in self._modules and root.id not in self._values
-                    and root.id not in self._rebound):
-                return _canonical(f"{self._dotted(node.value)}.{node.attr}")
-        return None
+        plain name (`osp.relpath` -> `os.path.relpath`), else None (a method of a value).
+
+        A name an alias gives is followed to what it is given, and the attributes read off a module
+        are put on after, from the inside out. The two are followed with a stack of this function's
+        own (the attributes still to put on, and the aliases being followed, so a cycle stops), so
+        that how long a chain of aliases or attributes runs does not reach the depth of the program's."""
+        attributes: list[str] = []      # to put on the name found, the last to put on first
+        following: list[str] = []       # the aliases being followed
+        try:
+            while True:
+                if isinstance(node, ast.Name):
+                    if node.id in self._aliases and node.id not in self._resolving:
+                        self._resolving.add(node.id)
+                        following.append(node.id)
+                        node = self._aliases[node.id]
+                        continue
+                    if node.id in self._rebound:
+                        found = None
+                    else:
+                        found = _canonical(self._modules[node.id]) if node.id in self._modules else node.id
+                    break
+                chain: list[str] = []
+                root = node
+                while isinstance(root, ast.Attribute):
+                    chain.append(root.attr)
+                    root = root.value
+                if (isinstance(root, ast.Name) and root.id in self._modules and root.id not in self._values
+                        and root.id not in self._rebound):
+                    attributes += chain
+                    node = root
+                    continue
+                found = None
+                break
+            for attribute in reversed(attributes):
+                found = _canonical(f"{found}.{attribute}")
+            return found
+        finally:
+            self._resolving.difference_update(following)
 
     def _targets(self, call: ast.Call, *, known_writes_only: bool = False) -> list[ast.AST]:
         """What `call` writes (see the module's docstring); with `known_writes_only`, nothing for a
@@ -601,14 +813,18 @@ class _Reader:
         name = self._dotted(call.func)
         if name is None and isinstance(call.func, ast.Attribute):
             method, receiver = call.func.attr, call.func.value
-            # A string's replace takes the old and the new text; a path's takes where it goes.
-            if method in _receiver_writes() and not (method == "replace" and len(call.args) >= 2):
+            # A string's replace takes the old and the new text, a date's the parts of the date; a path's takes
+            # where it goes.
+            if method in _receiver_writes() and not (method == "replace"
+                                                     and self._replaces_text_or_date(call, receiver)):
                 return [receiver, *(call.args[:1] if method in _receiver_moves() else [])]
             if method == "open":
                 return [receiver] if _writes(call, 0) else []
             if method in PURE_METHODS or method in GROWS or method.startswith("is_") or known_writes_only:
                 return []
             return args
+        if self._defined_call(call):
+            return []
         if name in _opens():
             return [*call.args[:1], *(k.value for k in call.keywords if k.arg == "file")] if _writes(call, 1) else []
         if name is not None and (name in self._functions or _pure(name)):
@@ -625,23 +841,49 @@ class _Reader:
     def _as_written(self, node: ast.AST, seen: set[int], names: list[str]) -> None:
         """Add to `names` each string `node` stands for as it is: a string constant, a path made of one
         string constant (`Path("a")`), such a path with strings joined on by `/`, or what a name is
-        given of those."""
-        if id(node) in seen:
-            return
-        seen.add(id(node))
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            names.append(node.value)
-        elif (isinstance(node, ast.Call) and len(node.args) == 1 and not node.keywords
-              and self._dotted(node.func) in PATH_MAKERS):
-            self._as_written(node.args[0], seen, names)
-        elif (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div)
-              and isinstance(node.right, ast.Constant) and isinstance(node.right.value, str)):
-            left: list[str] = []
-            self._as_written(node.left, seen, left)
-            names += [f"{base.rstrip('/')}/{node.right.value}" for base in left]
-        elif isinstance(node, ast.Name):
-            for value in self._values.get(node.id, []):
-                self._as_written(value, seen, names)
+        given of those.
+
+        The parts are read with a stack of this function's own, so that how long a chain of names or
+        of `/` runs does not reach the depth of the program's; each node, and each name's values
+        (however often the name is written), are read once. `seen` holds the nodes read and the
+        lists of values read whole."""
+        stack: list[tuple[Iterator[ast.AST], list[str], str | None, list[str]]] = []
+        unread: dict[int, Iterator[ast.AST]] = {}   # a name's values not yet read, shared by its places
+
+        def enter(part: ast.AST, into: list[str]) -> tuple[Iterator[ast.AST], list[str], str | None, list[str]] | None:
+            """What follows `part` as the parts to read, where they add to, the string a `/` puts on
+            what they gave, and where that goes; None when `part` was read or has no parts."""
+            if id(part) in seen:
+                return None
+            seen.add(id(part))
+            if isinstance(part, ast.Constant) and isinstance(part.value, str):
+                into.append(part.value)
+            elif (isinstance(part, ast.Call) and len(part.args) == 1 and not part.keywords
+                  and self._dotted(part.func) in PATH_MAKERS):
+                return iter([part.args[0]]), into, None, into
+            elif (isinstance(part, ast.BinOp) and isinstance(part.op, ast.Div)
+                  and isinstance(part.right, ast.Constant) and isinstance(part.right.value, str)):
+                return iter([part.left]), [], part.right.value, into
+            elif isinstance(part, ast.Name) and (values := self._values.get(part.id)) and id(values) not in seen:
+                return read_whole(values), into, None, into
+            return None
+
+        def read_whole(values: list[ast.AST]) -> Iterator[ast.AST]:
+            yield from unread.setdefault(id(values), iter(values))
+            seen.add(id(values))
+
+        if (frame := enter(node, names)) is not None:
+            stack.append(frame)
+        while stack:
+            parts, into, suffix, outer = stack[-1]
+            for part in parts:
+                if (inner := enter(part, into)) is not None:
+                    stack.append(inner)
+                    break
+            else:
+                stack.pop()
+                if suffix is not None:
+                    outer += [f"{base.rstrip('/')}/{suffix}" for base in into]
 
     def git_skip(self) -> str | None:
         calls = [node for node in ast.walk(self._tree) if isinstance(node, ast.Call)]
@@ -760,65 +1002,189 @@ class _Reader:
         given, containers, operators and the calls known to only turn values into others. A call this
         module does not know places what it is handed itself, so its arguments are left out. A value
         put together (`a / "b"`, `os.path.join(a, "b")`) from something the code does not hold
-        (`Path(__file__).parent`) is a path under that something: its strings are pieces, not names."""
-        if id(node) in seen:
-            return
-        seen.add(id(node))
-        if isinstance(node, (ast.BinOp, ast.Call)) and not self._held(node, frozenset()):
-            return
-        if isinstance(node, ast.Constant):
-            if isinstance(node.value, str):
-                names.append(node.value)
-            return
-        if isinstance(node, ast.Name):
-            for value in self._values.get(node.id, []):
-                self._known_strings(value, seen, names)
-            return
-        if isinstance(node, ast.Call):
-            name = self._dotted(node.func)
-            if name is None and isinstance(node.func, ast.Attribute) and node.func.attr in PURE_METHODS:
-                self._known_strings(node.func.value, seen, names)
-            elif name is None or name in self._functions or not (name in PATH_MAKERS or _pure(name)):
-                return
-            for argument in [*node.args, *(k.value for k in node.keywords)]:
-                self._known_strings(argument, seen, names)
-            return
-        for child in ast.iter_child_nodes(node):
-            self._known_strings(child, seen, names)
+        (`Path(__file__).parent`) is a path under that something: its strings are pieces, not names.
+
+        The parts are read with a stack of its own, so that how deep the code nests, or how long a
+        chain of names runs, does not reach the depth of the program's; each node, each value of a name
+        (however often the name is written) and each shape of a put-together value is read once.
+        `seen` holds the nodes read and the lists of values read whole."""
+        stack: list[Iterator[ast.AST]] = []
+        unread: dict[int, Iterator[ast.AST]] = {}   # a name's values not yet read, shared by its places
+        held: dict[str, bool] = {}                  # whether a shape of put-together value is held
+
+        def is_held(part: ast.AST) -> bool:
+            shape = ast.dump(part)
+            if shape not in held:
+                held[shape] = self._held(part, frozenset())
+            return held[shape]
+
+        def enter(part: ast.AST) -> Iterator[ast.AST] | None:
+            """The parts `part` is made of that are read next, or None when it has none or was read."""
+            if id(part) in seen:
+                return None
+            seen.add(id(part))
+            if isinstance(part, (ast.BinOp, ast.Call)) and not is_held(part):
+                return None
+            if isinstance(part, ast.Constant):
+                if isinstance(part.value, str):
+                    names.append(part.value)
+                return None
+            if isinstance(part, ast.Name):
+                return given(part)
+            if isinstance(part, ast.Call):
+                name = self._dotted(part.func)
+                if name is None and isinstance(part.func, ast.Attribute) and part.func.attr in PURE_METHODS:
+                    return handed(part, part.func.value)
+                if name is None or name in self._functions or not (name in PATH_MAKERS or _pure(name)):
+                    return None
+                return handed(part)
+            return iter(list(ast.iter_child_nodes(part)))
+
+        def given(name: ast.Name) -> Iterator[ast.AST] | None:
+            values = self._values.get(name.id)
+            if not values or id(values) in seen:
+                return None
+            return read_whole(values)
+
+        def read_whole(values: list[ast.AST]) -> Iterator[ast.AST]:
+            yield from unread.setdefault(id(values), iter(values))
+            seen.add(id(values))
+
+        def handed(call: ast.Call, receiver: ast.AST | None = None) -> Iterator[ast.AST]:
+            if receiver is not None:
+                yield receiver
+            yield from (*call.args, *(k.value for k in call.keywords))
+
+        if (parts := enter(node)) is not None:
+            stack.append(parts)
+        while stack:
+            for part in stack[-1]:
+                if (inner := enter(part)) is not None:
+                    stack.append(inner)
+                    break
+            else:
+                stack.pop()
 
     def _sources(self, node: ast.AST, seen: set[int], parts: list[str], name: str | None = None) -> None:
         """Add the source of `node`, and of every value its names were given, to `parts`. A value is
         given as `name = value`, so a reader of the parts still sees which name stands for it (`h =
         Path.home()` and `h / "a"`). A function the code defines, handed on without being called, adds
         its whole definition: what it is handed to may read its annotations and defaults or run its body
-        (`typing.get_type_hints(f)`)."""
-        if id(node) in seen:
-            return
-        seen.add(id(node))
-        source = ast.get_source_segment(self._code, node)
-        if source:
-            parts.append(f"{name} = {source}" if name else source)
-        for inner in ast.walk(node):
-            key = self._key(inner) if isinstance(inner, (ast.Name, ast.Attribute)) else None
-            for value in self._values.get(key, []) if key else []:
-                self._sources(value, seen, parts, key)
-            if id(inner) not in self._called and (function := self._function(inner)) is not None:
-                self._sources(function, seen, parts)
-                parts += _string_annotations(function)
-            if isinstance(inner, ast.Call) and (function := self._function(inner.func)) is not None:
-                for sub in ast.walk(function):
-                    if isinstance(sub, ast.Return) and sub.value is not None:
-                        self._sources(sub.value, seen, parts)
+        (`typing.get_type_hints(f)`).
+
+        The parts are read with a stack of its own, so that how long a chain of names runs does not
+        reach the depth of the program's; each node, each value of a name (however often the name is
+        written) and each returned value of a function is read once. `seen` holds the nodes read, the
+        lists of values read whole, the arguments of a function whose annotations were added and the
+        body of one whose returned values were read."""
+        stack: list[Iterator[tuple[ast.AST, str | None]]] = []
+        unread: dict[int, Iterator[tuple[ast.AST, str | None]]] = {}   # values not yet read, shared by the places
+        lines: list[str] = []                                          # the code's lines, split on the first use
+
+        def source_of(part: ast.AST) -> str | None:
+            """`ast.get_source_segment` for the code split into lines once (it splits the whole code at
+            each call)."""
+            end_line, end_column = getattr(part, "end_lineno", None), getattr(part, "end_col_offset", None)
+            if end_line is None or end_column is None:
+                return None
+            if not lines:
+                lines.extend(re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+", self._code))
+            first, last = part.lineno - 1, end_line - 1
+            if first == last:
+                return lines[first].encode()[part.col_offset:end_column].decode()
+            return (lines[first].encode()[part.col_offset:].decode() + "".join(lines[first + 1:last])
+                    + lines[last].encode()[:end_column].decode())
+
+        def enter(part: ast.AST, label: str | None) -> Iterator[tuple[ast.AST, str | None]] | None:
+            """The parts that follow `part`, or None when `part` was read."""
+            if id(part) in seen:
+                return None
+            seen.add(id(part))
+            if source := source_of(part):
+                parts.append(f"{label} = {source}" if label else source)
+            return follow(part)
+
+        def follow(part: ast.AST) -> Iterator[tuple[ast.AST, str | None]]:
+            for inner in ast.walk(part):
+                key = self._key(inner) if isinstance(inner, (ast.Name, ast.Attribute)) else None
+                if key and (values := self._values.get(key)) and id(values) not in seen:
+                    if id(values) not in unread:
+                        unread[id(values)] = iter([(value, key) for value in values])
+                    yield from unread[id(values)]
+                    seen.add(id(values))
+                if id(inner) not in self._called and (function := self._function(inner)) is not None:
+                    yield function, None
+                    if id(function.args) not in seen:
+                        seen.add(id(function.args))
+                        parts.extend(_string_annotations(function))
+                if (isinstance(inner, ast.Call) and (function := self._function(inner.func)) is not None
+                        and id(function.body) not in seen):
+                    if id(function.body) not in unread:
+                        unread[id(function.body)] = iter([(sub.value, None) for sub in ast.walk(function)
+                                                          if isinstance(sub, ast.Return) and sub.value is not None])
+                    yield from unread[id(function.body)]
+                    seen.add(id(function.body))
+
+        if (follows := enter(node, name)) is not None:
+            stack.append(follows)
+        while stack:
+            for part, label in stack[-1]:
+                if (follows := enter(part, label)) is not None:
+                    stack.append(follows)
+                    break
+            else:
+                stack.pop()
+
+
+#: The keywords of `ArgumentParser(...)` that change nothing in how the words are taken.
+_PARSER_KEYWORDS = frozenset({"prog", "description", "epilog", "usage", "formatter_class", "add_help",
+                              "allow_abbrev"})
+#: The keywords of `add_argument(...)` the reading of a parser follows (`help` and `metavar` change nothing
+#: in how the words are taken; `type` is followed for `str`, which leaves a word as the text it is, and for
+#: `pathlib.Path`, which makes a path of it).
+_ARGUMENT_KEYWORDS = frozenset({"dest", "nargs", "action", "default", "const", "required", "choices", "type",
+                                "help", "metavar"})
+_ARGUMENT_ACTIONS = ("store", "store_const", "store_true", "store_false", "append", "count")
+#: The methods of a list that only read it: the words stay where they are after them.
+_ARGV_READS = frozenset({"index", "count", "copy"})
+#: Modules and attributes that reach a value without naming it (every object the interpreter holds, a frame's
+#: names, a namespace): through them the code may change `sys.argv` where the reading does not see it.
+_REACHES_UNSEEN_MODULES = frozenset({"gc", "ctypes", "inspect"})
+_REACHES_UNSEEN_ATTRIBUTES = frozenset({"__dict__", "__globals__", "__builtins__", "f_globals", "f_locals",
+                                        "f_back", "modules"})
+
+
+class _PathWord(typing.NamedTuple):
+    """A word an option of `type=pathlib.Path` took out: the path `maker` (the code's own name for the type)
+    makes of `word`, which is how argparse hands it to the code."""
+
+    maker: ast.expr
+    word: str
+
+
+class _WordsRefused(Exception):
+    """The parser the reading built would have refused the words it was given (argparse exits)."""
+
+
+class _WordParser(argparse.ArgumentParser):
+    """An `argparse` parser that raises instead of printing and exiting, so the words can be tried on it."""
+
+    def error(self, message: str) -> typing.NoReturn:
+        raise _WordsRefused(message)
 
 
 class _Arguments(ast.NodeTransformer):
-    """Writes `sys.argv[n]` and `sys.argv[a:b]` (also `argv` taken from `sys`) out as the word or the
-    words they stand for; `sys.argv[0]` is the script's name, which is none of the words."""
+    """Writes the words a command hands the code out as the strings they stand for: `sys.argv[n]` and
+    `sys.argv[a:b]` (also `argv` taken from `sys`), the names a tuple of names takes from them
+    (`_, rec, out = sys.argv`), and the options of an `argparse` parser (`args.out`, `vars(args)["out"]`).
+    `sys.argv[0]` is the script's name, which is none of the words. What the reading cannot follow
+    (a name that takes the rest of the words, a parser built another way or passed on) is left as it is."""
 
     def __init__(self, words: list[str]) -> None:
         self._argv = ["", *words]
         self._modules: set[str] = set()
         self._names: set[str] = set()
+        self._spaces: dict[str, dict[str, ast.expr]] = {}   # a name given parse_args() -> option name -> its word
 
     def visit_Module(self, node: ast.Module) -> ast.AST:
         for found in ast.walk(node):
@@ -826,9 +1192,42 @@ class _Arguments(ast.NodeTransformer):
                 self._modules.update(alias.asname or alias.name for alias in found.names if alias.name == "sys")
             elif isinstance(found, ast.ImportFrom) and found.module == "sys":
                 self._names.update(alias.asname or alias.name for alias in found.names if alias.name == "argv")
+        if self._words_may_change(node):
+            return node
+        self._spaces = self._parsed_options(node)
+        return self.generic_visit(node)
+
+    def visit_Assign(self, node: ast.Assign) -> ast.AST | list[ast.stmt]:
+        """`a, b = sys.argv[1:]` as an assignment for each name, with the word at its place. A name that
+        takes the rest (`_, *rest = sys.argv`) is given what the whole was given, which no word is told from."""
+        target = node.targets[0] if len(node.targets) == 1 else None
+        words = self._words_of(node.value)
+        if not isinstance(target, (ast.Tuple, ast.List)) or words is None or not all(
+                isinstance(element.value if isinstance(element, ast.Starred) else element, ast.Name)
+                for element in target.elts):
+            return self.generic_visit(node)
+        starred = [at for at, element in enumerate(target.elts) if isinstance(element, ast.Starred)]
+        before = starred[0] if starred else len(target.elts)
+        after = len(target.elts) - before - 1 if starred else 0
+        if len(starred) > 1 or (len(words) < before + after if starred else len(words) != before):
+            return self.generic_visit(node)
+        given: list[tuple[ast.expr, ast.expr]] = [
+            *((element, ast.Constant(words[at])) for at, element in enumerate(target.elts[:before])),
+            *(((target.elts[before].value, node.value),) if starred else ()),
+            *((element, ast.Constant(words[len(words) - after + at]))
+              for at, element in enumerate(target.elts[before + 1:]))]
+        return [ast.copy_location(ast.Assign(targets=[ast.Name(name.id, ast.Store())], value=value), node)
+                for name, value in given]
+
+    def visit_Attribute(self, node: ast.Attribute) -> ast.AST:
+        if (isinstance(node.ctx, ast.Load) and isinstance(node.value, ast.Name)
+                and node.attr in self._spaces.get(node.value.id, {})):
+            return self._spaces[node.value.id][node.attr]
         return self.generic_visit(node)
 
     def visit_Subscript(self, node: ast.Subscript) -> ast.AST:
+        if (named := self._vars_name(node)) is not None:
+            return self._spaces[named[0]][named[1]]
         if self._is_argv(node.value):
             index = node.slice
             if isinstance(index, ast.Constant) and isinstance(index.value, int):
@@ -836,14 +1235,8 @@ class _Arguments(ast.NodeTransformer):
                     return ast.Constant(self._argv[index.value])
                 except IndexError:
                     return ast.Constant("")
-            if isinstance(index, ast.Slice) and all(
-                    bound is None or (isinstance(bound, ast.Constant) and isinstance(bound.value, int))
-                    for bound in (index.lower, index.upper, index.step)):
-                bounds = [bound.value if bound is not None else None for bound in (index.lower, index.upper, index.step)]
-                try:
-                    return ast.List([ast.Constant(word) for word in self._argv[slice(*bounds)]], ast.Load())
-                except ValueError:
-                    return ast.List([], ast.Load())
+            if (words := self._words_of(node)) is not None:
+                return ast.List([ast.Constant(word) for word in words], ast.Load())
         return self.generic_visit(node)
 
     def _is_argv(self, node: ast.AST) -> bool:
@@ -851,6 +1244,252 @@ class _Arguments(ast.NodeTransformer):
             return node.id in self._names
         return (isinstance(node, ast.Attribute) and node.attr == "argv"
                 and isinstance(node.value, ast.Name) and node.value.id in self._modules)
+
+    def _words_may_change(self, tree: ast.Module) -> bool:
+        """Whether the code may change `sys.argv` (or a name it takes from `sys`), so that no word can be told by
+        its place: it binds such a name again, uses it any way but to read it (`_only_read`: an assignment to
+        it or to a part of it, `del`, `+=`, a method of a list that changes it, handing it on), names `argv`
+        another way (`os.sys.argv`, `setattr(sys, "argv", ...)`, `from sys import *`), hands `sys` itself on,
+        or reaches values without naming them (`globals()`, `sys.modules`, `__dict__`, `gc`, `inspect`)."""
+        parents = {id(child): parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+        counts = _binding_counts(tree)
+        imported = _import_names(tree)
+        import_counts: dict[str, int] = {}      # a name bound to `sys` or `sys.argv` -> how many imports bind it
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+                taken = [alias.asname or alias.name for alias in node.names if alias.name == "sys"]
+            elif isinstance(node, ast.ImportFrom):
+                if node.module == "sys" and any(alias.name == "*" for alias in node.names):
+                    return True
+                modules = [node.module or ""]
+                taken = [alias.asname or alias.name for alias in node.names
+                         if node.module == "sys" and alias.name == "argv"]
+            else:
+                continue
+            if any(module.split(".")[0] in _REACHES_UNSEEN_MODULES for module in modules):
+                return True
+            for name in taken:
+                import_counts[name] = import_counts.get(name, 0) + 1
+        if any(counts.get(name) != import_counts.get(name) for name in self._modules | self._names):
+            return True
+        for node in ast.walk(tree):
+            parent = parents.get(id(node))
+            if self._is_argv(node):
+                if not self._only_read(node, parents, counts):
+                    return True
+            elif isinstance(node, ast.Attribute) and (node.attr == "argv" or node.attr in _REACHES_UNSEEN_ATTRIBUTES):
+                return True
+            elif isinstance(node, ast.Name) and node.id in self._modules:
+                if not (isinstance(parent, ast.Attribute) and parent.value is node and not parent.attr.startswith("_")):
+                    return True
+            elif isinstance(node, ast.Name) and node.id in DYNAMIC and node.id not in counts:
+                handed = parent.args if isinstance(parent, ast.Call) and parent.func is node else []
+                if not (node.id == "vars" and len(handed) == 1 and isinstance(handed[0], ast.Name)
+                        and handed[0].id not in imported):
+                    return True
+            elif (isinstance(node, ast.Constant) and isinstance(node.value, str) and "argv" in node.value
+                  and not isinstance(parent, ast.Expr)):
+                return True
+        return False
+
+    def _only_read(self, node: ast.AST, parents: dict[int, ast.AST], counts: dict[str, int]) -> bool:
+        """Whether this use of `sys.argv` (or a name taken from it) reads the words and hands on nothing that
+        could change them: an index or a slice of it read, a tuple of names it is unpacked into, a loop over it,
+        a test of what it holds, a text made of it, a method of a list that only reads (`index`, `count`,
+        `copy`), or a builtin known to only read what it is handed (`len`, `sorted`, `print`, `" ".join`)."""
+        if not isinstance(getattr(node, "ctx", None), ast.Load):
+            return False
+        parent = parents.get(id(node))
+        if isinstance(parent, ast.Starred):
+            node, parent = parent, parents.get(id(parent))
+        if isinstance(parent, ast.Subscript):
+            return parent.value is node and isinstance(parent.ctx, ast.Load)
+        if isinstance(parent, ast.Assign):
+            return parent.value is node and all(isinstance(target, (ast.Tuple, ast.List)) for target in parent.targets)
+        if isinstance(parent, (ast.For, ast.AsyncFor, ast.comprehension)):
+            return parent.iter is node
+        if isinstance(parent, (ast.Compare, ast.FormattedValue)):
+            return True
+        if isinstance(parent, ast.Attribute):
+            call = parents.get(id(parent))
+            return parent.attr in _ARGV_READS and isinstance(call, ast.Call) and call.func is parent
+        if isinstance(parent, ast.Call) and any(argument is node for argument in parent.args):
+            function = parent.func
+            return (isinstance(function, ast.Name) and function.id in PURE_FUNCTIONS and function.id not in counts) \
+                or (isinstance(function, ast.Attribute) and function.attr == "join"
+                    and isinstance(function.value, ast.Constant) and isinstance(function.value.value, str))
+        return False
+
+    def _words_of(self, node: ast.AST) -> list[str] | None:
+        """The words `node` stands for when it is `sys.argv` or a slice of it with literal bounds, else None."""
+        if self._is_argv(node):
+            return list(self._argv)
+        if isinstance(node, ast.Subscript) and self._is_argv(node.value) and isinstance(node.slice, ast.Slice) \
+                and (bounds := _slice_of(node.slice)) is not None:
+            return self._argv[bounds]
+        return None
+
+    def _vars_name(self, node: ast.Subscript) -> tuple[str, str] | None:
+        """The name and the option of `vars(name)["option"]` when the reading knows that option's word."""
+        call, key = node.value, node.slice
+        if (isinstance(node.ctx, ast.Load) and isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+                and call.func.id == "vars" and len(call.args) == 1 and not call.keywords
+                and isinstance(call.args[0], ast.Name) and isinstance(key, ast.Constant)
+                and key.value in self._spaces.get(call.args[0].id, {})):
+            return call.args[0].id, key.value
+        return None
+
+    def _parsed_options(self, tree: ast.Module) -> dict[str, dict[str, ast.expr]]:
+        """The word each option of an `argparse` parser takes from the words, by the name of the result of its
+        `parse_args()`. The parser must be built the plain way: made once, given its options by `add_argument`
+        statements of literal arguments that stand in the same body as the `parse_args()` and are not
+        inside a branch, a loop or a `try`, and used for nothing else; the result must be used only for its
+        options (`args.out`, `vars(args)["out"]`) and never bound again. The words are tried on a parser
+        built from those calls, which is what argparse takes from them (a default, a flag, an
+        abbreviation). Empty when any of that is not so, or the parser would refuse the words."""
+        counts = _binding_counts(tree)
+        imported = _import_names(tree)
+        parents = {id(child): parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+
+        def imports(node: ast.AST) -> str | None:
+            """The dotted name of the module's thing `node` reads off an import bound once."""
+            if isinstance(node, ast.Name):
+                return imported.get(node.id) if counts.get(node.id) == 1 else None
+            if isinstance(node, ast.Attribute) and (owner := imports(node.value)) is not None:
+                return f"{owner}.{node.attr}"
+            return None
+
+        def text_type(node: ast.AST) -> bool:
+            """Whether `node` is `str`, the type that leaves a word as the text it is."""
+            return isinstance(node, ast.Name) and node.id == "str" and "str" not in counts
+
+        makers = [call for call in ast.walk(tree)
+                  if isinstance(call, ast.Call) and imports(call.func) == "argparse.ArgumentParser"]
+        if len(makers) != 1:
+            return {}
+        maker = makers[0]
+        made = parents[id(maker)]
+        scope = parents[id(made)]
+        if not (isinstance(made, ast.Assign) and len(made.targets) == 1 and isinstance(made.targets[0], ast.Name)
+                and isinstance(scope, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef))) \
+                or maker.args or any(keyword.arg not in _PARSER_KEYWORDS for keyword in maker.keywords):
+            return {}
+        parser_name = made.targets[0].id
+        abbreviations = next((k.value for k in maker.keywords if k.arg == "allow_abbrev"), ast.Constant(True))
+        if counts.get(parser_name) != 1 or not (isinstance(abbreviations, ast.Constant)
+                                                and isinstance(abbreviations.value, bool)):
+            return {}
+        additions: list[ast.Call] = []
+        parses: list[ast.Call] = []
+        for use in (n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == parser_name):
+            method, call = parents[id(use)], parents.get(id(parents[id(use)]))
+            if isinstance(use.ctx, ast.Store):
+                if made.targets[0] is not use:
+                    return {}
+            elif (isinstance(method, ast.Attribute) and method.attr in ("add_argument", "parse_args")
+                  and isinstance(call, ast.Call) and call.func is method):
+                (additions if method.attr == "add_argument" else parses).append(call)
+            else:
+                return {}
+        if len(parses) != 1 or not additions:
+            return {}
+        parse = parses[0]
+        result = parents[id(parse)]
+        if not (isinstance(result, ast.Assign) and len(result.targets) == 1 and isinstance(result.targets[0], ast.Name)
+                and parents[id(result)] is scope and counts.get(result.targets[0].id) == 1 and not parse.keywords
+                and (not parse.args or (len(parse.args) == 1 and self._words_of(parse.args[0]) == self._argv[1:]))):
+            return {}
+        position = [(node.lineno, node.col_offset) for node in (made, *(parents[id(add)] for add in additions), result)]
+        if position != sorted(position) or any(
+                not isinstance(parents[id(add)], ast.Expr) or parents[id(parents[id(add)])] is not scope
+                for add in additions):
+            return {}
+        parser = _WordParser(add_help=False, allow_abbrev=abbreviations.value)
+        for add in additions:
+            names = [argument.value for argument in add.args if isinstance(argument, ast.Constant)
+                     and isinstance(argument.value, str)]
+            keywords: dict[str, object] = {}
+            try:
+                for keyword in add.keywords:
+                    if keyword.arg not in _ARGUMENT_KEYWORDS:
+                        return {}
+                    if keyword.arg == "type":
+                        if imports(keyword.value) == "pathlib.Path":
+                            keywords["type"] = functools.partial(_PathWord, keyword.value)
+                        elif not text_type(keyword.value):
+                            return {}
+                    elif keyword.arg not in ("help", "metavar"):
+                        keywords[keyword.arg] = ast.literal_eval(keyword.value)
+                if len(names) != len(add.args) or keywords.get("action", "store") not in _ARGUMENT_ACTIONS:
+                    return {}
+                parser.add_argument(*names, **keywords)
+            except (LookupError, ValueError, TypeError, AttributeError, SyntaxError, RecursionError,
+                    argparse.ArgumentError):
+                return {}
+        try:
+            values = {option: _constant_of(value) for option, value in vars(parser.parse_args(self._argv[1:])).items()}
+        except (_WordsRefused, SystemExit, LookupError, ValueError, TypeError, AttributeError):
+            return {}
+        name = result.targets[0].id
+        if any(node is None for node in values.values()):
+            return {}
+
+        def only_an_option(use: ast.Name) -> bool:
+            """Whether `use` of the result is the binding itself, `name.option` or `vars(name)["option"]`."""
+            owner = parents[id(use)]
+            if isinstance(use.ctx, ast.Store):
+                return result.targets[0] is use
+            if isinstance(owner, ast.Attribute):
+                return isinstance(owner.ctx, ast.Load) and owner.attr in values
+            keyed = parents.get(id(owner))
+            return (isinstance(owner, ast.Call) and isinstance(owner.func, ast.Name) and owner.func.id == "vars"
+                    and "vars" not in counts and len(owner.args) == 1 and not owner.keywords
+                    and isinstance(keyed, ast.Subscript) and keyed.value is owner and isinstance(keyed.ctx, ast.Load)
+                    and isinstance(keyed.slice, ast.Constant) and keyed.slice.value in values)
+
+        if not all(only_an_option(use) for use in ast.walk(tree) if isinstance(use, ast.Name) and use.id == name):
+            return {}
+        return {name: {option: node for option, node in values.items() if node is not None}}
+
+
+def _slice_of(index: ast.Slice) -> slice | None:
+    """The slice a slice of literal integers (or none) stands for, else None."""
+    bounds = (index.lower, index.upper, index.step)
+    if not all(bound is None or (isinstance(bound, ast.Constant) and isinstance(bound.value, int)) for bound in bounds):
+        return None
+    try:
+        return slice(*(bound.value if bound is not None else None for bound in bounds))
+    except ValueError:
+        return None
+
+
+def _constant_of(value: object) -> ast.expr | None:
+    """The node that writes a value an option took out (text, a number, a flag, `None`, a path its `type` made of a
+    word, a list of those), else None."""
+    if isinstance(value, _PathWord):
+        return ast.Call(copy.deepcopy(value.maker), [ast.Constant(value.word)], [])
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return ast.Constant(value)
+    if isinstance(value, list):
+        items = [_constant_of(part) for part in value]
+        return ast.List(items, ast.Load()) if None not in items else None
+    return None
+
+
+def _import_names(tree: ast.Module) -> dict[str, str]:
+    """The dotted name each import binds its name to (`import a.b as c`: `c` is `a.b`; `from a import b`:
+    `b` is `a.b`)."""
+    names: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                first = alias.name.split(".")[0]
+                names[alias.asname or first] = alias.name if alias.asname else first
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            for alias in node.names:
+                names[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    return names
 
 
 def _outside_standard_library(module: str) -> bool:
@@ -902,6 +1541,12 @@ def _pure(name: str) -> bool:
             or (owner in MODULE_VALUES and (method in PURE_METHODS or method in GROWS)))
 
 
+def _held_by_module(name: str) -> bool:
+    """Whether the dotted name of a module's thing is a value the code holds: a pure function or a module's data,
+    but not `sys.argv`, the words the command hands the code."""
+    return name != "sys.argv" and (_pure(name) or name in MODULE_VALUES)
+
+
 def _rebound_names(tree: ast.Module) -> set[str]:
     """The names something binds other than one `def` or one import: an assignment, a loop, a `with`,
     an `except`, a parameter, `global`, `del`, a pattern, a class, or a second def or import."""
@@ -948,11 +1593,9 @@ def _string_annotations(function: ast.FunctionDef | ast.AsyncFunctionDef) -> lis
             if isinstance(a, ast.Constant) and isinstance(a.value, str)]
 
 
-def _aliases(tree: ast.Module) -> dict[str, ast.expr]:
-    """The names one plain assignment of a name or an attribute binds and nothing else binds
-    (`esc = html.escape`): such a name stands for what it is given, wherever it is called. A name any
-    other binding also touches (a second assignment, a loop, a parameter, `global`, `del`, a def, an
-    import) is not one."""
+def _binding_counts(tree: ast.Module) -> dict[str, int]:
+    """How many bindings each name has: an assignment, a loop, a parameter, `global` (counted twice, since
+    it reaches another scope), `del`, an `except`, a pattern, a class, a def or an import."""
     bindings: dict[str, int] = {}
 
     def bind(name: str) -> None:
@@ -978,6 +1621,15 @@ def _aliases(tree: ast.Module) -> dict[str, ast.expr]:
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             for alias in node.names:
                 bind(alias.asname or alias.name.split(".")[0])
+    return bindings
+
+
+def _aliases(tree: ast.Module) -> dict[str, ast.expr]:
+    """The names one plain assignment of a name or an attribute binds and nothing else binds
+    (`esc = html.escape`): such a name stands for what it is given, wherever it is called. A name any
+    other binding also touches (a second assignment, a loop, a parameter, `global`, `del`, a def, an
+    import) is not one."""
+    bindings = _binding_counts(tree)
     return {node.targets[0].id: node.value for node in ast.walk(tree)
             if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
             and isinstance(node.value, (ast.Name, ast.Attribute)) and bindings.get(node.targets[0].id) == 1}
