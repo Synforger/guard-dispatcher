@@ -242,8 +242,9 @@ The refusal names each path and the command that unstages it. Paths outside
 every work folder, the files every tab shares, are not judged, and with no file
 or no work folder named nothing is. The check runs in an `exempt` repository
 too: exempt skips the scans, not the tabs' folders. A commit made in another
-worktree of the repository (a child's, beside the main checkout) takes the
-session's folder at the same place in that worktree.
+worktree of the repository (a child's, beside the main checkout or inside a
+tier's folder of it, such as `projects/<p>/_wt/<name>`) judges each staged path
+where it stands in the checkout the session's folder is named in.
 
 ```
 # work-folders.txt

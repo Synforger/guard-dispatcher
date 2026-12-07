@@ -1,11 +1,10 @@
-"""Where a folder of one worktree of a repository stands in another worktree of it.
-git-hooks/_internal/staged_places.py asks it where the session's work folder stands in the
-worktree a commit is made in.
+"""Which worktree of a repository holds a folder: git-hooks/_internal/staged_places.py asks it
+which checkout the session's work folder is named in, when a commit is made in another worktree.
 
 A tab's work folder is named in the repository's main checkout, and a child it hands work to
-commits in a worktree of the same repository beside it (`<project>-wt-<scope>`). The same
-folder of the tree is the same tab's there: the work folder is moved to the same place, relative
-to the worktree that holds it, in the worktree being committed in.
+commits in a worktree of the same repository, beside the checkout (`<project>-wt-<scope>`) or
+inside a tier's folder of it (`projects/<p>/_wt/<name>`). The same path of the tree is the same
+tab's in both: the commit's paths are judged where they stand in the checkout holding the work folder.
 """
 
 from __future__ import annotations
@@ -37,13 +36,9 @@ def worktree_tops(top: Path) -> list[Path]:
             if line.startswith(WORKTREE_LINE)]
 
 
-def same_place(folder: Path, top: Path, tops: list[Path]) -> Path:
-    """`folder` moved into the worktree `top`: its place relative to the innermost of `tops` that
-    holds it. The folder as it is when `top` holds it, or when no worktree does."""
-    if folder == top or top in folder.parents:
-        return folder
-    holding = [t for t in tops if t == folder or t in folder.parents]
+def checkout_of(folder: Path, tops: list[Path]) -> Path | None:
+    """The innermost of the worktrees `tops` that holds `folder`, or None when none does."""
+    holding = [top for top in tops if top == folder or top in folder.parents]
     if not holding:
-        return folder
-    home = max(holding, key=lambda t: len(t.parts))
-    return top / folder.relative_to(home)
+        return None
+    return max(holding, key=lambda top: len(top.parts))
