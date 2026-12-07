@@ -490,6 +490,117 @@ subprocess.check_output(["cat", *Path(A).iterdir()])' \
     run python3 "${HOOK}" <<< "${event}"; passed
 }
 
+# --- a string imported from a module beside the script -------------------------
+
+PLAIN_ID="2b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d"
+
+# beside <module> <text> — write a module beside the scripts of the work folder, and a record of a session that
+# read inside no area (unmarked) in a folder of its own.
+beside() {
+    mkdir -p "${H}/.claude/projects/-plain"
+    printf '{"type": "user", "message": {"content": "plain notes"}}\n' > "${H}/.claude/projects/-plain/${PLAIN_ID}.jsonl"
+    printf '%s\n' "$2" > "${WORK}/$1.py"
+}
+
+# globs_imported [import line] — a script that globs the home by a pattern it imports, and reads what it finds.
+globs_imported() {
+    { printf 'from pathlib import Path\n%s\n' "${1:-from words import RECORDS}"
+      printf 'print([p.read_text() for d in Path.home().glob(RECORDS) for p in d.glob("*.jsonl")])\n'; } > "${WORK}/s.py"
+}
+
+@test "code walks: a pattern imported from a module beside the script is the string the module holds" {
+    beside words 'import re
+RECORDS = ".claude*/projects/-plain"
+OTHER = re.compile("x")'
+    globs_imported; bash_in "python3 s.py"; passed
+    globs_imported 'from words import RECORDS'; bash_in "python3 ${WORK}/s.py" "${H}"; passed
+    globs_imported 'from words import OTHER, RECORDS as R
+RECORDS = R'; bash_in "python3 s.py"; passed
+    beside words 'RECORDS: str = ".claude*/projects/-plain"'
+    globs_imported; bash_in "python3 s.py"; passed
+}
+
+@test "code walks: a pattern written in the script or imported from beside it that matches a marked record is refused" {
+    beside words 'RECORDS = ".claude*/projects/-work"'
+    globs_imported 'RECORDS = ".claude*/projects/-work"'; bash_in "python3 s.py"; refused
+    globs_imported; bash_in "python3 s.py"; refused
+    [[ "${output}" == *"a conversation record holds what its session read inside"* ]]
+}
+
+@test "code walks: a pattern imported from a module beside the script that matches an area is refused" {
+    beside words 'RECORDS = "org/agents/team/projects/acm*"'
+    globs_imported; bash_in "python3 s.py"; refused
+}
+
+@test "code walks: a name a module beside the script does not give one string is a pattern not told" {
+    local text
+    for text in 'import os
+RECORDS = os.environ.get("RECORDS", ".claude*/projects/-plain")' \
+                'BASE = "-plain"
+RECORDS = f".claude*/projects/{BASE}"' \
+                'RECORDS = ".claude*/projects/" + "-plain"' \
+                'RECORDS = ".claude*/projects/-plain"
+RECORDS = ".claude*/projects/-plain"' \
+                'RECORDS = ".claude*/projects/-plain"
+if True:
+    RECORDS = "*"' \
+                'import sys
+if sys.argv:
+    RECORDS = ".claude*/projects/-plain"' \
+                'from places import RECORDS' \
+                'RECORDS = ".claude*/projects/-plain"
+from places import *' \
+                'RECORDS = ".claude*/projects/-plain"
+globals()["RECORDS"] = "*"' \
+                'RECORDS = ".claude*/projects/-plain"
+def reset():
+    global RECORDS
+    RECORDS = "*"' \
+                'RECORDS = ".claude*/projects/-plain" if True else "*"' \
+                'RECORDS = ".claude*/projects/-plain'; do
+        beside words "${text}"
+        globs_imported; bash_in "python3 s.py"; refused || { echo "told: ${text}"; return 1; }
+    done
+}
+
+@test "code walks: a pattern imported from a module that is not the one beside the script is not told" {
+    beside words 'RECORDS = ".claude*/projects/-plain"'
+    mkdir -p "${WORK}/lib" "${WORK}/src"
+    cp "${WORK}/words.py" "${WORK}/lib/words.py"
+    : > "${WORK}/lib/__init__.py"
+    local line
+    for line in 'from .words import RECORDS' 'from lib.words import RECORDS' 'from lib import words' \
+                'import words; RECORDS = words.RECORDS'; do
+        globs_imported "${line}"; bash_in "python3 s.py"; refused || { echo "told: ${line}"; return 1; }
+    done
+    # the module stands beside the folder the script runs in, not beside the script
+    globs_imported; mv "${WORK}/s.py" "${WORK}/src/s.py"
+    bash_in "python3 src/s.py"; refused
+    # a package of the same name beside the script is what Python imports
+    mv "${WORK}/src/s.py" "${WORK}/s.py"; mkdir -p "${WORK}/words"
+    bash_in "python3 s.py"; refused
+    rmdir "${WORK}/words"
+    # a script fed on standard input imports from the folder it runs in, where another module of the name stands
+    mv "${WORK}/s.py" "${WORK}/src/s.py"; printf 'RECORDS = "*"\n' > "${WORK}/src/words.py"
+    bash_in "python3 - < src/s.py"; refused
+    # code written into the command imports nothing from beside a file
+    local code='from pathlib import Path; from words import RECORDS
+print([p.read_text() for d in Path.home().glob(RECORDS) for p in d.glob("*.jsonl")])'
+    bash_in "python3 -c '${code}'"; refused
+}
+
+@test "code walks: a module beside the script the same command writes is read as the command leaves it" {
+    beside words 'RECORDS = ".claude*/projects/-plain"'
+    globs_imported
+    bash_in "printf 'RECORDS = \"*\"\\n' > words.py && python3 s.py"; refused
+    bash_in "echo '# notes' >> words.py && python3 s.py"; passed
+}
+
+@test "code walks: a module of the standard library's name beside the script is not read" {
+    beside glob 'RECORDS = ".claude*/projects/-plain"'
+    globs_imported 'from glob import RECORDS'; bash_in "python3 s.py"; refused
+}
+
 # --- what stays as it was ----------------------------------------------------
 
 @test "code walks: a walk of a folder that holds no area and no record passes" {

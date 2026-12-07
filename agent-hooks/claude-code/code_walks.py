@@ -19,7 +19,8 @@ and the caller judges by every folder the code names as well.
 
 The code is read as a syntax tree, so an imported name is the call it stands for (`from os import
 walk`) and another module's function of the same name is not (`ast.walk`). Code that does not parse
-is read by the names it calls. Nothing here touches a file.
+is read by the names it calls. Nothing here touches a file: a module the code imports a string from
+is read by the caller (`neighbour`), and path_values tells what it holds.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ import ast
 import os
 import re
 import warnings
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import NamedTuple
 
 import nested_listings
@@ -112,8 +113,9 @@ class Pointed(NamedTuple):
     complete: bool = True
 
 
-def walk_of(code: str) -> Walk | None:
-    """What the code walks (see the module's docstring), or None when it walks nothing."""
+def walk_of(code: str, *, neighbour: Callable[[str], str | None] | None = None) -> Walk | None:
+    """What the code walks (see the module's docstring), or None when it walks nothing. `neighbour` gives
+    the text of the module of a name beside the code, which Python imports first (None: no module is read)."""
     tree = _parsed(code)
     if tree is None:
         called = {(bool(dot) or "." in name, name) for dot, name in CALLED.findall(code)}
@@ -122,7 +124,7 @@ def walk_of(code: str) -> Walk | None:
         walks = _walks(functions, methods, bool(RECURSIVE_GLOB.search(code)))
         return Walk((), (), False) if walks else None
     imported = _imports(tree)
-    values = path_values.PathValues(tree, imported)
+    values = path_values.PathValues(tree, imported, neighbour=neighbour)
     calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
     functions: set[str] = set()
     methods: set[str] = set()

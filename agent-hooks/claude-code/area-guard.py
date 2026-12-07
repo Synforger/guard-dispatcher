@@ -103,6 +103,7 @@ from __future__ import annotations
 import fnmatch
 import functools
 import glob
+import importlib.machinery
 import importlib.util
 import itertools
 import json
@@ -2675,11 +2676,12 @@ def walked_reads(command: str, cwd: str) -> WalkedReads:
     files: what each glob that goes down into no folder matches, as a glob a command names does
     (glob_paths); past what is looked at, everything under the folder it starts in. The folder the
     code runs in, walked by itself, is left out for the committed code of an agent's own tools
-    (agent_tooling)."""
+    (agent_tooling). Where what the code walks is not all told, the folders a glob matches count as
+    folders it names, as named_folders are."""
     folders: list[Path] = []
     files: list[Path] = []
     for code, words, here, source in python_runs(command, cwd):
-        if (walk := code_walks.walk_of(code)) is None:
+        if (walk := code_walks.walk_of(code, neighbour=script_neighbour(code, here, source))) is None:
             continue
         handed = [name for word in words for name in (word, word.partition("=")[2])]
         walked = [folder for folder in walk.folders if not left_out(folder, source)]
@@ -2689,7 +2691,10 @@ def walked_reads(command: str, cwd: str) -> WalkedReads:
         folders += [] if walk.complete else named_folders(code)
         for pattern in walk.patterns:
             spelled = os.path.join(glob.escape(here), pattern)
-            files += glob_paths(spelled)
+            matched = glob_paths(spelled)
+            files += matched
+            # Where what the code walks is not all told, a folder its glob matches is one it names.
+            folders += [] if walk.complete else [path for path in matched if os.path.isdir(path)]
             front = code_walks.fixed_front(pattern)
             if overflows(spelled) and not left_out(front, source):
                 folders.append(real(front, here))
@@ -2698,6 +2703,27 @@ def walked_reads(command: str, cwd: str) -> WalkedReads:
 
 #: Where code was read from: (the file, the text read from it); None for code written into the command.
 Source = tuple[Path, str] | None
+
+
+def script_neighbour(code: str, here: str, source: Source) -> Callable[[str], str | None] | None:
+    """How code_walks reads the module of a name beside a script, as the command line leaves it: from the
+    folder of the script, which Python imports from first when it runs the script by its name. A module is
+    not read where another may stand for it: a package or a compiled module of the name in that folder, or,
+    since a script fed on standard input imports from the folder it runs in instead, a file of the name
+    there when that is another folder. None for code not read from a file of its own (`-c`, a heredoc)."""
+    if source is None or source[1] != code:
+        return None
+    folder = str(source[0].parent)
+    line = calls.line.current()
+
+    def text(name: str) -> str | None:
+        module = f"{name}.py"
+        shadowed = os.path.isdir(os.path.join(folder, name)) or any(
+            os.path.exists(os.path.join(folder, name + suffix)) for suffix in importlib.machinery.EXTENSION_SUFFIXES)
+        elsewhere = os.path.realpath(here) != os.path.realpath(folder) and (
+            calls.texts.text(module, here, line) is not None or os.path.isdir(os.path.join(here, name)))
+        return None if shadowed or elsewhere else calls.texts.text(module, folder, line)
+    return text
 
 
 def left_out(folder: str, source: Source) -> bool:

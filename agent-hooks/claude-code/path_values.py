@@ -8,7 +8,9 @@ and the folder the code runs in (`Path.cwd()`, `os.getcwd()`: `.`); a path made 
 `tempfile.TemporaryDirectory`, the name it gives `with ... as`) as a name made of the prefix, eight
 `X`s and the suffix, in `dir` or in the folder of `$TMPDIR` (else `/tmp`: `tempfile.gettempdir()`);
 and a name, for every value the code gives it: an assignment, a loop over a list the code writes
-out, the argument a call of a function of the code hands its parameter.
+out, the argument a call of a function of the code hands its parameter, and the string a module beside
+the code holds under the name the code imports from it (`from words import FOLDERS`, as `neighbour`
+reads that module: module_constant).
 Anything else -- a value only the run knows (`sys.argv`, `__file__`, what a call returns) -- composes
 to nothing, and so does a name given one such value among others. So does a path that leaves a new
 temporary folder by a `..`: the folder is not there when the code is read, so where it leads is not.
@@ -17,6 +19,13 @@ What it all stands on -- the folder the code runs in, the home, the folder of te
 environment -- is read as the code finds it. Code that rewrites one of them (`os.chdir`, `tempfile.tempdir =`,
 `os.environ[...] =`, a function put in the place of `Path.home`) stands on another: a composition that uses
 it composes to nothing, wherever in the code the rewrite is, since the order is not followed.
+
+A module beside the code is read as text and parsed, never imported. What it holds under a name is told only
+when its own top level gives that name one string and nothing else: a name it imports in turn, gives a value
+the run makes (a call, an f-string, the environment), gives twice, gives in a block, or that it may rewrite
+by other means (`globals()`, `setattr`, `from ... import *`), composes to nothing. So does a name imported
+relatively (`from . import`), from a package (`from a.b import`), or from a module of the standard library's
+name, which the library's own may stand for.
 """
 
 from __future__ import annotations
@@ -24,6 +33,7 @@ from __future__ import annotations
 import ast
 import itertools
 import os
+import sys
 from collections.abc import Callable
 from typing import NamedTuple
 
@@ -68,6 +78,10 @@ HOME_VARIABLES = ("HOME",)
 TEMPORARY_FOLDER_VARIABLES = ("TMPDIR", "TEMP", "TMP")
 #: Stands for every name of the environment, when the code does not tell which it writes.
 EVERY_VARIABLE = "*"
+#: The names by which a module can give its own names values its statements do not show.
+GLOBALS_REWRITING_NAMES = frozenset({"globals", "vars", "locals", "exec", "eval", "setattr", "delattr",
+                                     "__import__"})
+GLOBALS_REWRITING_ATTRIBUTES = frozenset({"__dict__", "modules"})
 
 Paths = frozenset[str] | None
 
@@ -81,9 +95,12 @@ class Element(NamedTuple):
 class PathValues:
     """The paths the expressions of one tree of code stand for (see the module's docstring)."""
 
-    def __init__(self, tree: ast.Module, imported: dict[str, str]) -> None:
-        """`imported` gives the dotted name each name an import binds stands for."""
+    def __init__(self, tree: ast.Module, imported: dict[str, str], *,
+                 neighbour: Callable[[str], str | None] | None = None) -> None:
+        """`imported` gives the dotted name each name an import binds stands for; `neighbour` the text of
+        the module of a name beside the code (None: no module is read)."""
         self._imported = imported
+        self._neighbour = neighbour
         self._rewrites = _Rewrites(tree, self.dotted)
         self._values: dict[str, list[ast.expr | Element | None]] = {}      # None: a value that cannot be told
         self._grown: set[str] = set()
@@ -306,8 +323,13 @@ class PathValues:
             untold: list[str] = []
             if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)) and id(node) not in told:
                 untold = [node.id]
-            elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            elif isinstance(node, ast.Import):
                 untold = [alias.asname or alias.name.split(".")[0] for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    constant = self._imported_constant(node, alias.name)
+                    self._values.setdefault(alias.asname or alias.name, []).append(
+                        None if constant is None else ast.Constant(value=constant))
             elif isinstance(node, (ast.Global, ast.Nonlocal)):
                 untold = list(node.names)
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -322,6 +344,15 @@ class PathValues:
                 self._grown.add(node.value.id)
             for name in untold:
                 self._values.setdefault(name, []).append(None)
+
+    def _imported_constant(self, node: ast.ImportFrom, name: str) -> str | None:
+        """The string a module beside the code holds under `name`, which `node` imports from it, or None."""
+        module = node.module
+        if self._neighbour is None or node.level or module is None or "." in module \
+                or module in sys.stdlib_module_names or module in sys.builtin_module_names:
+            return None
+        text = self._neighbour(module)
+        return None if text is None else module_constant(text, name)
 
     def _read_parameters(self, tree: ast.Module) -> None:
         """Give each parameter what the calls of its function hand it. A function the code also hands
@@ -361,6 +392,44 @@ class PathValues:
             for parameter in (node.args.vararg, node.args.kwarg):
                 if parameter is not None:
                     self._values.setdefault(parameter.arg, []).append(None)
+
+
+def module_constant(text: str, name: str) -> str | None:
+    """The string the top level of a module gives `name`, when that is the one value the module can give it
+    (see the module's docstring), or None."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    given = [statement.value for statement in tree.body
+             if isinstance(statement, (ast.Assign, ast.AnnAssign)) and statement.value is not None
+             and any(isinstance(target, ast.Name) and target.id == name
+                     for target in (statement.targets if isinstance(statement, ast.Assign) else [statement.target]))]
+    if len(given) != 1 or not (isinstance(given[0], ast.Constant) and isinstance(given[0].value, str)):
+        return None
+    return given[0].value if _bindings(tree, name) == 1 else None
+
+
+def _bindings(tree: ast.Module, name: str) -> int:
+    """How many times a module may give `name` a value, anywhere in it; every way it may rewrite its own
+    names counts as many as can make it more than one."""
+    count = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id in GLOBALS_REWRITING_NAMES and isinstance(node.ctx, ast.Load) \
+                or isinstance(node, ast.Attribute) and node.attr in GLOBALS_REWRITING_ATTRIBUTES:
+            return 2
+        if isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, (ast.Store, ast.Del)):
+            count += 1
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            count += sum(2 if alias.name == "*" else (alias.asname or alias.name.split(".")[0]) == name
+                         for alias in node.names)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            count += 2 * (name in node.names)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            count += node.name == name
+        elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
+            count += node.name == name
+    return count
 
 
 class _Rewrites:
