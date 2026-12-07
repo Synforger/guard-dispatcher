@@ -23,6 +23,8 @@ values = ["-name"]
 # --- Running other things ---------------------------------------------------------------------------
 
 # The program runs the words after its own options as a command (`sudo`, `env`, `timeout`, `xargs`, `find -exec`).
+# A row with no `form` and no `option` makes the program a runner (registry.runners()), for every reader at once:
+# the readers that look past it for the program of a line, the send reader, the children's rules.
 [[runs_rest]]
 options_with_value = ["-u"]       # options that take the next word as their value
 words_before = 1                  # words after the options that are the program's own (`timeout 10 cmd`)
@@ -38,10 +40,6 @@ runner = true                     # the subcommand runs a program of a package o
 container = true                  # the command runs inside a container (`docker exec`)
 words_taken = 1                   # `form = "leading"`: the words that stand before the command
 verb = "exec"                     # `form = "leading"`: the word before them, when there is one
-passes_on = true                  # readers that look for the program of a line skip it (area-guard.py: `sudo cmd`)
-wrapper = true                    # a wrapper area-guard.py follows for `env -C`, and the options it takes a value for
-wrapper_options_with_value = ["-u"]
-children_wrapper = true           # a wrapper the children's rules skip
 in_this_shell = true              # what it runs, it runs in this shell (`exec`, `eval`, `source`)
 reads_text = true                 # it may turn the text it is fed into commands
 hands_input = true               # what it reads is handed on to the command (`xargs`)
@@ -113,6 +111,20 @@ paths = "all"                     # credentials.py asks for the same programs by
 
 [[moves]]
 operand = "all_but_last"
+
+# `archive`: a program that makes, opens or lists an archive (`tar`, `zip`, `unzip`). One reader (archive_use in
+# area-guard.py) tells from these rows what a call does: the archive it writes and the folder it opens one into.
+[[archive]]
+write_modes = ["c", "r", "u", "--create", "--append"]   # tar's modes that make, add to or change an archive: a letter, or a long option
+unpack_modes = ["x", "--extract"]                       # tar's modes that open one
+read_modes = ["t", "--list"]                            # tar's modes that only read one
+file_options = ["-f", "--file"]                         # tar: the options that name the archive
+folder_options = ["-C", "--directory"]                  # the options that name the folder an archive is opened into (`unzip -d`)
+valued_options = ["-b"]                                 # tar: other options that take the next word, so it is no mode letter's value
+default_mode = "write"                                  # a program with no mode word: "write" (`zip`) or "unpack" (`unzip`)
+archive_operand = "first"                               # `zip`: the archive is the first operand
+read_options = ["-T"]                                   # options of such a program that only read the archive (`zip -T`, `unzip -l`)
+options_with_value = ["-b"]                             # such a program's options that take the next word
 
 # --- Reading and walking ----------------------------------------------------------------------------
 

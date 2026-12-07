@@ -3,7 +3,3 @@ names = ["caffeinate"]
 
 [[runs_rest]]
 options_with_value = ["-t", "-w"]
-
-[[runs_rest]]
-wrapper = true
-wrapper_options_with_value = ["-t", "-w"]

@@ -1,0 +1,9 @@
+# unzip: opens an archive into the folder it stands in, or into the one `-d` names
+names = ["unzip"]
+
+# It opens the archive unless an option only lists, prints, tests or shows what it holds (`-l`, `-p`, `-t`, `-v`,
+# `-Z` for zipinfo, `-z` for the archive's comment).
+[[archive]]
+default_mode = "unpack"
+read_options = ["-l", "-p", "-t", "-v", "-Z", "-z"]
+folder_options = ["-d"]

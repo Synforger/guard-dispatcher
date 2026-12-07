@@ -780,9 +780,19 @@ step earlier, before each tool call, from the same `areas.txt`:
     sends that nowhere. Only the areas the line names: a mark it does not name
     still refuses. A push from there, a `gh` call or a message is judged as
     above, and once the repository has a remote it holds nothing of the others.
+  What a command removes (`rm`, `unlink`, `rmdir`, `shred`, the source of a
+  `mv`) carries no text, in a repository or out of one: it passes where every
+  area holding the place is one of the marks, an area around one, or an area
+  inside an innermost mark (one no other mark lies inside). A session that read
+  a client and its company removes a build in the company's repository; one
+  that read only the company removes one in a client's; neither removes in
+  another client's area or the personal one, nor in a repository in no area
+  that publishes outside every area (a public one), as with a write there.
   The shell's writes are the paths a command names as written (a `>` / `>>`
   redirection, `tee`, `touch`, `truncate`, the destination of `cp` / `mv` /
-  `install` / `ln`, `sed -i`, `dd of=`, the file an option names as output: `--output`,
+  `install` / `ln`, `sed -i`, `dd of=`, the archive `tar` makes, adds to or changes (`-c`, `-r`, `-u`, `-A`,
+  `--delete`, with or without a dash: `cf`, `czf`; its `-f` / `--file`) and the one `zip` names first (every call of
+  it but `-T` and `-sf`), the folder `tar -x` and `unzip` open an archive into (`tar -t`, `unzip -l` read), the file an option names as output: `--output`,
   `--output-file`, `--log-file` and the like for any program, and the short ones of a
   program that means so, `curl -o`, `wget -O`, `sort -o`, a compiler's `-o`; the file a
   download is named after its URL in, the folder the command stands in or `--output-dir` /
@@ -1011,6 +1021,50 @@ step earlier, before each tool call, from the same `areas.txt`:
   refused where a command hands it as a word to a program that may write it: any but one that
   only reads or names the files it is handed (`cat`, `grep`, `wc`, `diff`, `stat`, `ls`, …) or a
   copy, whose destination is judged as above. Fed on the standard input (`< orders.txt`) it is read.
+- **The guard's clone is written only by the guard's own deployment.** The clone a machine runs the guard from
+  (the folder over where `~/.git-hooks/scripts` leads; a worktree of it is a folder of its own) is written by no
+  agent, marked or not: not by Edit / Write, a redirection, `cp`, `rm`, code that opens a file for writing, a
+  table's cache or a `__pycache__` file named as a path. A program of the guard's own that a command runs from
+  the clone (`cd <clone> && bash scripts/doctor.sh`, `python3 <clone>/scanners/corpus/corpus-scan.py`) is the
+  guard at work: what its code writes as it runs is not counted, as long as the file holds what the clone's
+  `origin/develop` holds at the same path (git hashes the file and reads the blob; a file changed by hand there
+  is read as any other code). What the command line itself writes into the clone, a redirection of that
+  program's output included, is still refused. A name holding a variable set to `$(mktemp …)` is a new
+  temporary file or folder, not a file of the clone (`2> "$tmp"` after `tmp=$(mktemp)`), and so is a name
+  made under such a folder that does not leave it by `..`, unless the command names `TMPDIR`; any other
+  variable whose value the command does not show is read from where the command stands, as everywhere. A plain word (a
+  number, an option) handed to a script whose use of its words cannot be read is not taken for a file of the
+  clone.
+  A git that runs in the clone, wherever it is told to run (`-C`, `--git-dir`, `--work-tree`, `GIT_DIR`,
+  `GIT_WORK_TREE`, `cd`), is judged from closed tables of subcommands: a subcommand in none of them (an
+  alias, `fast-import`, one git adds later) is refused, since the guard does not know what it changes, and so
+  is any but a reading one given a setting for the call (`-c`, `--config-env`), which may change where it
+  writes. It is refused when it changes what the guard runs from or what the deployment reads: the working
+  tree, the index or HEAD (`checkout`, `switch`, `restore`, `reset`, `merge`, `pull`, `rebase`, `commit`,
+  `add`, `clean`, `stash` that writes, `apply`, `bisect`, …), what every worktree shares (`replace`,
+  `filter-branch`, `init`); the settings, the remotes and the hooks (`config` that writes, its `set`, `unset`,
+  `edit` and the section words included, `remote add` / `set-url` / `remove` / `rename`, a file of the hooks
+  folder of its git folder); and a ref git may take `develop`, `origin/develop` or HEAD for, a tag or a
+  branch named `develop` or `origin/develop` included, since git looks those up first, and in any case of
+  letters, since a file system that does not tell `Develop` from `develop` holds them as one file
+  (`branch -f develop`, `branch -D develop`, `branch -m` of the branch checked out, `update-ref` on one of
+  them, `symbolic-ref` that writes one or points a name at one, a fetch whose refspec writes one as
+  `+src:dst`, `src:dst` or `tag <name>`, `worktree add -B develop`). A fetch with `-u`, `--upload-pack`,
+  `--refmap` or `--set-upstream` is refused whatever it fetches. A push from anywhere whose destination is the
+  clone or a worktree of it (a path, a `file://` URL, or a remote whose URL is one) is refused whatever ref it
+  writes. Every other ref is made and removed (`branch <name>`, `branch -D <merged branch>`,
+  `tag <name> <commit>`, `tag -d`, `update-ref` on another ref, `fetch origin pull/5/head:refs/remotes/pr/5`),
+  and `push`, `worktree add -b` / `remove`, `gc`, `prune`, `repack`, `notes`, `reflog` and `maintenance run`
+  pass, as do the shape `guard-update.sh` takes (a fetch, `checkout [-q] -B develop origin/develop`, a
+  fast-forward or reset to `origin/develop`) and every read (`status`, `log`, `diff`, `show`, `rev-parse`,
+  `ls-files`, `ls-remote`, `for-each-ref`, `config --get`, `config get`, `config list`, `branch --list`).
+  The 10-minute catch-up runs outside the hooks. A worktree of the clone (its `.git` file leads into the
+  clone's git folder) has a working tree, an index and a HEAD of its own, and a git there changes them freely
+  (`commit`, `merge`, `reset`, `pull`, `push`, `branch -D <merged branch>`); what it shares with the clone is
+  refused there too: the settings, the remotes, a ref git may take `develop` or `origin/develop` for (a pull's
+  refspec is read as a fetch's), `replace`, `filter-branch`, and a checkout that makes `develop` again or
+  takes the branch another worktree has out. A git whose folder only the run knows (`git -C "$G" …`) is not
+  judged: the deployment script finds the clone that way.
 - **A transcript holds what its session read.** Every session's transcript sits under the
   same folders, wherever the session worked, and holds the words of each file it read. A
   call that reads one (`Read`, `Grep`, a command that names it, or a recursive read of a

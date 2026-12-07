@@ -214,6 +214,41 @@ pick_script() {
     done
 }
 
+@test "send places: ksh is a shell, and every program that runs the words after it is read past, for a send" {
+    local c
+    for c in "ksh -c 'git -C ${AGENT} commit -m x'" "ksh -c 'cd ${AGENT} && git commit -m x'" \
+             "timeout 5 git -C ${AGENT} commit -m x" "timeout -k 2 5 git -C ${AGENT} commit -m x" \
+             "doas -u me git -C ${AGENT} commit -m x" "ionice -c3 git -C ${AGENT} commit -m x" \
+             "stdbuf -oL git -C ${AGENT} commit -m x" "chronic git -C ${AGENT} commit -m x" \
+             "unbuffer git -C ${AGENT} commit -m x" "gtimeout 5 git -C ${AGENT} commit -m x" \
+             "caffeinate -t 5 git -C ${AGENT} commit -m x" "nice -n 5 git -C ${AGENT} commit -m x" \
+             "sudo -R /tmp git -C ${AGENT} commit -m x" "env -S 'git -C ${AGENT} commit -m x'"; do
+        bash_in "${TOOL}" "${c}"
+        denied || { echo "not refused: ${c}"; return 1; }
+        [[ "${output}" == *"guard.scope = exempt"* ]] || { echo "no reason: ${c}: ${output}"; return 1; }
+    done
+    printf 'git -C %s commit -m x\n' "${AGENT}" > "${H}/send.ksh"
+    bash_in "${TOOL}" "ksh ${H}/send.ksh"
+    denied
+}
+
+@test "send places: a path that leaves a folder mktemp makes by .. is a place not told" {
+    export TMPDIR="${H}/tmp"
+    local c
+    for c in 'T=$(mktemp -d); git -C "$T/../../repos/tool" commit -m x' \
+             'T=$(mktemp -d); cd "$T/../../repos/tool" && git commit -m x' \
+             'T=$(mktemp -d); R="$T/sub/../../../repos/tool"; git -C "$R" commit -m x' \
+             'T=$(mktemp -d -t guard); git -C "${T}/../../repos/tool" commit -m x'; do
+        bash_in "${TOOL}" "${c}"
+        unread || { echo "judged where the .. lands: ${c}: ${output}"; return 1; }
+    done
+    # any `..` after the folder's name counts, one that comes back down too; one before it is as ever
+    bash_in "${TOOL}" 'T=$(mktemp -d); git -C "$T/a/../r" commit -m x'
+    unread
+    bash_in "${TOOL}" 'git -C "'"${H}"'/tmp/../repos/tool" commit -m x'
+    passed
+}
+
 @test "send places: a push from a folder mktemp makes, and a commit in a file it makes, stay unknown until they run" {
     export TMPDIR="${H}/tmp"
     local c

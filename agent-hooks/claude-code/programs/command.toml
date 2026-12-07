@@ -2,12 +2,3 @@
 names = ["command"]
 
 [[runs_rest]]
-
-[[runs_rest]]
-passes_on = true
-
-[[runs_rest]]
-wrapper = true
-
-[[runs_rest]]
-children_wrapper = true

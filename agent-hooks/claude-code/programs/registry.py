@@ -1,7 +1,7 @@
 """The program table: what each program does with its arguments, read from the TOML files beside this one.
 
 One file per program (`tar.toml`), one per call of a language (`python/os.walk.toml`). A file says
-which of the fifteen kinds of work the program does and how its arguments are used (see
+which of the sixteen kinds of work the program does and how its arguments are used (see
 `_template.toml`); no code is written for a program. The readers of the guard (area-guard.py,
 outgoing.py, credentials.py, ...) ask this module instead of keeping a list of names of their own.
 
@@ -25,7 +25,7 @@ FOLDER = Path(__file__).resolve().parent
 #: The kinds of work a program does, with the key every kind of entry may carry. A file that names any
 #: other table is refused, so a new kind is a decision here and in `_template.toml`, not a typo.
 KINDS = ("runs_rest", "code", "code_file", "stdin_code", "no_exec", "writes", "removes", "moves", "links",
-         "unpacks_into", "reads", "walks", "sends", "changes_credential", "skips_hooks")
+         "unpacks_into", "archive", "reads", "walks", "sends", "changes_credential", "skips_hooks")
 #: The fields of a file that are not a kind.
 FIELDS = ("names", "call", "values")
 
@@ -196,6 +196,24 @@ def methods_with(kinds: Iterable[str], /, *, language: str, **keys: Any) -> froz
 @functools.cache
 def _methods_with(kinds: tuple[str, ...], language: str, keys: tuple[tuple[str, Any], ...]) -> frozenset[str]:
     return frozenset(name[1:] for name in _names_with_any(kinds, language, keys) if name.startswith("."))
+
+
+def runners() -> frozenset[str]:
+    """The programs that run the words after their own options as a command (`sudo`, `timeout`, `doas`, `ionice`,
+    `nice`, `env`, `nohup`, `time`, `xargs`, ...): those with a `runs_rest` row that has no `form` and no `option`.
+    Every reader that looks past such a program asks this one set, so a program is a runner for all of them
+    or for none."""
+    return names_with("runs_rest", form=None, option=None)
+
+
+def runner_options_with_value(name: str, /) -> frozenset[str]:
+    """The options of a runner that take the next word as their value."""
+    return words_of(name, "runs_rest", "options_with_value")
+
+
+def runner_words_before(name: str, /) -> int:
+    """How many words after a runner's options are its own, before the command it runs (`timeout 10 cmd`)."""
+    return max((entry.get("words_before", 0) for entry in entries(name, "runs_rest")), default=0)
 
 
 def entries(name: str, kind: str, *, language: str = "") -> tuple[Mapping[str, Any], ...]:

@@ -7,3 +7,15 @@ recursive_when = "copy"
 options_with_value = [
   "--exclude", "--files-from", "--include", "--rsh", "-C", "-T", "-e", "-f", "-x",
 ]
+
+# `-O` / `--output-file` names the archive it writes, and the first operand is then the one it reads.
+[[writes]]
+output_options = ["-O", "--output-file"]
+
+# The first operand is the archive, and every call writes it (adding, `-d` deleting, `-u` updating, `-g` growing,
+# `-m` moving files in, `-f` freshening), but those that only test or list it.
+[[archive]]
+default_mode = "write"
+archive_operand = "first"
+read_options = ["-T", "--test", "-sf", "--show-files"]
+options_with_value = ["-b", "--temp-path", "-n", "--suffixes", "-t", "-tt", "-P", "--password", "-O", "--output-file", "-x", "-i", "--exclude", "--include", "-Z", "-fz"]

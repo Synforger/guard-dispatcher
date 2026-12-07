@@ -1,5 +1,5 @@
-# bash: runs a command line (sh, zsh and dash are shells of the same kind)
-names = ["bash", "sh", "zsh", "dash"]
+# bash: runs a command line (sh, zsh, dash and ksh are shells of the same kind)
+names = ["bash", "sh", "zsh", "dash", "ksh"]
 
 [[code]]
 shell_option = ["-c"]

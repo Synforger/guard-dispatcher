@@ -46,12 +46,26 @@ def commands(command: str) -> list[list[str]]:
 
 
 def program_index(words: list[str]) -> int | None:
-    """The index of the word that names the program: past assignments, options and wrappers."""
+    """The index of the word that names the program: past assignments, options and every program that runs
+    the words after it (registry.runners), with the words such a program takes as its own: the value of
+    an option of it (`sudo -u root`) and what stands before its command (`timeout 10`)."""
+    valued: frozenset[str] = frozenset()
+    own = 0
+    value_next = False
     for index, word in enumerate(words):
         is_assignment = "=" in word and not word.startswith("-") and "/" not in word.split("=", 1)[0]
-        if is_assignment or word.startswith("-") or Path(word).name in registry.names_with("runs_rest", children_wrapper=True):
+        if value_next:
+            value_next = False
+        elif is_assignment:
             continue
-        return index
+        elif word.startswith("-"):
+            value_next = word in valued
+        elif own:
+            own -= 1
+        elif Path(word).name in registry.runners():
+            valued, own = registry.runner_options_with_value(Path(word).name), registry.runner_words_before(Path(word).name)
+        else:
+            return index
     return None
 
 

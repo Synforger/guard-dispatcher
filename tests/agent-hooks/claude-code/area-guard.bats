@@ -931,6 +931,99 @@ cat ${c}/received/memo.md" "[ -d ${c} ] && cat ${c}/received/memo.md" "[ -d ${c}
     done
 }
 
+@test "area-guard: a client reader cannot remove or move away what it cannot write, in a repository or out of one" {
+    mkdir -p "${H}/other/docs" "${H}/scratch"
+    printf 'other ~/other\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    printf 'x\n' > "${PERSONAL}/existing.txt"
+    printf 'x\n' > "${H}/other/docs/a.txt"
+    printf 'x\n' > "${CASE}/received/old.txt"
+    printf 'x\n' > "${H}/scratch/f"
+    read_case
+    local c
+    for c in "rm ${PERSONAL}/existing.txt" "rm -rf ${PERSONAL}/existing.txt" "unlink ${PERSONAL}/existing.txt" \
+             "shred -u ${PERSONAL}/existing.txt" "mv ${PERSONAL}/existing.txt ${H}/scratch/" \
+             "mv ${PERSONAL}/existing.txt ${CASE}/received/" "rm ${H}/other/docs/a.txt" "rm -rf ${H}/other/docs" \
+             "rmdir ${H}/other/docs" "mv ${H}/other/docs/a.txt ${H}/scratch/" "bash -c 'rm ${H}/other/docs/a.txt'" \
+             "cd ${H}/other/docs && rm a.txt"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+        [[ "${output}" == *"cannot write"* ]] || { echo "no reason: ${c}: ${output}"; return 1; }
+    done
+    # what it may write it may remove
+    for c in "rm ${CASE}/received/old.txt" "rm ${H}/scratch/f" "unlink ${H}/scratch/f" "mv ${H}/scratch/f ${H}/scratch/g" \
+             "mv ${CASE}/received/old.txt ${H}/scratch/"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a removal passes in the marks' areas, those around them and inside an innermost mark, and not in another area" {
+    mkdir -p "${H}/org/clients/beta/x" "${COMPANY_REPO}/dist" "${CASE_REPO}/build" "${CASE_REPO}/scripts"
+    printf 'other ~/org/clients/beta\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    git -C "${CASE_REPO}" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m first
+    git -C "${CASE_REPO}" worktree add -q -b feature "${CASE}/repos/pipeline.worktrees/feature"
+    mkdir -p "${CASE}/repos/pipeline.worktrees/feature/dist"
+    # a session that read only the company removes in a client's worktree, inside its mark
+    agent Read file_path "${COMPANY_REPO}/notes.md" "${H}" s2; passed
+    bash_in "${CASE}/repos/pipeline.worktrees/feature" "rm -rf dist" s2; passed
+    bash_in "${COMPANY_REPO}" "rm -rf dist" s2; passed
+    # a session that read the client and the company removes in the company's repository, around the client
+    read_case; agent Read file_path "${COMPANY_REPO}/notes.md"; passed
+    local c
+    for c in "${COMPANY_REPO}|rm -rf dist" "${CASE_REPO}|rm -f build/x.zip" "${CASE_REPO}|rm -rf .venv-dist" \
+             "${CASE_REPO}/scripts|python3 -m py_compile x.py && rm -rf __pycache__"; do
+        bash_in "${c%%|*}" "${c#*|}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+    # another client is outside every mark, and a write to the company's repository is still refused
+    bash_in "${CASE}" "rm -rf ${H}/org/clients/beta/x"; denied
+    [[ "${output}" == *"write or remove"* ]]
+    bash_in "${COMPANY_REPO}" "echo x > dist/a.txt"; denied
+}
+
+@test "area-guard: a client reader cannot make, add to or change a tar archive where it cannot write" {
+    mkdir -p "${H}/scratch"
+    printf 'x\n' > "${PERSONAL}/old.tar"
+    read_case
+    local c
+    for c in "tar cf ${PERSONAL}/x.tar ." "tar czf ${PERSONAL}/x.tgz ." "tar -cf ${PERSONAL}/x.tar ." \
+             "tar -czf ${PERSONAL}/x.tgz ." "tar --create --file=${PERSONAL}/x.tar ." "tar --create --file ${PERSONAL}/x.tar ." \
+             "tar -c -f ${PERSONAL}/x.tar ." "tar -cvf ${PERSONAL}/x.tar -C ${H}/scratch ." "tar -C ${H}/scratch -cf ${PERSONAL}/x.tar ." \
+             "tar rf ${PERSONAL}/old.tar a" "tar -uf ${PERSONAL}/old.tar a" "tar --append -f ${PERSONAL}/old.tar a" \
+             "tar --update --file=${PERSONAL}/old.tar a" "tar -Af ${PERSONAL}/old.tar b.tar" "tar --delete -f ${PERSONAL}/old.tar a" \
+             "cd ${PERSONAL} && tar cf x.tar ." "bash -c 'tar cf ${PERSONAL}/x.tar .'"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+    done
+}
+
+@test "area-guard: a client reader cannot make or change a zip archive where it cannot write" {
+    printf 'x\n' > "${PERSONAL}/old.zip"
+    read_case
+    local c
+    for c in "zip ${PERSONAL}/x.zip a" "zip -r ${PERSONAL}/x.zip ." "zip -r -9 ${PERSONAL}/x.zip . -x '*.o'" "zip -d ${PERSONAL}/old.zip a" \
+             "zip -u ${PERSONAL}/old.zip a" "zip -g ${PERSONAL}/old.zip a" "zip -m ${PERSONAL}/old.zip a" "zip -f ${PERSONAL}/old.zip" \
+             "zip -O ${PERSONAL}/new.zip ${H}/scratch/old.zip" "cd ${PERSONAL} && zip x.zip a" "bash -c 'zip ${PERSONAL}/x.zip a'"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+    done
+}
+
+@test "area-guard: a client reader still opens, lists and tests an archive, and makes one where it may write" {
+    mkdir -p "${H}/scratch"
+    printf 'x\n' > "${PERSONAL}/old.tar"
+    read_case
+    local c
+    for c in "tar -xf ${PERSONAL}/old.tar -C ${H}/scratch" "tar xzf ${PERSONAL}/old.tgz -C ${CASE}/received" "tar -tf ${PERSONAL}/old.tar" \
+             "tar tvf ${PERSONAL}/old.tar" "tar -df ${PERSONAL}/old.tar" "unzip -l ${PERSONAL}/old.zip" "unzip -p ${PERSONAL}/old.zip" \
+             "unzip ${PERSONAL}/old.zip -d ${H}/scratch" "zip -T ${PERSONAL}/old.zip" "zipinfo ${PERSONAL}/old.zip" \
+             "tar cf ${H}/scratch/x.tar ${PERSONAL}" "tar czf ${CASE}/received/x.tgz ." "tar -cf - ${PERSONAL} | wc -c" \
+             "zip ${H}/scratch/x.zip ${PERSONAL}/old.tar" "zip -r ${CASE}/received/x.zip ."; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: a client reader still writes from the shell inside the client, the notes and outside repositories" {
     read_case
     local c
@@ -987,6 +1080,24 @@ cat ${c}/received/memo.md" "[ -d ${c} ] && cat ${c}/received/memo.md" "[ -d ${c}
     passed
     bash_in "${H}" "(cd ${PERSONAL} && echo x > in.txt); echo y > out"
     denied
+}
+
+@test "area-guard: a path that goes up by .. from a variable names the folder it comes down to" {
+    local c
+    for c in 'T=$(mktemp -d); grep -r x "$T/../../../../../../../..'"${CASE}"'/received"' \
+             'T=$(mktemp -d); cat "$T/../../../../../../../..'"${CASE}"'/received/memo.md"' \
+             'D=/tmp/q; grep -r x "${D}/../../../../../../../..'"${CASE}"'/received"' \
+             'tar -C "$T/../../../../../../../..'"${CASE}"'/received" -cf /dev/null .' \
+             'cp --target-directory=$T/../../../../../../../..'"${CASE}"'/received /dev/null' ; do
+        rm -rf "${AREA_GUARD_STATE}"
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+        [ "$(jq -c .areas "${AREA_GUARD_STATE}/s1.json" 2>/dev/null)" = '["client"]' ] || { echo "not marked: ${c}"; return 1; }
+    done
+    # a variable alone, or with a name under it, names nothing
+    rm -rf "${AREA_GUARD_STATE}"
+    bash_in "${H}" 'T=$(mktemp -d); grep -r x "$T/sub/a.txt"'
+    [ ! -e "${AREA_GUARD_STATE}/s1.json" ]
 }
 
 @test "area-guard: a lone check run from inside an area still marks by its folder" {

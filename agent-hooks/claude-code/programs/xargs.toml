@@ -11,10 +11,3 @@ replace_options = ["-I", "--replace", "-J"]
 [[runs_rest]]
 reads_text = true
 hands_input = true
-
-[[runs_rest]]
-wrapper = true
-wrapper_options_with_value = [
-  "--arg-file", "--delimiter", "--eof", "--max-args", "--max-chars", "--max-lines", "--max-procs",
-  "--replace", "-E", "-I", "-L", "-P", "-a", "-d", "-n", "-s",
-]

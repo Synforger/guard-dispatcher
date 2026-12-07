@@ -364,6 +364,24 @@ to_session() {
     denied
 }
 
+@test "children: a child sends to no other tab through any program that runs the words after it" {
+    register "${CHILD}" "${PARENT}"
+    [ "${status}" -eq 0 ]
+    printf 'hello\n' > "${BATS_TEST_TMPDIR}/body.txt"
+    local c send="tabs send ${STRANGER} ${BATS_TEST_TMPDIR}/body.txt"
+    for c in "timeout 5 ${send}" "timeout -k 2 5 ${send}" "gtimeout 5 ${send}" "ionice -c3 ${send}" "ionice -n 4 ${send}" \
+             "stdbuf -oL ${send}" "chronic ${send}" "unbuffer ${send}" "doas -u me ${send}" "sudo -u me ${send}" \
+             "caffeinate -t 5 ${send}" "nice -n 5 ${send}" "xargs -n 1 ${send}" "builtin ${send}" "env -C ${H} ${send}" \
+             "nohup ${send}" "command ${send}" "time ${send}" "exec ${send}" "FOO=1 timeout 5 ionice ${send}"; do
+        bash_as "${CHILD}" "${ID_CHILD}" "${H}" "${c}"
+        denied || { echo "not refused: ${c}"; return 1; }
+    done
+    for c in "timeout 5 tabs send ${PARENT} ${BATS_TEST_TMPDIR}/body.txt" "sudo -u me tabs report done ${BATS_TEST_TMPDIR}/body.txt"; do
+        bash_as "${CHILD}" "${ID_CHILD}" "${H}" "${c}"
+        passed || { echo "refused: ${c}"; return 1; }
+    done
+}
+
 @test "children: a child does not reach another session through the client's message endpoint" {
     register "${CHILD}" "${PARENT}"
     [ "${status}" -eq 0 ]
