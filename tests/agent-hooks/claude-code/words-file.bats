@@ -202,3 +202,20 @@ denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "d
     denied
     [ -z "$(find "${TABLES}" -name '*.txt' ! -newermt '2029-01-01')" ]
 }
+
+@test "words file: a table of an area that is gone and a table half written lie in their area, not outside every area" {
+    export_words
+    printf 'acme-codename\n' > "${TABLES}/gone.txt"
+    printf 'acme-codename\n' > "${TABLES}/.client.txt.12345"
+    read_table "${H}/agent" gone.txt
+    denied
+    read_table "${H}/agent" .client.txt.12345
+    denied
+    bash_call "${H}/agent" "cat ${TABLES}/.client.txt.12345"
+    denied
+    call "${H}/agent" Grep "$(jq -n --arg p "${TABLES}" '{pattern: "x", path: $p}')"
+    denied
+    # A session working in the client still reads its own table half written.
+    read_table "${H}/org/clients/acme/work" .client.txt.12345
+    passed
+}
