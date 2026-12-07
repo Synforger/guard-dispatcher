@@ -3,20 +3,7 @@ names = ["sudo"]
 
 [[runs_rest]]
 options_with_value = [
-  "-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-T", "-U", "--user", "--group", "--host",
-  "--prompt", "--close-from", "--chdir", "--role", "--type", "--command-timeout", "--other-user",
-]
-
-[[runs_rest]]
-passes_on = true
-
-[[runs_rest]]
-wrapper = true
-wrapper_options_with_value = [
   "--chdir", "--chroot", "--close-from", "--command-timeout", "--group", "--host", "--other-user",
   "--prompt", "--role", "--type", "--user", "-C", "-D", "-R", "-T", "-U", "-g", "-h", "-p", "-r",
   "-t", "-u",
 ]
-
-[[runs_rest]]
-children_wrapper = true

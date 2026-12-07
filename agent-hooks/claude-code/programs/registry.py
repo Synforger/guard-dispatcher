@@ -198,6 +198,24 @@ def _methods_with(kinds: tuple[str, ...], language: str, keys: tuple[tuple[str, 
     return frozenset(name[1:] for name in _names_with_any(kinds, language, keys) if name.startswith("."))
 
 
+def runners() -> frozenset[str]:
+    """The programs that run the words after their own options as a command (`sudo`, `timeout`, `doas`, `ionice`,
+    `nice`, `env`, `nohup`, `time`, `xargs`, ...): those with a `runs_rest` row that has no `form` and no `option`.
+    Every reader that looks past such a program asks this one set, so a program is a runner for all of them
+    or for none."""
+    return names_with("runs_rest", form=None, option=None)
+
+
+def runner_options_with_value(name: str, /) -> frozenset[str]:
+    """The options of a runner that take the next word as their value."""
+    return words_of(name, "runs_rest", "options_with_value")
+
+
+def runner_words_before(name: str, /) -> int:
+    """How many words after a runner's options are its own, before the command it runs (`timeout 10 cmd`)."""
+    return max((entry.get("words_before", 0) for entry in entries(name, "runs_rest")), default=0)
+
+
 def entries(name: str, kind: str, *, language: str = "") -> tuple[Mapping[str, Any], ...]:
     """The entries of `kind` a program has; empty when it has none or is unknown."""
     found = row(name, language=language)

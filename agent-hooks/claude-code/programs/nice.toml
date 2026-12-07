@@ -3,10 +3,3 @@ names = ["nice"]
 
 [[runs_rest]]
 options_with_value = ["-n", "--adjustment"]
-
-[[runs_rest]]
-passes_on = true
-
-[[runs_rest]]
-wrapper = true
-wrapper_options_with_value = ["--adjustment", "-n"]

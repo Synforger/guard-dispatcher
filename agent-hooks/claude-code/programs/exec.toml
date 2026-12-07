@@ -6,13 +6,3 @@ options_with_value = ["-a"]
 
 [[runs_rest]]
 in_this_shell = true
-
-[[runs_rest]]
-passes_on = true
-
-[[runs_rest]]
-wrapper = true
-wrapper_options_with_value = ["-a"]
-
-[[runs_rest]]
-children_wrapper = true

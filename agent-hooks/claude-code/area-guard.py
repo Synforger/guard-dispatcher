@@ -224,13 +224,15 @@ def order_module():
     return module
 
 
+# The names a shell goes by, as a pattern: the program table lists the shells that take a command line by `-c`.
+SHELLS = "|".join(re.escape(name) for name in sorted(registry.names_with("code", shell_option="-c")))
 # A heredoc: `<<` or `<<-`, an optional quote and the delimiter (not a `<<<` here-string).
 HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(['\"]?)([A-Za-z_][\w.-]*)\2(?!<)")
 # Programs that run what a heredoc feeds them as code, and those that only pass on to the next word.
-RUNS_BODY = re.compile(r"(?:\S*/)?(?:(?:ba|z|da|k)?sh|python[\d.]*|node|perl|ruby|osascript|eval|xargs|source|\.)")
+RUNS_BODY = re.compile(rf"(?:\S*/)?(?:{SHELLS}|python[\d.]*|node|perl|ruby|osascript|eval|xargs|source|\.)")
 # Of those, the ones whose body is shell: the commands in it can send. The body of an interpreter of
 # another language is code the guard reads as that language (code_paths, code_writes), not as words.
-RUNS_SHELL_BODY = re.compile(r"(?:\S*/)?(?:(?:ba|z|da|k)?sh|eval|xargs|source|\.)")
+RUNS_SHELL_BODY = re.compile(rf"(?:\S*/)?(?:{SHELLS}|eval|xargs|source|\.)")
 # The names a program reads its own standard input by.
 STDIN_FILES = {"/dev/stdin", "/dev/fd/0", "-"}
 # A `cat` inside a command or process substitution, up to where its heredoc opens.
@@ -299,8 +301,7 @@ def fed_program(words: list[str], ahead: str) -> str:
     if program := program_of(words)[0]:
         return program[0]
     segment = re.split(r"[;&|(\n]", ahead)[-1].split()
-    passes_on = registry.names_with("runs_rest", passes_on=True)
-    return next((word for word in segment if "=" not in word and word not in passes_on), "")
+    return next((word for word in segment if "=" not in word and word not in registry.runners()), "")
 
 
 def stdin_runner(words: list[str]) -> str:
@@ -1502,8 +1503,7 @@ def path_only(command: str) -> bool:
     return name in registry.names_with("reads", attributes_only=True) or (name == "ls" and ls_names_only(args))
 
 
-# The names a shell goes by, a pattern: the program table lists the shells that take a command line by `-c`.
-SHELL_CODE = re.compile(r"(?:ba|z|da|k)?sh")
+SHELL_CODE = re.compile(SHELLS)
 # Words of the shell that stand before a command and run it (`do rm x`, `then rm x`, `! rm x`, `{ rm x; }`).
 KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "}", "time"}
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*")
@@ -3072,11 +3072,11 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                 argv = argv[1:]
             # A wrapper's options that take the next word as their value (`env -u NAME`, `sudo -u USER`,
             # `nice -n 10`): that word is no command. `env -C DIR` also runs the command in DIR.
-            elif (wrapper := os.path.basename(argv[0])) in registry.names_with("runs_rest", wrapper=True):
+            elif (wrapper := os.path.basename(argv[0])) in registry.runners():
                 argv = argv[1:]
                 while argv and argv[0].startswith("-") and argv[0] != "-":
                     flag, eq, value = argv[0].partition("=")
-                    valued = registry.words_of(wrapper, "runs_rest", "wrapper_options_with_value")
+                    valued = registry.runner_options_with_value(wrapper)
                     if flag in valued and not eq and len(argv) > 1:
                         value, argv = argv[1], argv[1:]
                     if wrapper == "env" and flag in registry.words_of("env", "runs_rest", "chdir_options") and value:
@@ -3090,6 +3090,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                             argv = value.split() + argv
                 if wrapper == "env" and argv[:1] == ["-"]:
                     argv = argv[1:]
+                argv = argv[registry.runner_words_before(wrapper):]       # `timeout 10 cmd`
             else:
                 break
         if not argv:
