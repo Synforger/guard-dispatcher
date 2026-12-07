@@ -8,3 +8,5 @@ operand = "last"
 copies_content = true
 options_with_value = ["--suffix", "-S"]
 folder_options = ["--target-directory", "-t"]
+symbolic_letters = "s"
+symbolic_long = ["--symbolic"]
