@@ -218,6 +218,7 @@ refused_as_clone() { denied && [[ "${output}" == *"written only by the guard's o
     # TMPDIR named by the command may move where mktemp makes it
     bash_in "${G}" "cd ${G} && TMPDIR=${G} T=\$(mktemp) && echo x > \"\$T\""; refused_as_clone
     bash_in "${G}" "cd ${G} && echo x > \"\$UNSET_NAME\""; refused_as_clone
+    [[ "${output}" == *'guard/$UNSET_NAME'* ]]          # the refusal shows the path as it was counted
     # TMPDIR a command only reads is the environment's: a log under it, written from the clone, is not the clone's
     export TMPDIR="${BATS_TEST_TMPDIR}/tmp"
     mkdir -p "${TMPDIR}"

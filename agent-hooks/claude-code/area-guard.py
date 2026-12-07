@@ -2624,6 +2624,8 @@ def kept_by(command: str, cwd: str, transcript: str | None,
                 by_line = clone_writes_by_line(command, cwd, transcript, marks) if by_line is None else by_line
                 if path not in by_line:
                     continue
+                # the path as counted: a name the line does not tell (`$MASTER`) shows standing in the clone
+                return f"{what[0]} ({path})", what[1]
             return what
     # A folder written as itself takes a file under a name the command does not say (`curl -OJ`), so
     # the folder of a setting only the operator writes is that setting's to keep.
