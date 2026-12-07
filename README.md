@@ -2153,6 +2153,22 @@ fix.py`), the words handed to it and the file it came from. `calls/arguments.py`
 (`$1`, `$@`, `shift`, `sys.argv[1]`) for a script that writes where its arguments say. What the code does with
 a path, a folder or a host is still judged by the reader that asked.
 
+### Reading a command line from its syntax tree (side by side)
+
+The guard is moving its reading of Bash command lines to mvdan/sh's syntax tree. `_common/shfmt_tree.py`
+reads a line with `shfmt --to-json` in the bash dialect, and `_common/shell_tree.py` builds from the tree
+the steps the entry guard judges; a line with no tree is refused with why (no shfmt, no answer in time,
+or not bash). No hook calls them yet.
+
+Until the guard switches, `scripts/tree-parallel.sh` runs both readers side by side over the Bash calls
+of the conversation records, once a day, and appends to `<root>/state/guard/tree-parallel/differences.jsonl`
+(`~/.local/state/guard-dispatcher/tree-parallel/` with no platform root) one line per command they read
+differently: an HMAC of the command under a key made once per machine, its length and the kinds of the
+difference, never the command's text. A difference is opened by finding the command with that HMAC in
+the records, from a session that may read where it ran. Register it with
+`bash scripts/install-tree-parallel.sh` (launchd, asked every hour and at login); a machine without shfmt
+(`brew install shfmt`) records that it skipped.
+
 ## Tests
 
 ```sh
