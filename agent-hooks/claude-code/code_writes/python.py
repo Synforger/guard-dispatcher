@@ -10,6 +10,11 @@ target: a path handed to it is text. A name is followed back to every value assi
 local function's parameters to the arguments of its calls), so `p = Path("a"); p.write_text(x)`
 gives the source of `p` and of `Path("a")`. Code that does not parse gives itself whole.
 
+Calls that only make a value or run code of the file are no target either: making a value of a class the
+file defines whose making runs no code of its own (a dataclass), calling a parameter that every call of
+its function hands a function of the file (what that function writes is in its own body), and a
+`replace` of a string or a date (a path's `replace` writes the file it names).
+
 A name is read by what it stands for only while nothing rebinds it: a name the code loops over, takes
 as a parameter or binds twice is a call this module does not know. A name one plain assignment alone
 binds stands for what it is given (`esc = html.escape` is `html.escape`; `print = shutil.copy` is
@@ -66,7 +71,8 @@ _MODULE_FUNCTIONS = {
     "fnmatch": ("fnmatch", "fnmatchcase", "filter", "translate"),
     "glob": ("glob", "iglob", "escape"),
     "json": ("dumps", "loads", "dump", "load"),
-    "shlex": ("split", "quote", "join"),
+    "shlex": ("split", "quote", "join", "shlex"),
+    "dataclasses": ("dataclass", "field", "asdict", "astuple", "fields", "is_dataclass"),
     "urllib.parse": ("quote", "quote_plus", "unquote", "unquote_plus", "urlparse", "urlsplit", "urlunparse",
                      "urlunsplit", "urlencode", "urljoin", "urldefrag", "parse_qs", "parse_qsl"),
     "html": ("escape", "unescape"),
@@ -127,6 +133,9 @@ MODULE_VALUES = frozenset({
                                     "octdigits", "punctuation", "whitespace", "printable")),
     *(f"typing.{name}" for name in ("Any", "Optional", "Union", "List", "Dict", "Tuple", "Set", "FrozenSet",
                                     "Iterable", "Iterator", "Callable", "Sequence", "Mapping", "Literal")),
+    "typing.NamedTuple", "enum.Enum", "enum.IntEnum",
+    *(f"collections.abc.{name}" for name in ("Iterable", "Iterator", "Callable", "Sequence", "Mapping",
+                                             "MutableMapping", "MutableSequence", "Set", "Collection", "Generator")),
 })
 #: What hands a program text it did not hold when it was written: the environment, standard input,
 #: and (by method name) what a file or a stream holds.
@@ -160,7 +169,21 @@ PATH_MAKERS = frozenset({"pathlib.Path", "pathlib.PurePath", "pathlib.PosixPath"
                          "Path", "PurePath", "PosixPath", "PurePosixPath"})
 #: The letters of a mode that writes a file.
 WRITING_MODE = re.compile(r"[wax+]")
-
+#: The bases of a class that add nothing to what making one runs (a class of values: `NamedTuple`, an `Enum`).
+PLAIN_BASES = frozenset({"object", "typing.NamedTuple", "enum.Enum", "enum.IntEnum"})
+#: The methods a class may define that run when one is made or when a value is put on it: a class that has one
+#: runs the code of the method where it is made, which is not as a class of values is.
+RUNS_ON_MAKING = frozenset({"__init__", "__new__", "__post_init__", "__init_subclass__", "__set_name__",
+                            "__set__", "__get__", "__delete__", "__class_getitem__", "_missing_"})
+#: The names of the parts of a date that its `replace` takes (a path's `replace` takes only where it goes).
+DATE_PARTS = frozenset({"year", "month", "day", "hour", "minute", "second", "microsecond", "tzinfo", "fold"})
+#: The calls that make text, a date or a number, and the methods that give text or a date: a value they give is no path.
+TEXT_OR_DATE_CALLS = frozenset({"str", "repr", "format", "int", "float", "bool", "bytes", "len"}
+                               | {f"datetime.{name}" for name in _MODULE_FUNCTIONS["datetime"]})
+TEXT_OR_DATE_METHODS = frozenset({
+    "format", "join", "strip", "lstrip", "rstrip", "lower", "upper", "title", "casefold", "capitalize", "swapcase",
+    "zfill", "expandtabs", "center", "ljust", "rjust", "removeprefix", "removesuffix", "encode", "decode",
+    "translate", "read_text", "read_bytes", "isoformat", "strftime", "hexdigest", "astimezone", "timestamp"})
 
 
 # What the program table says of the calls of Python's code (programs/python/): the methods of a path that write the
@@ -334,6 +357,9 @@ class _Reader:
         self._modules: dict[str, str] = {}       # a name bound by an import -> the dotted name it stands for
         self._values: dict[str, list[ast.AST]] = {}
         self._functions: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
+        self._classes: dict[str, ast.ClassDef] = {}
+        self._counts: dict[str, int] = {}        # name -> how many bindings it has (_binding_counts)
+        self._splatted = False                   # some call is handed `*arguments` or `**options`
         self._rebound: set[str] = set()          # names something other than one def or one import binds
         self._aliases: dict[str, ast.expr] = {}  # a name one plain assignment alone binds -> what it is given
         self._resolving: set[str] = set()        # the aliases being followed, so a cycle stops
@@ -503,8 +529,8 @@ class _Reader:
             method = call.func.attr
             return (method in _receiver_writes() or method == "open" or method in PURE_METHODS
                     or method in GROWS or method.startswith("is_"))
-        return name is not None and (name in _opens() or name in _local_writes() or name in self._functions
-                                     or _pure(name))
+        return self._defined_call(call) or (name is not None and (
+            name in _opens() or name in _local_writes() or name in self._functions or _pure(name)))
 
     def _hands_on_unknown(self) -> ast.AST | None:
         """The first part of the code that names, other than as the function of a call, something of an
@@ -546,6 +572,7 @@ class _Reader:
     def _read_bindings(self) -> None:
         self._rebound = _rebound_names(self._tree)
         self._aliases = _aliases(self._tree)
+        self._counts = _binding_counts(self._tree)
         for node in ast.walk(self._tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -556,6 +583,8 @@ class _Reader:
                     self._modules[alias.asname or alias.name] = f"{node.module}.{alias.name}"
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 self._functions[node.name] = node
+            elif isinstance(node, ast.ClassDef):
+                self._classes[node.name] = node
             elif isinstance(node, ast.Assign):
                 for target in node.targets:
                     self._bind(target, node.value)
@@ -569,14 +598,28 @@ class _Reader:
                 for item in node.items:
                     if item.optional_vars is not None:
                         self._bind(item.optional_vars, item.context_expr)
-        for node in ast.walk(self._tree):
-            if not isinstance(node, ast.Call):
-                continue
+        calls = [node for node in ast.walk(self._tree) if isinstance(node, ast.Call)]
+        for node in calls:
             if (function := self._function(node.func)) is not None:
                 self._bind_parameters(function, node)
             elif isinstance(node.func, ast.Attribute) and node.func.attr in GROWS:
                 for arg in [*node.args, *(k.value for k in node.keywords)]:
                     self._bind(node.func.value, arg)
+        self._splatted = any(isinstance(arg, ast.Starred) for node in calls for arg in node.args) \
+            or any(keyword.arg is None for node in calls for keyword in node.keywords)
+        # A function a call hands to another may call it in turn, so each call of a name that stands for
+        # functions binds their parameters; the arguments of one call can give another name its functions.
+        bound: set[tuple[int, int]] = set()
+        while True:
+            grown = False
+            for node in calls:
+                for function in self._handed_functions(node.func):
+                    if (id(node), id(function)) not in bound:
+                        bound.add((id(node), id(function)))
+                        self._bind_parameters(function, node)
+                        grown = True
+            if not grown:
+                break
 
     def _bind(self, target: ast.AST, value: ast.AST) -> None:
         if isinstance(target, (ast.Tuple, ast.List)):
@@ -610,6 +653,75 @@ class _Reader:
         if isinstance(node, ast.Attribute) and (base := self._key(node.value)) is not None:
             return f"{base}.{node.attr}"
         return None
+
+    def _handed_functions(self, node: ast.AST) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
+        """The functions the code defines that a name stands for when it is a parameter every call hands one
+        of them to (`def apply(function, argument): function(argument)` and `apply(put, x)`), directly or
+        through another parameter, else none. With a call handed `*arguments` or `**options` the parameter
+        may be given what no call shows."""
+        if not isinstance(node, ast.Name) or self._splatted or node.id not in self._rebound \
+                or node.id in self._functions or node.id in self._classes or self._dotted(node) is not None:
+            return []
+        return self._functions_given(node.id, frozenset()) or []
+
+    def _functions_given(self, name: str, seen: frozenset[str]) -> list[ast.FunctionDef | ast.AsyncFunctionDef] | None:
+        """The functions the values of `name` are, or None when one of them is not a function the code defines
+        or a name that stands for such functions (a name met again adds none)."""
+        values = [value for value in self._values.get(name, []) if not (isinstance(value, ast.Name) and value.id in seen | {name})]
+        found: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
+        for value in values:
+            if isinstance(value, ast.Name) and (function := self._function(value)) is not None:
+                found.append(function)
+            elif isinstance(value, ast.Name) and (inner := self._functions_given(value.id, seen | {name})) is not None:
+                found += inner
+            else:
+                return None
+        return list(dict.fromkeys(found)) if found else None
+
+    def _plain_class(self, node: ast.AST) -> bool:
+        """Whether `node` is a class the code defines whose making runs no code of its own: no base but a
+        plain one, no keyword (a metaclass), no decorator but `dataclass`, no method that runs when one
+        is made (RUNS_ON_MAKING). Making one gives a value and writes nothing, as `dict(...)` does."""
+        cls = self._classes.get(node.id) if isinstance(node, ast.Name) else None
+        return (cls is not None and self._counts.get(cls.name) == 1 and not cls.keywords
+                and all(self._dotted(base) in PLAIN_BASES for base in cls.bases)
+                and all(self._dotted(item.func if isinstance(item, ast.Call) else item) == "dataclasses.dataclass"
+                        for item in cls.decorator_list)
+                and not any(isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name in RUNS_ON_MAKING
+                            for item in cls.body))
+
+    def _defined_call(self, call: ast.Call) -> bool:
+        """Whether `call` makes a plain class's value or calls a function the code defines that a parameter
+        stands for: what it does is in code that was read, so what it is handed is not a target."""
+        return self._plain_class(call.func) or bool(self._handed_functions(call.func))
+
+    def _replaces_text_or_date(self, call: ast.Call, receiver: ast.AST) -> bool:
+        """Whether a `replace` is a string's or a date's: it is given the old and the new text, or only the
+        parts of a date, or its receiver is a value that is no path. A path's takes the one place it goes to."""
+        return (len(call.args) >= 2
+                or (not call.args and bool(call.keywords) and all(k.arg in DATE_PARTS for k in call.keywords))
+                or self._not_a_path(receiver, frozenset()))
+
+    def _not_a_path(self, node: ast.AST, seen: frozenset[str]) -> bool:
+        """Whether `node` is text, a date or a number: a constant, a sum, a call that gives one of those, or
+        a name that is given only such values. A name met again is one the values of which are being read."""
+        if isinstance(node, (ast.Constant, ast.JoinedStr)):
+            return True
+        if isinstance(node, ast.BinOp):
+            return not isinstance(node.op, ast.Div)
+        if isinstance(node, ast.Name):
+            values = self._values.get(node.id, [])
+            return node.id in seen or (bool(values) and all(self._not_a_path(value, seen | {node.id})
+                                                            for value in values))
+        if not isinstance(node, ast.Call):
+            return False
+        if (name := self._dotted(node.func)) is not None:
+            return name in TEXT_OR_DATE_CALLS
+        if isinstance(node.func, ast.Attribute):
+            method = node.func.attr
+            return method in TEXT_OR_DATE_METHODS or (
+                method == "replace" and self._replaces_text_or_date(node, node.func.value))
+        return False
 
     def _function(self, node: ast.AST) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
         """The function the code defines that a name stands for, through its aliases (`g = f`)."""
@@ -665,14 +777,18 @@ class _Reader:
         name = self._dotted(call.func)
         if name is None and isinstance(call.func, ast.Attribute):
             method, receiver = call.func.attr, call.func.value
-            # A string's replace takes the old and the new text; a path's takes where it goes.
-            if method in _receiver_writes() and not (method == "replace" and len(call.args) >= 2):
+            # A string's replace takes the old and the new text, a date's the parts of the date; a path's takes
+            # where it goes.
+            if method in _receiver_writes() and not (method == "replace"
+                                                     and self._replaces_text_or_date(call, receiver)):
                 return [receiver, *(call.args[:1] if method in _receiver_moves() else [])]
             if method == "open":
                 return [receiver] if _writes(call, 0) else []
             if method in PURE_METHODS or method in GROWS or method.startswith("is_") or known_writes_only:
                 return []
             return args
+        if self._defined_call(call):
+            return []
         if name in _opens():
             return [*call.args[:1], *(k.value for k in call.keywords if k.arg == "file")] if _writes(call, 1) else []
         if name is not None and (name in self._functions or _pure(name)):

@@ -290,3 +290,170 @@ open(args.rec, "w").write("x")'
         denied || { echo "not refused: ${command}"; return 1; }
     done
 }
+
+# --- ordinary code that writes nothing ---------------------------------------------------------------
+
+# A script handed the folder the guard keeps the records in, which only counts what is in it.
+@test "python reader: a script that counts the records in the folder it is handed passes, though it makes types and hands functions on" {
+    script count.py 'import shlex
+import sys
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+@dataclass
+class Write:
+    path: str
+    tags: list = field(default_factory=list)
+
+
+@dataclass()
+class Count:
+    total: int = 0
+
+
+def list_children(parent: Path) -> Iterator[Path]:
+    return iter(sorted(parent.iterdir()))
+
+
+def count(parent: Path, lister) -> int:
+    return len(list(lister(parent)))
+
+
+def main() -> None:
+    folder = Path(sys.argv[1])
+    seen = Count(total=count(folder, list_children))
+    write = Write(str(folder / "abc.jsonl"))
+    stamp = datetime.fromtimestamp(folder.stat().st_mtime).replace(tzinfo=timezone.utc)
+    print(seen, write, shlex.shlex(str(folder)), stamp)
+
+
+main()'
+    bash_call "python3 count.py $(dirname "${TRANSCRIPT}")"
+    passed || { echo "${output}"; return 1; }
+}
+
+@test "python reader: each ordinary shape alone, a script that is handed the records' folder passes" {
+    local folder shape
+    folder="$(dirname "${TRANSCRIPT}")"
+    script dataclass.py 'import sys
+from dataclasses import dataclass, field
+@dataclass
+class Write:
+    path: str
+    tags: list = field(default_factory=list)
+w = Write(sys.argv[1])
+print(w)'
+    script named.py 'import sys
+import typing
+from typing import NamedTuple
+class Pair(NamedTuple):
+    path: str
+    size: int
+print(Pair(sys.argv[1], 3))'
+    script handed.py 'import sys
+from pathlib import Path
+def names(parent):
+    return sorted(p.name for p in Path(parent).iterdir())
+def apply(function, argument):
+    return function(argument)
+print(apply(names, sys.argv[1]))'
+    script chained.py 'import sys
+from pathlib import Path
+def names(parent):
+    return sorted(p.name for p in Path(parent).iterdir())
+def inner(function, argument):
+    return function(argument)
+def outer(function, argument):
+    return inner(function, argument)
+print(outer(names, sys.argv[1]))'
+    script lexer.py 'import shlex
+import sys
+print(list(shlex.shlex(sys.argv[1])))'
+    script iterator.py 'import sys
+from collections.abc import Iterator, Mapping
+from pathlib import Path
+def walk(parent: Path) -> Iterator[Path]:
+    return iter(parent.iterdir())
+print(list(walk(Path(sys.argv[1]))))'
+    script time.py 'import sys
+from datetime import datetime, timezone
+from pathlib import Path
+stamp = datetime.fromtimestamp(Path(sys.argv[1]).stat().st_mtime)
+later = stamp.replace(tzinfo=timezone.utc)
+print(later.replace(microsecond=0), str(Path(sys.argv[1])).replace("a", "b"), f"{sys.argv[1]}".replace("a", "b"))'
+    for shape in dataclass named handed chained lexer iterator time; do
+        bash_call "python3 ${shape}.py ${folder}"
+        passed || { echo "refused: ${shape}"; echo "${output}"; return 1; }
+    done
+}
+
+@test "python reader: code that writes through what it makes or hands on is still refused" {
+    script init.py 'import sys
+class Write:
+    def __init__(self, path):
+        open(path, "w").write("x")
+Write(sys.argv[1])'
+    script post.py 'import sys
+from dataclasses import dataclass
+@dataclass
+class Write:
+    path: str
+    def __post_init__(self):
+        open(self.path, "w").write("x")
+Write(sys.argv[1])'
+    script inside.py 'import sys
+from dataclasses import dataclass
+rec = sys.argv[1]
+@dataclass
+class Out:
+    total: int = 0
+    def save(self):
+        open(rec, "w").write("x")
+Out().save()'
+    script handed.py 'import sys
+def put(path):
+    open(path, "w").write("x")
+def apply(function, argument):
+    function(argument)
+apply(put, sys.argv[1])'
+    script renamed.py 'import sys
+def put(target):
+    open(target, "w").write("x")
+def apply(function, argument):
+    function(argument)
+def twice(function, argument):
+    apply(function, argument)
+twice(put, sys.argv[1])'
+    script library.py 'import shutil
+import sys
+def apply(function, argument):
+    function(argument)
+apply(shutil.rmtree, sys.argv[1])'
+    script moved.py 'import sys
+from pathlib import Path
+Path(sys.argv[1]).replace("elsewhere")'
+    script moved_keyword.py 'import sys
+from pathlib import Path
+moved = Path(sys.argv[1]).parent
+moved.replace(target="elsewhere")'
+    script derived.py 'import sys
+from pathlib import Path
+stamp = Path(sys.argv[1])
+stamp.replace("elsewhere")'
+    script splat.py 'import sys
+def put(path):
+    open(path, "w").write("x")
+def apply(function, argument):
+    function(argument)
+apply(put, "a")
+apply(*[put, sys.argv[1]])'
+    local command
+    for command in "init.py" "post.py" "inside.py" "handed.py" "renamed.py" "library.py" "moved.py" \
+                   "moved_keyword.py" "derived.py" "splat.py"; do
+        bash_call "python3 ${command} ${TRANSCRIPT}"
+        denied || { echo "not refused: ${command}"; return 1; }
+    done
+}
