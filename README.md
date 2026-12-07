@@ -249,6 +249,9 @@ session's folder at the same place in that worktree.
 # work-folders.txt
 ~/agent-platform/agents/*/projects/*
 ~/agent-platform/agents/*/projects/*/**/subprojects/*
+~/agent-platform/agents/*/orgs/*
+~/agent-platform/agents/*/orgs/*/projects/*
+~/agent-platform/agents/*/orgs/*/projects/*/**/subprojects/*
 ```
 
 Scanners always come from this checkout's `scanners/` — individual
