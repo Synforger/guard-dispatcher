@@ -646,3 +646,61 @@ print(1)
 EOF
 python3 w.py" "${H}"; passed
 }
+
+# --- a name a script knows from where it stands is read ------------------------
+
+@test "code walks: a script that names its Python file from where the script is reads it, and counts what it walks" {
+    local body
+    for body in 'python3 "$(dirname "$0")/s.py"' 'python3 "$(dirname "${BASH_SOURCE[0]}")/s.py"' \
+                'here="$(cd "$(dirname "$0")" && pwd)"; python3 "$here/s.py"' \
+                'here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+python3 "$here/s.py"' \
+                'DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+python3 "${DIR}/s.py"'; do
+        printf '#!/bin/bash\n%s\n' "${body}" > "${WORK}/run.sh"
+        walks 'list(os.walk("."))'
+        bash_in "bash ${WORK}/run.sh" "${H}"; refused || { echo "not counted: ${body}"; return 1; }
+        walks 'print("hello")'
+        bash_in "bash ${WORK}/run.sh" "${H}"; passed || { echo "counted though it walks nothing: ${body}"; return 1; }
+    done
+}
+
+@test "code walks: a place built from the folder a script is in, one folder up, is read" {
+    mkdir -p "${WORK}/bin"
+    printf '#!/bin/bash\nSCRIPT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\nROOT="$(cd -P "${SCRIPT_DIR}/.." && pwd)"\npython3 "${ROOT}/s.py"\n' \
+        > "${WORK}/bin/run.sh"
+    walks 'print("hello")'
+    bash_in "bash ${WORK}/bin/run.sh" "${H}"; passed
+    walks 'list(os.walk("."))'
+    bash_in "bash ${WORK}/bin/run.sh" "${H}"; refused
+}
+
+@test "code walks: the folder a command stands in is read for \$PWD, \${PWD} and \$(pwd)" {
+    walks 'print("hello")'
+    cp "${WORK}/s.py" "${H}/s.py"
+    local name
+    for name in 'python3 "$PWD/s.py"' 'python3 "${PWD}/s.py"' 'python3 "$(pwd)/s.py"'; do
+        bash_in "${name}" "${H}"; passed || { echo "counted though it walks nothing: ${name}"; return 1; }
+    done
+    walks 'list(os.walk("."))'
+    cp "${WORK}/s.py" "${H}/s.py"
+    for name in 'python3 "$PWD/s.py"' 'python3 "${PWD}/s.py"' 'python3 "$(pwd)/s.py"'; do
+        bash_in "${name}" "${H}"; refused || { echo "not counted: ${name}"; return 1; }
+    done
+}
+
+@test "code walks: a name built of what the hook does not know is still counted as a walk" {
+    walks 'print("hello")'
+    local body
+    for body in 'python3 "$1/s.py"' 'python3 "${GUARD_PLACE:-/nowhere}/s.py"' 'D="$(cat where.txt)"; python3 "$D/s.py"' \
+                'D=/a; D=/b; python3 "$D/s.py"' 'python3 "$(dirname "$0")/missing.py"'; do
+        printf '#!/bin/bash\n%s\n' "${body}" > "${WORK}/run.sh"
+        bash_in "bash ${WORK}/run.sh" "${H}"; refused || { echo "not counted: ${body}"; return 1; }
+    done
+}
+
+@test "code walks: a large Python file that holds thousands of strings is read in time" {
+    # the time it takes to tell whether each string stands alone grows with the file, not with the square of it
+    python3 -c "print('\n'.join('x%d = \"abcdefgh%d\"' % (i, i) for i in range(9000)))" > "${WORK}/s.py"
+    bash_in "python3 s.py"; passed
+}

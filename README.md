@@ -723,7 +723,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   counts). A script changed since, one the repository does not hold, one the
   same command writes to and code written into the command are no such script,
   and a folder the command hands the code counts either way. A Python file named by a
-  variable or a substitution (`python3 "$D/walk.py"`, `python3 $(echo walk.py)`) is not
+  variable or a substitution is first read as far as the hook knows the name: `$PWD`,
+  `${PWD}` and `$(pwd)` are the folder the command stands in, and in a shell script `$0` and
+  `${BASH_SOURCE[0]}` are the script, through `dirname`, `basename`, `readlink -f`, `realpath`
+  and `cd <dir> && pwd`, as are the variables the script sets to such a place
+  (`here="$(cd "$(dirname "$0")" && pwd)"; python3 "$here/walk.py"`); the file it leads to is
+  read as any file the command names. A name that stays unknown (`python3 "$D/walk.py"` with `D` an
+  argument, a variable set twice to different places, `python3 $(echo walk.py)`) is not
   read, so it is taken to walk the folder it runs in, whether or not it does (left out, as
   any walk of that folder is, inside a script of an agent's own tools as committed). `env -C <dir>` (or
   `--chdir`) runs the code in `<dir>`: a relative script is read from there, and the
@@ -857,10 +863,17 @@ step earlier, before each tool call, from the same `areas.txt`:
   relative to the folder the command stands in (its working folder, a `cd`, `env -C`), written,
   copied over or removed, count as the full path does. A link a command makes and then goes
   through in the same line (`ln -s <folder> zz && echo x >> zz/a`, with `-f`, a name left out, a
-  folder or `-t`) is judged as well by the place it leads to: the rest of the line is read once as
-  written and once with each such name written as its target, and either reading refuses. This holds
-  for every refusal of the entry guard, the settings and the transcripts among them. A target only
-  known as the command runs (`ln -s "$X" zz`) is not followed.
+  folder or `-t`) is judged as well by the place it leads to: the line is read in order, and each
+  later word whose path starts with the link's name (`zz` written in front with `$PWD/` or a dot, `z''z`, a name read
+  from another folder after a `cd`) is written as the place the link leads to, in a `-c` string, a
+  heredoc fed to a shell and code as well, and the line so written is judged once more beside the
+  line as written; either refuses. A link is read from where the shell makes it: `-n` / `-h` replace
+  a link that is there and without them a name that is a folder (or one the line made with `mkdir`)
+  is where the link goes inside, and a link made through a link is followed to its end. The line
+  written through the links reads and refuses but writes nothing: the operator's yes is held to the call
+  as the agent made it (the block it is shown is that call), and the marks and the grants a forced
+  push earns are written once the call as made has passed, so a call refused leaves none behind.
+  A target only known as the command runs (`ln -s "$X" zz`) is not followed.
   A command line that Python code runs (code written into the command or handed to it in a
   file: `subprocess`, `os.system`, `os.exec*`, `os.spawn*`, with the variables an `env=` mapping
   sets) is held to the same. So is a call that runs a command (or one made by name: `exec`,

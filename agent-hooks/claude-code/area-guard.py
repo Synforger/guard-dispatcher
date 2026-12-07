@@ -111,8 +111,10 @@ import json
 import os
 import re
 import shlex
+import string
 import sys
 import urllib.parse
+import uuid
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import NamedTuple
@@ -140,6 +142,7 @@ import push_options  # noqa: E402
 import records  # noqa: E402
 import script_arguments  # noqa: E402
 import script_files  # noqa: E402
+import shell_values  # noqa: E402
 import search_call  # noqa: E402
 from path_forms import resolved  # noqa: E402
 import orders_edit  # noqa: E402
@@ -816,12 +819,19 @@ def _string_pieces(pieces: list[str]) -> list[str]:
 def _alone(code: str, m: re.Match) -> bool:
     """Whether a string literal stands for a whole path: not one piece glued to another (`H + 'x'`,
     `base / 'x'`, `'%s/x' % H`), not a template filled in when the code runs (an f-string, `{}`)."""
-    prefix = re.search(r"[A-Za-z]*$", code[:m.start()]).group(0).lower()
+    letters = m.start()
+    while letters and code[letters - 1] in string.ascii_letters:
+        letters -= 1
+    prefix = code[letters:m.start()].lower()
     body = next(g for g in (m.group(2), m.group(4), m.group(5)) if g is not None)
     if "f" in prefix or TEMPLATE.search(body):
         return False
-    before, after = code[:m.start() - len(prefix)].rstrip(), code[m.end():].lstrip()
-    return not (before.endswith(("+", "/")) or after.startswith(("+", "/", "%")))
+    before, after = letters, m.end()
+    while before and code[before - 1].isspace():
+        before -= 1
+    while after < len(code) and code[after].isspace():
+        after += 1
+    return not (code[before - 1:before] in ("+", "/") or code[after:after + 1] in ("+", "/", "%"))
 
 
 def literals(code: str, *, globs: bool = False):
@@ -2786,7 +2796,10 @@ def python_runs(command: str, cwd: str, depth: int = 0,
     from: code written into it comes from there."""
     if depth > NESTED:
         return
-    written = spell_home(in_run_order(command))
+    script = None if source is None else str(source[0])
+    where = None if re.search(r"\b(?:cd|pushd|popd)\b", command) else cwd      # `$PWD` is read where no `cd` moves it
+    names = shell_values.assigned(command, script, where)
+    written = spell_home(in_run_order(shell_values.resolved_text(command, shell_values.ScriptSetting(script, where, names))))
     line, fed = split_heredocs(written)
     bodies = iter([body for _, body in fed])
     steps = read_steps(line, written=written)
@@ -3264,6 +3277,13 @@ def add_marks(session: str, names: set[str]) -> None:
 def save_state(session: str, state: dict) -> None:
     STATE.mkdir(parents=True, exist_ok=True)
     (STATE / f"{session}.json").write_text(json.dumps(state))
+
+
+def add_tabs(session: str, opened: dict[str, str]) -> None:
+    """Add the pages tabs were opened at to a session's own state, beside what it holds now."""
+    state = load_state(session)
+    state["tabs"].update(opened)
+    save_state(session, state)
 
 
 outer = area_roles.outer
@@ -4243,7 +4263,7 @@ def forced_push_needs_order(url: str) -> bool:
 
 
 def forced_push_refusal(tool: str, args: dict, event: dict, cwd: str, areas,
-                        approved: bool) -> tuple[str | None, list[tuple[Path, str]]]:
+                        approved: bool, held_args: dict | None = None) -> tuple[str | None, list[tuple[Path, str]]]:
     """(why a command's forced push does not pass, or None; the grants it earns). A push that forces
     its refs (push_options) to a repository marked `order` passes on the operator's yes to this very
     call, shown in a ```guard block (`approval`, which `approved` says the call has had already), and
@@ -4254,7 +4274,8 @@ def forced_push_refusal(tool: str, args: dict, event: dict, cwd: str, areas,
             if forced_push_needs_order(url)]
     if not held:
         return None, []
-    if not approved and (why := approval(tool, args, event, [repo for repo, _, _ in held], areas)):
+    if not approved and (why := approval(tool, args if held_args is None else held_args, event,
+                                         [repo for repo, _, _ in held], areas)):
         named = ", ".join(f"{form} to {url}" for _, url, form in held)
         return (f"area-guard: an agent does not push with {named}: the destination's history is held to the "
                 f"operator's approval (`order` on its repo: line in destinations.txt): {why}"), []
@@ -4461,49 +4482,171 @@ def main() -> int:
     event = json.load(sys.stdin)
     command = (event.get("tool_input") or {}).get("command")
     if event.get("tool_name") == "Bash" and isinstance(command, str):
-        # A link the command makes and goes through is judged by the place it leads to as well.
         linked = command_through_links(command, event.get("cwd", os.getcwd()))
         if linked != command:
-            printed = io.StringIO()
-            with contextlib.redirect_stdout(printed):
-                judged = judge({**event, "tool_input": {**event["tool_input"], "command": linked}})
-            if printed.getvalue():
-                sys.stdout.write(printed.getvalue())
-                return judged
+            return judge_through_links(event, linked)
     return judge(event)
 
 
+def judge_through_links(event: dict, linked: str) -> int:
+    """The judgement of a call that goes through a link it makes in the same line: the call as the agent
+    made it and, as well, the call written as the places the links lead to (`linked`, see
+    command_through_links), which reads and refuses but writes nothing. The operator's word is held to
+    the call as made, in both. What the call as made earns (its marks, grants) is written when it passes,
+    and what the written form would earn is written then too, after it."""
+    event = {"tool_use_id": f"unnamed-{uuid.uuid4().hex}", **event}    # one name for the yes that both spend
+    reading = Reading(event, [])
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        judged = judge({**event, "tool_input": {**event["tool_input"], "command": linked}}, reading)
+    if not printed.getvalue():
+        with contextlib.redirect_stdout(printed):
+            judged = judge(event)
+    sys.stdout.write(printed.getvalue())
+    if not printed.getvalue():
+        for effect in reading.later:
+            effect()
+    return judged
+
+
 def command_through_links(command: str, cwd: str) -> str:
-    """The command with each name it links to a place (`ln -s T L`, see linked_names) written as that
-    place from where it links it on, or the command itself when it links none. A link that is not there
-    when the line is read leads nowhere to the readers, which follow the links that are."""
-    written = spell_home(in_run_order(command))
-    line, _ = split_heredocs(written)
-    made: list[linked_names.Link] = []
+    """The command with each place it reaches through a name it links in the same line (`ln -s T L`, see
+    linked_names) written as the place the name leads to, or the command itself when none is. A link that
+    is not there when the line is read leads nowhere to the readers, which follow the links that are."""
+    if not re.search(r"\bln\b", command):
+        return command
+    text, changed = through_lines(spell_home(command), cwd, linked_names.new_made(), 0, {})
+    return text if changed else command
+
+
+#: How deep a line inside a line (a `-c` string, a heredoc fed to a shell) is read for links.
+LINK_DEPTH = 4
+#: The flags that hand a shell the code it runs (`-c`, `-lc`, `-ec`).
+SHELL_CODE_FLAG = re.compile(r"-[A-Za-z]*c[A-Za-z]*")
+
+
+def through_lines(text: str, cwd: str, made: linked_names.Made, depth: int,
+                  variables: dict[str, str]) -> tuple[str, bool]:
+    """(the line `text` with each word, redirection and code that leads through a link made before it
+    written as the place it leads to; whether any is). The line is read in order from `cwd`: a `cd` moves
+    the folder each word is read from, a variable the line set to a plain word (`D=zz`) stands for it, a
+    `-c` string and a heredoc fed to a shell are lines of their own read from where they run, and code is
+    read as text. A line that cannot be split is given as it is."""
+    line, fed = split_heredocs(text)
+    try:
+        steps = split_steps(line)
+    except ValueError:
+        return text, False
+    if depth > LINK_DEPTH:
+        return text, False
     standing = Standing(cwd)
-    for words, _, _, ended_by in read_steps(line, written=written):
-        rest = program_words(words)[0]
-        if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
-            made += linked_names.links_of(rest, standing.here)
+    bodies = iter(fed)
+    out: list[str] = []
+    held: list[str] = []        # the heredocs a command opened, as the line gives them after its end
+    changed = False
+    for words, redirects, here_string, ended_by in steps:
+        words = [linked_names.expand_variables(word, variables) for word in words]
+        redirects = [(operator, linked_names.expand_variables(target, variables)) for operator, target in redirects]
+        for operator, delimiter in reversed(redirects):     # the line that ends a heredoc reads as a word
+            if operator.startswith("<<") and operator != "<<<" and delimiter in words:
+                del words[len(words) - 1 - words[::-1].index(delimiter)]
+        rest, lines, _ = program_words(words)
+        program = os.path.basename(rest[0]) if rest else ""
+        lead, here = len(words) - len(rest), standing.here
+        if not rest:
+            variables.update(linked_names.assigned_by(words))
+        if program == "ln":
+            moved = words[:lead] + linked_names.ln_through(rest, here, made)
+        else:
+            moved = [through_word(word, words[at - 1] if at else "", program, here, made, lines, depth, variables)
+                     for at, word in enumerate(words)]
+        targets = []
+        for operator, target in redirects:
+            if operator.startswith("<<") and operator != "<<<":
+                program_fed, body = next(bodies, ("", ""))
+                moved_body = through_lines(body, here, made, depth + 1, dict(variables))[0] if SHELL_CODE.fullmatch(program_fed) \
+                    else linked_names.through_text(body, here, made.links)
+                changed |= moved_body != body
+                body = moved_body
+                held.append(body if body.endswith("\n") else body + "\n")
+                held.append(target + "\n")
+                targets.append(f"<<'{target}'")
+            else:
+                moved_target = linked_names.through_path(target, here, made.links)
+                changed |= moved_target != target
+                targets.append(f"{operator} {spelled_word(moved_target)}")
+        changed |= moved != words
+        moved_rest = moved[lead:]
+        if program == "mkdir":
+            linked_names.note_folders(moved_rest, here, made)
+        elif moved_rest:
+            standing.move(program, moved_rest[1:])
+        here_text = [f"<<< {spelled_word(here_string)}"] if here_string is not None else []
+        out.append(" ".join([*map(spelled_word, moved), *targets, *here_text]))
+        if held and ended_by in ("", ";"):
+            out.append("\n" + "".join(held))
+            held = []
+        elif ended_by:
+            out.append(f" {ended_by} ")
         if ended_by == "(":
             standing.open()
         elif ended_by == ")":
             standing.close()
-    spelled = spell_home(command)
-    through = linked_names.through(spelled, made)
-    return through if through != spelled else command
+    if held:
+        out.append("\n" + "".join(held))
+    return "".join(out), changed
 
 
-def judge(event: dict) -> int:
+def through_word(word: str, before: str, program: str, here: str, made: linked_names.Made,
+                 lines: list[str], depth: int, variables: dict[str, str]) -> str:
+    """One word of a command, read from `here`: a path written as the place it leads to through the links
+    made so far, a shell's code or a line it is handed read as a line (through_lines), other code and a
+    word that holds a line of words as text."""
+    if SHELL_CODE.fullmatch(program) and SHELL_CODE_FLAG.fullmatch(before) or word in lines:
+        return through_lines(word, here, made, depth + 1, dict(variables))[0]
+    if before in code_flags(program) or linked_names.is_code_word(word):
+        return linked_names.through_text(word, here, made.links)
+    return linked_names.through_path(word, here, made.links)
+
+
+def spelled_word(word: str) -> str:
+    """A word as the command line writes it back: as it stands when it holds only plain characters, in
+    double quotes when it holds a substitution (which the shell still runs there), else quoted."""
+    if word and re.fullmatch(r"[\w@%+=:,./~$*?\[\]{}^-]+", word):
+        return word
+    if "$(" in word or "`" in word:
+        return '"' + re.sub(r'(["\\])', r"\\\1", word) + '"'
+    return shlex.quote(word)
+
+
+class Reading(NamedTuple):
+    """The judgement of a form of a call that is not the call: the call as the agent made it (`original`,
+    the one the operator was shown and says yes to), and what a pass of the call is to do once the call
+    has passed, which a judgement of the call as it is does as it goes (`later`)."""
+
+    original: dict
+    later: list[Callable[[], None]]
+
+
+def judge(event: dict, reading: Reading | None = None) -> int:
     """The hook's judgement of one tool call (the event Claude Code sends): 0, with a refusal printed
-    when the call may not run."""
+    when the call may not run. With `reading`, `event` is a form of that call, judged as it would be
+    but held to the operator's word on the call as the agent made it, and writing nothing that a refused
+    call may not leave behind: the marks and grants it earns are given by `reading.later`."""
     if OFF.exists():
         return 0
     tool, args, cwd = event.get("tool_name", ""), event.get("tool_input", {}), event.get("cwd", os.getcwd())
     session = event.get("session_id", "unknown")
-    shown = monitor_calls.as_shell(tool, args)[1]       # what the operator is shown, and says yes to
+    made = reading.original.get("tool_input", {}) if reading else args
+    shown = monitor_calls.as_shell(tool, made)[1]       # what the operator is shown, and says yes to
+    held = monitor_calls.as_shell(tool, {**made, "command": syntax_checks.as_reads(made["command"])}
+                                  if tool == "Bash" and "command" in made else made)[1]   # as the call is read
     if tool == "Bash" and "command" in args:
         args = {**args, "command": syntax_checks.as_reads(args["command"])}
+
+    def after(effect: Callable[[], None]) -> None:
+        """Do `effect` now, or once the call this is a form of has passed."""
+        reading.later.append(effect) if reading else effect()
     # A message from another machine holds the session until the operator types, areas or none.
     if tool not in HELD_RUNS and order_module().held(event.get("transcript_path")):
         deny(HELD)
@@ -4545,7 +4688,7 @@ def judge(event: dict) -> int:
         approved = True
     # A push that rewrites the history of a repository whose destination line says `order` is the
     # operator's to approve, on every machine, as a change of the guards is.
-    why, grants = forced_push_refusal(tool, args, event, cwd, areas, approved) if tool == "Bash" else (None, [])
+    why, grants = forced_push_refusal(tool, args, event, cwd, areas, approved, held) if tool == "Bash" else (None, [])
     if why:
         deny(why)
         return 0
@@ -4553,7 +4696,7 @@ def judge(event: dict) -> int:
     def passed() -> int:
         """The call passes every judgement: the forced pushes it was approved for are granted now."""
         for repo, url in grants:
-            force_push.give(repo, url)
+            after(functools.partial(force_push.give, repo, url))
         return 0
 
     if tool == "Bash" and children.rules.runs_registration(in_run_order(args.get("command", ""))):
@@ -4619,7 +4762,8 @@ def judge(event: dict) -> int:
         deny(why)
         return 0
     if areas and tool == "Bash":
-        area_marks.leave(session, event.get("tool_use_id"), code_write_marks(args.get("command", ""), cwd, areas))
+        after(functools.partial(area_marks.leave, session, event.get("tool_use_id"),
+                                code_write_marks(args.get("command", ""), cwd, areas)))
 
     if tool == "Bash" and ticket_places.lists_every_place(args.get("command", "")):
         deny("area-guard: `peers.py --places` without `--session` prints the folder of every area's tickets, "
@@ -4658,8 +4802,9 @@ def judge(event: dict) -> int:
         return 0
     # A browser call that opens a tab at a page names that page for the tab's later calls.
     if areas and (host := outgoing_module().opened_host(tool, args)):
-        tabs.update({tab: host for tab in outgoing_module().tab_ids(args)})
-        save_state(session, state)
+        opened = {tab: host for tab in outgoing_module().tab_ids(args)}
+        tabs.update(opened)
+        after(functools.partial(add_tabs, session, opened))
     if not areas:
         return passed()
     touched: list[Path] = []
@@ -4739,7 +4884,7 @@ def judge(event: dict) -> int:
         return 0
     if new - marks:
         state["areas"] = sorted(read_marks | new)
-        save_state(session, state)
+        after(functools.partial(add_marks, session, new - marks) if reading else functools.partial(save_state, session, state))
     return passed()
 
 
