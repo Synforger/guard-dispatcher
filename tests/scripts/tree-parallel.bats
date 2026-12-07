@@ -44,8 +44,8 @@ SPLIT='args first-word-kv20 $(echo inner-word-mm47) last-word-pp93'
         ! grep -qF -- "${word}" "${OUT}"
         ! grep -qF -- "${word}" <<< "${output}"
     done
-    [ "$(stat -f %Lp "${STATE}/key" 2>/dev/null || stat -c %a "${STATE}/key")" = "600" ]
-    [ "$(stat -f %Lp "${OUT}" 2>/dev/null || stat -c %a "${OUT}")" = "600" ]
+    [ "$(stat -c %a "${STATE}/key" 2>/dev/null || stat -f %Lp "${STATE}/key")" = "600" ]
+    [ "$(stat -c %a "${OUT}" 2>/dev/null || stat -f %Lp "${OUT}")" = "600" ]
 }
 
 @test "tree-parallel: the same command gives the same HMAC, in two records and in two runs, under this machine's key" {
