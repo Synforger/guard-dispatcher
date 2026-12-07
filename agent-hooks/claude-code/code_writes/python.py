@@ -27,9 +27,12 @@ A file of code is handed words by the command that runs it. `written_with_argume
 those words as `sys.argv`: `sys.argv[n]` is the n-th word, as a string, wherever the code takes it. A name
 a tuple of names takes from them (`_, rec, out = sys.argv`) stands for the word at its place, and so does an
 option of an `argparse` parser built the plain way (`args.out`, `vars(args)["out"]`; see `_Arguments`), so
-what the code writes through is the word it stands for and a word it only reads is none of its targets. Code
-that takes them another way (a name that takes the rest of them, `parse_known_args`, a parser it hands on, a
-loop over `sys.argv`) and writes where it cannot be told from the code alone is taken to write every word.
+what the code writes through is the word it stands for and a word it only reads is none of its targets. An
+option of `type=str` (or no type) is the word as text; one of `type=pathlib.Path` is the path made of it, so
+its `replace` moves that file. Code that may change `sys.argv` before it takes them (binds it again, changes a
+part of it, hands it on) is read with no word at any place. Code that takes them another way (a name that
+takes the rest of them, `parse_known_args`, a parser it hands on, a loop over `sys.argv`) and writes where it
+cannot be told from the code alone is taken to write every word.
 
 The same reading tells outgoing.py whether code reaches past this machine (stays_here): code whose
 every call is known as above holds its URLs as text and sends nothing.
@@ -39,6 +42,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import copy
 import functools
 import importlib
 import re
@@ -453,7 +457,8 @@ class _Reader:
         """Whether `node` is made of what the code holds: constants, names it gives a held value,
         and calls it knows. `sys.argv`, a call it does not know and a name nothing gives are not.
 
-        It holds when every part `node` is made of, through the values of its names, is held. A name
+        It holds when every part `node` is made of, through the values of its names, is held; a name an
+        import binds too holds only when what the import gives does (`from sys import argv` does not). A name
         being read (one of `active`, or one met before) holds as it stands: what it is given is read
         once, where it is first met, so a name that is given itself, or a long chain of names, ends.
         The parts are read with a stack of this function's own, so that how long an expression or a
@@ -473,13 +478,15 @@ class _Reader:
                     continue
                 names_read.add(part.id)
                 if values := self._values.get(part.id):
+                    if part.id in self._modules and not _held_by_module(_canonical(self._modules[part.id])):
+                        return False
                     pending.extend(values)
                 elif not (part.id in self._functions or (self._dotted(part) or "") in PURE_FUNCTIONS):
                     return False
             elif isinstance(part, ast.Attribute):
                 name = self._dotted(part)
                 if name is not None:
-                    if name == "sys.argv" or not (_pure(name) or name in MODULE_VALUES):
+                    if not _held_by_module(name):
                         return False
                 elif part.attr in VALUE_ATTRIBUTES:
                     pending.append(part.value)
@@ -1133,10 +1140,26 @@ class _Reader:
 _PARSER_KEYWORDS = frozenset({"prog", "description", "epilog", "usage", "formatter_class", "add_help",
                               "allow_abbrev"})
 #: The keywords of `add_argument(...)` the reading of a parser follows (`help` and `metavar` change nothing
-#: in how the words are taken; `type` is followed for the types that leave a word as it is).
+#: in how the words are taken; `type` is followed for `str`, which leaves a word as the text it is, and for
+#: `pathlib.Path`, which makes a path of it).
 _ARGUMENT_KEYWORDS = frozenset({"dest", "nargs", "action", "default", "const", "required", "choices", "type",
                                 "help", "metavar"})
 _ARGUMENT_ACTIONS = ("store", "store_const", "store_true", "store_false", "append", "count")
+#: The methods of a list that only read it: the words stay where they are after them.
+_ARGV_READS = frozenset({"index", "count", "copy"})
+#: Modules and attributes that reach a value without naming it (every object the interpreter holds, a frame's
+#: names, a namespace): through them the code may change `sys.argv` where the reading does not see it.
+_REACHES_UNSEEN_MODULES = frozenset({"gc", "ctypes", "inspect"})
+_REACHES_UNSEEN_ATTRIBUTES = frozenset({"__dict__", "__globals__", "__builtins__", "f_globals", "f_locals",
+                                        "f_back", "modules"})
+
+
+class _PathWord(typing.NamedTuple):
+    """A word an option of `type=pathlib.Path` took out: the path `maker` (the code's own name for the type)
+    makes of `word`, which is how argparse hands it to the code."""
+
+    maker: ast.expr
+    word: str
 
 
 class _WordsRefused(Exception):
@@ -1169,6 +1192,8 @@ class _Arguments(ast.NodeTransformer):
                 self._modules.update(alias.asname or alias.name for alias in found.names if alias.name == "sys")
             elif isinstance(found, ast.ImportFrom) and found.module == "sys":
                 self._names.update(alias.asname or alias.name for alias in found.names if alias.name == "argv")
+        if self._words_may_change(node):
+            return node
         self._spaces = self._parsed_options(node)
         return self.generic_visit(node)
 
@@ -1220,6 +1245,82 @@ class _Arguments(ast.NodeTransformer):
         return (isinstance(node, ast.Attribute) and node.attr == "argv"
                 and isinstance(node.value, ast.Name) and node.value.id in self._modules)
 
+    def _words_may_change(self, tree: ast.Module) -> bool:
+        """Whether the code may change `sys.argv` (or a name it takes from `sys`), so that no word can be told by
+        its place: it binds such a name again, uses it any way but to read it (`_only_read`: an assignment to
+        it or to a part of it, `del`, `+=`, a method of a list that changes it, handing it on), names `argv`
+        another way (`os.sys.argv`, `setattr(sys, "argv", ...)`, `from sys import *`), hands `sys` itself on,
+        or reaches values without naming them (`globals()`, `sys.modules`, `__dict__`, `gc`, `inspect`)."""
+        parents = {id(child): parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+        counts = _binding_counts(tree)
+        imported = _import_names(tree)
+        import_counts: dict[str, int] = {}      # a name bound to `sys` or `sys.argv` -> how many imports bind it
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+                taken = [alias.asname or alias.name for alias in node.names if alias.name == "sys"]
+            elif isinstance(node, ast.ImportFrom):
+                if node.module == "sys" and any(alias.name == "*" for alias in node.names):
+                    return True
+                modules = [node.module or ""]
+                taken = [alias.asname or alias.name for alias in node.names
+                         if node.module == "sys" and alias.name == "argv"]
+            else:
+                continue
+            if any(module.split(".")[0] in _REACHES_UNSEEN_MODULES for module in modules):
+                return True
+            for name in taken:
+                import_counts[name] = import_counts.get(name, 0) + 1
+        if any(counts.get(name) != import_counts.get(name) for name in self._modules | self._names):
+            return True
+        for node in ast.walk(tree):
+            parent = parents.get(id(node))
+            if self._is_argv(node):
+                if not self._only_read(node, parents, counts):
+                    return True
+            elif isinstance(node, ast.Attribute) and (node.attr == "argv" or node.attr in _REACHES_UNSEEN_ATTRIBUTES):
+                return True
+            elif isinstance(node, ast.Name) and node.id in self._modules:
+                if not (isinstance(parent, ast.Attribute) and parent.value is node and not parent.attr.startswith("_")):
+                    return True
+            elif isinstance(node, ast.Name) and node.id in DYNAMIC and node.id not in counts:
+                handed = parent.args if isinstance(parent, ast.Call) and parent.func is node else []
+                if not (node.id == "vars" and len(handed) == 1 and isinstance(handed[0], ast.Name)
+                        and handed[0].id not in imported):
+                    return True
+            elif (isinstance(node, ast.Constant) and isinstance(node.value, str) and "argv" in node.value
+                  and not isinstance(parent, ast.Expr)):
+                return True
+        return False
+
+    def _only_read(self, node: ast.AST, parents: dict[int, ast.AST], counts: dict[str, int]) -> bool:
+        """Whether this use of `sys.argv` (or a name taken from it) reads the words and hands on nothing that
+        could change them: an index or a slice of it read, a tuple of names it is unpacked into, a loop over it,
+        a test of what it holds, a text made of it, a method of a list that only reads (`index`, `count`,
+        `copy`), or a builtin known to only read what it is handed (`len`, `sorted`, `print`, `" ".join`)."""
+        if not isinstance(getattr(node, "ctx", None), ast.Load):
+            return False
+        parent = parents.get(id(node))
+        if isinstance(parent, ast.Starred):
+            node, parent = parent, parents.get(id(parent))
+        if isinstance(parent, ast.Subscript):
+            return parent.value is node and isinstance(parent.ctx, ast.Load)
+        if isinstance(parent, ast.Assign):
+            return parent.value is node and all(isinstance(target, (ast.Tuple, ast.List)) for target in parent.targets)
+        if isinstance(parent, (ast.For, ast.AsyncFor, ast.comprehension)):
+            return parent.iter is node
+        if isinstance(parent, (ast.Compare, ast.FormattedValue)):
+            return True
+        if isinstance(parent, ast.Attribute):
+            call = parents.get(id(parent))
+            return parent.attr in _ARGV_READS and isinstance(call, ast.Call) and call.func is parent
+        if isinstance(parent, ast.Call) and any(argument is node for argument in parent.args):
+            function = parent.func
+            return (isinstance(function, ast.Name) and function.id in PURE_FUNCTIONS and function.id not in counts) \
+                or (isinstance(function, ast.Attribute) and function.attr == "join"
+                    and isinstance(function.value, ast.Constant) and isinstance(function.value.value, str))
+        return False
+
     def _words_of(self, node: ast.AST) -> list[str] | None:
         """The words `node` stands for when it is `sys.argv` or a slice of it with literal bounds, else None."""
         if self._is_argv(node):
@@ -1260,9 +1361,8 @@ class _Arguments(ast.NodeTransformer):
             return None
 
         def text_type(node: ast.AST) -> bool:
-            """Whether `node` is a type that leaves a word as the text it is (`str`, `Path`)."""
-            return (isinstance(node, ast.Name) and node.id == "str" and "str" not in counts) \
-                or imports(node) == "pathlib.Path"
+            """Whether `node` is `str`, the type that leaves a word as the text it is."""
+            return isinstance(node, ast.Name) and node.id == "str" and "str" not in counts
 
         makers = [call for call in ast.walk(tree)
                   if isinstance(call, ast.Call) and imports(call.func) == "argparse.ArgumentParser"]
@@ -1314,9 +1414,12 @@ class _Arguments(ast.NodeTransformer):
                 for keyword in add.keywords:
                     if keyword.arg not in _ARGUMENT_KEYWORDS:
                         return {}
-                    if keyword.arg == "type" and not text_type(keyword.value):
-                        return {}
-                    if keyword.arg not in ("help", "metavar", "type"):
+                    if keyword.arg == "type":
+                        if imports(keyword.value) == "pathlib.Path":
+                            keywords["type"] = functools.partial(_PathWord, keyword.value)
+                        elif not text_type(keyword.value):
+                            return {}
+                    elif keyword.arg not in ("help", "metavar"):
                         keywords[keyword.arg] = ast.literal_eval(keyword.value)
                 if len(names) != len(add.args) or keywords.get("action", "store") not in _ARGUMENT_ACTIONS:
                     return {}
@@ -1362,7 +1465,10 @@ def _slice_of(index: ast.Slice) -> slice | None:
 
 
 def _constant_of(value: object) -> ast.expr | None:
-    """The node that writes a value an option took out (text, a number, a flag, `None`, a list of those), else None."""
+    """The node that writes a value an option took out (text, a number, a flag, `None`, a path its `type` made of a
+    word, a list of those), else None."""
+    if isinstance(value, _PathWord):
+        return ast.Call(copy.deepcopy(value.maker), [ast.Constant(value.word)], [])
     if value is None or isinstance(value, (str, int, float, bool)):
         return ast.Constant(value)
     if isinstance(value, list):
@@ -1433,6 +1539,12 @@ def _pure(name: str) -> bool:
     owner, _, method = name.rpartition(".")
     return (name in PURE_FUNCTIONS
             or (owner in MODULE_VALUES and (method in PURE_METHODS or method in GROWS)))
+
+
+def _held_by_module(name: str) -> bool:
+    """Whether the dotted name of a module's thing is a value the code holds: a pure function or a module's data,
+    but not `sys.argv`, the words the command hands the code."""
+    return name != "sys.argv" and (_pure(name) or name in MODULE_VALUES)
 
 
 def _rebound_names(tree: ast.Module) -> set[str]:

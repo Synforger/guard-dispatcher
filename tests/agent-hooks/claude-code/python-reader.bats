@@ -291,6 +291,183 @@ open(args.rec, "w").write("x")'
     done
 }
 
+# Each script below changes `sys.argv` (or the name it took from `sys`) before it takes the words, so the word it
+# writes is the record, not the word at that place in the command: no word can be told by its place.
+@test "python reader: a script that changes sys.argv before it takes the words writes every word, however it changes them" {
+    script assigned.py 'import sys
+sys.argv = [sys.argv[0], sys.argv[2], sys.argv[1]]
+_, a, b = sys.argv
+open(b, "w").write("x")'
+    script added.py 'import sys
+sys.argv += [sys.argv[1]]
+*_, b = sys.argv
+open(b, "w").write("x")'
+    script deleted.py 'import sys
+del sys.argv[2]
+*_, b = sys.argv
+open(b, "w").write("x")'
+    script sliced.py 'import sys
+sys.argv[1:] = sys.argv[:0:-1]
+_, a, b = sys.argv
+open(b, "w").write("x")'
+    script indexed.py 'import sys
+sys.argv[1], sys.argv[2] = sys.argv[2], sys.argv[1]
+_, a, b = sys.argv
+open(b, "w").write("x")'
+    script inserted.py 'import sys
+sys.argv.insert(3, sys.argv[1])
+*_, b = sys.argv
+open(b, "w").write("x")'
+    script appended.py 'import sys
+sys.argv.append(sys.argv[1])
+*_, b = sys.argv
+open(b, "w").write("x")'
+    script extended.py 'import sys
+sys.argv.extend([sys.argv[1]])
+*_, b = sys.argv
+open(b, "w").write("x")'
+    script reversed.py 'import sys
+sys.argv.reverse()
+a, b, _ = sys.argv
+open(b, "w").write("x")'
+    script sorted.py 'import sys
+sys.argv.sort(key=len)
+a, b, c = sys.argv
+open(c, "w").write("x")'
+    script popped.py 'import sys
+sys.argv.pop(2)
+*_, b = sys.argv
+open(b, "w").write("x")'
+    script removed.py 'import sys
+sys.argv.remove(sys.argv[2])
+*_, b = sys.argv
+open(b, "w").write("x")'
+    script cleared.py 'import sys
+rest = sys.argv[:0:-1]
+sys.argv.clear()
+sys.argv += [""] + rest
+_, a, b = sys.argv
+open(b, "w").write("x")'
+    script set.py 'import sys
+setattr(sys, "argv", [sys.argv[0], sys.argv[2], sys.argv[1]])
+_, a, b = sys.argv
+open(b, "w").write("x")'
+    script alias.py 'import sys
+words = sys.argv
+words.reverse()
+a, b, _ = sys.argv
+open(b, "w").write("x")'
+    script handed.py 'import sys
+def flip(words):
+    words.reverse()
+flip(sys.argv)
+a, b, _ = sys.argv
+open(b, "w").write("x")'
+    script through_os.py 'import os
+import sys
+os.sys.argv.reverse()
+a, b, _ = sys.argv
+open(b, "w").write("x")'
+    script imported.py 'from sys import argv
+argv.reverse()
+a, b, _ = argv
+open(b, "w").write("x")'
+    script imported_as.py 'from sys import argv as words
+words[1], words[2] = words[2], words[1]
+_, a, b = words
+open(b, "w").write("x")'
+    script rebound.py 'from sys import argv
+argv = argv[::-1]
+b, a, _ = argv
+open(a, "w").write("x")'
+    script walrus.py 'from sys import argv
+if (argv := argv[::-1]):
+    b, a, _ = argv
+    open(a, "w").write("x")'
+    script parsed.py 'import sys
+import argparse
+parser = argparse.ArgumentParser()
+parser.add_argument("rec")
+parser.add_argument("out")
+sys.argv[1:] = sys.argv[:0:-1]
+args = parser.parse_args()
+open(args.out, "w").write("x")'
+    local shape
+    for shape in assigned added deleted sliced indexed inserted appended extended reversed sorted popped removed \
+                 cleared set alias handed through_os imported imported_as rebound walrus parsed; do
+        bash_call "python3 ${shape}.py ${TRANSCRIPT} out.md"
+        denied || { echo "not refused: ${shape}"; return 1; }
+    done
+}
+
+# An option of `type=Path` hands the code a path: its `replace` moves the file it names, as `rename` and `unlink` do.
+@test "python reader: a word an option of type=Path took out is a path, so its replace, rename and unlink write it" {
+    script path_replace.py 'import argparse
+from pathlib import Path
+parser = argparse.ArgumentParser()
+parser.add_argument("rec", type=Path)
+parser.add_argument("out")
+args = parser.parse_args()
+args.rec.replace(args.out + ".moved")'
+    script path_rename.py 'import argparse
+from pathlib import Path
+parser = argparse.ArgumentParser()
+parser.add_argument("rec", type=Path)
+parser.add_argument("out")
+args = parser.parse_args()
+args.rec.rename(args.out + ".moved")'
+    script path_unlink.py 'import argparse
+from pathlib import Path
+parser = argparse.ArgumentParser()
+parser.add_argument("rec", type=Path)
+parser.add_argument("out")
+args = parser.parse_args()
+args.rec.unlink()'
+    script pathlib_replace.py 'import argparse
+import pathlib
+parser = argparse.ArgumentParser()
+parser.add_argument("rec", type=pathlib.Path)
+parser.add_argument("out")
+args = parser.parse_args()
+args.rec.replace(args.out + ".moved")'
+    local shape
+    for shape in path_replace path_rename path_unlink pathlib_replace; do
+        bash_call "python3 ${shape}.py ${TRANSCRIPT} out.md"
+        denied || { echo "not refused: ${shape}"; return 1; }
+        says "${TRANSCRIPT_REASON}"
+    done
+}
+
+# A word taken as text (`type=str`, or no type) is replaced as text, and a script that only reads `sys.argv` (its
+# length, a test, a loop, an index) still takes each word by its place.
+@test "python reader: a word taken as text is replaced as text, and reading sys.argv leaves each word at its place" {
+    script text_replace.py 'import argparse
+from pathlib import Path
+parser = argparse.ArgumentParser()
+parser.add_argument("rec", type=str)
+parser.add_argument("out")
+args = parser.parse_args()
+open(args.out, "w").write(args.rec.replace(".jsonl", ".md"))'
+    script plain_replace.py 'import argparse
+parser = argparse.ArgumentParser()
+parser.add_argument("rec")
+parser.add_argument("out")
+args = parser.parse_args()
+open(args.out, "w").write(args.rec.replace(".jsonl", ".md"))'
+    script read_words.py 'import sys
+if len(sys.argv) != 3 or "-h" in sys.argv:
+    print(sys.argv, " ".join(sys.argv), sorted(sys.argv))
+for word in sys.argv[1:]:
+    print(word, sys.argv.index(word))
+_, rec, out = sys.argv
+open(out, "w").write(open(rec).read())'
+    local shape
+    for shape in text_replace plain_replace read_words; do
+        bash_call "python3 ${shape}.py ${TRANSCRIPT} out.md"
+        passed || { echo "refused: ${shape}"; echo "${output}"; return 1; }
+    done
+}
+
 # --- ordinary code that writes nothing ---------------------------------------------------------------
 
 # A script handed the folder the guard keeps the records in, which only counts what is in it.
