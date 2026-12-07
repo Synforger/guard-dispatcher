@@ -2,4 +2,7 @@
 names = ["srm"]
 
 [[removes]]
+operand = "all"
+
+[[removes]]
 paths = "all"
