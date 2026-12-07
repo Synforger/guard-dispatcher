@@ -327,6 +327,19 @@ for d in ROOTS: list(os.walk(d))' \
     bash_in "python3 s.py"; refused
 }
 
+@test "code walks: a folder a glob matches, which the code lists through a name it is not told, is read under" {
+    local plain="${H}/.claude/projects/-plain"
+    mkdir -p "${plain}"
+    printf '{"type": "user", "message": {"content": "plain notes"}}\n' > "${plain}/2b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d.jsonl"
+    walks 'RECORDS = ".claude*/projects/-work"' \
+          '[p.read_text() for d in Path.home().glob(RECORDS) for p in d.glob("*.jsonl")]'
+    bash_in "python3 s.py"; refused
+    [[ "${output}" == *"a conversation record holds what its session read inside"* ]]
+    walks 'RECORDS = ".claude*/projects/-plain"' \
+          '[p.read_text() for d in Path.home().glob(RECORDS) for p in d.glob("*.jsonl")]'
+    bash_in "python3 s.py"; passed
+}
+
 @test "code walks: a glob that goes down, or looks for what the code does not tell, reads under its start" {
     local line
     for line in 'p = "**/nothing"; [x.read_text() for x in Path(A).glob(p)]' \
