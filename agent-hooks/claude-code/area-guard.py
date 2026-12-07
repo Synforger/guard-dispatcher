@@ -4563,7 +4563,9 @@ def main() -> int:
             return not may_write(path, marks, areas)
 
         argument_writes = script_argument_orders(command, cwd, None, marks, refuses=refuses)[0] if marks else []
-        for target in [*write_targets(command, cwd), *argument_writes] if marks else []:
+        # What the command removes (`rm`, `unlink`, `rmdir`, `shred`, the source of `mv`) is judged as what it writes.
+        written, removed = named(command, cwd) if marks else ([], [])
+        for target in [*written, *removed, *argument_writes]:
             if not may_write(target, marks, areas):
                 deny(f"area-guard: this session has read inside {', '.join(sorted(marks))}, so it cannot "
                      f"write {target} (areas: {AREAS}). Do it in another session{handoff_unset_note()}")

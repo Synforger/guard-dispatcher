@@ -775,6 +775,9 @@ step earlier, before each tool call, from the same `areas.txt`:
     sends that nowhere. Only the areas the line names: a mark it does not name
     still refuses. A push from there, a `gh` call or a message is judged as
     above, and once the repository has a remote it holds nothing of the others.
+  What a command removes is judged as what it writes, in a repository or out of
+  one: `rm`, `unlink`, `rmdir`, `shred` and the source of a `mv` are refused
+  where a write of the same place is.
   The shell's writes are the paths a command names as written (a `>` / `>>`
   redirection, `tee`, `touch`, `truncate`, the destination of `cp` / `mv` /
   `install` / `ln`, `sed -i`, `dd of=`, the file an option names as output: `--output`,

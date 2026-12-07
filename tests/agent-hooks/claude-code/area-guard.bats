@@ -931,6 +931,32 @@ cat ${c}/received/memo.md" "[ -d ${c} ] && cat ${c}/received/memo.md" "[ -d ${c}
     done
 }
 
+@test "area-guard: a client reader cannot remove or move away what it cannot write, in a repository or out of one" {
+    mkdir -p "${H}/other/docs" "${H}/scratch"
+    printf 'other ~/other\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    printf 'x\n' > "${PERSONAL}/existing.txt"
+    printf 'x\n' > "${H}/other/docs/a.txt"
+    printf 'x\n' > "${CASE}/received/old.txt"
+    printf 'x\n' > "${H}/scratch/f"
+    read_case
+    local c
+    for c in "rm ${PERSONAL}/existing.txt" "rm -rf ${PERSONAL}/existing.txt" "unlink ${PERSONAL}/existing.txt" \
+             "shred -u ${PERSONAL}/existing.txt" "mv ${PERSONAL}/existing.txt ${H}/scratch/" \
+             "mv ${PERSONAL}/existing.txt ${CASE}/received/" "rm ${H}/other/docs/a.txt" "rm -rf ${H}/other/docs" \
+             "rmdir ${H}/other/docs" "mv ${H}/other/docs/a.txt ${H}/scratch/" "bash -c 'rm ${H}/other/docs/a.txt'" \
+             "cd ${H}/other/docs && rm a.txt"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+        [[ "${output}" == *"cannot write"* ]] || { echo "no reason: ${c}: ${output}"; return 1; }
+    done
+    # what it may write it may remove
+    for c in "rm ${CASE}/received/old.txt" "rm ${H}/scratch/f" "unlink ${H}/scratch/f" "mv ${H}/scratch/f ${H}/scratch/g" \
+             "mv ${CASE}/received/old.txt ${H}/scratch/"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: a client reader still writes from the shell inside the client, the notes and outside repositories" {
     read_case
     local c
