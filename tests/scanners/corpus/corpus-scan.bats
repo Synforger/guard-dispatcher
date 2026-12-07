@@ -1457,6 +1457,7 @@ wait_for_walk() {
     # the read before the scan answers names its size, its time and what took it (no document named)
     [[ "$output" == *"reading 2 documents changed since the last look"* ]]
     [[ "$output" == *"read 2 changed documents in "*"s; most of it on .md "* ]]
+    [[ "$output" =~ "; outside the reads: getting ready "[0-9]+"s, resolving the names "[0-9]+"s, placing each in its area "[0-9]+"s, keeping the read rates "[0-9]+s ]]
     [[ "$output" != *"late.md"* ]]
     wait_for_walk "${before}"
     # the walk folded both into the area's table: still caught, nothing left due

@@ -1982,7 +1982,9 @@ def catch_up(areas: dict[str, list[Path]], summary: dict) -> dict | None:
             if not any(v[1] == stale[1] for v in index.values()):
                 (DOCS / f"{stale[1]}.bin").unlink(missing_ok=True)
         # A database's write-ahead log is read with the database: its change is the database's.
+        resolving = time.time()
         changed = list(dict.fromkeys(database_read_with(expand(str(c))) for c in changed))
+        passing = time.time()
         for path in changed:
             found = area_root(areas, path)
             if found is None or found[0] == EXEMPT or is_ignored(path, ignored):
@@ -1997,22 +1999,29 @@ def catch_up(areas: dict[str, list[Path]], summary: dict) -> dict | None:
             # Its prints are in the area's table when the last walk read it (no delta mark).
             before = index.get(str(path))
             in_table = before is not None and before[-1] != "delta"
-            began = time.time()
+            read_began = time.time()
             found = document(path, repos, root=root)
             ok = found and document_prints(path, *found, index, index, area)[0]
             kind = path.suffix.lower() or "(no extension)"
-            spent[kind] += time.time() - began
+            spent[kind] += time.time() - read_began
             counted[kind] += 1
             if ok:
                 index[str(path)].append("delta")
                 touched.add(area)
             if in_table and (not path.exists() or index[str(path)][0] != before[0]):
                 replaced.add(area)
+        passed = time.time()
         if counted:
             atomic_write(READ_RATES, json.dumps(updated(rates, spent, counted)))
         if loud:
+            # The reads are timed one by one; the steps around them are timed too, so a long pass
+            # whose reads were short names the step that took it.
             slowest = ", ".join(f"{kind} {seconds:.0f}s ({counted[kind]})" for kind, seconds in spent.most_common(3))
-            say(f"read {len(changed)} changed documents in {time.time() - started:.0f}s; most of it on {slowest}")
+            reads = sum(spent.values())
+            say(f"read {len(changed)} changed documents in {time.time() - started:.0f}s; most of it on {slowest}; "
+                f"outside the reads: getting ready {resolving - started:.0f}s, resolving the names "
+                f"{passing - resolving:.0f}s, placing each in its area {max(passed - passing - reads, 0):.0f}s, "
+                f"keeping the read rates {time.time() - passed:.0f}s")
         read_in = time.time() - started
         deltas = {n: [v[1] for v in index.values() if v[2] == n and v[-1] == "delta"] for n in touched}
         if sum(len(f) for f in deltas.values()) > MAX_DELTA:
