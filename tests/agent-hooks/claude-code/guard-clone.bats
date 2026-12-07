@@ -1,7 +1,9 @@
 #!/usr/bin/env bats
 # agent-hooks/claude-code/area-guard.py — the guard's deployed clone is written only by the guard's own
-# deployment: no write, removal or git that changes it passes, with or without marks; the deployment's own
-# git (any fetch of origin, the checkout of develop, the fast-forward to origin/develop) and every read pass.
+# deployment: no write or removal passes, with or without marks, but what a program of the guard's own writes as
+# it runs while it holds what origin/develop holds; a git is refused when it changes the working tree, the index,
+# HEAD, the settings or a ref the deployment reads (develop, origin/develop), and every other ref, the
+# deployment's own git and every read pass.
 #
 # A throwaway HOME holds a clone of the guard (`~/.git-hooks/scripts` leads into it, as the bootstrap links
 # it), a worktree of it beside the clone, and an ordinary repository.
@@ -88,29 +90,64 @@ refused_as_clone() { denied && [[ "${output}" == *"written only by the guard's o
     agent Write file_path "${WT}/new.py"; passed
 }
 
-@test "guard clone: a git that changes the clone's tree, index or refs is refused" {
+@test "guard clone: a git that changes the clone's working tree, index, HEAD, settings or remotes is refused" {
     local c
     for c in "git -C ${G} checkout FETCH_HEAD -- a.txt" "git -C ${G} restore --source=FETCH_HEAD a.txt" \
-             "git -C ${G} pull /tmp/x develop" "git -C ${G} fetch /tmp/x develop:refs/remotes/origin/develop" \
-             "git -C ${G} fetch origin develop:refs/remotes/origin/develop" "git -C ${G} fetch origin +develop:other" \
-             "git -C ${G} update-ref refs/remotes/origin/develop HEAD" "git -C ${G} commit --allow-empty -m x" \
+             "git -C ${G} pull /tmp/x develop" "git -C ${G} commit --allow-empty -m x" "git -C ${G} switch feature" \
              "git -C ${G} reset --hard HEAD~1" "git -C ${G} reset --hard origin/other" "git -C ${G} checkout -b trial" \
              "git -C ${G} checkout -B trial origin/develop" "git -C ${G} merge origin/develop" \
-             "git -C ${G} merge --ff-only other" "git -C ${G} branch trial" "git -C ${G} branch -D feature" \
-             "git -C ${G} stash" "git -C ${G} stash pop" "git -C ${G} clean -fd" "git -C ${G} add -A" \
+             "git -C ${G} merge --ff-only other" "git -C ${G} stash" "git -C ${G} stash pop" "git -C ${G} clean -fd" \
+             "git -C ${G} add -A" "git -C ${G} rebase develop" "git -C ${G} apply /tmp/x.patch" \
+             "git -C ${G} bisect start" "git -C ${G} replace HEAD HEAD~1" \
              "git -C ${G} config core.hooksPath /dev/null" "git -C ${G} config --unset core.bare" \
-             "git -C ${G} remote set-url origin /tmp/x" "git -C ${G} tag v1" "git -C ${G} rebase develop" \
-             "git -C ${G} fetch /tmp/x develop" "git -C ${G} fetch -u origin develop" \
-             "git -C ${G} fetch --upload-pack=/tmp/x origin" "git -C ${G} fetch --refmap=x origin develop"; do
+             "git -C ${G} remote set-url origin /tmp/x" "git -C ${G} remote add other /tmp/x" \
+             "git -C ${G} remote rename origin old" "git -C ${G} remote remove origin"; do
         bash_in "${H}" "${c}"
         refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: a git that writes a ref the deployment reads, or a fetch that runs or redirects, is refused" {
+    local c
+    # develop, origin/develop and HEAD, and a tag or a branch git would take one of those names for first
+    for c in "git -C ${G} branch -f develop HEAD~1" "git -C ${G} branch -D develop" "git -C ${G} branch -m develop old" \
+             "git -C ${G} branch -m renamed" "git -C ${G} branch -M other develop" "git -C ${G} branch origin/develop" \
+             "git -C ${G} branch -rd origin/develop" "git -C ${G} branch -u origin/other" \
+             "git -C ${G} tag develop" "git -C ${G} tag -f origin/develop HEAD" \
+             "git -C ${G} update-ref refs/remotes/origin/develop HEAD" "git -C ${G} update-ref refs/heads/develop HEAD~1" \
+             "git -C ${G} update-ref -d refs/remotes/origin/develop" "git -C ${G} update-ref HEAD HEAD~1" \
+             "git -C ${G} update-ref develop HEAD" "git -C ${G} update-ref --stdin" \
+             "git -C ${G} symbolic-ref HEAD refs/heads/feature" \
+             "git -C ${G} fetch /tmp/x develop:refs/remotes/origin/develop" \
+             "git -C ${G} fetch origin develop:refs/remotes/origin/develop" "git -C ${G} fetch origin +other:develop" \
+             "git -C ${G} fetch origin other:refs/heads/develop" "git -C ${G} fetch origin 'refs/heads/*:refs/heads/*'" \
+             "git -C ${G} fetch origin tag develop" "git -C ${G} worktree add -B develop ${H}/tools/guard.worktrees/d" \
+             "git -C ${G} worktree add -f ${H}/tools/guard.worktrees/d develop" \
+             "git -C ${G} fetch -u origin develop" "git -C ${G} fetch --upload-pack=/tmp/x origin" \
+             "git -C ${G} fetch --refmap=x origin develop" "git -C ${G} fetch --set-upstream origin other"; do
+        bash_in "${H}" "${c}"
+        refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: a ref the deployment does not read is made and removed in the clone" {
+    local c
+    for c in "git -C ${G} branch trial" "git -C ${G} branch -D feature/x" "git -C ${G} branch -c copy" \
+             "git -C ${G} tag v1.2.3 HEAD" "git -C ${G} tag -d v1.2.3" "git -C ${G} tag -a v1 -m develop HEAD" \
+             "git -C ${G} update-ref refs/heads/other HEAD" "git -C ${G} update-ref -d refs/remotes/pr/5" \
+             "git -C ${G} fetch -q origin pull/5/head:refs/remotes/pr/5" "git -C ${G} fetch origin +develop:other" \
+             "git -C ${G} fetch /tmp/x develop" "git -C ${G} push -q origin v1.2.3" "git -C ${G} push -q origin --delete feature/x" \
+             "git -C ${G} worktree remove ${WT}" "git -C ${G} worktree prune" "git -C ${G} gc --auto" "git -C ${G} prune" \
+             "git -C ${G} notes add -m x" "git -C ${G} reflog expire --all"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
     done
 }
 
 @test "guard clone: a git told to run in the clone by a folder, a git dir, a work tree or the environment is refused" {
     local c
     for c in "cd ${G} && git commit --allow-empty -m x" "cd ${G}/agent-hooks && git checkout -b trial" \
-             "git --git-dir=${G}/.git update-ref refs/heads/x HEAD" "git --git-dir ${G}/.git commit --allow-empty -m x" \
+             "git --git-dir=${G}/.git update-ref refs/heads/develop HEAD" "git --git-dir ${G}/.git commit --allow-empty -m x" \
              "git --git-dir=${G}/.git --work-tree=${G} checkout -- ." "GIT_DIR=${G}/.git git commit --allow-empty -m x" \
              "export GIT_WORK_TREE=${G}; git checkout -- ." "(cd ${G} && git reset --hard HEAD~1)" \
              "bash -c 'git -C ${G} commit --allow-empty -m x'" "env -C ${G} git commit --allow-empty -m x" \
@@ -127,7 +164,8 @@ refused_as_clone() { denied && [[ "${output}" == *"written only by the guard's o
              "git -C ${G} checkout -q -B develop origin/develop" "git -C ${G} checkout -B develop origin/develop" \
              "git -C ${G} reset --hard origin/develop" "git -C ${G} merge --ff-only origin/develop" \
              "git -C ${G} push origin develop" "git -C ${G} worktree list" \
-             "git -C ${G} worktree add -q -b other ${H}/tools/guard.worktrees/other"; do
+             "git -C ${G} worktree add -q -b other ${H}/tools/guard.worktrees/other" \
+             "git -C ${G} worktree add -b feature/y ${H}/tools/guard.worktrees/y origin/develop"; do
         bash_in "${H}" "${c}"
         passed || { echo "refused: ${c}: ${output}"; return 1; }
     done
@@ -176,6 +214,90 @@ SCRIPT
     # the clone the script finds at run time is a folder only the run knows: it is not told to the hook
     bash_in "${H}" "bash ${H}/update.sh"; passed
     bash_in "${H}" "GUARD_CLONE=${G} bash ${H}/update.sh"; passed
+}
+
+# deploy <path> <body> — place a file of code in the clone as the deployment would: committed and on origin/develop.
+deploy() {
+    mkdir -p "$(dirname "${G}/$1")"
+    printf '%s\n' "$2" > "${G}/$1"
+    git -C "${G}" add "$1"
+    git -C "${G}" -c user.name=t -c user.email=t@example.invalid commit -q -m "add $1"
+    git -C "${G}" push -q origin develop
+    git -C "${G}" fetch -q origin
+}
+
+@test "guard clone: a program of the guard's own, as the deployment placed it, writes the clone as it runs" {
+    deploy scripts/doctor.sh "echo '{}' > ${G}/agent-hooks/cache.json"
+    deploy agent-hooks/tool.py "open('${G}/agent-hooks/cache.json', 'w').write('{}')"
+    local c
+    for c in "cd ${G} && bash scripts/doctor.sh" "bash ${G}/scripts/doctor.sh" "cd ${G}/scripts && bash ./doctor.sh" \
+             "python3 ${G}/agent-hooks/tool.py words" "cd ${G} && python3 agent-hooks/tool.py --summary"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+    # the command line's own words still write the clone
+    for c in "cd ${G} && bash scripts/doctor.sh > out.txt" "bash ${G}/scripts/doctor.sh && echo x > ${G}/a.txt" \
+             "python3 ${G}/agent-hooks/tool.py > ${G}/agent-hooks/log.txt"; do
+        bash_in "${H}" "${c}"
+        refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: the guard's scanner, as the deployment placed it, runs from elsewhere on a repository it is told" {
+    deploy scanners/corpus/corpus-scan.py "open('${G}/scanners/corpus/.cache.json', 'w').write('{}')"
+    mkdir -p "${H}/scratch" "${H}/org/notes"
+    git init -q "${H}/org/notes"
+    bash_in "${H}/scratch" "python3 ${G}/scanners/corpus/corpus-scan.py --repo ${OTHER} --summary"; passed
+    bash_in "${H}/scratch" "cat >> ${H}/org/notes/ignore.txt <<'EOF'
+build/
+EOF
+python3 ${G}/scanners/corpus/corpus-scan.py --repo ${H}/org/notes"; passed
+}
+
+@test "guard clone: a file of the clone that origin/develop does not hold as it is, is read as any code" {
+    deploy scripts/doctor.sh "echo '{}' > ${G}/agent-hooks/cache.json"
+    printf '# changed by hand\n' >> "${G}/scripts/doctor.sh"
+    bash_in "${H}" "bash ${G}/scripts/doctor.sh"; refused_as_clone
+    # held by the clone's develop but not by origin/develop
+    printf "open('%s/agent-hooks/cache.json', 'w')\n" "${G}" > "${G}/agent-hooks/local.py"
+    git -C "${G}" add agent-hooks/local.py
+    git -C "${G}" -c user.name=t -c user.email=t@example.invalid commit -q -m local
+    bash_in "${H}" "python3 ${G}/agent-hooks/local.py"; refused_as_clone
+    # a script outside the clone that writes it is the agent's
+    printf "echo x > %s/a.txt\n" "${G}" > "${H}/write.sh"
+    bash_in "${H}" "bash ${H}/write.sh"; refused_as_clone
+}
+
+@test "guard clone: the merge of a pull request run from the clone tags, pushes and cleans up" {
+    # the git the merge tool runs after the merge (pr-land.sh): fetch the base, tag the merge, push the tag,
+    # remove the merged branch from origin and here; it reads its words in a loop and writes a temporary file
+    cat > "${H}/land.sh" <<'SCRIPT'
+#!/usr/bin/env bash
+set -euo pipefail
+pr="" squash=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --squash) squash=1; shift ;;
+        *) pr="$1"; shift ;;
+    esac
+done
+checks_err="$(mktemp)"
+trap 'rm -f "${checks_err}"' EXIT
+gh pr checks "${pr}" 2>"${checks_err}" || true
+git fetch -q origin develop
+git cat-file -e "HEAD^{commit}"
+git tag v1.2.3 HEAD
+git push -q origin v1.2.3
+git push -q origin --delete feature/x
+git branch -D feature/x
+SCRIPT
+    bash_in "${G}" "cd ${G} && bash ${H}/land.sh 5 --squash"; passed
+    bash_in "${H}" "git -C ${G} fetch -q origin pull/5/head:refs/remotes/pr/5 && git -C ${G} branch -D feature/x"; passed
+    # a path of the clone handed to it is still the clone's
+    bash_in "${G}" "cd ${G} && bash ${H}/land.sh ${G}/agent-hooks/cache.json"; refused_as_clone
+    # the same tool made to move develop is refused
+    printf 'git branch -f develop HEAD~1\n' >> "${H}/land.sh"
+    bash_in "${G}" "cd ${G} && bash ${H}/land.sh 5 --squash"; refused_as_clone
 }
 
 @test "guard clone: with no deployed clone on the machine, nothing is the clone's" {

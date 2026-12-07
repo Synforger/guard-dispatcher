@@ -1014,14 +1014,31 @@ step earlier, before each tool call, from the same `areas.txt`:
 - **The guard's clone is written only by the guard's own deployment.** The clone a machine runs the guard from
   (the folder over where `~/.git-hooks/scripts` leads; a worktree of it is a folder of its own) is written by no
   agent, marked or not: not by Edit / Write, a redirection, `cp`, `rm`, code that opens a file for writing, a
-  table's cache or a `__pycache__` file named as a path, and not by a git that changes its working tree,
-  index, refs or settings (`checkout`, `restore`, `reset`, `pull`, `commit`, `update-ref`, `branch`, `stash`,
-  `clean`, `config` that writes, a fetch from a source or with a refspec), wherever the git is told to run:
-  `-C`, `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`, `cd`. What passes is a fetch of origin with no
-  refspec that writes a ref (it writes only origin's refs and `FETCH_HEAD`), the shape `guard-update.sh` takes
-  (`checkout [-q] -B develop origin/develop`, a fast-forward or reset to `origin/develop`) and every read (`status`, `log`, `diff`, `show`, `rev-parse`, `ls-files`, `config --get`,
-  `branch --list`). The 10-minute catch-up runs outside the hooks. A git whose folder only the run knows
-  (`git -C "$G" …`) is not judged: the deployment script finds the clone that way.
+  table's cache or a `__pycache__` file named as a path. A program of the guard's own that a command runs from
+  the clone (`cd <clone> && bash scripts/doctor.sh`, `python3 <clone>/scanners/corpus/corpus-scan.py`) is the
+  guard at work: what its code writes as it runs is not counted, as long as the file holds what the clone's
+  `origin/develop` holds at the same path (git hashes the file and reads the blob; a file changed by hand there
+  is read as any other code). What the command line itself writes into the clone, a redirection of that
+  program's output included, is still refused. Only a place the command tells counts here: a name holding a
+  variable the line does not set (`2> "$tmp"` after `tmp=$(mktemp)`), and a plain word (a number, an option)
+  handed to a script whose use of its words cannot be read, are not taken for files of the clone.
+  A git that runs in the clone, wherever it is told to run (`-C`, `--git-dir`, `--work-tree`, `GIT_DIR`,
+  `GIT_WORK_TREE`, `cd`), is refused when it changes what the guard runs from or what the deployment reads:
+  the working tree, the index or HEAD (`checkout`, `switch`, `restore`, `reset`, `merge`, `pull`, `rebase`,
+  `commit`, `add`, `clean`, `stash` that writes, `apply`, `bisect`, `replace`, …); the settings, the remotes and
+  the hooks (`config` that writes, `remote add` / `set-url` / `remove` / `rename`, a file of the hooks folder of its git folder); and a
+  ref git may take `develop`, `origin/develop` or HEAD for, a tag or a branch named `develop` or
+  `origin/develop` included, since git looks those up first (`branch -f develop`, `branch -D develop`,
+  `branch -m` of the branch checked out, `update-ref` or `symbolic-ref` on one of them, a fetch whose refspec
+  writes one as `+src:dst`, `src:dst` or `tag <name>`, `worktree add -B develop`). A fetch with `-u`,
+  `--upload-pack`, `--refmap` or `--set-upstream` is refused whatever it fetches. Every other ref is made and
+  removed (`branch <name>`, `branch -D <merged branch>`, `tag <name> <commit>`, `tag -d`, `update-ref` on
+  another ref, `fetch origin pull/5/head:refs/remotes/pr/5`), and `push`, `worktree add -b` / `remove`, `gc`,
+  `prune`, `notes` and `reflog` pass, as do the shape `guard-update.sh` takes (a fetch,
+  `checkout [-q] -B develop origin/develop`, a fast-forward or reset to `origin/develop`) and every read
+  (`status`, `log`, `diff`, `show`, `rev-parse`, `ls-files`, `config --get`, `branch --list`). The 10-minute
+  catch-up runs outside the hooks. A git whose folder only the run knows (`git -C "$G" …`) is not judged: the
+  deployment script finds the clone that way.
 - **A transcript holds what its session read.** Every session's transcript sits under the
   same folders, wherever the session worked, and holds the words of each file it read. A
   call that reads one (`Read`, `Grep`, a command that names it, or a recursive read of a
