@@ -30,6 +30,9 @@ set -euo pipefail
 # layout that content unpacks to, and their documents are not scanned here (they
 # are checked where they unpack).
 #
+# A `.git/...` path written from the repository root is looked up in git's common
+# directory, so a linked worktree (where `.git` is a file) answers like a clone.
+#
 # False-positive escape hatch: add one substring or glob per line to
 # `.tooling/repo/docs-check-ignore.txt`. The template's own exceptions are in
 # `docs-check-ignore.base.txt` next to this script. Any flagged reference whose
@@ -85,7 +88,7 @@ export TASK_NAMES
 export DOCS_CHECK_BASE_IGNORE="${SCRIPT_DIR}/docs-check-ignore.base.txt"
 
 python3 - "$@" <<'PYEOF'
-import os, re, sys, fnmatch
+import os, re, subprocess, sys, fnmatch
 
 ROOT = os.getcwd()
 EXCLUDE_DIRS = {".git", "node_modules", "dist", "build", ".venv", "venv",
@@ -116,7 +119,6 @@ def md_files():
     # Inside a git checkout, read exactly the files git would carry (= tracked, plus
     # new files that are not ignored). Build output, downloaded packages and other
     # ignored folders hold third-party docs whose links point outside this repo.
-    import subprocess
     try:
         listed = subprocess.run(
             ["git", "ls-files", "-co", "--exclude-standard", "-z", "--", "*.md"],
@@ -149,10 +151,35 @@ PATHISH = re.compile(r"^[A-Za-z0-9_.@-]+(/[A-Za-z0-9_.@-]+)+/?$")
 ROOTISH = re.compile(r"^[A-Za-z0-9_.@-]+(/[A-Za-z0-9_.@-]+)*/$")
 BRANCH_PREFIX = re.compile(r"^(feature|fix|hotfix|release|chore|origin)/")
 
+def git_common_dir() -> "str | None":
+    """The folder a clone keeps as `.git`; None when the root is not a checkout of its own."""
+    # Not `--git-dir`: in a linked worktree that folder holds only the worktree's own state (HEAD, index),
+    # while a document's `.git/...` describes a clone's layout (config, hooks, info), which is the common one.
+    if not os.path.exists(os.path.join(ROOT, ".git")):
+        return None
+    try:
+        answer = subprocess.run(
+            ["git", "rev-parse", "--git-common-dir"],
+            cwd=ROOT, capture_output=True, check=True).stdout.decode("utf-8")
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return os.path.join(ROOT, answer.rstrip("\n"))
+
+
+GIT_COMMON_DIR = git_common_dir()
+
+def on_disk(rel: str) -> str:
+    """Where a path written from the repository root is on this machine."""
+    first, _, rest = rel.partition("/")
+    if first == ".git" and GIT_COMMON_DIR:
+        return os.path.join(GIT_COMMON_DIR, rest)
+    return os.path.join(ROOT, rel)
+
 def path_exists(cand, md_dir):
     cand = cand.rstrip("/")
-    bases = [ROOT, md_dir, *(os.path.join(ROOT, root) for root in extra_roots)]
-    return any(os.path.exists(os.path.join(base, cand)) for base in bases)
+    places = [on_disk(cand), *(os.path.join(base, cand) for base in
+                               (md_dir, *(os.path.join(ROOT, root) for root in extra_roots)))]
+    return any(os.path.exists(place) for place in places)
 
 TREE_CHARS = ("├", "└", "│")
 PLACEHOLDER = re.compile(r"[<>{}*$]|\.\.\.|…")
@@ -194,7 +221,7 @@ for md in md_files():
                     for i in range(tree_idx[0] - 1, -1, -1):
                         cand = block[i][1].strip()
                         if ROOTISH.match(cand):
-                            if os.path.isdir(os.path.join(ROOT, cand)):
+                            if os.path.isdir(on_disk(cand)):
                                 root_dir = cand
                             break
                     if root_dir:
@@ -233,8 +260,7 @@ for md in md_files():
                             for name in names:
                                 full = os.path.join(root_dir, *parent,
                                                     name.rstrip("/"))
-                                if not os.path.exists(
-                                        os.path.join(ROOT, full)):
+                                if not os.path.exists(on_disk(full)):
                                     if not is_ignored(full):
                                         findings.append(
                                             f"{rel_md}:{ln}: tree entry"

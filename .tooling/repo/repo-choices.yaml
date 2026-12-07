@@ -1,0 +1,12 @@
+# This repository's choices where the template's files differ between repositories. One `key: value` line
+# each; without this file, or without a line, the default holds.
+#
+#   ci_runner     the label of the runner the gates of .github/workflows/ci.yml run on [ubuntu-latest].
+#                 go-task is installed on Linux and macOS runners (x64 and arm64).
+#   base_branch   the branch `task pr:create` opens a pull request against; BASE= overrides it [develop]
+#   ci_shards     how many jobs the gates of .github/workflows/ci.yml run as, a whole number from 1 to 20 [1].
+#                 Each job runs one shard of the selected bats files (CONTRIBUTING.md tells how they are split).
+
+ci_runner: "ubuntu-latest"
+base_branch: "develop"
+ci_shards: 5
