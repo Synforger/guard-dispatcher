@@ -1,5 +1,5 @@
-# cp: copies files into the last operand
-names = ["cp"]
+# cp: copies files into the last operand; gcp is GNU cp under its Homebrew name
+names = ["cp", "gcp"]
 
 [[writes]]
 operand = "last"
