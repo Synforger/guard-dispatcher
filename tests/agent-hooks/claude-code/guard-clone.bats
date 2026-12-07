@@ -218,6 +218,13 @@ refused_as_clone() { denied && [[ "${output}" == *"written only by the guard's o
     # TMPDIR named by the command may move where mktemp makes it
     bash_in "${G}" "cd ${G} && TMPDIR=${G} T=\$(mktemp) && echo x > \"\$T\""; refused_as_clone
     bash_in "${G}" "cd ${G} && echo x > \"\$UNSET_NAME\""; refused_as_clone
+    # TMPDIR a command only reads is the environment's: a log under it, written from the clone, is not the clone's
+    export TMPDIR="${BATS_TEST_TMPDIR}/tmp"
+    mkdir -p "${TMPDIR}"
+    bash_in "${G}" "LOG=\"\${TMPDIR:-/tmp}/update.log\"; : > \"\${LOG}\"; git fetch -q origin 2>> \"\${LOG}\""; passed
+    bash_in "${G}" "echo x >> \"\$TMPDIR/update.log\""; passed
+    bash_in "${G}" "TMPDIR=${G}; LOG=\"\${TMPDIR:-/tmp}/update.log\"; : > \"\${LOG}\""; refused_as_clone
+    bash_in "${G}" "export TMPDIR=. && echo x > \"\${TMPDIR}/update.log\""; refused_as_clone
 }
 
 @test "guard clone: a script that takes the clone as a variable is read as the deployment reads it" {

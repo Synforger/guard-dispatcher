@@ -1618,6 +1618,8 @@ class Branches:
         return words
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 UNKNOWN = re.compile(r"[$`]")
+#: A read of TMPDIR: `$TMPDIR`, `${TMPDIR}`, `${TMPDIR:-<default>}` (group 1: the default).
+TMPDIR_READ = re.compile(r"\$\{TMPDIR(?::-([^}$`]*))?\}|\$TMPDIR\b")
 # A string of inline code that may be a relative path: one word, with no quote inside.
 CODE_WORD = re.compile(r"""[^'"`\s]+""")
 # A media type (`application/json`, the value of a header): one of the registered top-level types
@@ -1921,6 +1923,12 @@ def named(command: str, cwd: str, depth: int = 0) -> tuple[list[Path], list[Path
     return list(written), list(removed)
 
 
+def only_reads_tmpdir(command: str) -> bool:
+    """Whether every TMPDIR a command names is a read of it (`$TMPDIR`, `${TMPDIR:-/tmp}`): then it is the
+    environment's. A command that sets it (`TMPDIR=…`, `export TMPDIR`, code that assigns it) may move it."""
+    return all(command[m.start() - 1:m.start()] in ("$", "{") for m in re.finditer(r"\bTMPDIR\b", command))
+
+
 @functools.lru_cache(maxsize=None)
 def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code: bool = True,
                        fresh_temporary: bool = False,
@@ -1967,9 +1975,15 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     fresh_places: set[str] = set()      # the new places `$(mktemp ...)` makes, with fresh_temporary
     handed: set[tuple[str, str, str, bool]] = set()
 
+    reads_tmpdir = only_reads_tmpdir(command)
+
     def filled(word: str) -> str:
-        """The word with the variables this command line set to a literal written out."""
-        return VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), word)
+        """The word with the variables this command line set to a literal written out, and TMPDIR, where the
+        command only reads it (only_reads_tmpdir), as the environment holds it (as fresh_folder reads it)."""
+        word = VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), word)
+        if not reads_tmpdir:
+            return word
+        return TMPDIR_READ.sub(lambda m: os.environ.get("TMPDIR") or m.group(1) or m.group(0), word)
 
     def run(tool: str, code: str, base: str, *, from_file: bool = False) -> None:
         """Code handed to a program that runs it. Code read from a file (`python3 fix.py`) is a
