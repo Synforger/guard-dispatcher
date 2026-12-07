@@ -249,6 +249,7 @@ SCRIPT
              "git -C ${G} -c alias.t=tag t origin/develop HEAD" "git -C ${G} t origin/develop HEAD" \
              "git -C ${G} -c 'remote.origin.fetch=+refs/heads/*:refs/tags/origin/*' fetch origin" \
              "git -C ${G} --config-env=remote.origin.fetch=SPEC fetch origin" "git -C ${G} archive -o ${G}/a.tar HEAD" \
+             "git -C ${G} archive --remote=. --exec=x HEAD" \
              "git -C ${WT} fast-import --quiet"; do
         bash_in "${H}" "${c}"
         refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
@@ -257,7 +258,8 @@ SCRIPT
     [[ "${output}" == *"the guard does not know what it changes"* ]]
     for c in "git -C ${G} -c core.pager=cat log -1" "git -C ${G} -c color.ui=never status" \
              "git -C ${G} config get user.name" "git -C ${G} config list" "git -C ${G} config get --all remote.origin.fetch" \
-             "git -C ${G} for-each-ref" "git -C ${G} ls-remote origin" "git -C ${G} maintenance run --task=gc"; do
+             "git -C ${G} for-each-ref" "git -C ${G} ls-remote origin" "git -C ${G} maintenance run --task=gc" \
+             "git -C ${G} archive HEAD | tar -t" "git -C ${G} archive --format=tar --prefix=x/ HEAD > /dev/null"; do
         bash_in "${H}" "${c}"
         passed || { echo "refused: ${c}: ${output}"; return 1; }
     done

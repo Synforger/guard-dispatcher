@@ -85,6 +85,11 @@ CONFIG_READS = frozenset({"--get", "--get-all", "--get-regexp", "--get-urlmatch"
 CONFIG_READ_VERBS = frozenset({"get", "list"})
 CONFIG_WRITE_VERBS = frozenset({"set", "unset", "rename-section", "remove-section", "edit"})
 CONFIG_ELSEWHERE = frozenset({"--global", "--system"})
+#: The options of `git archive` that take a value.
+ARCHIVE_VALUED = frozenset({"--format", "--prefix", "-o", "--output", "--remote", "--exec", "--add-file",
+                            "--add-virtual-file", "--mtime"})
+#: What makes an archive more than a read: a file it writes (`-o`), and a program it runs for `--remote` (`--exec`).
+ARCHIVE_CHANGES = frozenset({"-o", "--output", "--exec"})
 
 
 def clone_git_change(sub: str, rest: tuple[str, ...], *, worktree: bool = False,
@@ -121,6 +126,11 @@ def clone_git_change(sub: str, rest: tuple[str, ...], *, worktree: bool = False,
         first = words[0] if words else None
         changes = not (first in reads or flags & reads) and (first is not None or sub == "stash")
         return part if changes and (shared or not worktree) else None
+    if sub == "archive":
+        # to standard output an archive only reads (`git archive <commit> | tar -x -C <elsewhere>`)
+        options, _ = git_words(rest, ARCHIVE_VALUED)
+        written = sorted(options.keys() & ARCHIVE_CHANGES)
+        return f"what {written[0]} does" if written else None
     if sub == "apply":
         writes = not flags & {"--check", "--stat", "--numstat", "--summary"}
         return "its working tree or index" if writes and not worktree else None
