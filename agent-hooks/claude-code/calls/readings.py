@@ -5,14 +5,18 @@ file as the disk holds it, or, when a command line is being judged (calls.line),
 writes there added. A shell given its code on standard input by a heredoc, a here-string or a pipe from
 `cat`, `echo` or `printf` runs that text. A file the line writes in a way that holds no text in it (a
 download, `sed -i`) is read as the disk holds it. What is not read: a file larger than texts.MAX_BYTES,
-one that is not text (a compiled AppleScript), and what the code imports or starts in turn.
+one that is not text (a compiled AppleScript), and what the code imports or starts in turn. Nor is a named
+entry of the guard's own clone (guard_entries) run as its row says, while the file is as the deployment placed it
+and the line leaves it unwritten (calls.own_programs): the guard points the agent at it, and a read of it would be
+the guard judging its own code.
 """
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
-from calls import program_runs, texts
+from calls import own_programs, program_runs, texts
 from calls.call import Call
 from calls.languages import kind_row
 from calls.line import Line
@@ -27,12 +31,23 @@ def reading_of(call: Call, line: Line | None) -> Reading | None:
     if found is None:
         return None
     kind, name, arguments = found
+    if name != program_runs.STDIN and _named_entry(call, name, arguments, line):
+        return None
     if name == program_runs.STDIN or texts.closes_heredoc(name, call.cwd, line):
         fed = [texts.text(file, call.cwd, line) for file in call.fed] if call.fed else texts.fed_texts(kind, line)
         text = None if not fed or None in fed else "\n".join(fed)
     else:
         text = texts.text(name, call.cwd, line)
     return None if text is None else (kind_row(kind)["read_as"], text, tuple(arguments))
+
+
+def _named_entry(call: Call, name: str, arguments: list[str], line: Line | None) -> bool:
+    """Whether the file `name` that `call` runs with `arguments` is a named entry of the guard's clone that `line`
+    does not write."""
+    runner = call.words[:len(call.words) - len(arguments) - 1]
+    file = texts.resolved(name, call.cwd)
+    return call.words[len(runner)] == name and own_programs.is_named_entry(runner, file, arguments) and \
+        not texts.written_at(os.path.realpath(file), texts.COPY_DEPTH, line)
 
 
 def file_named(call: Call, line: Line | None) -> Path | None:

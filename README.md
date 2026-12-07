@@ -1499,6 +1499,10 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   into its folders takes the lists of the areas around it too. A session is shown only the areas
   it may read (`GUARD_WORK_FOLDER`): the lists, destination lines and names of the others are left
   out. A word-list refusal (a send, a write into an area, a commit's scan) ends with the command.
+  The command is a named entry (`_common/guard_entries.py`): the hook runs `area-guard.py` with
+  `words` and no other words, from any folder, without reading it as other code, while the deployed
+  clone holds the file as `origin/develop` does; every other file of the clone is judged as any
+  code is.
 - **Where a destination sits** is declared per machine in
   `$GUARD_CONFIG_DIR/destinations.txt`, first match winning:
 

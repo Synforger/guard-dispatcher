@@ -132,10 +132,12 @@ import commit_options  # noqa: E402
 import commit_scope  # noqa: E402
 import word_table  # noqa: E402
 import force_push  # noqa: E402
+import guard_entries  # noqa: E402
 import guard_places  # noqa: E402
 import monitor_calls  # noqa: E402
 import path_checks  # noqa: E402
 from calls import Call  # noqa: E402
+from calls.own_programs import deployed_clones, deployed_file  # noqa: E402
 from programs import registry  # noqa: E402
 import push_options  # noqa: E402
 import records  # noqa: E402
@@ -171,7 +173,7 @@ HANDOFF_SCAN_SECONDS = 180
 SEND_SCAN = Path(__file__).resolve().parents[2] / "scanners/destinations/send-scan.py"
 ANON_SCAN = Path(__file__).resolve().parents[2] / "scanners/words/anon-scan.sh"
 #: The line a word-list refusal ends with: the command that prints which words may go where.
-WORDS_HINT = "which words may go where: python3 ~/.git-hooks/agent-hooks/claude-code/area-guard.py words"
+WORDS_HINT = guard_entries.hint()
 # How many word-list hits a refusal of a write shows; the rest are counted.
 SHOWN_WORD_HITS = 5
 EXEMPT = area_roles.EXEMPT
@@ -2372,39 +2374,10 @@ def holds_openings(path: Path) -> bool:
 CLONE_WHY = "the guard's clone is written only by the guard's own deployment (guard-update.sh)"
 
 
-@functools.lru_cache(maxsize=None)
-def deployed_clones(home: str) -> tuple[Path, ...]:
-    """The clones of the guard this machine runs from: the folder over where the home's `~/.git-hooks/scripts`
-    leads (the link the guard's bootstrap makes, as the deployment's `guard-update.sh` finds the clone).
-    A worktree of the guard is a folder of its own and is not one of them."""
-    try:
-        return (Path(home, ".git-hooks/scripts").resolve(strict=True).parent,)
-    except OSError:
-        return ()
-
-
 def in_guard_clone(path: Path) -> bool:
     """Whether a path is a deployed clone of the guard, or lies inside one."""
     path = real(path)
     return any(clone == path or clone in path.parents for clone in deployed_clones(str(Path.home())))
-
-
-@functools.lru_cache(maxsize=None)
-def deployed_file(path: Path) -> bool:
-    """Whether a file is the guard's own as its deployment placed it: it lies in a deployed clone and holds
-    what the clone's `refs/remotes/origin/develop` holds at the same path, as git reads both (a file changed
-    by hand there, or one origin does not hold, is not)."""
-    import subprocess
-    path = real(path)
-    for clone in deployed_clones(str(Path.home())):
-        if clone not in path.parents:
-            continue
-        relative = path.relative_to(clone).as_posix()
-        placed = subprocess.run(["git", "-C", str(clone), "rev-parse", "--verify", "-q",
-                                 f"refs/remotes/origin/develop:{relative}"], capture_output=True, text=True)
-        held = subprocess.run(["git", "-C", str(clone), "hash-object", "--", relative], capture_output=True, text=True)
-        return placed.returncode == 0 and held.returncode == 0 and placed.stdout.strip() == held.stdout.strip()
-    return False
 
 
 def deployed_program(source: calls.Source) -> bool:

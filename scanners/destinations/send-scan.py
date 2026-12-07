@@ -85,6 +85,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "_common"))
+import guard_entries  # noqa: E402
 import guard_places  # noqa: E402
 import host_numbers  # noqa: E402
 
@@ -99,7 +100,7 @@ BLOCK = "block"
 UNDECLARED = "undeclared"
 ORDER = "order"
 #: The line a word-list refusal shows under its hits: the command that prints which words may go where.
-WORDS_HINT = "which words may go where: python3 ~/.git-hooks/agent-hooks/claude-code/area-guard.py words"
+WORDS_HINT = guard_entries.hint()
 # How many word-list hits a refusal shows; the rest are counted.
 SHOWN_HITS = 5
 # The seconds the private-document scan is given: corpus-scan.py waits for a walk only in what is
