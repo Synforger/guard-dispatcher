@@ -252,7 +252,9 @@ fi
 if [ "${found}" -ne 0 ]; then
     echo ""
     echo "Personal identifiers detected. Remove or move to gitignored config."
-    echo "Which words may go where: python3 ~/.git-hooks/agent-hooks/claude-code/area-guard.py words"
+    # The table to read: started only once a word is found, so a clean scan starts no Python for it.
+    python3 "${SCRIPT_DIR}/../../_common/words_file.py" \
+        || echo "which words may go where: read your area's file among the guard's word tables (words_file.py could not run)"
     exit 1
 fi
 

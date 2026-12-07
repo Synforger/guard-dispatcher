@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # agent-hooks/claude-code/word_table.py (through `area-guard.py words`) — the table of which words
 # may go where, built from the word lists and destinations.txt, shows a session only the areas it
-# may read; a word-list refusal points at it.
+# may read; a word-list refusal points at the file of it to read (words-file.bats).
 #
 # A throwaway HOME holds a company with a client inside it and a folder outside every area; the
 # operator's list and the company's own list hold made-up words.
@@ -63,13 +63,14 @@ words() { GUARD_WORK_FOLDER="$1" run python3 "${HOOK}" words; }
     [[ "${output}" =~ nickname-zz\ +stopped\ by:\ company\;\ passes:\ outside\ every\ area,\ a\ send\ into\ client\ \(not\ a\ write\ into\ its\ folders\),\ a\ send\ into\ hub ]]
 }
 
-@test "word table: a refusal for a word the list holds names the command that prints the table" {
+@test "word table: a refusal for a word the list holds names the file of tables to read, not a command" {
     mkdir -p "${H}/out"
     printf 'a line from tarohandle\n' > "${H}/out/note.txt"
     ANON_WORDS_FILE="${H}/words/master.txt" ANON_SCAN_PATHS="${H}/out/note.txt" \
         run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
     [ "${status}" -eq 1 ]
-    [[ "${output}" == *"area-guard.py words"* ]]
+    [[ "${output}" == *"which words may go where: read ${H}/word-tables/"* ]]
+    [[ "${output}" != *"area-guard.py words"* ]]
 }
 
 @test "word table: the destinations outside with no line that it names are the ones send-scan holds" {

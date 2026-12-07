@@ -146,6 +146,7 @@ import service_reads  # noqa: E402
 import syntax_checks  # noqa: E402
 import ticket_places  # noqa: E402
 import work_reads  # noqa: E402
+import words_file  # noqa: E402
 from shell_commands import _tokens as shell_tokens, env_split, find_runs, program_of, with_inner_first  # noqa: E402
 from shell_lines import CONTINUES, with_line_breaks  # noqa: E402
 
@@ -156,6 +157,10 @@ STATE = guard_places.marks_folder()
 # The operator's approvals of forced pushes (git-hooks' force_push.py): what lets a push that rewrites
 # history through the pre-push hook. Kept like the marks: an agent that wrote it would approve its own push.
 GRANTS = force_push.grants_folder()
+# The tables of which words may go where, one per area (words_file.py): `<area>.txt` is read as a file
+# inside that area, and kept like the marks, beside them: an agent that wrote one could show itself
+# another area's words.
+WORD_TABLES = resolved(guard_places.word_tables_folder())
 # The operator's switch: while this file exists the entry guard passes every call. Installing or
 # updating the guard leaves it as it is, so switching off holds until the operator removes it.
 OFF = guard_places.setting("agent-off")
@@ -170,8 +175,6 @@ CORPUS = Path(__file__).resolve().parents[2] / "scanners/corpus/corpus-scan.py"
 HANDOFF_SCAN_SECONDS = 180
 SEND_SCAN = Path(__file__).resolve().parents[2] / "scanners/destinations/send-scan.py"
 ANON_SCAN = Path(__file__).resolve().parents[2] / "scanners/words/anon-scan.sh"
-#: The line a word-list refusal ends with: the command that prints which words may go where.
-WORDS_HINT = "which words may go where: python3 ~/.git-hooks/agent-hooks/claude-code/area-guard.py words"
 # How many word-list hits a refusal of a write shows; the rest are counted.
 SHOWN_WORD_HITS = 5
 EXEMPT = area_roles.EXEMPT
@@ -496,6 +499,13 @@ def load_carries() -> dict[str, list[str]]:
 
 
 def area_of(path: Path, areas) -> str | None:
+    """The innermost area holding path, or None. A file among WORD_TABLES lies in the area its name
+    begins with (`<area>.txt`, and `.<area>.txt.<pid>` while it is written), wherever the folder is,
+    and `_none.txt` in none: the table of an area that is gone names no area a session may read."""
+    if path.parent == WORD_TABLES:
+        if path.name == f"{words_file.NONE}.txt":
+            return None
+        return path.name.lstrip(".").partition(".txt")[0] or path.name
     for name, root in areas:
         if path == root or root in path.parents:
             return None if name == NO_AREA else name
@@ -2960,10 +2970,14 @@ def python_runs(command: str, cwd: str, depth: int = 0,
 
 def roots_under(folders: list[tuple[Path, list[str]]], areas) -> list[Path]:
     """The roots of the areas that lie inside the folders given, past the folder names each walk
-    leaves out (an area the folder itself is inside is named by the folder already)."""
+    leaves out (an area the folder itself is inside is named by the folder already), and the word
+    table of each area when the folder holds WORD_TABLES (area_of places each file there in its area)."""
+    tables = []
+    if WORD_TABLES.is_dir() and any(folder in WORD_TABLES.parents or folder == WORD_TABLES for folder, _ in folders):
+        tables = [table for table in WORD_TABLES.iterdir() if table.name != f"{words_file.NONE}.txt"]
     found = []
     for folder, excluded in folders:
-        for name, root in areas:
+        for name, root in [*areas, *((None, table) for table in tables)]:
             if name in (EXEMPT, NO_AREA) or folder not in root.parents:
                 continue
             between = root.relative_to(folder).parts
@@ -3827,7 +3841,7 @@ def area_words_refusal(tool: str, args: dict, cwd: str, areas) -> str | None:
                                               if len(hits) > SHOWN_WORD_HITS else [])
             return (f"area-guard: this call writes into {target}, in {area}, a word {area}'s readers must not "
                     f"meet ({words.name}): rewrite it" + "".join(f"\n    {hit}" for hit in shown)
-                    + f"\n  {WORDS_HINT}")
+                    + f"\n  {words_hint()}")
     finally:
         os.unlink(fh.name)
     return None
@@ -4217,11 +4231,13 @@ def has_remote(repo: Path) -> bool:
 
 
 def marks_names() -> set[str]:
-    """How a path to the folder of marks, or to the one of forced-push grants beside it, may be spelled:
-    the usual tails, and this machine's folders themselves."""
+    """How a path to the folder of marks, or to the one of forced-push grants or of word tables beside
+    it, may be spelled: the usual tails, and this machine's folders themselves."""
     return {".cache/area-guard", "state/guard/marks", str(STATE), str(real(STATE)),
             f".cache/{force_push.GRANTS_FOLDER}", f"state/guard/{force_push.GRANTS_FOLDER}",
-            str(GRANTS), str(real(GRANTS))}
+            str(GRANTS), str(real(GRANTS)),
+            f".cache/{guard_places.WORD_TABLES}", f"state/guard/{guard_places.WORD_TABLES}",
+            str(guard_places.word_tables_folder()), str(WORD_TABLES)}
 
 
 MARKS_REWRITE = "removes or rewrites the entry guard's marks"
@@ -4238,7 +4254,8 @@ def guards_reached(command: str, cwd: str) -> str | None:
     the spellings are: every Bash call is judged so, and reading the code of each file a line runs costs
     seconds for a large one."""
     written, removed, _ = named_with_folders(command, cwd, NESTED)
-    folders = {*(Path(os.path.abspath(p)) for p in (STATE, GRANTS)), real(STATE), real(GRANTS)}
+    folders = {*(Path(os.path.abspath(p)) for p in (STATE, GRANTS, guard_places.word_tables_folder())),
+               real(STATE), real(GRANTS), WORD_TABLES}
     switches = {Path(os.path.abspath(OFF)), real(OFF)}
     hooks = {real(Path.home() / ".git-hooks"), real(Path.home() / ".git-hooks" / "agent-hooks")}
     for path in [*written, *removed]:
@@ -4486,10 +4503,17 @@ def ask(argv: list[str]) -> int:
     `words`: the table of the words the word lists hold and where each may go, for the areas a
     session of `GUARD_WORK_FOLDER` may read (words_table). Exit 0.
 
+    `export-words`: write that table for each area, and for no area, into the folder of word tables
+    (export_words), where a session a word list stopped is pointed to read it. Exit 0.
+
     `reach`: the areas a session of `GUARD_WORK_FOLDER` may read inside, one name per line in name
     order; nothing when no work folder is named. Exit 0."""
     if argv[:1] == ["words"]:
-        print(words_table(), end="")
+        print(words_table(reach(load_areas())), end="")
+        return 0
+    if argv[:1] == ["export-words"]:
+        written = export_words()
+        print(f"area-guard: wrote {len(written)} word tables into {WORD_TABLES}")
         return 0
     if argv[:1] == ["reach"]:
         names = reach(load_areas()) or set()
@@ -4497,7 +4521,7 @@ def ask(argv: list[str]) -> int:
             print("\n".join(sorted(names)))
         return 0
     if len(argv) < 3 or argv[0] != "may-write" or not argv[1]:
-        print("usage: area-guard.py may-write <session_id> <path>... | reach | words", file=sys.stderr)
+        print("usage: area-guard.py may-write <session_id> <path>... | reach | words | export-words", file=sys.stderr)
         return 2
     if OFF.exists():
         return 0
@@ -4522,37 +4546,95 @@ def ask(argv: list[str]) -> int:
     return 1 if refused or kept_here else 0
 
 
-def words_table() -> str:
-    """The table of the words the machine's lists hold and where each may go (word_table), for the
-    areas a session of `GUARD_WORK_FOLDER` may read: the lists, the destination lines and the area
-    names of the others are left out."""
+class WordSettings(NamedTuple):
+    """What the tables of which words may go where are built from, read once for every table a call writes."""
+
+    named: dict[str, list[Path]]                # areas.txt's areas by name, as corpus-scan.py reads them
+    machine: list[tuple[str, str, bool]]        # the machine's own destination lines
+    lists: dict[str, list[str]]                 # each word list's patterns: master's and each area's
+    enclosing: dict[str, set[str]]              # area -> the areas whose folders hold its folders
+
+
+@functools.cache
+def word_settings() -> WordSettings:
+    """The word lists, the destination lines and the areas, as the tables read them."""
     spec = importlib.util.spec_from_file_location("send_scan", SEND_SCAN)
     send = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(send)
     corpus = corpus_module()
     named = corpus.load_areas(AREAS) if AREAS.is_file() else {}
-    visible = reach(load_areas())
-    shown = {name: roots for name, roots in named.items() if visible is None or name in visible}
     every = send.rules()
-    # rules() puts the lines each area keeps after the machine's own: those of the areas the
-    # session may read are taken again on their own.
+    # rules() puts the lines each area keeps after the machine's own: a table takes again only those
+    # of the areas it shows.
     kept_all = corpus.kept_destinations(named) if corpus.area_folders() else []
-    machine = every[:len(every) - len(kept_all)]
-    kept = corpus.kept_destinations(shown) if corpus.area_folders() else []
-    destinations = [(pattern, where) for pattern, where, _ in [*machine, *kept]
-                    if where in (word_table.OUTSIDE, word_table.BLOCK) or where in shown]
     folder = guard_places.words_folder()
     lists = {}
     if (master := guard_places.master_words()).is_file():
         lists[word_table.MASTER] = word_table.words_of(master.read_text(encoding="utf-8").splitlines())
-    for name in shown:
+    for name in named:
         if (path := folder / f"{name}.txt").is_file():
             lists[name] = word_table.words_of(path.read_text(encoding="utf-8").splitlines())
     names = sorted(set(named) - corpus.UNSCANNED)
     roots = {name: [real(root) for root in named[name]] for name in names}
     enclosing = {inner: {outer for outer in names if outer != inner and all(
         any(o == r or o in r.parents for o in roots[outer]) for r in roots[inner])} for inner in names}
-    return word_table.table(lists, destinations, names, visible, enclosing)
+    return WordSettings(named, every[:len(every) - len(kept_all)], lists, enclosing)
+
+
+def words_table(visible: set[str] | None) -> str:
+    """The table of the words the machine's lists hold and where each may go (word_table), for a
+    session that may read inside `visible` (None: every area): the lists, the destination lines and
+    the area names of the others are left out. `area-guard.py words` and the word tables
+    (export_words) both print it."""
+    settings = word_settings()
+    corpus = corpus_module()
+    shown = {name: roots for name, roots in settings.named.items() if visible is None or name in visible}
+    kept = corpus.kept_destinations(shown) if corpus.area_folders() else []
+    destinations = [(pattern, where) for pattern, where, _ in [*settings.machine, *kept]
+                    if where in (word_table.OUTSIDE, word_table.BLOCK) or where in shown]
+    lists = {name: words for name, words in settings.lists.items() if name == word_table.MASTER or name in shown}
+    names = sorted(set(settings.named) - corpus.UNSCANNED)
+    return word_table.table(lists, destinations, names, visible, settings.enclosing)
+
+
+def table_reach(name: str, areas) -> set[str]:
+    """The areas a session working anywhere inside the area `name` may read whatever folder it works
+    in: those holding each folder of the area and those around them. What a work folder's own reads
+    file names is left out, as a session elsewhere in the area does not read there."""
+    roots = [root for area, root in areas if area == name]
+    return set.intersection(*(area_roles.reach_from(root, areas, ()) for root in roots)) if roots else {name}
+
+
+def export_words() -> list[Path]:
+    """Write the word table of every area (`<area>.txt`, what a session inside it may read) and of no
+    area (`_none.txt`) into WORD_TABLES, and remove the tables of areas that are gone; the tables written."""
+    areas = load_areas()
+    WORD_TABLES.mkdir(parents=True, exist_ok=True)
+    written = []
+    for name in sorted({area for area, _ in areas} - {EXEMPT, NO_AREA}):
+        written.append(save_table(WORD_TABLES / f"{name}.txt", words_table(table_reach(name, areas))))
+    written.append(save_table(WORD_TABLES / f"{words_file.NONE}.txt", words_table(set())))
+    for old in WORD_TABLES.glob("*.txt"):
+        if old not in written:
+            old.unlink()
+    return written
+
+
+def save_table(path: Path, text: str) -> Path:
+    """Write one table whole: a reader never meets half of it."""
+    partial = path.with_name(f".{path.name}.{os.getpid()}")
+    partial.write_text(text, encoding="utf-8")
+    os.replace(partial, path)
+    return path
+
+
+def words_hint() -> str:
+    """The line a word-list refusal ends with (words_file.hint), for the area the session works in."""
+    try:
+        named = corpus_module().load_areas(AREAS) if AREAS.is_file() else {}
+    except Exception:  # noqa: BLE001 — areas that cannot be read place no session; the line names the folder
+        named = None
+    return words_file.hint(named)
 
 
 def child_guard() -> children.command.Guard:
