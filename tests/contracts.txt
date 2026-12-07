@@ -27,6 +27,7 @@
 # --- shared readers ---
 _common/guard_places.py                     | tests/_common/places.bats                                   | The guard finds its settings, marks and caches in the platform's folders, or in the standard places when there is no platform.
 _common/shell_commands.py                   | tests/_common/shell_commands.bats                           | A command line is read as the shell runs it: each simple command, past what runs it, with the quotes the shell takes away.
+_common/shell_tree.py                       | tests/_common/shell_tree.bats                               | A command line is read into the steps of its syntax tree as bash runs it, and a line with no tree is refused saying why: no shfmt, no answer in time, or not bash.
 
 # --- the agent's entry guard ---
 agent-hooks/claude-code/area-guard.py       | tests/agent-hooks/claude-code/area-guard.bats               | A session that read inside an area writes, commits, pushes and sends only where that area may go, and no session switches the guards off or around.
@@ -87,3 +88,4 @@ scripts/doctor.sh                           | tests/scripts/doctor.bats         
 scripts/install.sh                          | tests/scripts/install.bats                                  | install.sh and bootstrap-machine.sh lay the guard's links and folders on a machine, and doctor.sh finds them in place.
 scripts/self-test.sh                        | tests/scripts/self-test.bats                                | self-test.sh exits 1, naming the call form, when the checkout's entry guard raises, hangs or answers with what is not JSON, and leaves no mark.
 scripts/hook-verdicts.sh                    | tests/scripts/hook-verdicts.bats                            | `hook-verdicts.sh` prints each command's verdict under a fixed trial session id with the kind of its reason (area, records, settings) and never the reason, and stops when the guard's sentences that tell the kinds are gone.
+scripts/tree-parallel.sh                    | tests/scripts/tree-parallel.bats                            | `tree-parallel.sh` keeps each command the guard's reader and the tree reader read differently as an HMAC under the machine's key, its length and its kinds, never its text, and reads only the calls after its last run.

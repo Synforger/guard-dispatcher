@@ -15,6 +15,21 @@ runs:
       run: |
         sudo apt-get -o Acquire::Retries=5 update -q
         sudo apt-get -o Acquire::Retries=5 install -y -q bats poppler-utils
+    # shfmt (mvdan/sh) reads a command line into its syntax tree for the tree reader's tests. A pinned release,
+    # verified against its checksum: the JSON of `--to-json` changes between versions, and apt's is older.
+    - name: Install shfmt
+      shell: bash
+      env:
+        SHFMT_VERSION: v3.15.0
+        SHFMT_SHA256: f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41
+      run: |
+        case "${RUNNER_OS}-${RUNNER_ARCH}" in
+          Linux-X64) ;;
+          *) echo "::error::no pinned shfmt for a ${RUNNER_OS} ${RUNNER_ARCH} runner"; exit 1 ;;
+        esac
+        curl -fsSL --retry 5 -o /tmp/shfmt "https://github.com/mvdan/sh/releases/download/${SHFMT_VERSION}/shfmt_${SHFMT_VERSION}_linux_amd64"
+        echo "${SHFMT_SHA256}  /tmp/shfmt" | sha256sum -c -
+        sudo install -m 755 /tmp/shfmt /usr/local/bin/shfmt
     # A developer's machine always has a name for git: the global config, or else the account's
     # full name. The runner's account has neither, and tests that move HOME lose a global one, so
     # the name is set for the whole system, where any repository's own config still wins.
