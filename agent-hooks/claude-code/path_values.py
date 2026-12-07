@@ -12,6 +12,11 @@ out, the argument a call of a function of the code hands its parameter.
 Anything else -- a value only the run knows (`sys.argv`, `__file__`, what a call returns) -- composes
 to nothing, and so does a name given one such value among others. So does a path that leaves a new
 temporary folder by a `..`: the folder is not there when the code is read, so where it leads is not.
+
+What it all stands on -- the folder the code runs in, the home, the folder of temporary folders and the
+environment -- is read as the code finds it. Code that rewrites one of them (`os.chdir`, `tempfile.tempdir =`,
+`os.environ[...] =`, a function put in the place of `Path.home`) stands on another: a composition that uses
+it composes to nothing, wherever in the code the rewrite is, since the order is not followed.
 """
 
 from __future__ import annotations
@@ -19,6 +24,7 @@ from __future__ import annotations
 import ast
 import itertools
 import os
+from collections.abc import Callable
 from typing import NamedTuple
 
 #: The most paths one expression is followed to, and the most parts of the code read to get there:
@@ -43,6 +49,26 @@ SAME_ELEMENTS = frozenset({"sorted", "reversed", "list", "tuple", "set"})
 #: Methods that put more into a list than the code writes out.
 GROWING_METHODS = frozenset({"append", "extend", "insert", "add", "update"})
 
+#: The bases a composition stands on, by the call or the name whose value is the base. Rewriting one of
+#: these, or the module or class it is read off, rewrites the base.
+BASE_OF = {
+    "os.getcwd": "cwd", "pathlib.Path.cwd": "cwd",
+    "os.path.expanduser": "home", "posixpath.expanduser": "home",
+    "pathlib.Path.home": "home", "pathlib.Path.expanduser": "home",
+    "tempfile.tempdir": "tempdir", "tempfile.mkdtemp": "tempdir", "tempfile.gettempdir": "tempdir",
+    "tempfile.TemporaryDirectory": "tempdir",
+    "os.environ": "environ", "os.environ.get": "environ", "os.getenv": "environ",
+}
+#: Calls that move the folder the code runs in.
+MOVING_CALLS = frozenset({"os.chdir", "os.fchdir", "contextlib.chdir"})
+#: Calls that write the environment, and the names of its values the home and the temporary folders are read from.
+ENVIRONMENT_WRITES = frozenset({"os.environ.update", "os.environ.setdefault", "os.environ.pop",
+                                "os.environ.popitem", "os.environ.clear", "os.putenv", "os.unsetenv"})
+HOME_VARIABLES = ("HOME",)
+TEMPORARY_FOLDER_VARIABLES = ("TMPDIR", "TEMP", "TMP")
+#: Stands for every name of the environment, when the code does not tell which it writes.
+EVERY_VARIABLE = "*"
+
 Paths = frozenset[str] | None
 
 
@@ -58,9 +84,11 @@ class PathValues:
     def __init__(self, tree: ast.Module, imported: dict[str, str]) -> None:
         """`imported` gives the dotted name each name an import binds stands for."""
         self._imported = imported
+        self._rewrites = _Rewrites(tree, self.dotted)
         self._values: dict[str, list[ast.expr | Element | None]] = {}      # None: a value that cannot be told
         self._grown: set[str] = set()
         self._steps = 0
+        self._unsolved_by_rewrites = 0      # how many times a base the code rewrites made a composition give up
         self._read_assignments(tree)
         self._read_parameters(tree)
 
@@ -68,7 +96,10 @@ class PathValues:
         """The paths `node` stands for, or None when they cannot all be composed."""
         self._steps = 0
         found = self._of(node, frozenset())
-        return None if found is None or any(self._leaves_fresh_folder(path) for path in found) else found
+        if found is None or any(self._leaves_fresh_folder(path) for path in found):
+            return None
+        # A relative path is read from the folder the code runs in, which this code moves.
+        return self._given_up() if self._rewrites.cwd() and not all(os.path.isabs(path) for path in found) else found
 
     def dotted(self, node: ast.AST) -> str | None:
         """The dotted name of something read off an imported module (`osp.walk` -> `os.walk`), or None
@@ -92,8 +123,12 @@ class PathValues:
             return self._joined([node.left, node.right], following)
         if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
             # The last one is the default; what stands before it counts as far as it can be told.
+            given_up = self._unsolved_by_rewrites
             *before, default = [self._of(value, following) for value in node.values]
-            return None if default is None else default.union(*(paths for paths in before if paths is not None))
+            # A value that gave up for a rewritten base is a value the code gives: it is not the default's to cover.
+            if default is None or self._unsolved_by_rewrites != given_up:
+                return None
+            return default.union(*(paths for paths in before if paths is not None))
         if isinstance(node, ast.Subscript) and self.dotted(node.value) == "os.environ":
             return self._home() if isinstance(node.slice, ast.Constant) and node.slice.value == "HOME" else None
         if isinstance(node, ast.Call):
@@ -145,11 +180,11 @@ class PathValues:
         if name == "pathlib.Path.home":
             return self._home()
         if name in ("pathlib.Path.cwd", "os.getcwd"):
-            return frozenset({"."})
+            return self._given_up() if self._rewrites.cwd() else frozenset({"."})
         if name == "tempfile.mkdtemp":
             return self._of_fresh_folder(call, following)
         if name == "tempfile.gettempdir" and not args and not call.keywords:
-            return self._temporary_folder()
+            return self._given_up() if self._rewrites.tempdir() else self._temporary_folder()
         if name in PATH_MAKERS and not call.keywords:
             return self._joined(args, following) if args else frozenset({"."})
         if name in JOINS and args:
@@ -159,8 +194,11 @@ class PathValues:
         if name == "os.path.expanduser" and len(args) == 1:
             return self._expanded(self._of(args[0], following))
         if name in ENVIRONMENT_READS and args:
-            if isinstance(args[0], ast.Constant) and args[0].value == "HOME":
+            variable = args[0].value if isinstance(args[0], ast.Constant) and isinstance(args[0].value, str) else None
+            if variable == "HOME":
                 return self._home()
+            if self._rewrites.environment(variable):
+                return self._given_up()
             default = args[1] if len(args) > 1 else next((k.value for k in call.keywords if k.arg == "default"), None)
             return None if default is None else self._of(default, following)
         if name is None and isinstance(call.func, ast.Attribute):
@@ -191,6 +229,8 @@ class PathValues:
     def _of_fresh_folder(self, call: ast.Call, following: frozenset[str]) -> Paths:
         """The new folder a call of `tempfile.mkdtemp` / `tempfile.TemporaryDirectory` makes: in `dir`,
         and when none is given, in the temporary folder."""
+        if self._rewrites.tempdir():
+            return self._given_up()
         given: dict[str, ast.expr] = dict(zip(FRESH_FOLDER_PARAMETERS, call.args))
         for keyword in call.keywords:
             if keyword.arg is None:
@@ -231,11 +271,18 @@ class PathValues:
                           itertools.islice(itertools.product(*choices), MAX_PATHS + 1))
         return found if len(found) <= MAX_PATHS else None
 
-    def _home(self) -> frozenset[str]:
-        return frozenset({os.path.expanduser("~")})
+    def _home(self) -> Paths:
+        return self._given_up() if self._rewrites.home() else frozenset({os.path.expanduser("~")})
 
     def _expanded(self, paths: Paths) -> Paths:
+        if paths is not None and self._rewrites.home():
+            return self._given_up()
         return None if paths is None else frozenset(os.path.expanduser(path) for path in paths)
+
+    def _given_up(self) -> None:
+        """What a composition is when it stands on a base the code rewrites: nothing."""
+        self._unsolved_by_rewrites += 1
+        return None
 
     def _read_assignments(self, tree: ast.Module) -> None:
         told: set[int] = set()       # the names whose value the loop below reads
@@ -314,3 +361,86 @@ class PathValues:
             for parameter in (node.args.vararg, node.args.kwarg):
                 if parameter is not None:
                     self._values.setdefault(parameter.arg, []).append(None)
+
+
+class _Rewrites:
+    """Which of the bases a composition stands on (see BASE_OF) one tree of code rewrites: counted once,
+    from every rewrite in the tree, whether it stands before or after what it reaches."""
+
+    def __init__(self, tree: ast.Module, dotted: Callable[[ast.AST], str | None]) -> None:
+        """`dotted` gives the dotted name of what is read off an imported module."""
+        self._dotted = dotted
+        self._bases: set[str] = set()
+        self._variables: set[str] = set()      # names of the environment the code writes, or EVERY_VARIABLE
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Attribute, ast.Name, ast.Subscript)) \
+                    and isinstance(node.ctx, (ast.Store, ast.Del)):
+                self._read_target(node)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                self._replace(self._dotted(ast.Name(id=node.name, ctx=ast.Load())))
+            elif isinstance(node, ast.Call):
+                self._read_call(node)
+
+    def cwd(self) -> bool:
+        """Whether the folder the code runs in is moved, or what tells it is put another."""
+        return "cwd" in self._bases
+
+    def home(self) -> bool:
+        """Whether the home is put another way: what tells it, or `HOME` of the environment."""
+        return "home" in self._bases or self.environment(*HOME_VARIABLES)
+
+    def tempdir(self) -> bool:
+        """Whether the folder temporary folders are made in is put another way, or what makes them."""
+        return "tempdir" in self._bases or self.environment(*TEMPORARY_FOLDER_VARIABLES)
+
+    def environment(self, *names: str | None) -> bool:
+        """Whether the value of any of these names of the environment is written (None: a name that is not told)."""
+        return bool(self._variables) and (EVERY_VARIABLE in self._variables or None in names
+                                          or any(name in self._variables for name in names))
+
+    def _read_target(self, node: ast.Attribute | ast.Name | ast.Subscript) -> None:
+        """A name, an attribute or an item that is given a value or deleted."""
+        if isinstance(node, ast.Subscript):
+            if self._dotted(node.value) == "os.environ":
+                self._variables.add(self._variable(node.slice))
+            return
+        self._replace(self._dotted(node))
+
+    def _read_call(self, call: ast.Call) -> None:
+        name = self._dotted(call.func)
+        if name in MOVING_CALLS:
+            self._bases.add("cwd")
+        elif name in ENVIRONMENT_WRITES:
+            self._variables.update(self._written_variables(name, call))
+        elif isinstance(call.func, ast.Name) and call.func.id in ("setattr", "delattr") and call.args:
+            target = self._dotted(call.args[0])
+            attribute = call.args[1] if len(call.args) > 1 else None
+            if target is not None:
+                named = isinstance(attribute, ast.Constant) and isinstance(attribute.value, str)
+                self._replace(f"{target}.{attribute.value}" if named else target)
+
+    def _written_variables(self, name: str, call: ast.Call) -> set[str]:
+        """The names of the environment a call of `os.environ.update` and the like writes."""
+        if name in ("os.environ.popitem", "os.environ.clear"):
+            return {EVERY_VARIABLE}
+        if name != "os.environ.update":
+            return {self._variable(call.args[0]) if call.args else EVERY_VARIABLE}
+        written = {EVERY_VARIABLE if keyword.arg is None else keyword.arg for keyword in call.keywords}
+        if call.args:
+            given = call.args[0]
+            written |= {self._variable(key) if key is not None else EVERY_VARIABLE for key in given.keys} \
+                if isinstance(given, ast.Dict) else {EVERY_VARIABLE}
+        return written
+
+    def _variable(self, node: ast.expr) -> str:
+        """The name of the environment a node spells, or EVERY_VARIABLE."""
+        return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else EVERY_VARIABLE
+
+    def _replace(self, name: str | None) -> None:
+        """Count every base read off `name` (or off a name below it) as rewritten."""
+        for base_name, base in BASE_OF.items():
+            if name is not None and (base_name == name or base_name.startswith(name + ".")):
+                if base == "environ":
+                    self._variables.add(EVERY_VARIABLE)
+                else:
+                    self._bases.add(base)

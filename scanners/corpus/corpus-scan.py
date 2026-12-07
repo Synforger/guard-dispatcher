@@ -262,7 +262,7 @@ THIRD_PARTY_NOTICES = re.compile(r"third[-_]?party[-_]?notices(?:[-_.].*)?", re.
 VENDORED = {"vendor", "vendors", "external", "extern", "third_party", "thirdparty", "third-party", "3rdparty"}
 # Raised when the code that reads or prints a document changes, so that the kept prints of an unchanged
 # document are wrong. A change of a value that decides what a print holds is not one: PRINT_KEY has them.
-PRINT_FORMAT = 5
+PRINT_FORMAT = 6
 # Everything that decides what a kept print holds, as one word: the format and the lengths and share
 # that pick the runs. It names the folder every print is kept in and is in every document's stamp, so
 # prints made with other values (GUARD_CORPUS_RUN, GUARD_CORPUS_LATIN_RUN) are never reused, only made
@@ -998,8 +998,8 @@ def contains(roots: list[Path], path: Path) -> bool:
 
 
 def normalize(text: str) -> str:
-    """Fold width and spacing so a copy is caught however it was re-typed."""
-    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text)).strip()
+    """Fold width, case and spacing so a copy is caught however it was re-typed."""
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text)).strip().casefold()
 
 
 def digest(window: str) -> int:

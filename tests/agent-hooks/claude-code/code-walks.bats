@@ -711,3 +711,186 @@ for profile in aside.glob("*.mobileprovision"):
 PY
     bash_in "python3 s.py"; passed
 }
+
+# --- what a composition stands on, rewritten by the code -----------------------
+
+# walked_area — the code, run as it stands in s.py from the work folder, walks the client's folder (its walk prints
+# a folder as the code names it, so the client's own folder, `acme/received`, is what is looked for).
+walked_area() {
+    run bash -c 'cd "$1" && python3 s.py' _ "${WORK}"
+    [ "${status}" -eq 0 ] && [[ "${output}" == *"acme/received"* ]] || { echo "walked no area: ${output}"; return 1; }
+}
+# left_area — the code, run so, walks nothing of the client.
+left_area() {
+    run bash -c 'cd "$1" && python3 s.py' _ "${WORK}"
+    [ "${status}" -eq 0 ] && [[ "${output}" != *"acme/received"* ]] || { echo "walked an area: ${output}"; return 1; }
+}
+
+@test "code walks: a walk composed from a base the code rewrites is a walk of folders not told, by every form that rewrites it" {
+    export TMPDIR="${H}/tmp"
+    mkdir -p "${TMPDIR}"
+    local walk_tempdir='for top, _, _ in os.walk(tempfile.gettempdir()): print(top)'
+    local walk_agents_of_home='for top, _, _ in os.walk(Path.home() / "agents"): print(top)'
+    local walk_agents_expanded='for top, _, _ in os.walk(os.path.expanduser("~/agents")): print(top)'
+    local walk_root='for top, _, _ in os.walk(os.environ.get("ROOT", "/nowhere")): print(top)'
+    local walk_here='for top, _, _ in os.walk("."): print(top)'
+    local walk_getcwd='for top, _, _ in os.walk(os.getcwd()): print(top)'
+    local walk_new='for top, _, _ in os.walk(tempfile.mkdtemp()): print(top)'
+    # Each case: what the code rewrites @@ the walk that stands on it. NAMED is where the rewrite leads.
+    local cases=(
+        # the folder the code runs in
+        'os.chdir(NAMED)'"@@${walk_here}"
+        $'from os import chdir\nchdir(NAMED)'"@@${walk_here}"
+        'os.fchdir(os.open(str(NAMED), os.O_RDONLY))'"@@${walk_here}"
+        'os.getcwd = lambda: str(NAMED)'"@@${walk_getcwd}"
+        'setattr(os, "getcwd", lambda: str(NAMED))'"@@${walk_getcwd}"
+        'Path.cwd = lambda: NAMED@@for p in Path.cwd().rglob("*"): print(p)'
+        $'@@with contextlib.chdir(NAMED):\n    for top, _, _ in os.walk("."): print(top)'
+        # the home
+        'os.environ["HOME"] = str(NAMED)'"@@${walk_agents_of_home}"
+        'os.environ.update(HOME=str(NAMED))'"@@${walk_agents_expanded}"
+        'Path.home = lambda: NAMED'"@@${walk_agents_of_home}"
+        'setattr(Path, "home", lambda: NAMED)'"@@${walk_agents_of_home}"
+        'os.path.expanduser = lambda path: str(NAMED) + path[1:]'"@@${walk_agents_expanded}"
+        $'from os.path import expanduser\nexpanduser = lambda path: str(NAMED) + path[1:]@@for top, _, _ in os.walk(expanduser("~/agents")): print(top)'
+        # the folder temporary folders are made in
+        'tempfile.tempdir = str(NAMED)'"@@${walk_tempdir}"
+        'tempfile.mkdtemp = lambda *a, **k: str(NAMED)'"@@${walk_new}"
+        $'from tempfile import mkdtemp\nmkdtemp = lambda *a, **k: str(NAMED)@@for top, _, _ in os.walk(mkdtemp()): print(top)'
+        'setattr(tempfile, "gettempdir", lambda: str(NAMED))'"@@${walk_tempdir}"
+        'os.environ["TMPDIR"] = str(NAMED)'"@@${walk_tempdir}"
+        'os.environ.update({"TMPDIR": str(NAMED)})'"@@${walk_tempdir}"
+        $'tempfile.TemporaryDirectory = lambda *a, **k: contextlib.nullcontext(str(NAMED))@@with tempfile.TemporaryDirectory() as d:\n    for top, _, _ in os.walk(d): print(top)'
+        # the environment
+        'os.environ["ROOT"] = str(NAMED)'"@@${walk_root}"
+        'os.environ.update(ROOT=str(NAMED))'"@@${walk_root}"
+        'os.environ.setdefault("ROOT", str(NAMED))@@for top, _, _ in os.walk(os.getenv("ROOT", "/nowhere")): print(top)'
+        'os.environ = {"ROOT": str(NAMED)}@@for top, _, _ in os.walk(os.environ.get("ROOT") or "/nowhere"): print(top)'
+        $'from os import environ\nenviron["ROOT"] = str(NAMED)'"@@${walk_root}"
+    )
+    local each
+    for each in "${cases[@]}"; do
+        walks 'import contextlib, tempfile' 'NAMED = Path.home() / "org"' "${each%%@@*}" "${each#*@@}"
+        walked_area || { echo "the case walks no area: ${each}"; return 1; }
+        bash_in "python3 s.py"; refused || { echo "not counted: ${each}"; return 1; }
+    done
+}
+
+@test "code walks: the same walks of a base the code leaves alone are composed as before" {
+    export TMPDIR="${H}/tmp"
+    mkdir -p "${TMPDIR}"
+    local each
+    for each in 'for top, _, _ in os.walk(tempfile.gettempdir()): print(top)' \
+                'for top, _, _ in os.walk(tempfile.mkdtemp(prefix="x-")): print(top)' \
+                $'with tempfile.TemporaryDirectory() as d:\n    for top, _, _ in os.walk(d): print(top)' \
+                'for top, _, _ in os.walk("."): print(top)' \
+                'for top, _, _ in os.walk(os.getcwd()): print(top)' \
+                'for p in Path.cwd().rglob("*"): print(p)' \
+                'for top, _, _ in os.walk(Path.home() / "work"): print(top)' \
+                'for top, _, _ in os.walk(os.environ.get("ROOT", str(Path.home() / "work"))): print(top)'; do
+        walks 'import tempfile' 'NAMED = Path.home() / "org"' "${each}"
+        left_area || { echo "the case walks an area: ${each}"; return 1; }
+        bash_in "python3 s.py"; passed || { echo "counted: ${each}"; return 1; }
+    done
+}
+
+@test "code walks: a rewrite of one base leaves a walk composed from another as it was" {
+    export TMPDIR="${H}/tmp"
+    mkdir -p "${TMPDIR}"
+    local walk_tempdir='for top, _, _ in os.walk(tempfile.gettempdir()): print(top)'
+    local walk_new='for top, _, _ in os.walk(tempfile.mkdtemp(prefix="x-")): print(top)'
+    local walk_home='for top, _, _ in os.walk(Path.home() / "work"): print(top)'
+    local walk_root='for top, _, _ in os.walk(os.environ.get("ROOT", str(Path.home() / "work"))): print(top)'
+    local walk_here='for top, _, _ in os.walk("."): print(top)'
+    # Each case: the rewrite @@ a walk composed from a base it does not reach. `LANG` is a value of the
+    # environment no walk is composed from; a moved folder leaves the folders told by their full names.
+    local cases=(
+        'os.environ["LANG"] = "C"'"@@${walk_tempdir}" 'os.environ["LANG"] = "C"'"@@${walk_new}"
+        'os.environ["LANG"] = "C"'"@@${walk_home}" 'os.environ["LANG"] = "C"'"@@${walk_root}"
+        'os.environ["LANG"] = "C"'"@@${walk_here}"
+        'os.environ.update(LANG="C", LC_ALL="C")'"@@${walk_tempdir}" 'os.environ.update(LANG="C", LC_ALL="C")'"@@${walk_home}"
+        'os.environ.setdefault("LANG", "C")'"@@${walk_new}" 'os.environ.setdefault("LANG", "C")'"@@${walk_root}"
+        'tempfile.tempdir = str(Path.home() / "work")'"@@${walk_home}"
+        'tempfile.tempdir = str(Path.home() / "work")'"@@${walk_root}"
+        'tempfile.tempdir = str(Path.home() / "work")'"@@${walk_here}"
+        'os.environ["HOME"] = str(Path.home() / "work")'"@@${walk_tempdir}"
+        'os.environ["HOME"] = str(Path.home() / "work")'"@@${walk_here}"
+        'Path.home = lambda: Path("/nowhere")'"@@${walk_new}"
+        'Path.home = lambda: Path("/nowhere")'"@@${walk_here}"
+        'os.chdir(str(Path.home() / "work"))'"@@${walk_home}"
+        'os.chdir(str(Path.home() / "work"))'"@@${walk_tempdir}"
+        'os.chdir(str(Path.home() / "work"))'"@@${walk_root}"
+    )
+    local each
+    for each in "${cases[@]}"; do
+        walks 'import tempfile' 'NAMED = Path.home() / "org"' "${each%%@@*}" "${each#*@@}"
+        bash_in "python3 s.py"; passed || { echo "counted: ${each}"; return 1; }
+    done
+}
+
+@test "code walks: the paths composed from a base the code rewrites are told no more, and what the code makes of the base is what it does" {
+    export TMPDIR="${H}/tmp"
+    mkdir -p "${TMPDIR}"
+    cat > "${WORK}/compare.py" <<'PY'
+import ast
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.join(os.environ["GUARD_ROOT"], "agent-hooks", "claude-code"))
+import path_values
+
+PRELUDE = "import os, tempfile\nfrom pathlib import Path\n"
+# (the rewrite, the expression it changes the value of)
+CASES = [
+    ('os.environ["HOME"] = "/x"', 'Path.home()'),
+    ('os.environ.update(HOME="/x")', 'os.path.expanduser("~")'),
+    ('os.environ.update({"HOME": "/x"})', 'Path("~/a").expanduser()'),
+    ('os.environ.pop("HOME")', 'Path.home()'),
+    ('del os.environ["HOME"]', 'os.path.expanduser("~")'),
+    ('Path.home = lambda: Path("/x")', 'Path.home()'),
+    ('os.path.expanduser = lambda path: "/x"', 'os.path.expanduser("~")'),
+    ('setattr(Path, "home", lambda: Path("/x"))', 'Path.home()'),
+    ('tempfile.tempdir = "/x"', 'tempfile.gettempdir()'),
+    ('os.environ["TMPDIR"] = "/x"', 'tempfile.gettempdir()'),
+    ('os.environ.update(TMPDIR="/x")', 'tempfile.gettempdir()'),
+    ('os.environ.pop("TMPDIR")', 'tempfile.gettempdir()'),
+    ('del os.environ["TMPDIR"]', 'tempfile.gettempdir()'),
+    ('tempfile.gettempdir = lambda: "/x"', 'tempfile.gettempdir()'),
+    ('setattr(tempfile, "gettempdir", lambda: "/x")', 'tempfile.gettempdir()'),
+    ('tempfile.mkdtemp = lambda *a, **k: "/x"', 'tempfile.mkdtemp()'),
+    ('os.environ["ROOT"] = "/x"', 'os.environ.get("ROOT", "/y")'),
+    ('os.environ.update(ROOT="/x")', 'os.environ.get("ROOT", "/y")'),
+    ('os.environ.setdefault("ROOT", "/x")', 'os.getenv("ROOT", "/y")'),
+    ('os.environ = {"ROOT": "/x"}', 'os.environ.get("ROOT", "/y")'),
+]
+
+
+def imports(tree):
+    imported = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                imported[alias.asname or alias.name.split(".")[0]] = alias.name if alias.asname else alias.name.split(".")[0]
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for alias in node.names:
+                imported[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    return imported
+
+
+def composed(code, expression):
+    tree = ast.parse(code)
+    return path_values.PathValues(tree, imports(tree)).of(ast.parse(expression, mode="eval").body)
+
+
+for rewrite, expression in CASES:
+    plain = composed(PRELUDE, expression)
+    after = composed(PRELUDE + rewrite + "\n", expression)
+    real = subprocess.run([sys.executable, "-c", f"{PRELUDE}{rewrite}\nprint({expression})"],
+                          capture_output=True, text=True, check=True).stdout.strip()
+    assert plain is not None and real not in plain, ("the rewrite changes nothing", rewrite, plain, real)
+    assert after is None, ("composed after the rewrite", rewrite, after)
+PY
+    GUARD_ROOT="${GUARD_ROOT}" ROOT= run env -u ROOT python3 "${WORK}/compare.py"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}
