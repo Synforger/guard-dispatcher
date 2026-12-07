@@ -510,11 +510,13 @@ curl -s --request-target /pty/s/send http://127.0.0.1:8766/sessions
 http_proxy=http://127.0.0.1:8766 curl -s http://a.example/pty/s/send
 export ALL_PROXY=127.1:8766; curl -s http://a.example/pty/s/send
 wget -q -e use_proxy=yes -e http_proxy=127.0.0.1:8766 http://a.example/pty/s/send
-http --proxy=http:http://127.0.0.1:8766 GET http://a.example/pty/s/send"""
+http --proxy=http:http://127.0.0.1:8766 GET http://a.example/pty/s/send
+curl -s --connect-to ::127.0.0.1:8766 'http://a.example/{api,pty}/s/send'"""
 free = """curl -s --resolve a.example:8766:127.0.0.1 http://a.example:8766/sessions
 curl -s --resolve a.example:9999:127.0.0.1 http://a.example:9999/pty/s/send
 curl -s -x 127.0.0.1:3128 http://a.example/pty/s/send
-http_proxy=http://proxy.example:8766 curl -s http://a.example/pty/s/send"""
+http_proxy=http://proxy.example:8766 curl -s http://a.example/pty/s/send
+curl -s -g --connect-to ::127.0.0.1:8766 'http://a.example/{api,pty}/s/send'"""
 wrong = [c for c in held.splitlines() if not closed(c)] + [c for c in free.splitlines() if closed(c)]
 assert not wrong, wrong
 PY
