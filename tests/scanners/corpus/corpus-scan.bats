@@ -137,6 +137,16 @@ mk_repo_at() {
     [ "$status" -eq 1 ]
 }
 
+@test "corpus: a re-typing in other case is folded and still caught" {
+    mk_repo other
+    commit_line "THE CALIBRATION TABLE READS SEVENTEEN AT DAWN"
+    scan_last
+    [ "$status" -eq 1 ]
+    commit_line "The Calibration Table Reads Seventeen At Dawn"
+    scan_last
+    [ "$status" -eq 1 ]
+}
+
 @test "corpus: 14 copied characters of Japanese are caught, 13 pass" {
     mk_repo other
     commit_line "メモ: 三段目は夜明けに読み直すこと"
