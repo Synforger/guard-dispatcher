@@ -25,6 +25,7 @@ is read by the names it calls. Nothing here touches a file.
 from __future__ import annotations
 
 import ast
+import functools
 import os
 import re
 import warnings
@@ -85,6 +86,7 @@ class Pointed(NamedTuple):
     complete: bool = True
 
 
+@functools.lru_cache(maxsize=64)
 def walk_of(code: str) -> Walk | None:
     """What the code walks (see the module's docstring), or None when it walks nothing."""
     tree = _parsed(code)

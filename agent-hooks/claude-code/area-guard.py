@@ -133,6 +133,7 @@ import force_push  # noqa: E402
 import guard_places  # noqa: E402
 import monitor_calls  # noqa: E402
 import path_checks  # noqa: E402
+import shell_names  # noqa: E402
 import push_options  # noqa: E402
 import records  # noqa: E402
 import script_arguments  # noqa: E402
@@ -810,10 +811,15 @@ def _string_pieces(pieces: list[str]) -> list[str]:
     return [] if any("\n" in part or TEMPLATE.search(part) for part in parts) else parts
 
 
+#: How far back a string literal is looked at for its prefix (`r`, `f`, `rb`): searching all the code
+#: before it, for every string, takes time that grows with the square of the code's size.
+STRING_PREFIX_WINDOW = 8
+
+
 def _alone(code: str, m: re.Match) -> bool:
     """Whether a string literal stands for a whole path: not one piece glued to another (`H + 'x'`,
     `base / 'x'`, `'%s/x' % H`), not a template filled in when the code runs (an f-string, `{}`)."""
-    prefix = re.search(r"[A-Za-z]*$", code[:m.start()]).group(0).lower()
+    prefix = re.search(r"[A-Za-z]*$", code[max(0, m.start() - STRING_PREFIX_WINDOW):m.start()]).group(0).lower()
     body = next(g for g in (m.group(2), m.group(4), m.group(5)) if g is not None)
     if "f" in prefix or TEMPLATE.search(body):
         return False
@@ -2762,6 +2768,7 @@ def left_out(folder: str, source: Source) -> bool:
         and agent_tooling.is_committed_script(*source, guard_places.agents_folder())
 
 
+@functools.lru_cache(maxsize=None)
 def named_folders(code: str) -> list[Path]:
     """The folders Python code names standing by themselves (literals, standing), as named_paths
     reads them, what never runs left out. The file system's root is none (the `/` that joins two
@@ -2780,9 +2787,14 @@ def python_runs(command: str, cwd: str, depth: int = 0,
     Python code a command runs, following where the command stands (Standing): a file of code
     (script_files), a `-c` string, a heredoc or a here-string fed to Python, and the same inside the
     command lines and the shell code the command runs. `source` is where `command` itself was read
-    from: code written into it comes from there."""
+    from: code written into it comes from there. Names the command fixes (`$PWD`, `$(dirname "$0")`,
+    a variable it sets to such a value) are written out first (shell_names), so that a file they
+    name is read as any other."""
     if depth > NESTED:
         return
+    # `$0` is a file only for a command that is the whole text of the file it was read from.
+    script = source[0] if source is not None and source[1] == command else None
+    command = shell_names.written_out(spell_home(command), here=cwd, script=script)
     written = spell_home(in_run_order(command))
     line, fed = split_heredocs(written)
     bodies = iter([body for _, body in fed])
