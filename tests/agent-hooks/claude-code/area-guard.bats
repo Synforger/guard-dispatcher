@@ -957,6 +957,30 @@ cat ${c}/received/memo.md" "[ -d ${c} ] && cat ${c}/received/memo.md" "[ -d ${c}
     done
 }
 
+@test "area-guard: a removal passes in the marks' areas, those around them and inside an innermost mark, and not in another area" {
+    mkdir -p "${H}/org/clients/beta/x" "${COMPANY_REPO}/dist" "${CASE_REPO}/build" "${CASE_REPO}/scripts"
+    printf 'other ~/org/clients/beta\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    git -C "${CASE_REPO}" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m first
+    git -C "${CASE_REPO}" worktree add -q -b feature "${CASE}/repos/pipeline.worktrees/feature"
+    mkdir -p "${CASE}/repos/pipeline.worktrees/feature/dist"
+    # a session that read only the company removes in a client's worktree, inside its mark
+    agent Read file_path "${COMPANY_REPO}/notes.md" "${H}" s2; passed
+    bash_in "${CASE}/repos/pipeline.worktrees/feature" "rm -rf dist" s2; passed
+    bash_in "${COMPANY_REPO}" "rm -rf dist" s2; passed
+    # a session that read the client and the company removes in the company's repository, around the client
+    read_case; agent Read file_path "${COMPANY_REPO}/notes.md"; passed
+    local c
+    for c in "${COMPANY_REPO}|rm -rf dist" "${CASE_REPO}|rm -f build/x.zip" "${CASE_REPO}|rm -rf .venv-dist" \
+             "${CASE_REPO}/scripts|python3 -m py_compile x.py && rm -rf __pycache__"; do
+        bash_in "${c%%|*}" "${c#*|}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+    # another client is outside every mark, and a write to the company's repository is still refused
+    bash_in "${CASE}" "rm -rf ${H}/org/clients/beta/x"; denied
+    [[ "${output}" == *"write or remove"* ]]
+    bash_in "${COMPANY_REPO}" "echo x > dist/a.txt"; denied
+}
+
 @test "area-guard: a client reader cannot make, add to or change a tar archive where it cannot write" {
     mkdir -p "${H}/scratch"
     printf 'x\n' > "${PERSONAL}/old.tar"

@@ -3003,20 +3003,41 @@ def clone_of_worktree(place: Path) -> Path | None:
 def clone_git_refusal(command: str, cwd: str) -> str | None:
     """Why a command's git changes a deployed clone of the guard (`deployed_clones`), or None: a git that runs
     in one (`-C`, `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`, `cd`) and changes what the guard runs
-    from or what its deployment reads, or one that runs in a worktree of one and changes what the worktree
-    shares with it (clone_git.clone_git_change)."""
+    from or what its deployment reads, one that runs in a worktree of one and changes what the worktree
+    shares with it (clone_git.clone_git_change), and a push whose destination is one or a worktree of one
+    (clone_push_destination), whatever ref it writes."""
     clones = deployed_clones(str(Path.home()))
     if not clones:
         return None
-    for places, sub, rest in send_places(command, cwd)[4]:
+    for places, sub, rest, configured in send_places(command, cwd)[4]:
         folders = [real(place) for place in places]
-        if any(folder == clone or clone in folder.parents for folder in folders for clone in clones):
-            if what := clone_git.clone_git_change(sub, rest):
-                return f"git {sub} in the guard's clone (it changes {what})"
+        if any(in_guard_clone(folder) for folder in folders):
+            where, what = "the guard's clone", clone_git.clone_git_change(sub, rest, configured=configured)
         elif any(clone_of_worktree(folder) for folder in folders):
-            if what := clone_git.clone_git_change(sub, rest, worktree=True):
-                return f"git {sub} in a worktree of the guard's clone (it changes {what})"
+            where = "a worktree of the guard's clone"
+            what = clone_git.clone_git_change(sub, rest, worktree=True, configured=configured)
+        else:
+            continue
+        if what:
+            reason = what if what == clone_git.UNKNOWN_CHANGE else f"it changes {what}"
+            return f"git {sub} in {where} ({reason})"
+    for target, arguments in sends_of(command, cwd):
+        if (place := clone_push_destination(target, arguments)) is not None:
+            return f"git push into the guard's clone ({place})"
     return None
+
+
+def clone_push_destination(target: Path, arguments: list[str]) -> Path | None:
+    """The deployed clone of the guard, or the worktree of one, a push lands in, or None: its destination as
+    send_places reads it (`--dest`, a remote's name already turned into its URL) is a path or a `file://` URL
+    that leads there. A destination on a host lands in no folder of this machine."""
+    if arguments[:1] != ["--dest"] or len(arguments) < 2:
+        return None
+    written = arguments[1].removeprefix("file://")
+    if "://" in written or re.match(r"^[\w.-]+@[\w.-]+:", written):
+        return None
+    place = real(written, str(target))
+    return place if in_guard_clone(place) or clone_of_worktree(place) is not None else None
 
 
 #: An assignment of mktemp's output left unquoted (`T=$(mktemp -d)`), which splits into words at its spaces.
@@ -3077,14 +3098,15 @@ def fresh_folder(value: str, *, files_too: bool = False) -> str | None:
 @functools.lru_cache(maxsize=None)
 def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, str], ...] = ()) -> tuple[
         tuple[tuple[Path, list[str]], ...], tuple[str, ...], tuple[str, ...], tuple[tuple[Path, str, str], ...],
-        tuple[tuple[tuple[Path, ...], str, tuple[str, ...]], ...]]:
+        tuple[tuple[tuple[Path, ...], str, tuple[str, ...], bool], ...]]:
     """(every send in a command -- git commit / push, a sending gh call -- as (repository it runs
     in, arguments naming its destination for corpus-scan), the words that leave a send's folder
     to be known only as the command runs, the commits whose options switch their hooks off
     (commit_options), the pushes that force their refs (push_options) as (repository it runs in,
     the URL it sends to, the form that forces it), wherever they stand, and every git call whose folder
     can be read as (the folders it works in: where it runs, `--git-dir`, `GIT_DIR`, `GIT_WORK_TREE`; its
-    subcommand; the words after it), for what it does to a repository (clone_git_refusal)). A commit
+    subcommand; the words after it; whether a setting is given for the call, `-c` or `--config-env`), for what
+    it does to a repository (clone_git_refusal)). A commit
     stays local, so its arguments are empty.
 
     The command is read in order, following where it stands: `cd`, `pushd` / `popd` and a
@@ -3111,7 +3133,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     unread: list[str] = []
     skipping: list[str] = []
     forcing: list[tuple[Path, str, str]] = []
-    git_calls: list[tuple[tuple[Path, ...], str, tuple[str, ...]]] = []
+    git_calls: list[tuple[tuple[Path, ...], str, tuple[str, ...], bool]] = []
     # A shell script read from standard input (`bash < run.sh`): the words below drop redirections.
     for program, code, here in ran_scripts(command, cwd, fed_only=True) if depth < NESTED else []:
         if SHELL_CODE.fullmatch(program):
@@ -3257,6 +3279,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         elif name == "git":
             repo, i, place = here, 0, lost
             hooks_off = None
+            configured = False
             git_dirs: list[Path] = []
             while i < len(args) and args[i].startswith("-"):
                 flag, eq, value = args[i].partition("=")
@@ -3264,8 +3287,10 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                     value, i = (args[i + 1] if i + 1 < len(args) else ""), i + 1
                 elif flag.startswith("-c") and not flag.startswith("--") and len(flag) > 2:
                     flag, value = "-c", args[i][2:]
-                if flag in ("-c", "--config-env") and value.lower().startswith(ONE_CALL_KEYS):
-                    hooks_off = f"git {flag} {value.split('=', 1)[0]}"
+                if flag in ("-c", "--config-env"):
+                    configured = True
+                    if value.lower().startswith(ONE_CALL_KEYS):
+                        hooks_off = f"git {flag} {value.split('=', 1)[0]}"
                 if flag == "-C" and value:
                     repo, place = real(value, str(repo)), unknown(value, place)
                 elif flag == "--work-tree" and value:
@@ -3285,7 +3310,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                         git_dirs.append(real(given_to, str(here)))
                         place = unknown(given_to, place)
             if sub and not place:
-                git_calls.append(((repo, *git_dirs), sub, tuple(rest)))
+                git_calls.append(((repo, *git_dirs), sub, tuple(rest), configured))
             if sub in ("commit", "push") and hooks_off:
                 skipping.append(hooks_off)
             if sub == "commit" and commit_options.skips_hooks(rest):

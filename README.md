@@ -1034,26 +1034,35 @@ step earlier, before each tool call, from the same `areas.txt`:
   number, an option) handed to a script whose use of its words cannot be read is not taken for a file of the
   clone.
   A git that runs in the clone, wherever it is told to run (`-C`, `--git-dir`, `--work-tree`, `GIT_DIR`,
-  `GIT_WORK_TREE`, `cd`), is refused when it changes what the guard runs from or what the deployment reads:
-  the working tree, the index or HEAD (`checkout`, `switch`, `restore`, `reset`, `merge`, `pull`, `rebase`,
-  `commit`, `add`, `clean`, `stash` that writes, `apply`, `bisect`, `replace`, …); the settings, the remotes and
-  the hooks (`config` that writes, `remote add` / `set-url` / `remove` / `rename`, a file of the hooks folder of its git folder); and a
-  ref git may take `develop`, `origin/develop` or HEAD for, a tag or a branch named `develop` or
-  `origin/develop` included, since git looks those up first (`branch -f develop`, `branch -D develop`,
-  `branch -m` of the branch checked out, `update-ref` or `symbolic-ref` on one of them, a fetch whose refspec
-  writes one as `+src:dst`, `src:dst` or `tag <name>`, `worktree add -B develop`). A fetch with `-u`,
-  `--upload-pack`, `--refmap` or `--set-upstream` is refused whatever it fetches. Every other ref is made and
-  removed (`branch <name>`, `branch -D <merged branch>`, `tag <name> <commit>`, `tag -d`, `update-ref` on
-  another ref, `fetch origin pull/5/head:refs/remotes/pr/5`), and `push`, `worktree add -b` / `remove`, `gc`,
-  `prune`, `notes` and `reflog` pass, as do the shape `guard-update.sh` takes (a fetch,
-  `checkout [-q] -B develop origin/develop`, a fast-forward or reset to `origin/develop`) and every read
-  (`status`, `log`, `diff`, `show`, `rev-parse`, `ls-files`, `config --get`, `branch --list`). The 10-minute
-  catch-up runs outside the hooks. A worktree of the clone (its `.git` file leads into the clone's git
-  folder) has a working tree, an index and a HEAD of its own, and a git there changes them freely (`commit`,
-  `merge`, `reset`, `push`, `branch -D <merged branch>`); what it shares with the clone is refused there too:
-  the settings, the remotes, a ref git may take `develop` or `origin/develop` for, `replace`, `filter-branch`,
-  and a checkout that makes `develop` again or takes the branch another worktree has out. A git whose folder
-  only the run knows (`git -C "$G" …`) is not judged: the deployment script finds the clone that way.
+  `GIT_WORK_TREE`, `cd`), is judged from closed tables of subcommands: a subcommand in none of them (an
+  alias, `fast-import`, one git adds later) is refused, since the guard does not know what it changes, and so
+  is any but a reading one given a setting for the call (`-c`, `--config-env`), which may change where it
+  writes. It is refused when it changes what the guard runs from or what the deployment reads: the working
+  tree, the index or HEAD (`checkout`, `switch`, `restore`, `reset`, `merge`, `pull`, `rebase`, `commit`,
+  `add`, `clean`, `stash` that writes, `apply`, `bisect`, …), what every worktree shares (`replace`,
+  `filter-branch`, `init`); the settings, the remotes and the hooks (`config` that writes, its `set`, `unset`,
+  `edit` and the section words included, `remote add` / `set-url` / `remove` / `rename`, a file of the hooks
+  folder of its git folder); and a ref git may take `develop`, `origin/develop` or HEAD for, a tag or a
+  branch named `develop` or `origin/develop` included, since git looks those up first, and in any case of
+  letters, since a file system that does not tell `Develop` from `develop` holds them as one file
+  (`branch -f develop`, `branch -D develop`, `branch -m` of the branch checked out, `update-ref` on one of
+  them, `symbolic-ref` that writes one or points a name at one, a fetch whose refspec writes one as
+  `+src:dst`, `src:dst` or `tag <name>`, `worktree add -B develop`). A fetch with `-u`, `--upload-pack`,
+  `--refmap` or `--set-upstream` is refused whatever it fetches. A push from anywhere whose destination is the
+  clone or a worktree of it (a path, a `file://` URL, or a remote whose URL is one) is refused whatever ref it
+  writes. Every other ref is made and removed (`branch <name>`, `branch -D <merged branch>`,
+  `tag <name> <commit>`, `tag -d`, `update-ref` on another ref, `fetch origin pull/5/head:refs/remotes/pr/5`),
+  and `push`, `worktree add -b` / `remove`, `gc`, `prune`, `repack`, `notes`, `reflog` and `maintenance run`
+  pass, as do the shape `guard-update.sh` takes (a fetch, `checkout [-q] -B develop origin/develop`, a
+  fast-forward or reset to `origin/develop`) and every read (`status`, `log`, `diff`, `show`, `rev-parse`,
+  `ls-files`, `ls-remote`, `for-each-ref`, `config --get`, `config get`, `config list`, `branch --list`).
+  The 10-minute catch-up runs outside the hooks. A worktree of the clone (its `.git` file leads into the
+  clone's git folder) has a working tree, an index and a HEAD of its own, and a git there changes them freely
+  (`commit`, `merge`, `reset`, `pull`, `push`, `branch -D <merged branch>`); what it shares with the clone is
+  refused there too: the settings, the remotes, a ref git may take `develop` or `origin/develop` for (a pull's
+  refspec is read as a fetch's), `replace`, `filter-branch`, and a checkout that makes `develop` again or
+  takes the branch another worktree has out. A git whose folder only the run knows (`git -C "$G" …`) is not
+  judged: the deployment script finds the clone that way.
 - **A transcript holds what its session read.** Every session's transcript sits under the
   same folders, wherever the session worked, and holds the words of each file it read. A
   call that reads one (`Read`, `Grep`, a command that names it, or a recursive read of a

@@ -243,6 +243,49 @@ SCRIPT
     bash_in "${H}" "GUARD_CLONE=${G} bash ${H}/update.sh"; passed
 }
 
+@test "guard clone: a subcommand the guard does not know, or a setting given for the call, is refused but in a read" {
+    local c
+    for c in "git -C ${G} fast-import --quiet" "printf 'reset refs/tags/origin/develop\nfrom HEAD\n\n' | git -C ${G} fast-import" \
+             "git -C ${G} -c alias.t=tag t origin/develop HEAD" "git -C ${G} t origin/develop HEAD" \
+             "git -C ${G} -c 'remote.origin.fetch=+refs/heads/*:refs/tags/origin/*' fetch origin" \
+             "git -C ${G} --config-env=remote.origin.fetch=SPEC fetch origin" "git -C ${G} archive -o ${G}/a.tar HEAD" \
+             "git -C ${WT} fast-import --quiet"; do
+        bash_in "${H}" "${c}"
+        refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
+    done
+    bash_in "${H}" "git -C ${G} fast-import --quiet"
+    [[ "${output}" == *"the guard does not know what it changes"* ]]
+    for c in "git -C ${G} -c core.pager=cat log -1" "git -C ${G} -c color.ui=never status" \
+             "git -C ${G} config get user.name" "git -C ${G} config list" "git -C ${G} config get --all remote.origin.fetch" \
+             "git -C ${G} for-each-ref" "git -C ${G} ls-remote origin" "git -C ${G} maintenance run --task=gc"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: what a real git showed moves develop or makes origin/develop resolve elsewhere is refused" {
+    git -C "${OTHER}" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m x
+    git -C "${OTHER}" remote add guard "${G}"
+    local c
+    # a worktree's HEAD pointed at develop (a commit there moves it), and a worktree's pull into a ref the deployment reads
+    for c in "git -C ${WT} symbolic-ref HEAD refs/heads/develop" "git -C ${WT} pull origin develop:refs/tags/origin/develop" \
+             "git -C ${WT} pull --refmap=x origin develop" \
+             "git -C ${G} config edit" "git -C ${G} config set x.y 1" "git -C ${G} config unset user.name" \
+             "git -C ${G} branch -f Develop HEAD" "git -C ${G} tag ORIGIN/DEVELOP HEAD" "git -C ${G} update-ref REFS/HEADS/DEVELOP HEAD" \
+             "git -C ${OTHER} push ${G} HEAD:refs/tags/origin/develop" "git -C ${OTHER} push file://${G} HEAD:refs/tags/x" \
+             "git -C ${OTHER} push guard HEAD:refs/heads/other" "git -C ${OTHER} push ${WT} HEAD:refs/heads/x" \
+             "cd ${G} && git push . HEAD:refs/tags/origin/develop"; do
+        bash_in "${H}" "${c}"
+        refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
+    done
+    # the worktree's own pull, and a push to origin from another repository
+    for c in "git -C ${WT} pull origin develop" "git -C ${WT} pull --rebase origin develop" \
+             "git -C ${OTHER} push ${H}/pub/guard.git HEAD:refs/heads/other"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
 # deploy <path> <body> — place a file of code in the clone as the deployment would: committed and on origin/develop.
 deploy() {
     mkdir -p "$(dirname "${G}/$1")"

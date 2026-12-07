@@ -7,7 +7,9 @@ words after it, with whether it runs in the clone or in a worktree of it, and re
 In the clone, a git changes what the guard runs from when it changes the working tree, the index or HEAD, the
 settings or the remotes, or a ref git may take one of the names the deployment reads (`develop`,
 `origin/develop`, HEAD) for. A worktree has a working tree, an index and a HEAD of its own, so only the parts
-it shares with the clone count there: the settings, the remotes and those refs.
+it shares with the clone count there: the settings, the remotes and those refs. The subcommands are judged from
+closed tables: one in none of them (an alias, `fast-import`, one git adds later) is refused, since the guard
+does not know what it changes, and so is any but a reading one given a setting for the call (`-c`).
 """
 
 from __future__ import annotations
@@ -15,10 +17,24 @@ from __future__ import annotations
 import fnmatch
 from pathlib import Path
 
+#: The reason given for a subcommand in none of the tables below.
+UNKNOWN_CHANGE = "the guard does not know what it changes"
+#: Subcommands that only read the repository, whatever their words (from `git help -a`; one that may write a file,
+#: an object or a setting with some word, as `format-patch`, `archive -o`, `hash-object -w`, is not here).
+GIT_READS = frozenset({
+    "log", "status", "diff", "show", "rev-parse", "ls-files", "ls-remote", "ls-tree", "cat-file", "for-each-ref",
+    "show-ref", "describe", "blame", "annotate", "grep", "shortlog", "merge-base", "name-rev", "rev-list", "var",
+    "version", "help", "count-objects", "fsck", "verify-commit", "verify-tag", "verify-pack", "check-ignore",
+    "check-attr", "check-mailmap", "check-ref-format", "cherry", "range-diff", "whatchanged", "diff-tree",
+    "diff-index", "diff-files", "show-branch", "show-index", "get-tar-commit-id", "patch-id"})
+#: Subcommands that write, but nothing the deployment reads: what they send away, objects and their packs, the
+#: notes and the reflogs. `maintenance` passes only as `maintenance run` (its other words register settings).
+GIT_WRITES_ELSEWHERE = frozenset({"push", "gc", "prune", "notes", "reflog", "pack-refs", "repack", "prune-packed",
+                                  "commit-graph", "multi-pack-index"})
 #: What a subcommand of git changes in the working tree, the index and HEAD it runs with, whatever its words.
 GIT_CHANGES_TREE = frozenset({
     "checkout", "switch", "restore", "reset", "clean", "commit", "merge", "rebase", "cherry-pick", "revert", "am",
-    "pull", "add", "rm", "mv", "read-tree", "update-index", "checkout-index", "bisect"})
+    "add", "rm", "mv", "read-tree", "update-index", "checkout-index", "bisect"})
 #: What a subcommand of git changes that every worktree shares, whatever its words: what git hands back for a
 #: commit (`replace`), every ref at once (`filter-branch`), and the settings and hooks (`init` copies hooks in).
 GIT_CHANGES_SHARED = frozenset({"replace", "filter-branch", "init"})
@@ -57,16 +73,22 @@ FETCH_VALUED = frozenset({"--depth", "--deepen", "--shallow-since", "--shallow-e
 #: (`-u`), send the fetched refs where the words do not say (`--refmap`), or set the upstream of the branch checked
 #: out (`--set-upstream`).
 FETCH_REFUSED = frozenset({"--upload-pack", "-u", "--update-head-ok", "--refmap", "--set-upstream"})
+#: A pull's options that take a value, beside a fetch's: the merge's strategy and its options.
+PULL_VALUED = FETCH_VALUED | frozenset({"-s", "--strategy", "-X", "--strategy-option", "--cleanup"})
 WORKTREE_VALUED = frozenset({"-b", "-B", "--reason"})
 #: The options of `checkout` and `switch` that make or reset the branch they name, and the one that checks out a
 #: branch another worktree has out (where a commit then moves it).
 CHECKOUT_MAKES = frozenset({"-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan"})
 CHECKOUT_VALUED = CHECKOUT_MAKES | frozenset({"--conflict", "--pathspec-from-file"})
 CONFIG_READS = frozenset({"--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list", "--show-origin"})
+#: The first words of `git config` that name what it does (git 2.46 on): these read, the others write.
+CONFIG_READ_VERBS = frozenset({"get", "list"})
+CONFIG_WRITE_VERBS = frozenset({"set", "unset", "rename-section", "remove-section", "edit"})
 CONFIG_ELSEWHERE = frozenset({"--global", "--system"})
 
 
-def clone_git_change(sub: str, rest: tuple[str, ...], *, worktree: bool = False) -> str | None:
+def clone_git_change(sub: str, rest: tuple[str, ...], *, worktree: bool = False,
+                     configured: bool = False) -> str | None:
     """What `git <sub> <rest>` changes of what the guard runs from or what its deployment reads, or None, run in a
     deployed clone of the guard, or with `worktree` in a worktree of one.
 
@@ -76,12 +98,19 @@ def clone_git_change(sub: str, rest: tuple[str, ...], *, worktree: bool = False)
     that writes) or the remotes. The deployment's own steps (deploys) pass. In a worktree, its own working tree,
     index and HEAD are its own to change; a checkout that makes or resets a branch of DEPLOYED_REFS, or takes the
     branch another worktree has out, is still refused. Any other ref may be made and removed (`branch x`,
-    `branch -D x`, `tag t`, a fetch into `refs/remotes/pr/5`), and `push`, `worktree add -b x`/`remove`, `gc`,
-    `prune`, `notes` and `reflog` pass."""
+    `branch -D x`, `tag t`, a fetch into `refs/remotes/pr/5`), GIT_READS read and GIT_WRITES_ELSEWHERE pass. A
+    subcommand in no table changes what the guard does not know (UNKNOWN_CHANGE), and with `configured` (a
+    setting given for the call: `-c`, `--config-env`) any but GIT_READS may change what its words do not say."""
     flags = {word.partition("=")[0] for word in rest if word.startswith("-")}
     words = [word for word in rest if not word.startswith("-")]
     deployed = SHARED_DEPLOYED_REFS if worktree else DEPLOYED_REFS
+    if sub in GIT_READS:
+        return None
+    if configured:
+        return "what a setting given for this call (-c, --config-env) makes it do"
     if not worktree and deploys(sub, rest):
+        return None
+    if sub in GIT_WRITES_ELSEWHERE or (sub == "maintenance" and words[:1] == ["run"]):
         return None
     if sub in GIT_CHANGES_SHARED:
         return "what every worktree of it shares"
@@ -95,10 +124,13 @@ def clone_git_change(sub: str, rest: tuple[str, ...], *, worktree: bool = False)
     if sub == "apply":
         writes = not flags & {"--check", "--stat", "--numstat", "--summary"}
         return "its working tree or index" if writes and not worktree else None
+    if sub == "pull":
+        return fetch_change(rest, deployed, PULL_VALUED) if worktree else "its working tree, index or HEAD"
     if sub == "config":
-        if flags & CONFIG_ELSEWHERE:
+        if flags & CONFIG_ELSEWHERE or words[:1] and words[0] in CONFIG_READ_VERBS:
             return None
-        writes = bool(flags & {"-f", "--file", "-e", "--edit"}) or not flags & CONFIG_READS and (
+        writes = bool(flags & {"-f", "--file", "-e", "--edit"}) or bool(words[:1] and words[0] in CONFIG_WRITE_VERBS) \
+            or not flags & CONFIG_READS and (
             len(words) > 1 or bool(flags & {"--unset", "--unset-all", "--add", "--replace-all", "--rename-section",
                                            "--remove-section"}))
         return "its settings" if writes else None
@@ -112,7 +144,7 @@ def clone_git_change(sub: str, rest: tuple[str, ...], *, worktree: bool = False)
         return worktree_change(rest, deployed)
     if sub in ("update-ref", "symbolic-ref"):
         return named_ref_change(sub, rest, deployed)
-    return None
+    return UNKNOWN_CHANGE
 
 
 def deploys(sub: str, rest: tuple[str, ...]) -> bool:
@@ -163,8 +195,9 @@ def git_words(rest: tuple[str, ...], valued: frozenset[str]) -> tuple[dict[str, 
 
 
 def deployed_ref(ref: str, deployed: frozenset[str]) -> bool:
-    """Whether a ref written out in full, or a pattern of refs (`refs/heads/*`), reaches one of `deployed`."""
-    return any(fnmatch.fnmatchcase(each, ref) for each in deployed)
+    """Whether a ref written out in full, or a pattern of refs (`refs/heads/*`), reaches one of `deployed`. Case
+    does not count: on a file system that does not tell `Develop` from `develop`, both are one file."""
+    return any(fnmatch.fnmatchcase(each.casefold(), ref.casefold()) for each in deployed)
 
 
 def checkout_change(sub: str, rest: tuple[str, ...], deployed: frozenset[str]) -> str | None:
@@ -223,12 +256,14 @@ def fetched_into(destination: str) -> str:
     return f"refs/heads/{destination}"
 
 
-def fetch_change(rest: tuple[str, ...], deployed: frozenset[str]) -> str | None:
-    """What of the clone a `git fetch` changes that the deployment reads, or None. A fetch writes where its
-    refspecs' right sides say (`src:dst`, `+src:dst`, `tag <name>`) and FETCH_HEAD; a source alone, from
-    origin, another remote, a path or a URL, writes what the remote's own settings say, and those an agent
-    does not change in the clone. FETCH_REFUSED are refused whatever they write."""
-    options, words = git_words(rest, FETCH_VALUED)
+def fetch_change(rest: tuple[str, ...], deployed: frozenset[str],
+                 valued: frozenset[str] = FETCH_VALUED) -> str | None:
+    """What of the clone a `git fetch` (or the fetch of a `git pull`, whose options `valued` names) changes that
+    the deployment reads, or None. A fetch writes where its refspecs' right sides say (`src:dst`, `+src:dst`,
+    `tag <name>`) and FETCH_HEAD; a source alone, from origin, another remote, a path or a URL, writes what the
+    remote's own settings say, and those an agent does not change in the clone. FETCH_REFUSED are refused
+    whatever they write."""
+    options, words = git_words(rest, valued)
     if refused := sorted(options.keys() & FETCH_REFUSED):
         return f"what {refused[0]} does"
     specs = [] if options.keys() & {"--all", "--multiple", "--stdin"} else words[1:]
@@ -257,7 +292,7 @@ def worktree_change(rest: tuple[str, ...], deployed: frozenset[str]) -> str | No
     made = options.get("-B") or options.get("-b")
     if made is None and len(names) > 1:
         out = names[1].removeprefix("refs/").removeprefix("heads/")
-        return f"the ref refs/heads/{out}" if out == "develop" else None
+        return f"the ref refs/heads/{out}" if out.casefold() == "develop" else None
     made = made if made is not None else Path(names[0]).name if names else ""
     return f"the ref {ref}" if made and deployed_ref(ref := f"refs/heads/{made}", deployed) else None
 
@@ -265,9 +300,12 @@ def worktree_change(rest: tuple[str, ...], deployed: frozenset[str]) -> str | No
 def named_ref_change(sub: str, rest: tuple[str, ...], deployed: frozenset[str]) -> str | None:
     """The ref of `deployed` an `update-ref` or a `symbolic-ref` writes or deletes, as it names it (a name with
     no `refs/` is a file of the git folder, which git reads first: `update-ref develop` makes `$GIT_DIR/develop`),
-    or None; a symbolic-ref that only reads (one name, no `-d`) writes nothing."""
+    or None; a symbolic-ref that only reads (one name, no `-d`) writes nothing. A `symbolic-ref` whose value is
+    a ref of `deployed` counts as writing it too (`symbolic-ref HEAD refs/heads/develop`: a commit then moves it)."""
     options, names = git_words(rest, frozenset({"-m"}))
     if sub == "update-ref" and "--stdin" in options:
         return "the refs its standard input names"
     writes = sub == "update-ref" or len(names) > 1 or bool(options.keys() & {"-d", "--delete"})
-    return f"the ref {names[0]}" if writes and names and deployed_ref(names[0], deployed) else None
+    touched = names[:2] if sub == "symbolic-ref" else names[:1]
+    found = next((name for name in touched if deployed_ref(name, deployed)), None) if writes else None
+    return f"the ref {found}" if found else None
