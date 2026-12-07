@@ -92,3 +92,19 @@ SPLIT='args first-word-kv20 $(echo inner-word-mm47) last-word-pp93'
     run env PATH="${bare}" "$(command -v bash)" "${PARALLEL}" --if-due
     [ "$(rows run | wc -l | tr -d ' ')" -eq 1 ]
 }
+
+@test "tree-parallel: after a skipped run, the next run goes on from the last run that read" {
+    record "${HOME}/.claude/projects/p/s.jsonl" 2026-01-01T00:00:00.000Z "${SPLIT}"
+    run bash "${PARALLEL}" --since 2000-01-01T00:00:00Z
+    [ "${status}" -eq 0 ]
+    local bare="${T}/bare" tool
+    mkdir -p "${bare}"
+    for tool in python3 dirname; do ln -s "$(command -v "${tool}")" "${bare}/${tool}"; done
+    run env PATH="${bare}" "$(command -v bash)" "${PARALLEL}"
+    [ "$(rows run | jq -r '.skipped' | tail -1)" = "shfmt is not installed" ]
+    record "${HOME}/.claude/projects/p/s.jsonl" 2026-01-02T00:00:00.000Z "${HEREDOC}"
+    run bash "${PARALLEL}"
+    [ "${status}" -eq 0 ]
+    [ "$(rows run | tail -1 | jq -c '[.since, .commands, .differing]')" = '["2026-01-01T00:00:00+00:00",1,1]' ]
+    [ "$(rows difference | jq -c '.kinds' | tail -1)" = '["heredoc_end_word"]' ]
+}

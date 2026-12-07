@@ -74,10 +74,10 @@ def main(argv: list[str]) -> int:
 
     state = state_folder()
     output = state / OUTPUT_NAME
-    previous = last_run(output)
+    previous_runs = runs(output)
     started = datetime.datetime.now(datetime.timezone.utc)
-    if arguments.if_due and previous is not None and \
-            _time(previous["at"]).astimezone().date() == started.astimezone().date():
+    if arguments.if_due and previous_runs and \
+            _time(previous_runs[-1]["at"]).astimezone().date() == started.astimezone().date():
         return 0
     version = shfmt_version()
     if version is None:
@@ -85,8 +85,9 @@ def main(argv: list[str]) -> int:
         print("tree-parallel: shfmt is not installed; skipped")
         return 0
 
-    since = arguments.since or (_time(previous["until"]) if previous and previous.get("until") else None) \
-        or started - FIRST_RUN_SPAN
+    # A run that was skipped read nothing: the next one goes on from the last run that read.
+    reached = next((run["until"] for run in reversed(previous_runs) if run.get("until")), None)
+    since = arguments.since or (_time(reached) if reached else None) or started - FIRST_RUN_SPAN
     commands, until = read_commands(arguments.records or record_folders(), since)
     key = load_key(state)
     guard = importlib.import_module(GUARD_MODULE)
@@ -119,17 +120,12 @@ def record_folders() -> list[Path]:
     return sorted(folder for folder in folders if folder.is_dir())
 
 
-def last_run(output: Path) -> dict | None:
-    """The last `run` line of the output, or None when nothing ran yet."""
+def runs(output: Path) -> list[dict]:
+    """The `run` lines of the output, oldest first."""
     if not output.exists():
-        return None
-    found = None
+        return []
     with output.open(encoding="utf-8") as lines:
-        for line in lines:
-            row = json.loads(line)
-            if row.get("row") == "run":
-                found = row
-    return found
+        return [row for row in map(json.loads, lines) if row.get("row") == "run"]
 
 
 def read_commands(folders: list[Path], since: datetime.datetime) -> tuple[list[str], datetime.datetime]:
