@@ -801,23 +801,33 @@ step earlier, before each tool call, from the same `areas.txt`:
   command line is also read as one typed into Bash. Two forms of a `subprocess`
   call (`run`, `Popen`, `call`, `check_call`, `check_output`) handed its words
   as a list written out in the call run code instead of writing a file. An
-  interpreter (`sys.executable`, `python3`, `bash`, `sh`, `zsh`, by name or by
-  path) followed, past its options, by a file the code puts together as an
-  absolute path (`str(Path.home() / "a/b.py")`) runs that file, and a shell
-  given `-c <code>` sources the words after the code that `<code>` only sources
-  (`. "$1"`, `source "$1"`). Such a file is not a place the code writes: it is
-  read as the code it holds, as `python3 <file>` and `bash <file>` typed into
-  Bash are, and `<code>` is read as a command line of its own. Only a file the
-  readers can read is left out of the places the code writes: a word whose file
-  is not there, is too large or is not text, a word the code does not put
-  together as an absolute path, and a word the code uses otherwise (`> "$1"`,
-  `"$@"`, `eval`) count as before. A path made with the environment
-  (`os.environ.get(K) or X`, `os.environ.get(K, X)`, `os.getenv(K, X)`,
-  `os.environ[K]`, in `Path(...)` or not) is the one the guard's own environment
-  gives, which is the session's; a variable the command line sets (`K=v prog`,
-  `export K=v`, `env K=v`, `env -u K`, `unset K`, `env -i`) or the code sets
-  (`os.environ[K] = v`, `os.putenv`) is not known, so such a word counts as
-  before. Every other word such a
+  interpreter named by `sys.executable` or by a bare name (`python3`, `bash`,
+  `sh`, `zsh`; a path such as `/tmp/x/bash` is not one) followed, past its
+  options, by a file the code puts together as an absolute path
+  (`str(Path.home() / "a/b.py")`) runs that file, and a shell given exactly
+  `-c '. "$1"'` (optionally `&& <function>`) and the one file as `$1` only
+  sources it. Such a file is not a place the code writes: it is read as the
+  code it holds, as `python3 <file>` and `bash <file>` typed into Bash are, and
+  `<code>` is read as a command line of its own. Only a file the readers can
+  read, and no larger than 64 KB, is left out of the places the code writes.
+  The reading holds only while nothing can have changed which program a name
+  starts or where `~` is: the code assigns to no attribute of `sys`,
+  `subprocess` or `os`, changes the environment in no way (only
+  `os.environ.get(K)`, `os.environ[K]` and `K in os.environ` read it), names no
+  `eval`, `exec`, `getattr` or `sys.modules`, and gives the call no `env=`; no
+  command line around it sets `HOME`, `PATH`, `BASH_ENV`, `ENV`, `PYTHONPATH`,
+  `PYTHONHOME` or `PYTHONSTARTUP` (a script file's text is read for these
+  names; a command typed in the call, handed to a shell with `-c` or on its
+  standard input is read narrower still: a word that assigns, `export`, `.`,
+  `source`, `eval`, `env`, `read`, `printf -v`, `for`, `set -a` and `BASH_ENV=`
+  each count as setting any variable). A path made from a variable of the
+  environment (`os.environ.get(K) or X`, `os.getenv(K, X)`, `os.environ[K]`) is
+  not one the code puts together: the environment of the hook and of the shell
+  that runs the command may differ. A word whose file is not there, is too
+  large or is not text, a word the code does not put together as an absolute
+  path, a shell given another flag (`-xc`, `-lc`), other code (`. "$1"; f`,
+  `source "$1"`) or other words, and a word the code uses otherwise (`> "$1"`,
+  `"$@"`, `eval`) count as before. Every other word such a
   call is handed, a call that gives its words another way (a name, `args=`,
   `shell=True`, `executable=`) still counts as a place the code writes; so does a list that reaches the
   call through an argument of a function the code defines (`_ask([sys.executable, str(P)])`).

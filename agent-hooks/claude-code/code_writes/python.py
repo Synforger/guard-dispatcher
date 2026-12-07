@@ -325,7 +325,7 @@ class _Reader:
         self._rebound: set[str] = set()          # names something other than one def or one import binds
         self._aliases: dict[str, ast.expr] = {}  # a name one plain assignment alone binds -> what it is given
         self._resolving: set[str] = set()        # the aliases being followed, so a cycle stops
-        self._runs = ScriptRuns(self._dotted, self._values, tree, PATH_MAKERS, set_variables)
+        self._runs = ScriptRuns(self._dotted, self._values, tree, PATH_MAKERS, DYNAMIC, set_variables)
         self._read_bindings()
         self._called = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
 

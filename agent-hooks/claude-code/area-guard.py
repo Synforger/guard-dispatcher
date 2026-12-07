@@ -1888,7 +1888,7 @@ def named(command: str, cwd: str, depth: int = 0) -> tuple[list[Path], list[Path
 
 @functools.lru_cache(maxsize=None)
 def named_with_folders(command: str, cwd: str, depth: int = 0, variables: frozenset[str] = frozenset(),
-                       ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
+                       typed: bool = True) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """(paths a Bash command names as a place it writes, paths it names as removed, the orders that
     replace, empty or fill a folder: see FolderOrder).
 
@@ -1913,8 +1913,9 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, variables: frozen
 
     A call of the hook reads each command line from each folder once, and names each path once.
     `variables` are the variables the command lines around this one set; the Python code it runs is read
-    with those and the ones this line sets (command_variables)."""
-    variables = variables | command_variables.set_in(command)
+    with those and the ones this line sets (command_variables). `typed` is False for the text of a script
+    file, which that reading takes more loosely than a command typed in the call."""
+    variables = variables | command_variables.set_in(command, typed=typed)
     written_line = spell_home(in_run_order(command))
     line, fed = split_heredocs(written_line)
     commands = read_steps(line, written=written_line)
@@ -1943,7 +1944,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, variables: frozen
         if SHELL_CODE.fullmatch(tool):
             if depth >= NESTED:
                 return
-            inner = named_with_folders(code, base, depth + 1, variables)
+            inner = named_with_folders(code, base, depth + 1, variables, typed=not from_file)
             found[0].extend(inner[0])
             found[1].extend(inner[1])
             found[2].extend(inner[2])
