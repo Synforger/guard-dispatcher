@@ -5,7 +5,8 @@ The code is read as a syntax tree. What a call writes is its target: the file of
 writing mode, the receiver of a method that writes the file it names (`Path.write_text`), and
 every argument of a call this module does not know (`shutil.copy`, `subprocess.run`, a library's
 `save`), since such a call may write whatever it is given. A call known to only read or to turn
-values into other values (`os.path.relpath`, a string's methods, `Path.read_text`, `print`) has no
+values into other values (`os.path.relpath`, a string's methods, `Path.read_text`, `print`, a maker of a
+built-in type called through the type, `dict.fromkeys`, where the code binds nothing to the type's name) has no
 target: a path handed to it is text. A name is followed back to every value assigned to it (and a
 local function's parameters to the arguments of its calls), so `p = Path("a"); p.write_text(x)`
 gives the source of `p` and of `Path("a")`. Code that does not parse gives itself whole.
@@ -122,6 +123,7 @@ PURE_FUNCTIONS = frozenset({
     "frozenset", "sorted", "reversed", "enumerate", "zip", "min", "max", "sum", "any", "all", "isinstance",
     "issubclass", "abs", "round", "range", "chr", "ord", "hex", "oct", "bin", "id", "hash", "type", "iter",
     "next", "divmod", "pow", "callable", "bytes", "bytearray",
+    "dict.fromkeys", "bytes.fromhex", "bytearray.fromhex", "int.from_bytes", "float.fromhex", "str.maketrans",
     "pathlib.Path", "pathlib.PurePath", "pathlib.PosixPath", "pathlib.PurePosixPath",
     "os.getcwd", "os.listdir", "os.scandir", "os.walk", "os.stat", "os.lstat", "os.readlink", "os.getenv", "os.fspath",
     "os.fsdecode", "os.fsencode", "os.environ.get", "os.access", "os.cpu_count", "os.getpid", "sys.exit",
@@ -166,6 +168,8 @@ PURE_METHODS = frozenset({
     "as_posix", "as_uri", "owner", "is_relative_to",
     "hexdigest", "digest", "isoformat", "strftime", "timestamp",
 })
+#: The built-in types whose makers called through the type (`dict.fromkeys`) PURE_FUNCTIONS may name.
+BUILT_IN_TYPES = frozenset({"dict", "bytes", "bytearray", "int", "float", "str"})
 #: Methods that take their arguments into the receiver: the receiver holds what they name.
 GROWS = frozenset({"append", "extend", "add", "insert", "update", "setdefault", "appendleft"})
 #: The calls that make a path of the one string they are given (`Path("out.json")`).
@@ -533,13 +537,23 @@ class _Reader:
 
     def _known(self, call: ast.Call) -> bool:
         """Whether `call` is one this module knows: pure, or writing only the files it names."""
-        name = self._dotted(call.func)
+        name = self._dotted(call.func) or self._built_in_maker(call.func)
         if name is None and isinstance(call.func, ast.Attribute):
             method = call.func.attr
             return (method in _receiver_writes() or method == "open" or method in PURE_METHODS
                     or method in GROWS or method.startswith("is_"))
         return self._defined_call(call) or (name is not None and (
             name in _opens() or name in _local_writes() or name in self._functions or _pure(name)))
+
+    def _built_in_maker(self, function: ast.AST) -> str | None:
+        """The name of a method of a built-in type called through the type (`dict.fromkeys`), where the code
+        binds no value to the type's name, else None."""
+        if not (isinstance(function, ast.Attribute) and isinstance(function.value, ast.Name)
+                and function.value.id in BUILT_IN_TYPES):
+            return None
+        owner = function.value.id
+        bound = owner in self._values or owner in self._rebound or owner in self._aliases or owner in self._modules
+        return None if bound else f"{owner}.{function.attr}"
 
     def _hands_on_unknown(self) -> ast.AST | None:
         """The first part of the code that names, other than as the function of a call, something of an
@@ -810,7 +824,7 @@ class _Reader:
         """What `call` writes (see the module's docstring); with `known_writes_only`, nothing for a
         call this module does not know as one that writes."""
         args = [*call.args, *(k.value for k in call.keywords)]
-        name = self._dotted(call.func)
+        name = self._dotted(call.func) or self._built_in_maker(call.func)
         if name is None and isinstance(call.func, ast.Attribute):
             method, receiver = call.func.attr, call.func.value
             # A string's replace takes the old and the new text, a date's the parts of the date; a path's takes

@@ -823,7 +823,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   that write it, the destination of a rename) or a call the guard does not
   know (`shutil.copy`, a library's `save`), following a name
   back to the values it was given: a path handed to `os.path.relpath`, a
-  string's methods, `print` or an `open` that reads is text. A call that runs a
+  string's methods, `print`, an `open` that reads or a maker of a built-in type
+  called through the type (`dict.fromkeys`, `bytes.fromhex`, where the code
+  binds nothing to the type's name) is text. A call that runs a
   command (`subprocess.run`, `os.system`) counts what it is handed, as a program
   the guard does not know may write any path it is given, but for the program
   itself (the first word of a list) and the variables it sets (`env=`); its

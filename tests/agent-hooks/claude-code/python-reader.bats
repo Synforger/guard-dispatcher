@@ -567,6 +567,39 @@ print(later.replace(microsecond=0), str(Path(sys.argv[1])).replace("a", "b"), f"
     done
 }
 
+@test "python reader: a path handed to a maker of a built-in type called through the type is no target" {
+    script fromkeys.py 'import sys
+from pathlib import Path
+found = {}
+found.update(dict.fromkeys(Path(word) for word in sys.argv[1:]))
+print(sorted(found), bytes.fromhex("00"), bytearray.fromhex("00"), int.from_bytes(b"0", "big"), float.fromhex("1"))
+print(str.maketrans(sys.argv[1], sys.argv[1]))'
+    bash_call "python3 fromkeys.py ${TRANSCRIPT}"; passed || { echo "${output}"; return 1; }
+    # the type's name bound to what writes the path it is handed
+    script own.py 'import sys
+class dict:
+    @staticmethod
+    def fromkeys(path):
+        open(path, "w").write("x")
+dict.fromkeys(sys.argv[1])'
+    script assigned.py 'import shutil
+import sys
+dict = shutil
+dict.fromkeys(sys.argv[1])'
+    script parameter.py 'import sys
+def put(dict, path):
+    dict.fromkeys(path)
+put(object, sys.argv[1])'
+    script imported.py 'import sys
+from shutil import rmtree as dict
+dict.fromkeys(sys.argv[1])'
+    local command
+    for command in own.py assigned.py parameter.py imported.py; do
+        bash_call "python3 ${command} ${TRANSCRIPT}"
+        denied || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
 @test "python reader: code that writes through what it makes or hands on is still refused" {
     script init.py 'import sys
 class Write:

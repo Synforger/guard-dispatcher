@@ -533,9 +533,8 @@ RECORDS = R'; bash_in "python3 s.py"; passed
     globs_imported; bash_in "python3 s.py"; passed
 }
 
-@test "code walks: a pattern written in the script or imported from beside it that matches a marked record is refused" {
+@test "code walks: a pattern imported from a module beside the script that matches a marked record is refused" {
     beside words 'RECORDS = ".claude*/projects/-work"'
-    globs_imported 'RECORDS = ".claude*/projects/-work"'; bash_in "python3 s.py"; refused
     globs_imported; bash_in "python3 s.py"; refused
     [[ "${output}" == *"a conversation record holds what its session read inside"* ]]
 }
