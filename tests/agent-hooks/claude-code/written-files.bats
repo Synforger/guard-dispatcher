@@ -2,8 +2,8 @@
 # agent-hooks/claude-code/calls/line_writes.py (through calls.read, area-guard.py and outgoing.py)
 # — a file a command writes from text it holds, or copies from a source it can name, and then runs,
 # is read as the code that runs, with what the file already holds; and the code a shell is fed on
-# standard input is read as the shell's code. The last test holds a row of the program table
-# (programs/srm.toml) to the judgement the hook gives through it.
+# standard input is read as the shell's code. The last tests hold rows of the program table
+# (programs/srm.toml, gcp.toml, gmv.toml, ln.toml) to the judgement the hook gives through them.
 #
 # A throwaway HOME holds a company folder, a platform root with the tickets folder outside every
 # area, and the tool repository the session works in. Nothing a test hands the hook runs.
@@ -258,6 +258,26 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
         "echo ls | bash" \
         "cat <<'EOF' > note.md${NL}echo x >> ${PLACE}/a.jsonl${NL}EOF" \
         "bash <<'EOF' > log.txt${NL}git status${NL}EOF"
+}
+
+@test "written files: gcp, gmv, ln and ln -s put a written file under another name, and what runs is the text written" {
+    local tool
+    for tool in "cp" "gcp" "mv" "gmv" "ln" "ln -s" "ln -sf"; do
+        judged denied \
+            "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}${tool} fix.py copy.py && python3 copy.py" \
+            "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}${tool} fix.py scripts/ && python3 scripts/fix.py" \
+            "echo \"${ONE_LINE}\" > fix.py; ${tool} fix.py copy.py; python3 copy.py" || return 1
+    done
+}
+
+@test "written files: gcp, gmv, ln and ln -s of text that holds nothing harmful, or with nothing run, pass" {
+    judged passed \
+        "cat > fix.py <<'EOF'${NL}${HARMLESS_CODE}${NL}EOF${NL}gcp fix.py copy.py && python3 copy.py" \
+        "cat > fix.py <<'EOF'${NL}${HARMLESS_CODE}${NL}EOF${NL}ln -s fix.py copy.py && python3 copy.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln fix.py copy.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -s fix.py copy.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}gcp fix.py copy.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}gmv fix.py copy.py"
 }
 
 # --- a program the table names as one that removes files ---------------------------------------------
