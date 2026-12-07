@@ -775,9 +775,14 @@ step earlier, before each tool call, from the same `areas.txt`:
     sends that nowhere. Only the areas the line names: a mark it does not name
     still refuses. A push from there, a `gh` call or a message is judged as
     above, and once the repository has a remote it holds nothing of the others.
-  What a command removes is judged as what it writes, in a repository or out of
-  one: `rm`, `unlink`, `rmdir`, `shred` and the source of a `mv` are refused
-  where a write of the same place is.
+  What a command removes (`rm`, `unlink`, `rmdir`, `shred`, the source of a
+  `mv`) carries no text, in a repository or out of one: it passes where every
+  area holding the place is one of the marks, an area around one, or an area
+  inside an innermost mark (one no other mark lies inside). A session that read
+  a client and its company removes a build in the company's repository; one
+  that read only the company removes one in a client's; neither removes in
+  another client's area or the personal one, nor in a repository in no area
+  that publishes outside every area (a public one), as with a write there.
   The shell's writes are the paths a command names as written (a `>` / `>>`
   redirection, `tee`, `touch`, `truncate`, the destination of `cp` / `mv` /
   `install` / `ln`, `sed -i`, `dd of=`, the archive `tar` makes, adds to or changes (`-c`, `-r`, `-u`, `-A`,
@@ -1019,9 +1024,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   guard at work: what its code writes as it runs is not counted, as long as the file holds what the clone's
   `origin/develop` holds at the same path (git hashes the file and reads the blob; a file changed by hand there
   is read as any other code). What the command line itself writes into the clone, a redirection of that
-  program's output included, is still refused. Only a place the command tells counts here: a name holding a
-  variable the line does not set (`2> "$tmp"` after `tmp=$(mktemp)`), and a plain word (a number, an option)
-  handed to a script whose use of its words cannot be read, are not taken for files of the clone.
+  program's output included, is still refused. A name holding a variable set to `$(mktemp …)` is a new
+  temporary file or folder, not a file of the clone (`2> "$tmp"` after `tmp=$(mktemp)`), and so is a name
+  made under such a folder that does not leave it by `..`, unless the command names `TMPDIR`; any other
+  variable whose value the command does not show is read from where the command stands, as everywhere. A plain word (a
+  number, an option) handed to a script whose use of its words cannot be read is not taken for a file of the
+  clone.
   A git that runs in the clone, wherever it is told to run (`-C`, `--git-dir`, `--work-tree`, `GIT_DIR`,
   `GIT_WORK_TREE`, `cd`), is refused when it changes what the guard runs from or what the deployment reads:
   the working tree, the index or HEAD (`checkout`, `switch`, `restore`, `reset`, `merge`, `pull`, `rebase`,
@@ -1037,8 +1045,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   `prune`, `notes` and `reflog` pass, as do the shape `guard-update.sh` takes (a fetch,
   `checkout [-q] -B develop origin/develop`, a fast-forward or reset to `origin/develop`) and every read
   (`status`, `log`, `diff`, `show`, `rev-parse`, `ls-files`, `config --get`, `branch --list`). The 10-minute
-  catch-up runs outside the hooks. A git whose folder only the run knows (`git -C "$G" …`) is not judged: the
-  deployment script finds the clone that way.
+  catch-up runs outside the hooks. A worktree of the clone (its `.git` file leads into the clone's git
+  folder) has a working tree, an index and a HEAD of its own, and a git there changes them freely (`commit`,
+  `merge`, `reset`, `push`, `branch -D <merged branch>`); what it shares with the clone is refused there too:
+  the settings, the remotes, a ref git may take `develop` or `origin/develop` for, `replace`, `filter-branch`,
+  and a checkout that makes `develop` again or takes the branch another worktree has out. A git whose folder
+  only the run knows (`git -C "$G" …`) is not judged: the deployment script finds the clone that way.
 - **A transcript holds what its session read.** Every session's transcript sits under the
   same folders, wherever the session worked, and holds the words of each file it read. A
   call that reads one (`Read`, `Grep`, a command that names it, or a recursive read of a

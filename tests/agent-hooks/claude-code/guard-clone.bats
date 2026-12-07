@@ -184,13 +184,40 @@ refused_as_clone() { denied && [[ "${output}" == *"written only by the guard's o
     done
 }
 
-@test "guard clone: git in a worktree, another repository or a folder not told is not the clone's" {
+@test "guard clone: a worktree's own tree, index and HEAD, another repository and a folder not told are not the clone's" {
     local c
     for c in "git -C ${WT} commit --allow-empty -m x" "git -C ${WT} checkout -b trial" "git -C ${OTHER} commit --allow-empty -m x" \
-             "cd ${WT} && git reset --hard HEAD~0" "git -C \"\$X\" commit --allow-empty -m x"; do
+             "cd ${WT} && git reset --hard HEAD~0" "git -C ${WT} merge origin/develop" "git -C ${WT} push -u origin feature" \
+             "git -C ${WT} branch -D feature/x" "git -C ${WT} branch -m renamed" "git -C ${WT} stash" \
+             "git -C ${WT} fetch -q origin" "git -C ${G} worktree remove ${WT}" "git -C \"\$X\" commit --allow-empty -m x"; do
         bash_in "${H}" "${c}"
         if [[ "${c}" == *'$X'* ]]; then denied; else passed; fi || { echo "unexpected: ${c}: ${output}"; return 1; }
     done
+}
+
+@test "guard clone: a git in a worktree of the clone that changes what the worktree shares with it is refused" {
+    local c
+    for c in "git -C ${WT} config core.hooksPath /dev/null" "git -C ${WT} remote set-url origin /tmp/x" \
+             "git -C ${WT} branch -f develop HEAD" "git -C ${WT} branch -D develop" \
+             "git -C ${WT} update-ref refs/remotes/origin/develop HEAD" "git -C ${WT} fetch origin +other:develop" \
+             "git -C ${WT} tag origin/develop" "git -C ${WT} checkout -B develop origin/develop" \
+             "git -C ${WT} switch --ignore-other-worktrees develop" "git -C ${WT} replace HEAD HEAD~1" \
+             "cd ${WT} && git branch -f develop HEAD"; do
+        bash_in "${H}" "${c}"
+        refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: a name holding a variable set to mktemp is a new file; any other value not shown stands in the clone" {
+    bash_in "${G}" "cd ${G} && T=\$(mktemp) && echo x > \"\$T\""; passed
+    bash_in "${G}" "cd ${G} && D=\$(mktemp -d) && echo x > \"\$D/out\""; passed
+    bash_in "${G}" "cd ${G} && X=\$(echo y); echo x > \"\$X\""; refused_as_clone
+    # a name made under the new folder lies in it; one that leaves it by .. stands in the clone
+    bash_in "${G}" "cd ${G} && D=\$(mktemp -d); f=\"\$D/\${n}.yml\"; echo x > \"\$f\""; passed
+    bash_in "${G}" "cd ${G} && D=\$(mktemp -d); f=\"\$D/../../\${n}\"; echo x > \"\$f\""; refused_as_clone
+    # TMPDIR named by the command may move where mktemp makes it
+    bash_in "${G}" "cd ${G} && TMPDIR=${G} T=\$(mktemp) && echo x > \"\$T\""; refused_as_clone
+    bash_in "${G}" "cd ${G} && echo x > \"\$UNSET_NAME\""; refused_as_clone
 }
 
 @test "guard clone: a script that takes the clone as a variable is read as the deployment reads it" {
@@ -284,6 +311,14 @@ done
 checks_err="$(mktemp)"
 trap 'rm -f "${checks_err}"' EXIT
 gh pr checks "${pr}" 2>"${checks_err}" || true
+folder="$(mktemp -d)"
+files=()
+for path in a b; do
+    file="${folder}/${#files[@]}.yml"
+    gh api "repos/{owner}/{repo}/contents/${path}" > "${file}" || rm -f "${file}"
+    files+=("${file}")
+done
+rm -rf "${folder}"
 git fetch -q origin develop
 git cat-file -e "HEAD^{commit}"
 git tag v1.2.3 HEAD

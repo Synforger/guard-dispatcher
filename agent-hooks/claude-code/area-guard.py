@@ -124,6 +124,7 @@ import area_marks  # noqa: E402
 import area_roles  # noqa: E402
 import calls  # noqa: E402
 import children  # noqa: E402
+import clone_git  # noqa: E402
 import code_walks  # noqa: E402
 import code_writes  # noqa: E402
 import credentials  # noqa: E402
@@ -1922,6 +1923,7 @@ def named(command: str, cwd: str, depth: int = 0) -> tuple[list[Path], list[Path
 
 @functools.lru_cache(maxsize=None)
 def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code: bool = True,
+                       fresh_temporary: bool = False,
                        ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """(paths a Bash command names as a place it writes, paths it names as removed, the orders that
     replace, empty or fill a folder: see FolderOrder).
@@ -1938,7 +1940,9 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     before a command (`sudo`, `env`, a variable) is skipped. A file of code the command hands to
     a program (`python3 fix.py`, `bash run.sh`, `./run.sh`; calls.read) is read as that code
     written into the command; with `deployed_code` False, one of the guard's own programs as its
-    deployment placed it (deployed_program) is not read. A heredoc's body fed to anything else is not
+    deployment placed it (deployed_program) is not read. With `fresh_temporary`, a variable set to
+    `$(mktemp ...)` names a new file or folder where mktemp makes it, unless the code read names TMPDIR
+    (which may move that place); otherwise its value is not known. A heredoc's body fed to anything else is not
     read (it is text, not commands).
 
     A relative name is a file of the folder the command stands in when it reaches that word: `cd`,
@@ -1948,6 +1952,10 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
 
     A call of the hook reads each command line from each folder once, and names each path once."""
     written_line = spell_home(in_run_order(command))
+    fresh_temporary = fresh_temporary and not re.search(r"\bTMPDIR\b", command)
+    if fresh_temporary:
+        # An unquoted `T=$(mktemp -d)` splits at its spaces: quoted, it stays one assignment (as send_places reads it).
+        written_line = UNQUOTED_MKTEMP.sub(r'\1"\2"', written_line)
     line, fed = split_heredocs(written_line)
     commands = read_steps(line, written=written_line)
     written: list[tuple[str, str]] = []     # (the name as written, the folder the command stood in)
@@ -1956,6 +1964,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     found: tuple[list[Path], list[Path], list[FolderOrder]] = ([], [], [])
     standing = Standing(cwd)
     values: dict[str, str] = {}
+    fresh_places: set[str] = set()      # the new places `$(mktemp ...)` makes, with fresh_temporary
     handed: set[tuple[str, str, str, bool]] = set()
 
     def filled(word: str) -> str:
@@ -1975,7 +1984,8 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
         if SHELL_CODE.fullmatch(tool):
             if depth >= NESTED:
                 return
-            inner = named_with_folders(code, base, depth + 1, deployed_code=deployed_code)
+            inner = named_with_folders(code, base, depth + 1, deployed_code=deployed_code,
+                                       fresh_temporary=fresh_temporary)
             found[0].extend(inner[0])
             found[1].extend(inner[1])
             found[2].extend(inner[2])
@@ -1988,7 +1998,8 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
                 # code that only looks the config folders up (`glob(home / ".claude*")`) changes none of them
                 folder_orders.append((path, base, RECORDS))
             for line in code_command_lines(tool, code) if depth < NESTED else []:
-                inner = named_with_folders(line, base, depth + 1, deployed_code=deployed_code)
+                inner = named_with_folders(line, base, depth + 1, deployed_code=deployed_code,
+                                           fresh_temporary=fresh_temporary)
                 found[0].extend(inner[0])
                 found[1].extend(inner[1])
                 found[2].extend(inner[2])
@@ -2000,7 +2011,14 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
             for word in words[words[0] in DECLARES:]:
                 name, _, value = word.partition("=")
                 value = filled(value)
-                if UNKNOWN.search(value):
+                if fresh_temporary and (fresh := fresh_folder(value, files_too=True)) is not None:
+                    values[name] = fresh        # `T=$(mktemp)`: a new file or folder where mktemp makes it
+                    fresh_places.add(fresh)
+                elif fresh_temporary and not leaves_fresh_folder(value) and (place := next(
+                        (place for place in fresh_places if value.startswith(f"{place}/")), None)):
+                    # a name made under that folder (`f="$D/${n}.yml"`) lies in it, whatever the rest says
+                    values[name] = f"{place}/{FRESH_FOLDER_NAME}"
+                elif UNKNOWN.search(value):
                     values.pop(name, None)
                 else:
                     values[name] = value
@@ -2477,7 +2495,7 @@ def holds_transcripts(path: Path, reach: str) -> bool:
 
 def script_argument_orders(command: str, cwd: str, transcript: str | None, marks: set[str] | None = None,
                            depth: int = 0, *, refuses: Callable[[Path], bool] | None = None,
-                           deployed_code: bool = True, plain_guesses: bool = True,
+                           deployed_code: bool = True, plain_guesses: bool = True, fresh_temporary: bool = False,
                            ) -> tuple[list[Path], list[FolderOrder]]:
     """(the paths, the orders on a folder) a file of code the command runs writes where its arguments say,
     when one of the words handed to it names what the agent may not write: a thing `kept` judges, or
@@ -2490,7 +2508,8 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
     places a word may name to have the script read so: where a session that has read inside an area
     may not write. With `deployed_code` False, one of the guard's own programs as its deployment placed
     it (deployed_program) is not read; with `plain_guesses` False, the guess that a script writes every
-    word takes only a word that holds a `/` or names something there now, not a number or an option."""
+    word takes only a word that holds a `/` or names something there now, not a number or an option;
+    `fresh_temporary` is handed to named_with_folders."""
     paths: list[Path] = []
     orders: list[FolderOrder] = []
 
@@ -2525,14 +2544,15 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
             texts, unreadable = calls.arguments.shell_variants(source)
             wrote = False
             for text in texts:
-                written, removed, folders = named_with_folders(text, here, deployed_code=deployed_code)
+                written, removed, folders = named_with_folders(text, here, deployed_code=deployed_code,
+                                                               fresh_temporary=fresh_temporary)
                 paths += [*written, *removed]
                 orders += folders
                 wrote = wrote or bool(written or removed or folders)
                 if depth < NESTED:
                     inner_paths, inner_orders = script_argument_orders(
                         text, here, transcript, marks, depth + 1, refuses=refuses, deployed_code=deployed_code,
-                        plain_guesses=plain_guesses)
+                        plain_guesses=plain_guesses, fresh_temporary=fresh_temporary)
                     paths += inner_paths
                     orders += inner_orders
             if unreadable and wrote:
@@ -2544,7 +2564,8 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
                 paths.append(resolved)
                 orders.append(FolderOrder(resolved, written, RECORDS))
             for line in calls.arguments.python_runs(source):
-                written, removed, folders = named_with_folders(line, here, deployed_code=deployed_code)
+                written, removed, folders = named_with_folders(line, here, deployed_code=deployed_code,
+                                                               fresh_temporary=fresh_temporary)
                 paths += [*written, *removed]
                 orders += folders
         elif calls.arguments.writes_where_told(source):
@@ -2556,15 +2577,15 @@ def clone_writes_by_line(command: str, cwd: str, transcript: str | None, marks: 
     """The paths of a deployed clone of the guard a Bash command writes or removes by its own words, the code
     written into the line and the files of code it runs included, but for the guard's own programs as the
     deployment placed them (deployed_program): what one of them writes as it runs is the guard at work.
-    A place is the clone's only where the command tells it: a name that holds a variable or a substitution
-    the line does not set (`2> "$tmp"` with `tmp=$(mktemp)`) is read from where the command stands only as
-    a guess, and so is a plain word handed to a script whose use of its words cannot be read (`306`,
-    `--squash`); neither is counted here."""
-    written, removed, _ = named_with_folders(command, cwd, deployed_code=False)
+    A plain word handed to a script whose use of its words cannot be read (`306`, `--squash`) is a guess at
+    a file of the folder the command stands in, and is not counted here; a name holding a variable set to
+    `$(mktemp ...)` is a new temporary place (`2> "$tmp"` after `tmp=$(mktemp)`), unless the command
+    names TMPDIR. Any other value the command does not show is read from where the command stands."""
+    fresh = not re.search(r"\bTMPDIR\b", command)
+    written, removed, _ = named_with_folders(command, cwd, deployed_code=False, fresh_temporary=fresh)
     script_paths, _ = script_argument_orders(command, cwd, transcript, marks, deployed_code=False,
-                                             plain_guesses=False)
-    return {path for path in [*written, *removed, *script_paths]
-            if in_guard_clone(path) and not UNKNOWN.search(str(path))}
+                                             plain_guesses=False, fresh_temporary=fresh)
+    return {path for path in [*written, *removed, *script_paths] if in_guard_clone(path)}
 
 
 def kept_by(command: str, cwd: str, transcript: str | None,
@@ -2959,237 +2980,42 @@ def sends_of(command: str, cwd: str) -> list[tuple[Path, list[str]]]:
     return list(send_places(command, cwd)[0])
 
 
-#: What a subcommand of git changes in the files the guard runs from, whatever its words: the working tree, the
-#: index and HEAD, or what git hands back for a commit (`replace`, `filter-branch`, and `init`, which copies hooks in).
-GIT_CHANGES_TREE = frozenset({
-    "checkout", "switch", "restore", "reset", "clean", "commit", "merge", "rebase", "cherry-pick", "revert", "am",
-    "pull", "add", "rm", "mv", "read-tree", "update-index", "checkout-index", "bisect", "replace", "filter-branch",
-    "init"})
-#: A subcommand that only reads with these words as its first (or has none), and changes the part named with any other.
-GIT_READS_FIRST = {"stash": ({"list", "show"}, "its working tree"),
-                   "remote": ({"show", "get-url", "-v", "--verbose"}, "its remotes"),
-                   "submodule": ({"status", "summary"}, "its working tree"),
-                   "sparse-checkout": ({"list"}, "its working tree")}
-#: The names the deployment reads (guard-update.sh: `checkout -B develop origin/develop`, `log origin/develop..develop`).
-DEPLOYED_NAMES = ("develop", "origin/develop")
-#: Every ref git may take one of DEPLOYED_NAMES for, in the order it looks (`$GIT_DIR/<name>`, `refs/<name>`,
-#: `refs/tags/<name>`, `refs/heads/<name>`, `refs/remotes/<name>`, `refs/remotes/<name>/HEAD`), and HEAD: a ref
-#: written at one of them changes what the deployment checks out, as a tag named `origin/develop` would.
-DEPLOYED_REFS = frozenset({"HEAD", *(form.format(name) for name in DEPLOYED_NAMES for form in (
-    "{}", "refs/{}", "refs/tags/{}", "refs/heads/{}", "refs/remotes/{}", "refs/remotes/{}/HEAD"))})
-BRANCH_VALUED = frozenset({"-u", "--set-upstream-to", "--sort", "--format", "--contains", "--no-contains",
-                           "--merged", "--no-merged", "--points-at"})
-BRANCH_LISTS = frozenset({"-l", "--list", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at",
-                          "--show-current"})
-BRANCH_DELETES = frozenset({"-d", "-D", "--delete"})
-BRANCH_MOVES = frozenset({"-m", "-M", "--move"})
-BRANCH_COPIES = frozenset({"-c", "-C", "--copy"})
-#: What a branch keeps in the settings for itself: its upstream and its description.
-BRANCH_OWN_SETTINGS = frozenset({"-u", "--set-upstream-to", "--unset-upstream", "--edit-description"})
-TAG_VALUED = frozenset({"-m", "--message", "-F", "--file", "-u", "--local-user", "--cleanup", "--sort", "--format",
-                        "--contains", "--no-contains", "--merged", "--no-merged", "--points-at"})
-TAG_READS = frozenset({"-l", "--list", "-v", "--verify", "--contains", "--no-contains", "--merged", "--no-merged",
-                       "--points-at"})
-FETCH_VALUED = frozenset({"--depth", "--deepen", "--shallow-since", "--shallow-exclude", "-j", "--jobs",
-                          "--upload-pack", "--refmap", "--negotiation-tip", "--filter", "-o", "--server-option",
-                          "--recurse-submodules-default", "--submodule-prefix"})
-#: Options of a fetch that run a program the line does not show (`--upload-pack`), write the branch the clone
-#: has out (`-u`), send the fetched refs where the words do not say (`--refmap`), or set the upstream of the
-#: branch the clone has out (`--set-upstream`).
-FETCH_REFUSED = frozenset({"--upload-pack", "-u", "--update-head-ok", "--refmap", "--set-upstream"})
-WORKTREE_VALUED = frozenset({"-b", "-B", "--reason"})
-CONFIG_READS = frozenset({"--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list", "--show-origin"})
-CONFIG_ELSEWHERE = frozenset({"--global", "--system"})
-
-
-def git_words(rest: tuple[str, ...], valued: frozenset[str]) -> tuple[dict[str, str | None], list[str]]:
-    """({option: its value, None for one that takes none}, the operands) of a git subcommand's words. A cluster
-    of letters (`-fD`) is read letter by letter; an option in `valued` takes what follows its `=`, the rest of its
-    cluster, or the next word; `--` ends the options."""
-    options: dict[str, str | None] = {}
-    operands: list[str] = []
-    at, ended = 0, False
-    while at < len(rest):
-        word = rest[at]
-        at += 1
-        if ended or not word.startswith("-") or word == "-":
-            operands.append(word)
-        elif word == "--":
-            ended = True
-        elif word.startswith("--"):
-            name, equals, value = word.partition("=")
-            if name in valued and not equals:
-                value, at = (rest[at] if at < len(rest) else ""), at + 1
-            options[name] = value if name in valued else None
-        else:
-            for place, letter in enumerate(word[1:], 2):
-                option = f"-{letter}"
-                if option in valued:
-                    value = word[place:] or (rest[at] if at < len(rest) else "")
-                    at += not word[place:]
-                    options[option] = value
-                    break
-                options[option] = None
-    return options, operands
-
-
-def deployed_ref(ref: str) -> bool:
-    """Whether a ref written out in full, or a pattern of refs (`refs/heads/*`), reaches one of DEPLOYED_REFS."""
-    return any(fnmatch.fnmatchcase(each, ref) for each in DEPLOYED_REFS)
-
-
-def branch_change(rest: tuple[str, ...]) -> str | None:
-    """The ref of DEPLOYED_REFS a `git branch` writes, removes or sets the settings of, or None: the branch it
-    makes or forces (`branch x`, `-f x`), deletes (`-d`), moves (`-m`; one name moves the branch out, HEAD's) or
-    copies onto (`-c`), or whose upstream or description it sets; `-r` names remote-tracking branches."""
-    options, names = git_words(rest, BRANCH_VALUED)
-    if options.keys() & BRANCH_LISTS:
-        return None
-    if options.keys() & BRANCH_DELETES:
-        touched = names
-    elif options.keys() & BRANCH_MOVES:
-        touched = names if len(names) > 1 else ["HEAD", *names]
-    elif options.keys() & BRANCH_COPIES:
-        touched = names[-1:]
-    elif options.keys() & BRANCH_OWN_SETTINGS:
-        touched = names[-1:] or ["HEAD"]
-    else:
-        touched = names[:1]
-    kind = "refs/remotes/" if options.keys() & {"-r", "--remotes"} else "refs/heads/"
-    found = next((ref for name in touched if deployed_ref(ref := name if name == "HEAD" else kind + name)), None)
-    return f"the ref {found}" if found else None
-
-
-def tag_change(rest: tuple[str, ...]) -> str | None:
-    """The ref of DEPLOYED_REFS a `git tag` makes, forces or deletes (a tag named `develop` or `origin/develop`),
-    or None; listing and verifying write nothing."""
-    options, names = git_words(rest, TAG_VALUED)
-    if options.keys() & TAG_READS or not names:
-        return None
-    touched = names if options.keys() & {"-d", "--delete"} else names[:1]
-    found = next((ref for name in touched if deployed_ref(ref := f"refs/tags/{name}")), None)
-    return f"the ref {found}" if found else None
-
-
-def fetched_into(destination: str) -> str:
-    """The ref a fetch writes for the right side of a refspec, as git spells it out (`develop` is a branch)."""
-    if destination.startswith("refs/"):
-        return destination
-    if destination.startswith(("heads/", "tags/", "remotes/")):
-        return f"refs/{destination}"
-    return f"refs/heads/{destination}"
-
-
-def fetch_change(rest: tuple[str, ...]) -> str | None:
-    """What of the clone a `git fetch` changes that the deployment reads, or None. A fetch writes where its
-    refspecs' right sides say (`src:dst`, `+src:dst`, `tag <name>`) and FETCH_HEAD; a source alone, from
-    origin, another remote, a path or a URL, writes what the remote's own settings say, and those an agent
-    does not change in the clone. FETCH_REFUSED are refused whatever they write."""
-    options, words = git_words(rest, FETCH_VALUED)
-    if refused := sorted(options.keys() & FETCH_REFUSED):
-        return f"what {refused[0]} does"
-    specs = [] if options.keys() & {"--all", "--multiple", "--stdin"} else words[1:]
-    for at, spec in enumerate(specs):
-        if spec == "tag" and at + 1 < len(specs):
-            destination = f"refs/tags/{specs[at + 1]}"
-        else:
-            _, colon, right = spec.removeprefix("+").partition(":")
-            if spec.startswith("^") or not colon or not right:
-                continue
-            destination = fetched_into(right)
-        if deployed_ref(destination):
-            return f"the ref {destination}"
-    return "the refs its standard input names" if "--stdin" in options else None
-
-
-def worktree_change(rest: tuple[str, ...]) -> str | None:
-    """The branch of DEPLOYED_REFS a `git worktree add` makes, forces or checks out in a new worktree (where a
-    commit moves it), or None: `-b`/`-B <name>`, the branch `develop` named as what to check out, or with neither
-    and no `--detach`, the branch named after the new folder."""
-    if rest[:1] != ("add",):
-        return None
-    options, names = git_words(rest[1:], WORKTREE_VALUED)
-    if options.keys() & {"--detach", "-d"}:
-        return None
-    made = options.get("-B") or options.get("-b")
-    if made is None and len(names) > 1:
-        out = names[1].removeprefix("refs/").removeprefix("heads/")
-        return f"the ref refs/heads/{out}" if out == "develop" else None
-    made = made if made is not None else Path(names[0]).name if names else ""
-    return f"the ref {ref}" if made and deployed_ref(ref := f"refs/heads/{made}") else None
-
-
-def named_ref_change(sub: str, rest: tuple[str, ...]) -> str | None:
-    """The ref of DEPLOYED_REFS an `update-ref` or a `symbolic-ref` writes or deletes, as it names it (a name with
-    no `refs/` is a file of the git folder, which git reads first: `update-ref develop` makes `$GIT_DIR/develop`),
-    or None; a symbolic-ref that only reads (one name, no `-d`) writes nothing."""
-    options, names = git_words(rest, frozenset({"-m"}))
-    if sub == "update-ref" and "--stdin" in options:
-        return "the refs its standard input names"
-    writes = sub == "update-ref" or len(names) > 1 or bool(options.keys() & {"-d", "--delete"})
-    return f"the ref {names[0]}" if writes and names and deployed_ref(names[0]) else None
-
-
-def clone_git_change(sub: str, rest: tuple[str, ...]) -> str | None:
-    """What `git <sub> <rest>`, run in a deployed clone of the guard, changes of what the guard runs from or
-    what its deployment reads, or None. It changes: the working tree, the index or HEAD (GIT_CHANGES_TREE,
-    the writing forms of GIT_READS_FIRST, an `apply` that applies), a ref of DEPLOYED_REFS (`branch`, `tag`,
-    `fetch`, `worktree add`, `update-ref`, `symbolic-ref`), or the settings (`config` that writes, and hooks,
-    which are files of the clone). The deployment's own steps (deploys) change nothing it does not mean to.
-    Any other ref may be made and removed (`branch x`, `branch -D x`, `tag t`, a fetch into `refs/remotes/pr/5`),
-    and `push`, `worktree add -b x`/`remove`, `gc`, `prune`, `notes` and `reflog` pass."""
-    flags = {word.partition("=")[0] for word in rest if word.startswith("-")}
-    words = [word for word in rest if not word.startswith("-")]
-    if deploys(sub, rest):
-        return None
-    if sub in GIT_CHANGES_TREE:
-        return "its working tree, index or HEAD"
-    if sub in GIT_READS_FIRST:
-        reads, part = GIT_READS_FIRST[sub]
-        first = words[0] if words else None
-        changes = not (first in reads or flags & reads) and (first is not None or sub == "stash")
-        return part if changes else None
-    if sub == "apply":
-        return None if flags & {"--check", "--stat", "--numstat", "--summary"} else "its working tree or index"
-    if sub == "config":
-        if flags & CONFIG_ELSEWHERE:
+def clone_of_worktree(place: Path) -> Path | None:
+    """The deployed clone of the guard a folder lies in a worktree of, or None: the `.git` file at the top of
+    the worktree leads into the clone's `.git/worktrees` (a worktree shares the clone's refs and settings)."""
+    clones = deployed_clones(str(Path.home()))
+    for folder in (place, *place.parents):
+        marker = folder / ".git"
+        if marker.is_dir():
             return None
-        writes = bool(flags & {"-f", "--file", "-e", "--edit"}) or not flags & CONFIG_READS and (
-            len(words) > 1 or bool(flags & {"--unset", "--unset-all", "--add", "--replace-all", "--rename-section",
-                                           "--remove-section"}))
-        return "its settings" if writes else None
-    ref = {"branch": branch_change, "tag": tag_change, "fetch": fetch_change, "worktree": worktree_change}.get(
-        sub, functools.partial(named_ref_change, sub) if sub in ("update-ref", "symbolic-ref") else None)
-    return ref(rest) if ref is not None else None
-
-
-def deploys(sub: str, rest: tuple[str, ...]) -> bool:
-    """Whether `git <sub> <rest>` is the shape the guard's deployment (`guard-update.sh`) takes a clone to
-    develop with: `checkout [-q] -B develop origin/develop`, and the fast-forward or reset to `origin/develop`.
-    Any other branch or commit for the checkout, the reset and the merge is not."""
-    flags = [word for word in rest if word.startswith("-")]
-    words = [word for word in rest if not word.startswith("-")]
-    quiet = {"-q", "--quiet"}
-    if sub == "checkout":
-        return tuple(word for word in rest if word not in quiet) == ("-B", "develop", "origin/develop")
-    if sub == "reset":
-        return set(flags) <= quiet | {"--hard"} and words == ["origin/develop"]
-    if sub == "merge":
-        return set(flags) <= quiet | {"--ff-only"} and "--ff-only" in flags and words == ["origin/develop"]
-    return False
+        if marker.is_file():
+            try:
+                text = marker.read_text(errors="replace")
+            except OSError:
+                return None
+            if not text.startswith("gitdir:"):
+                return None
+            gitdir = real(text.partition(":")[2].strip(), str(folder))
+            return next((clone for clone in clones if real(clone / ".git" / "worktrees") in gitdir.parents), None)
+    return None
 
 
 def clone_git_refusal(command: str, cwd: str) -> str | None:
     """Why a command's git changes a deployed clone of the guard (`deployed_clones`), or None: a git that runs
     in one (`-C`, `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`, `cd`) and changes what the guard runs
-    from or what its deployment reads (clone_git_change)."""
+    from or what its deployment reads, or one that runs in a worktree of one and changes what the worktree
+    shares with it (clone_git.clone_git_change)."""
     clones = deployed_clones(str(Path.home()))
     if not clones:
         return None
     for places, sub, rest in send_places(command, cwd)[4]:
-        in_clone = any(real(place) == clone or clone in real(place).parents for place in places for clone in clones)
-        if in_clone and (what := clone_git_change(sub, rest)):
-            return f"git {sub} in the guard's clone (it changes {what})"
+        folders = [real(place) for place in places]
+        if any(folder == clone or clone in folder.parents for folder in folders for clone in clones):
+            if what := clone_git.clone_git_change(sub, rest):
+                return f"git {sub} in the guard's clone (it changes {what})"
+        elif any(clone_of_worktree(folder) for folder in folders):
+            if what := clone_git.clone_git_change(sub, rest, worktree=True):
+                return f"git {sub} in a worktree of the guard's clone (it changes {what})"
     return None
 
 
@@ -3212,10 +3038,11 @@ def leaves_fresh_folder(path: str) -> bool:
     return ".." in names[at + 1:]
 
 
-def fresh_folder(value: str) -> str | None:
+def fresh_folder(value: str, *, files_too: bool = False) -> str | None:
     """The folder a variable set to `$(mktemp -d ...)` names, as a path in the folder mktemp makes it in
     (the template's folder, `-p`/`--tmpdir`, else `$TMPDIR`), or None when the value is not that. The
-    folder is new: no remote, nothing in it but what the command puts there."""
+    folder is new: no remote, nothing in it but what the command puts there. With `files_too`, the file
+    a `$(mktemp ...)` with no `-d` makes is named the same way."""
     m = MKTEMP_WORD.fullmatch(value.strip())
     if not m:
         return None
@@ -3223,7 +3050,8 @@ def fresh_folder(value: str) -> str | None:
         words = shlex.split(m.group(1) or m.group(2))[1:]
     except ValueError:
         return None
-    if not {"-d", "--directory"} & set(words) and not any(re.fullmatch(r"-[A-Za-z]*d[A-Za-z]*", w) for w in words):
+    if not files_too and not {"-d", "--directory"} & set(words) \
+            and not any(re.fullmatch(r"-[A-Za-z]*d[A-Za-z]*", w) for w in words):
         return None
     parent = os.environ.get("TMPDIR") or "/tmp"
     templates: list[str] = []
@@ -4162,6 +3990,24 @@ def may_write(target: Path, marks: set[str], areas) -> bool:
     return area_of(target, areas) is not None or not publishes_outside(target, areas)   # in an area, or the exempt notes
 
 
+def may_remove(target: Path, marks: set[str], areas) -> bool:
+    """A marked session may remove a file where every area holding it is one of its marks, an area around one
+    (the company around its client), or an area inside one of its innermost marks (a mark no other of its marks
+    lies inside: a session that read only the company removes in a client's folder, one that read a client and
+    its company does not in another client's). What is removed carries no text, so a repository in an area is
+    judged as a folder; one in no area is refused where it publishes outside every area, as a write there is,
+    and a folder in no area passes."""
+    if area_of(target, areas) == EXEMPT:
+        return True
+    root = repo_root(target)
+    if root is not None and area_of(target, areas) is None and publishes_outside(target, areas):
+        return False
+    held = {n for n, _ in areas if n not in (EXEMPT, NO_AREA) and inside(target, n, areas)}
+    innermost_marks = {m for m in marks if not any(outer(m, other, areas) for other in marks)}
+    return all(h in marks or any(outer(h, m, areas) for m in marks) or any(outer(m, h, areas) for m in innermost_marks)
+               for h in held)
+
+
 BYPASS_ENV = re.compile(r"(?<![\w-])(GH_GUARD_SKIP|GUARD_[A-Z_]+|ANON_WORDS_FILE|HUSKY"
                         r"|GIT_CONFIG_(?:PARAMETERS|COUNT|KEY_\d+|VALUE_\d+|GLOBAL|SYSTEM|NOSYSTEM))=")
 # A repository's own hooks run only where the machine trusts them (`guard.localHooks`, `guard.hookOwners`):
@@ -4969,12 +4815,17 @@ def main() -> int:
             return not may_write(path, marks, areas)
 
         argument_writes = script_argument_orders(command, cwd, None, marks, refuses=refuses)[0] if marks else []
-        # What the command removes (`rm`, `unlink`, `rmdir`, `shred`, the source of `mv`) is judged as what it writes.
         written, removed = named(command, cwd) if marks else ([], [])
-        for target in [*written, *removed, *argument_writes]:
+        for target in [*written, *argument_writes]:
             if not may_write(target, marks, areas):
                 deny(f"area-guard: this session has read inside {', '.join(sorted(marks))}, so it cannot "
                      f"write {target} (areas: {AREAS}). Do it in another session{handoff_unset_note()}")
+                return 0
+        # What the command removes (`rm`, `unlink`, `rmdir`, `shred`, the source of `mv`) carries no text.
+        for target in removed:
+            if not may_remove(target, marks, areas):
+                deny(f"area-guard: this session has read inside {', '.join(sorted(marks))}, so it cannot "
+                     f"write or remove {target}, which lies in another area (areas: {AREAS}). Do it in another session")
                 return 0
         for target, dest_args in sends_of(command, cwd) if marks else []:
             if area_of(target, areas) == EXEMPT:
