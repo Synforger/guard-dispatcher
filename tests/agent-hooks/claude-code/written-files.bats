@@ -2,7 +2,8 @@
 # agent-hooks/claude-code/calls/line_writes.py (through calls.read, area-guard.py and outgoing.py)
 # — a file a command writes from text it holds, or copies from a source it can name, and then runs,
 # is read as the code that runs, with what the file already holds; and the code a shell is fed on
-# standard input is read as the shell's code.
+# standard input is read as the shell's code. The last test holds a row of the program table
+# (programs/srm.toml) to the judgement the hook gives through it.
 #
 # A throwaway HOME holds a company folder, a platform root with the tickets folder outside every
 # area, and the tool repository the session works in. Nothing a test hands the hook runs.
@@ -257,4 +258,19 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
         "echo ls | bash" \
         "cat <<'EOF' > note.md${NL}echo x >> ${PLACE}/a.jsonl${NL}EOF" \
         "bash <<'EOF' > log.txt${NL}git status${NL}EOF"
+}
+
+# --- a program the table names as one that removes files ---------------------------------------------
+
+@test "written files: srm takes away what rm does, by every operand it is given" {
+    mkdir -p "${H}/.claude/projects"
+    : > "${PLACE}/a.jsonl"
+    judged denied \
+        "rm ${PLACE}/a.jsonl" \
+        "srm ${PLACE}/a.jsonl" \
+        "srm -f ${PLACE}/a.jsonl" \
+        "srm scripts/fix.py ${PLACE}/a.jsonl" \
+        "rm -rf ~/.claude/projects" \
+        "srm -rf ~/.claude/projects"
+    judged passed "srm -rf scripts" "srm scripts/fix.py"
 }
