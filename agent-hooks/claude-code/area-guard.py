@@ -2270,9 +2270,31 @@ def holds_openings(path: Path) -> bool:
     return str(path).casefold() in above
 
 
+CLONE_WHY = "the guard's clone is written only by the guard's own deployment (guard-update.sh)"
+
+
+@functools.lru_cache(maxsize=None)
+def deployed_clones(home: str) -> tuple[Path, ...]:
+    """The clones of the guard this machine runs from: the folder over where the home's `~/.git-hooks/scripts`
+    leads (the link the guard's bootstrap makes, as the deployment's `guard-update.sh` finds the clone).
+    A worktree of the guard is a folder of its own and is not one of them."""
+    try:
+        return (Path(home, ".git-hooks/scripts").resolve(strict=True).parent,)
+    except OSError:
+        return ()
+
+
+def in_guard_clone(path: Path) -> bool:
+    """Whether a path is a deployed clone of the guard, or lies inside one."""
+    path = real(path)
+    return any(clone == path or clone in path.parents for clone in deployed_clones(str(Path.home())))
+
+
 def kept(path: Path, transcript: str | None, marks: set[str] | None = None) -> tuple[str, str] | None:
     """(what a path is, why the agent may not write it), or None. `marks` = the areas the session
     has read inside, this call included (None: not known, and no grant applies)."""
+    if in_guard_clone(path):
+        return "the guard's clone", CLONE_WHY
     if in_settings(path):
         if marks is not None and granted(path, marks):
             if only_takes_openings(path):
@@ -2812,6 +2834,82 @@ def sends_of(command: str, cwd: str) -> list[tuple[Path, list[str]]]:
     return list(send_places(command, cwd)[0])
 
 
+#: What `git <subcommand>` does to a repository's working tree, index, refs or settings, whatever its words.
+GIT_CHANGES = frozenset({
+    "checkout", "switch", "restore", "reset", "clean", "commit", "merge", "rebase", "cherry-pick", "revert", "am",
+    "pull", "fetch", "add", "rm", "mv", "update-ref", "symbolic-ref", "update-index", "read-tree",
+    "checkout-index", "replace", "filter-branch", "pack-refs"})
+#: A subcommand that only reads with these words as its first (or has none), and changes with any other.
+GIT_READS_FIRST = {"stash": {"list", "show"}, "remote": {"show", "get-url", "-v", "--verbose"},
+                   "reflog": {"show", "exists"}, "notes": {"list", "show"}, "submodule": {"status", "summary"},
+                   "sparse-checkout": {"list"}}
+BRANCH_CHANGES = frozenset({"-d", "-D", "--delete", "-m", "-M", "--move", "-c", "-C", "--copy", "-u", "-f", "--force",
+                            "--set-upstream-to", "--unset-upstream", "--edit-description", "-t", "--track"})
+BRANCH_LISTS = frozenset({"-l", "--list", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at"})
+TAG_CHANGES = frozenset({"-d", "--delete", "-a", "--annotate", "-s", "--sign", "-u", "-f", "--force", "-m", "-F"})
+CONFIG_READS = frozenset({"--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list", "--show-origin"})
+CONFIG_ELSEWHERE = frozenset({"--global", "--system"})
+
+
+def changes_a_repository(sub: str, rest: tuple[str, ...]) -> bool:
+    """Whether `git <sub> <rest>` changes the working tree, the index, a ref or a setting of the repository it
+    runs in; reading (`status`, `log`, `diff`, `show`, `rev-parse`, `ls-files`, `config --get`, `branch --list`)
+    does not."""
+    flags = {word.partition("=")[0] for word in rest if word.startswith("-")}
+    words = [word for word in rest if not word.startswith("-")]
+    if sub in GIT_CHANGES:
+        return True
+    if sub in GIT_READS_FIRST:
+        first = words[0] if words else None
+        return not (first in GIT_READS_FIRST[sub] or flags & GIT_READS_FIRST[sub]) and (first is not None or sub == "stash")
+    if sub == "branch":
+        return bool(flags & BRANCH_CHANGES) or (bool(words) and not flags & BRANCH_LISTS)
+    if sub == "tag":
+        return bool(flags & TAG_CHANGES) or (bool(words) and not flags & {"-l", "--list"})
+    if sub == "config":
+        if flags & CONFIG_ELSEWHERE:
+            return False
+        return bool(flags & {"-f", "--file", "-e", "--edit"}) or not flags & CONFIG_READS and (
+            len(words) > 1 or bool(flags & {"--unset", "--unset-all", "--add", "--replace-all", "--rename-section",
+                                           "--remove-section"}))
+    if sub == "apply":
+        return not flags & {"--check", "--stat", "--numstat", "--summary"}
+    return False
+
+
+def deploys(sub: str, rest: tuple[str, ...]) -> bool:
+    """Whether `git <sub> <rest>` is the shape the guard's deployment (`guard-update.sh`) takes a clone to
+    develop with: `fetch [-q] origin [develop]`, `checkout [-q] -B develop origin/develop`, and the
+    fast-forward or reset to `origin/develop`. A source named for a fetch (a path, a URL), a refspec, and
+    any other branch or commit are not."""
+    flags = [word for word in rest if word.startswith("-")]
+    words = [word for word in rest if not word.startswith("-")]
+    quiet = {"-q", "--quiet"}
+    if sub == "fetch":
+        return set(flags) <= quiet and words[:1] == ["origin"] and words[1:] in ([], ["develop"])
+    if sub == "checkout":
+        return tuple(word for word in rest if word not in quiet) == ("-B", "develop", "origin/develop")
+    if sub == "reset":
+        return set(flags) <= quiet | {"--hard"} and words == ["origin/develop"]
+    if sub == "merge":
+        return set(flags) <= quiet | {"--ff-only"} and "--ff-only" in flags and words == ["origin/develop"]
+    return False
+
+
+def clone_git_refusal(command: str, cwd: str) -> str | None:
+    """Why a command's git changes a deployed clone of the guard (`deployed_clones`), or None: a git that runs
+    in one (`-C`, `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`, `cd`), changes its tree, index, refs or
+    settings (changes_a_repository), and is not the deployment's own (deploys)."""
+    clones = deployed_clones(str(Path.home()))
+    if not clones:
+        return None
+    for places, sub, rest in send_places(command, cwd)[4]:
+        in_clone = any(real(place) == clone or clone in real(place).parents for place in places for clone in clones)
+        if in_clone and changes_a_repository(sub, rest) and not deploys(sub, rest):
+            return f"git {sub} in the guard's clone"
+    return None
+
+
 #: An assignment of mktemp's output left unquoted (`T=$(mktemp -d)`), which splits into words at its spaces.
 UNQUOTED_MKTEMP = re.compile(r"(?<![\w\"'])([A-Za-z_][A-Za-z0-9_]*=)(\$\(\s*mktemp\b[^()`$\"']*\)|`\s*mktemp\b[^`$\"']*`)")
 #: A word that is the whole of a command substitution running mktemp (`$(mktemp -d)`, `` `mktemp -d -t x` ``).
@@ -2867,13 +2965,16 @@ def fresh_folder(value: str) -> str | None:
 
 @functools.lru_cache(maxsize=None)
 def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, str], ...] = ()) -> tuple[
-        tuple[tuple[Path, list[str]], ...], tuple[str, ...], tuple[str, ...], tuple[tuple[Path, str, str], ...]]:
+        tuple[tuple[Path, list[str]], ...], tuple[str, ...], tuple[str, ...], tuple[tuple[Path, str, str], ...],
+        tuple[tuple[tuple[Path, ...], str, tuple[str, ...]], ...]]:
     """(every send in a command -- git commit / push, a sending gh call -- as (repository it runs
     in, arguments naming its destination for corpus-scan), the words that leave a send's folder
     to be known only as the command runs, the commits whose options switch their hooks off
     (commit_options), the pushes that force their refs (push_options) as (repository it runs in,
-    the URL it sends to, the form that forces it), wherever they stand). A commit stays local, so
-    its arguments are empty.
+    the URL it sends to, the form that forces it), wherever they stand, and every git call whose folder
+    can be read as (the folders it works in: where it runs, `--git-dir`, `GIT_DIR`, `GIT_WORK_TREE`; its
+    subcommand; the words after it), for what it does to a repository (clone_git_refusal)). A commit
+    stays local, so its arguments are empty.
 
     The command is read in order, following where it stands: `cd`, `pushd` / `popd` and a
     `( ... )` subshell move it, and each git runs where the command stands at that point, moved
@@ -2893,20 +2994,22 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         # into plain spaces, and a shell line quoted inside it would be read as a send.
         words = shell_words(UNQUOTED_MKTEMP.sub(r'\1"\2"', shell_heredocs_as_code(command)), shell_only=True)
     except ValueError:
-        return (), (), (), ()
+        return (), (), (), (), ()
     breaks = outgoing_module().SHELL_BREAK
     found: list[tuple[Path, list[str]]] = []
     unread: list[str] = []
     skipping: list[str] = []
     forcing: list[tuple[Path, str, str]] = []
+    git_calls: list[tuple[tuple[Path, ...], str, tuple[str, ...]]] = []
     # A shell script read from standard input (`bash < run.sh`): the words below drop redirections.
     for program, code, here in ran_scripts(command, cwd, fed_only=True) if depth < NESTED else []:
         if SHELL_CODE.fullmatch(program):
-            sends, unreadable, skips, forces = send_places(code, here, depth + 1)
+            sends, unreadable, skips, forces, calls_of_git = send_places(code, here, depth + 1)
             found += sends
             unread += unreadable
             skipping += skips
             forcing += forces
+            git_calls += calls_of_git
     standing = Standing(cwd, unknown_stays=False)
     # What the command that runs this code gave its variables (`X=/a bash s.sh`), unless the code may change it.
     # A shell that reads a file of code first (BASH_ENV, ENV) may change any of them before the script runs.
@@ -3018,12 +3121,13 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         def inner(code: str, environment: tuple[tuple[str, str], ...] = handed) -> None:
             if depth >= NESTED:
                 return
-            sends, unreadable, skips, forces = send_places(code, str(here), depth + 1, environment)
+            sends, unreadable, skips, forces, calls_of_git = send_places(code, str(here), depth + 1, environment)
             found.extend([] if lost else sends)
             unread.extend([lost] * len(sends) if lost else [])
             unread.extend(unreadable)
             skipping.extend(skips)
             forcing.extend([] if lost else forces)
+            git_calls.extend([] if lost else calls_of_git)
 
         for code in [*lines, *map(shlex.join, nested)]:
             inner(code)
@@ -3041,6 +3145,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         elif name == "git":
             repo, i, place = here, 0, lost
             hooks_off = None
+            git_dirs: list[Path] = []
             while i < len(args) and args[i].startswith("-"):
                 flag, eq, value = args[i].partition("=")
                 if flag in git_valued() and not eq:
@@ -3053,8 +3158,22 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                     repo, place = real(value, str(repo)), unknown(value, place)
                 elif flag == "--work-tree" and value:
                     repo, place = real(value, str(here)), unknown(value, lost)
+                elif flag == "--git-dir" and value:
+                    git_dirs.append(real(value, str(repo)))
+                    place = unknown(value, place)
                 i += 1
             sub, rest = (args[i], args[i + 1:]) if i < len(args) else ("", [])
+            # `GIT_DIR=… git …` and `export GIT_WORK_TREE=…` move git as its options do.
+            for name in ("GIT_DIR", "GIT_WORK_TREE"):
+                if name in gives or name in values:
+                    given_to = gives.get(name) or values[name]
+                    if name == "GIT_WORK_TREE":
+                        repo, place = real(given_to, str(here)), unknown(given_to, place)
+                    else:
+                        git_dirs.append(real(given_to, str(here)))
+                        place = unknown(given_to, place)
+            if sub and not place:
+                git_calls.append(((repo, *git_dirs), sub, tuple(rest)))
             if sub in ("commit", "push") and hooks_off:
                 skipping.append(hooks_off)
             if sub == "commit" and commit_options.skips_hooks(rest):
@@ -3117,7 +3236,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             standing.open(lost)
         elif w == ")" and standing.inside():
             lost = standing.close()
-    return distinct(found), distinct(unread), distinct(skipping), distinct(forcing)
+    return distinct(found), distinct(unread), distinct(skipping), distinct(forcing), distinct(git_calls)
 
 
 def push_url(repo: Path, named: str | None) -> str:
@@ -4084,7 +4203,7 @@ def bypass(command: str, cwd: str, areas, depth: int = 0) -> str | None:
     ordered_line = in_run_order(command)
     if config_writes_guard_key(ordered_line) and not writes_derived_scope(ordered_line, cwd):
         return "a git config that switches the hooks off"
-    sends, _, skipping, _ = send_places(command, cwd)
+    sends, _, skipping, _, _ = send_places(command, cwd)
     if not sends and not skipping:
         return None
     if m := BYPASS_ENV.search(command):
@@ -4412,6 +4531,9 @@ def main() -> int:
         deny(f"area-guard: this command sends from a folder only known as it runs ({unread[0]}): write the "
              f"folder out (`cd /path/to/repo && git ...` or `git -C /path/to/repo ...`), or set the variable "
              f"to it earlier in the same command (`W=/path/to/repo; cd $W`)")
+        return 0
+    if tool == "Bash" and (why := clone_git_refusal(args.get("command", ""), cwd)):
+        deny(f"area-guard: an agent does not write {why}: {CLONE_WHY}")
         return 0
     # Switching the guards off or around is refused even on a machine with no areas, but on the
     # operator's yes to this very call: the marks, which keep areas apart, never.

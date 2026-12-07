@@ -1009,6 +1009,17 @@ step earlier, before each tool call, from the same `areas.txt`:
   refused where a command hands it as a word to a program that may write it: any but one that
   only reads or names the files it is handed (`cat`, `grep`, `wc`, `diff`, `stat`, `ls`, …) or a
   copy, whose destination is judged as above. Fed on the standard input (`< orders.txt`) it is read.
+- **The guard's clone is written only by the guard's own deployment.** The clone a machine runs the guard from
+  (the folder over where `~/.git-hooks/scripts` leads; a worktree of it is a folder of its own) is written by no
+  agent, marked or not: not by Edit / Write, a redirection, `cp`, `rm`, code that opens a file for writing, a
+  table's cache or a `__pycache__` file named as a path, and not by a git that changes its working tree,
+  index, refs or settings (`checkout`, `restore`, `reset`, `pull`, `commit`, `update-ref`, `branch`, `stash`,
+  `clean`, `config` that writes, a fetch from a source or with a refspec), wherever the git is told to run:
+  `-C`, `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`, `cd`. What passes is the shape `guard-update.sh`
+  takes (`fetch [-q] origin [develop]`, `checkout [-q] -B develop origin/develop`, a fast-forward or reset
+  to `origin/develop`) and every read (`status`, `log`, `diff`, `show`, `rev-parse`, `ls-files`, `config --get`,
+  `branch --list`). The 10-minute catch-up runs outside the hooks. A git whose folder only the run knows
+  (`git -C "$G" …`) is not judged: the deployment script finds the clone that way.
 - **A transcript holds what its session read.** Every session's transcript sits under the
   same folders, wherever the session worked, and holds the words of each file it read. A
   call that reads one (`Read`, `Grep`, a command that names it, or a recursive read of a
