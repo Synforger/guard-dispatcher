@@ -1865,16 +1865,24 @@ def stat_changes(index: dict) -> tuple[list[Path], list[Path]]:
     created since then are folder_changes()'. A stamp this cannot parse counts as changed: its
     print is rebuilt rather than trusted on faith."""
     changed, removed = [], []
+    # The index's keys are paths already normalised by str(Path): they are stat'ed as they are. Making a
+    # Path of each and a string of it again cost as much as the stat itself on a hundred thousand of them.
+    databases = tuple(DATABASES)
     for key, entry in index.items():
-        path = Path(key)
         known = stamp_stat(entry[0])
         try:
-            st = path.stat()
+            st = os.stat(key)
         except OSError:
-            removed.append(path)
+            removed.append(Path(key))
             continue
-        if known is None or content_stat(path, st) != known:
-            changed.append(path)
+        # content_stat adds a write-ahead log to a database alone: a name that does not end like one
+        # has no suffix in DATABASES, and its content_stat is the stat's own two values.
+        if key.lower().endswith(databases):
+            now = content_stat(Path(key), st)
+        else:
+            now = (st.st_mtime_ns, st.st_size)
+        if known is None or now != known:
+            changed.append(Path(key))
     return changed, removed
 
 
@@ -1889,10 +1897,11 @@ def folder_changes(index: dict) -> list[Path] | None:
     folders = json.loads(FOLDERS.read_text())
     new: list[Path] = []
     moved = False
+    # The folders' keys are the normalised paths os.walk gave: they are stat'ed as strings and what is
+    # in one is named by its DirEntry's path (= folder/name). A Path is made only of what is returned.
     for folder, mtime in list(folders.items()):
-        here = Path(folder)
         try:
-            now = here.stat().st_mtime_ns
+            now = os.stat(folder).st_mtime_ns
         except OSError:
             folders.pop(folder)
             moved = True
@@ -1902,20 +1911,20 @@ def folder_changes(index: dict) -> list[Path] | None:
         folders[folder] = now
         moved = True
         with contextlib.suppress(OSError):
-            for entry in os.scandir(here):
+            for entry in os.scandir(folder):
                 if entry.name.startswith(".") or entry.name in SKIP_DIRS:
                     continue
-                path = here / entry.name
+                path = entry.path
                 if entry.is_dir(follow_symlinks=False):
-                    if str(path) in folders:
+                    if path in folders:
                         continue
                     for sub, dirs, files in os.walk(path):
                         dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
                         with contextlib.suppress(OSError):
-                            folders[sub] = Path(sub).stat().st_mtime_ns
-                        new += [Path(sub) / f for f in files]
-                elif entry.is_file(follow_symlinks=False) and str(path) not in index:
-                    new.append(path)
+                            folders[sub] = os.stat(sub).st_mtime_ns
+                        new += [Path(sub, f) for f in files]
+                elif entry.is_file(follow_symlinks=False) and path not in index:
+                    new.append(Path(path))
     if moved:
         atomic_write(FOLDERS, json.dumps(folders))
     return new
@@ -1949,8 +1958,12 @@ def catch_up(areas: dict[str, list[Path]], summary: dict) -> dict | None:
             changed, removed = stat_changes(index)
             changed += created
             # A root made after the last walk is in no folder list: one holding no known document is walked.
-            changed += [p for root in roots if not any(k.startswith(f"{root}{os.sep}") for k in index)
-                        for p in unvouched_changes(root, index)]
+            # The test runs over every known path for each root: its prefix is made once, and the loop
+            # over the keys stays in C (map) rather than a generator step per key.
+            for root in roots:
+                inside = f"{root}{os.sep}"
+                if not any(map(str.startswith, index, itertools.repeat(inside))):
+                    changed += unvouched_changes(root, index)
         started = time.time()
         found_in = started - began
         # Many documents, or a long read, before the scan answers: say so with the time the reads so
