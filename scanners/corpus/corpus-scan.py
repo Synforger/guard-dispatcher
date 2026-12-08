@@ -1985,10 +1985,10 @@ def found_changes(roots: list[Path], since: float, index: dict) -> tuple[list[Pa
 
 def catch_up(areas: dict[str, list[Path]], summary: dict) -> dict | None:
     """Add the documents changed since the last look to per-area delta tables. Past MAX_DELTA of
-    them the summary says a full walk is due (`walk_due`). None = a full walk is needed first
-    (a root Spotlight could not answer for and no folder list yet to fall back to: found_changes). A document whose
-    prints are in an area's table and that was rewritten or deleted since leaves its old prints in
-    that table, and a sentence taken out of a draft went on being the area's text for hours: a small
+    them the summary says a full walk is due (`walk_due`). None = a full walk is needed first (a
+    root Spotlight could not answer for, and no folder list yet to fall back to: found_changes). A
+    document whose prints are in an area's table and that was rewritten or deleted since leaves its
+    old prints in that table, and a sentence taken out of a draft went on being the area's text for hours: a small
     area's table is merged anew here from the prints kept per document (no document is read again),
     and a larger one gets a full walk started apart (`walk_soon`) that this scan does not wait for.
     One the stat fallback finds gone is also dropped from the index at once (it can name no folder
