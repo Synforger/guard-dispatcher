@@ -280,6 +280,25 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
     [[ "${output}" == *"org/team/other.txt"* ]]
 }
 
+@test "after-call: a file the Edit tool wrote that another hand changed and set back to the tool's time is this call's change" {
+    printf 'page: nothing to hide\n' > "${H}/org/team/page.txt"
+    tool_after Edit "${H}/org/team/page.txt"
+    passed
+    python3 -c 'import os, sys
+path, line = sys.argv[1], sys.argv[2]
+left = os.stat(path).st_mtime_ns
+with open(path, "w") as fh:
+    fh.write(line)
+os.utime(path, ns=(left, left))
+assert os.stat(path).st_mtime_ns == left' "${H}/org/team/page.txt" "page ${SENTINEL}"
+    command="python3 build.py ${H}/org/team/settings.txt notes-clean.txt"
+    before "${command}"
+    ran "${command}"
+    after
+    reported
+    [[ "${output}" == *"org/team/page.txt"* ]]
+}
+
 @test "after-call: a file the Write or NotebookEdit tool wrote just before is not this call's change either" {
     printf 'page %s\n' "${SENTINEL}" > "${H}/org/team/written.txt"
     tool_after Write "${H}/org/team/written.txt"

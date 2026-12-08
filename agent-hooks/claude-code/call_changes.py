@@ -15,9 +15,11 @@ written asks for `change_ns` (its change time, which a program cannot set).
 
 A file a file tool (Edit, Write) wrote is not the change of the calls after it while it stays as
 that tool left it: the tool's text was judged before it was written, and the session's last call may
-have ended before that tool's call began. handed.py keeps such a file with its `content_ns` once the
+have ended before that tool's call began. handed.py keeps such a file with its `change_ns` once the
 tool's call has run (`remember_tool_write`), and a check asks which of its changed files are still
-so (`unchanged_tool_writes`). A file changed after the tool wrote it is a change like any other.
+so (`unchanged_tool_writes`). A file changed after the tool wrote it is a change like any other, one
+whose modification time was set back to the tool's too; a file only given another mode or attribute
+since is counted as well.
 """
 
 from __future__ import annotations
@@ -122,10 +124,10 @@ def call_began(event: dict, session: str) -> float:
 
 
 def remember_tool_write(session: str, path: Path) -> None:
-    """Keep that a file tool of the session wrote the file as it is now (its `content_ns`). A file that
+    """Keep that a file tool of the session wrote the file as it is now (its `change_ns`). A file that
     is not there is not kept."""
     try:
-        stamp = content_ns(path.stat())
+        stamp = change_ns(path.stat())
     except OSError:
         return
     record = _tool_writes_file(session)
@@ -143,7 +145,7 @@ def remember_tool_write(session: str, path: Path) -> None:
 
 def unchanged_tool_writes(session: str, paths: Iterable[Path]) -> set[Path]:
     """The files of `paths` a file tool of the session wrote that have not changed since (their
-    `content_ns` is the one kept)."""
+    `change_ns` is the one kept)."""
     writes = _tool_writes(_tool_writes_file(session))
     if not writes:
         return set()
@@ -154,7 +156,7 @@ def unchanged_tool_writes(session: str, paths: Iterable[Path]) -> set[Path]:
         if composed(path.name).name not in names or (stamp := writes.get(str(resolved(path)))) is None:
             continue
         try:
-            if content_ns(path.stat()) == stamp:
+            if change_ns(path.stat()) == stamp:
                 found.add(path)
         except OSError:
             continue
@@ -166,7 +168,7 @@ def _tool_writes_file(session: str) -> Path:
 
 
 def _tool_writes(record: Path) -> dict[str, int]:
-    """{file: its `content_ns` when a file tool wrote it} of the record, or empty when it cannot be read."""
+    """{file: its `change_ns` when a file tool wrote it} of the record, or empty when it cannot be read."""
     try:
         writes = json.loads(record.read_text())
     except (OSError, ValueError):

@@ -977,8 +977,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   one is told as well (a file left for the operator is judged by its modification time alone: the
   operator who opens, renames or gives another mode to a file they were handed has not written it).
   A file an Edit or a Write wrote, whose text was held to the list before it was written, is not
-  counted as a change of the calls after it while its modification time is still the one that tool
-  left; a file changed after it is (the files left for the operator are judged as above).
+  counted as a change of the calls after it while its modification time and its change time are
+  still the ones that tool left; a file changed after it is, one set back to the tool's modification
+  time too (the files left for the operator are judged as above).
   The places are the folder a path the command names as written (or a script is
   handed as its destination) is, in full; the folder of a file it names, with all that is under it
   where code runs and only the files in it for a copy; and, when the code writes where it does not
