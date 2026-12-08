@@ -121,7 +121,8 @@ PY
 # fake_spotlight — mdutil and mdfind first on PATH. mdutil says every volume is indexed. mdfind
 # answers for a folder outside the roots named in FAKE_SPOTLIGHT_BLIND (colon-joined): it finds
 # the probed document, and names a/two.md as the one document changed under the root. Under a
-# blind root it finds nothing, as Spotlight does for a folder it does not index.
+# blind root it finds nothing, as Spotlight does for a folder it does not index. Under a root named
+# in FAKE_SPOTLIGHT_SLOW it answers only after five seconds, as a stuck indexer does.
 fake_spotlight() {
     mkdir -p "${BATS_TEST_TMPDIR}/bin"
     printf '#!/usr/bin/env python3\nimport sys\nprint(f"{sys.argv[-1]}:\\n\\tIndexing enabled.")\n' \
@@ -129,7 +130,11 @@ fake_spotlight() {
     cat > "${BATS_TEST_TMPDIR}/bin/mdfind" <<'PY'
 #!/usr/bin/env python3
 import os, sys
+import time
 folder = os.path.realpath(sys.argv[sys.argv.index("-onlyin") + 1])
+slow = [os.path.realpath(b) for b in os.environ.get("FAKE_SPOTLIGHT_SLOW", "").split(":") if b]
+if any(folder == b or folder.startswith(b + os.sep) for b in slow):
+    time.sleep(5)
 blind = [os.path.realpath(b) for b in os.environ.get("FAKE_SPOTLIGHT_BLIND", "").split(":") if b]
 if any(folder == b or folder.startswith(b + os.sep) for b in blind):
     sys.exit(0)
@@ -225,4 +230,19 @@ PY
     run per_root r2
     [ "$status" -eq 0 ]
     [ "$output" = "walk" ]
+}
+
+@test "catch-up stat: a stuck Spotlight holds the catch-up for the one wait however many roots it is stuck on, and each such root is stat'ed" {
+    fake_spotlight
+    four_roots
+    local roots=()
+    for n in 0 1 2 3; do roots+=("${BATS_TEST_TMPDIR}/roots/r${n}"); done
+    export FAKE_SPOTLIGHT_SLOW="$(IFS=:; printf '%s' "${roots[*]}")"
+    export GUARD_SPOTLIGHT_WAIT=1
+    local began=${SECONDS}
+    run per_root
+    [ "$status" -eq 0 ]
+    [ "$output" = "r0:stat r1:stat r2:stat r3:stat" ]
+    # Eight questions five seconds each: asked at once and waited for one second together.
+    [ $((SECONDS - began)) -lt 4 ]
 }

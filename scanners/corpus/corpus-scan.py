@@ -292,8 +292,12 @@ FOLDERS = DOCS / "folders.json"
 # Past this many changed documents since the last full walk, a full walk is due (= the delta is still
 # written, so nothing changed goes unseen until the walk folds it into the area's table).
 MAX_DELTA = int(os.environ.get("GUARD_CORPUS_MAX_DELTA", "200"))
-# How long a Spotlight question (mdutil, mdfind) is waited for before its root counts as not answered.
-SPOTLIGHT_WAIT = 30
+# How long the Spotlight questions (mdutil, mdfind), asked all at once, are waited for together: a
+# root whose answer is not in by then counts as not answered, so a stuck indexer holds a scan this
+# long at most, however many roots there are.
+SPOTLIGHT_WAIT = float(os.environ.get("GUARD_SPOTLIGHT_WAIT", "30"))
+# The least a question already asked is given past that time: one that has finished is still read.
+SPOTLIGHT_READ = 0.05
 # How long a scan waits for a full walk it started (walk_apart). Past it the scan goes on with the
 # tables on disk and the walk finishes apart. A caller that gives the whole scan a time (--budget,
 # send-scan.py) gets less when bringing the tables up to date has already used it: reading thousands
@@ -1775,8 +1779,8 @@ def _build_locked(areas: dict[str, list[Path]], full: bool) -> dict:
 def spotlight_changes(roots: list[Path], since: float, known: dict) -> dict[Path, list[Path] | None]:
     """Per outermost root (one not inside another of roots), the files under it whose content
     changed since `since`, as Spotlight knows them -- or None for a root Spotlight cannot be trusted
-    to answer for: its volume's indexing is off, a question about it failed or ran past
-    SPOTLIGHT_WAIT, or it is not indexed (= Spotlight cannot find a document already known to be
+    to answer for: its volume's indexing is off, a question about it failed or was not answered within
+    SPOTLIGHT_WAIT of the questions being asked, or it is not indexed (= Spotlight cannot find a document already known to be
     there). A failure tied to no root (not macOS: the tools do not start) is every root's.
 
     A root that holds no document known yet gives Spotlight nothing to be checked against, and
@@ -1818,6 +1822,7 @@ def spotlight_changes(roots: list[Path], since: float, known: dict) -> dict[Path
             ask.kill()
             ask.communicate()
         return dict.fromkeys(tops)
+    deadline = time.monotonic() + SPOTLIGHT_WAIT
     for kind, owners, subject, ask in asks:
         if all(answers[r] is None for r in owners):
             # A root already found not answered: its later questions are not waited for.
@@ -1825,7 +1830,7 @@ def spotlight_changes(roots: list[Path], since: float, known: dict) -> dict[Path
             ask.communicate()
             continue
         try:
-            out, _ = ask.communicate(timeout=SPOTLIGHT_WAIT)
+            out, _ = ask.communicate(timeout=max(SPOTLIGHT_READ, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
             ask.kill()
             ask.communicate()
