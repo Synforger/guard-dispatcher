@@ -82,8 +82,10 @@ PY
     [ "$output" = "True True" ]
 }
 
-@test "catch-up stat: a database's write-ahead log counts with it whatever case its suffix is in, a name only ending like one (..db, .db) does not, and an unreadable stamp counts as changed" {
+@test "catch-up stat: a database's write-ahead log counts with it (changed or not) whatever case its suffix is in, a name only ending like one (..db, .db) does not, and an unreadable stamp counts as changed" {
     printf 'rows\n' > "${AREA}/a/chat.db"
+    printf 'rows\n' > "${AREA}/a/kept.db"
+    printf 'log\n' > "${AREA}/a/kept.db-wal"
     printf 'log\n' > "${AREA}/a/chat.db-wal"
     printf 'rows\n' > "${AREA}/a/NOTES.SQLITE"
     printf 'log\n' > "${AREA}/a/NOTES.SQLITE-wal"
@@ -98,7 +100,7 @@ spec = importlib.util.spec_from_file_location("corpus_scan", sys.argv[1])
 scan = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(scan)
 area = sys.argv[2]
-names = ["a/chat.db", "a/NOTES.SQLITE", "a/..db", "a/.db", "a/one.md", "b/three.md"]
+names = ["a/chat.db", "a/kept.db", "a/NOTES.SQLITE", "a/..db", "a/.db", "a/one.md", "b/three.md"]
 def stamp(name: str) -> str:
     path = Path(area, name)
     mtime_ns, size = scan.content_stat(path, path.stat())
