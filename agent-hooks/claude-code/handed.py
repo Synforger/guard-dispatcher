@@ -14,7 +14,9 @@ twice.
 
 The same hook also runs area_after.py for a call that left a mark before it ran: the files the
 code of a command wrote into an area's folders are held to that area's word list. The two are
-told together, in one reply.
+told together, in one reply. A file a file tool (Edit, Write) wrote is kept once that tool's call
+has run, so area_after.py does not count it as the change of the calls after it while it stays as the
+tool left it (call_changes.py); the files left for the operator are judged as before.
 
 A file whose text cannot be taken out while it is still being written (a PDF an application is
 saving) is held, not reported: it is looked at again at each later call, and reported only once it
@@ -70,6 +72,9 @@ ARRIVING_S = 60.0
 # ARRIVING_S. The variable shortens it for the tests.
 SETTLE_S = float(os.environ.get("GUARD_HANDED_SETTLE_S", "60"))
 HELD = "held.json"
+# The file tools, and the field of their input that names the file they write.
+FILE_TOOL_PATHS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path",
+                   "NotebookEdit": "notebook_path"}
 
 
 def load(path: Path, name: str) -> ModuleType:
@@ -211,6 +216,19 @@ def handed_reasons(began: Callable[[], float]) -> list[str]:
             "It stays where it is until it is rewritten or removed:\n" + "\n".join(f"  {why}" for why in found)]
 
 
+def tool_written(event: dict) -> Path | None:
+    """The file a file tool's call wrote, or None for another tool and for a call that ended in an
+    error, which wrote nothing."""
+    field = FILE_TOOL_PATHS.get(event.get("tool_name"))
+    tool_input = event.get("tool_input")
+    if field is None or event.get("hook_event_name") != "PostToolUse" or not isinstance(tool_input, dict):
+        return None
+    path = tool_input.get(field)
+    if not isinstance(path, str) or not path:
+        return None
+    return Path(event.get("cwd") or "/") / os.path.expanduser(path)
+
+
 def main() -> int:
     event = json.load(sys.stdin)
     if OFF.exists():
@@ -219,6 +237,10 @@ def main() -> int:
     # when the call began is read (and the session's stamp moved) only by a check that has files to look at
     began = functools.cache(lambda: call_changes.call_began(event, session))
     reasons = handed_reasons(began) + area_after.reasons(event, session, began)
+    # kept after this call's own look, and without reading when the call began: moving the session's
+    # stamp here would leave out what a command in the background wrote before this call
+    if (written := tool_written(event)) is not None:
+        call_changes.remember_tool_write(session, written)
     if reasons:
         print(json.dumps({"decision": "block", "reason": "\n\n".join(reasons)}, ensure_ascii=False))
     return 0

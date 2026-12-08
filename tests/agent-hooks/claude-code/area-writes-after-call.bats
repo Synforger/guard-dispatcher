@@ -125,6 +125,16 @@ after() {
           tool_use_id: $id, cwd: "/", hook_event_name: "PostToolUse", duration_ms: $d}')"
     run python3 "${AFTER}" <<< "${event}"
 }
+# tool_after <tool> <file> [event] — the check after a file tool's call that wrote the file (PostToolUse
+# unless the event is given), as Claude Code hands it: a notebook tool names its file `notebook_path`.
+tool_after() {
+    local event key=file_path
+    [ "$1" = NotebookEdit ] && key=notebook_path
+    event="$(jq -n --arg t "$1" --arg k "${key}" --arg f "$2" --arg e "${3:-PostToolUse}" --arg s "${SESSION:-s1}" \
+        '{session_id: $s, tool_name: $t, tool_input: {($k): $f}, tool_response: {},
+          tool_use_id: "toolu_tool", cwd: "/", hook_event_name: $e, duration_ms: 100}')"
+    run python3 "${AFTER}" <<< "${event}"
+}
 # ran <command> — what the call does: the command, in the tool folder.
 ran() { (cd "${TOOL}" && eval "$1"); }
 
@@ -230,6 +240,57 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
     before "${command}"
     ran "${command}"
     GUARD_CALL_SLACK_S=0 after toolu_1 100
+    passed
+}
+
+@test "after-call: a file the Edit tool wrote just before is not this call's change, though it held a word already" {
+    # the word was in the file before; the Edit tool's own text is held to the list before it is written
+    printf 'page %s\n' "${SENTINEL}" > "${H}/org/team/page.txt"
+    printf 'an edited line\n' >> "${H}/org/team/page.txt"
+    tool_after Edit "${H}/org/team/page.txt"
+    passed
+    # the next call's code writes beside it and does not touch it, within the same window
+    command="python3 build.py ${H}/org/team/settings.txt notes-clean.txt"
+    before "${command}"
+    passed
+    ran "${command}"
+    after
+    passed
+}
+
+@test "after-call: a file the Edit tool wrote that another hand changed after it is this call's change" {
+    printf 'page: nothing to hide\n' > "${H}/org/team/page.txt"
+    tool_after Edit "${H}/org/team/page.txt"
+    passed
+    printf 'page %s\n' "${SENTINEL}" > "${H}/org/team/page.txt"
+    command="python3 build.py ${H}/org/team/settings.txt notes-clean.txt"
+    before "${command}"
+    ran "${command}"
+    after
+    reported
+    [[ "${output}" == *"org/team/page.txt"* ]]
+    # an Edit tool's call that failed wrote nothing: the file is still the change of the hand before it
+    printf 'other %s\n' "${SENTINEL}" > "${H}/org/team/other.txt"
+    tool_after Edit "${H}/org/team/other.txt" PostToolUseFailure
+    passed
+    before "${command}" toolu_2
+    ran "${command}"
+    after toolu_2
+    reported
+    [[ "${output}" == *"org/team/other.txt"* ]]
+}
+
+@test "after-call: a file the Write or NotebookEdit tool wrote just before is not this call's change either" {
+    printf 'page %s\n' "${SENTINEL}" > "${H}/org/team/written.txt"
+    tool_after Write "${H}/org/team/written.txt"
+    passed
+    printf '{"cells": [], "note": "%s"}\n' "${SENTINEL}" > "${H}/org/team/book.ipynb"
+    tool_after NotebookEdit "${H}/org/team/book.ipynb"
+    passed
+    command="python3 build.py ${H}/org/team/settings.txt notes-clean.txt"
+    before "${command}"
+    ran "${command}"
+    after
     passed
 }
 

@@ -22,7 +22,9 @@ same places (area_marks.cut_off_told): the next call there would only say it aga
 left running writes after its call has ended is seen by the next call that looks at the same place.
 
 A file in an agent's own folder (`<platform root>/agents/`) is the agent's notes and is not held to
-the list, as before a write. Each change of a file is judged once per area (area_marks).
+the list, as before a write. Each change of a file is judged once per area (area_marks). A file a file
+tool (Edit, Write) wrote that has not changed since is not this call's change (call_changes): the
+tool's text was held to the list before it was written.
 """
 
 from __future__ import annotations
@@ -73,6 +75,8 @@ def reasons(event: dict, session: str, began: Callable[[], float]) -> list[str]:
     for mark in marks:
         changed, walked = call_changes.changed_files_within(
             mark.walks, since, hidden=True, deadline=walk_deadline, skipping=mark.skips, stamp=call_changes.change_ns)
+        tool_written = call_changes.unchanged_tool_writes(session, (path for path, _ in changed))
+        changed = [(path, changed_ns) for path, changed_ns in changed if path not in tool_written]
         if paragraph := _judged(session, mark, changed, walked, check_deadline):
             paragraphs.append(paragraph)
     return paragraphs
