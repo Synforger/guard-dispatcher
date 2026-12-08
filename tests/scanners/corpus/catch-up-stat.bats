@@ -25,12 +25,11 @@ setup() {
 # changes — what the fallback finds now against the tables built before, as the catch-up asks it
 # (the folders first, then the stat of every known document): one JSON object of paths under AREA.
 changes() {
-    python3 - "${SCAN}" "${AREA}" <<'PY'
+    python3 - "${SCAN}" <<'PY'
 import importlib.util, json, sys
 spec = importlib.util.spec_from_file_location("corpus_scan", sys.argv[1])
 scan = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(scan)
-area = sys.argv[2]
 index = json.loads(scan.INDEX.read_text())
 created = scan.folder_changes(index)
 changed, removed = scan.stat_changes(index)
