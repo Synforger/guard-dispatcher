@@ -47,7 +47,7 @@ UNTIMED_CALL_S = 600.0
 # and is large.
 REPOSITORY_STORE = ".git"
 # How many files a session's file tools wrote are kept, at most: those written last.
-TOOL_WRITES_KEPT = 2_000
+TOOL_WRITES_KEPT = 500
 
 #: When a file changed, in ns, from its stat.
 Stamp = Callable[[os.stat_result], int]
