@@ -8,9 +8,9 @@ destinations.txt names (see send-scan.py) that changed during the call is judged
 and the agent is told which ones carry what may not reach people. The file stays where it is: the
 guard only observes, and the agent rewrites or removes it.
 
-During the call is as call_changes.py reads it. Each change of a file is judged once, by the
-first session to see it (`<marks folder>/handed/`), so another session's file is not reported
-twice.
+During the call is as call_changes.py reads it, from this check's own stamp. Each change of a file
+is judged once, by the first session to see it (`<marks folder>/handed/`), so another session's file
+is not reported twice.
 
 The same hook also runs area_after.py for a call that left a mark before it ran: the files the
 code of a command wrote into an area's folders are held to that area's word list. The two are
@@ -216,9 +216,10 @@ def main() -> int:
     if OFF.exists():
         return 0
     session = event.get("session_id") or "unknown"
-    # when the call began is read (and the session's stamp moved) only by a check that has files to look at
-    began = functools.cache(lambda: call_changes.call_began(event, session))
-    reasons = handed_reasons(began) + area_after.reasons(event, session, began)
+    # when the call began is read (and that check's stamp moved) only by a check that has files to look at
+    handed_began = functools.cache(lambda: call_changes.call_began(event, session, check="handed"))
+    area_began = functools.cache(lambda: call_changes.call_began(event, session, check="area"))
+    reasons = handed_reasons(handed_began) + area_after.reasons(event, session, area_began)
     if reasons:
         print(json.dumps({"decision": "block", "reason": "\n\n".join(reasons)}, ensure_ascii=False))
     return 0

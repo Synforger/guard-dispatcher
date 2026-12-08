@@ -125,6 +125,16 @@ after() {
           tool_use_id: $id, cwd: "/", hook_event_name: "PostToolUse", duration_ms: $d}')"
     run python3 "${AFTER}" <<< "${event}"
 }
+# tool_after <tool> <file> [event] — the check after a file tool's call that wrote the file (PostToolUse
+# unless the event is given), as Claude Code hands it: a notebook tool names its file `notebook_path`.
+tool_after() {
+    local event key=file_path
+    [ "$1" = NotebookEdit ] && key=notebook_path
+    event="$(jq -n --arg t "$1" --arg k "${key}" --arg f "$2" --arg e "${3:-PostToolUse}" --arg s "${SESSION:-s1}" \
+        '{session_id: $s, tool_name: $t, tool_input: {($k): $f}, tool_response: {},
+          tool_use_id: "toolu_tool", cwd: "/", hook_event_name: $e, duration_ms: 100}')"
+    run python3 "${AFTER}" <<< "${event}"
+}
 # ran <command> — what the call does: the command, in the tool folder.
 ran() { (cd "${TOOL}" && eval "$1"); }
 
@@ -326,6 +336,27 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
         after "toolu_${script}"
         reported
     done
+}
+
+@test "after-call: what the background wrote after a marked call is seen by the next one, though the files left for the operator were judged in between" {
+    # files are left for the operator, so the check after every call reads when it began
+    printf '%s\n' 'file:~/out/* company' '* outside' > "${GUARD_CONFIG_DIR}/destinations.txt"
+    command="python3 build.py ${H}/org/team/settings.txt notes-clean.txt"
+    before "${command}"
+    ran "${command}"
+    after
+    passed
+    # a command of that call left running writes a word beside its file, and an Edit of another file follows
+    printf 'late %s\n' "${SENTINEL}" > "${H}/org/team/late.txt"
+    sleep 0.3
+    tool_after Edit "${TOOL}/notes-clean.txt"
+    passed
+    sleep 0.3
+    before "${command}" toolu_2
+    ran "${command}"
+    GUARD_CALL_SLACK_S=0 after toolu_2 100
+    reported
+    [[ "${output}" == *"org/team/late.txt"* ]]
 }
 
 @test "after-call: a module run by its name, and a file handed on by xargs or find, are code that writes where it does not say" {

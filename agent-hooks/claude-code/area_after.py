@@ -19,7 +19,9 @@ Looking takes at most CHECK_LIMIT_S, the walk of the folders at most WALK_LIMIT_
 large to look at in that time is not called clean: the agent is told that not all of it was looked at
 (of the files that changed, how many were). That a look was cut off is told once to a session for the
 same places (area_marks.cut_off_told): the next call there would only say it again. What a command
-left running writes after its call has ended is seen by the next call that looks at the same place.
+left running writes after its call has ended is seen by the next call that looks at the same place:
+the start of the look is this check's own (call_changes), which the calls it does not look after do
+not move.
 
 A file in an agent's own folder (`<platform root>/agents/`) is the agent's notes and is not held to
 the list, as before a write. Each change of a file is judged once per area (area_marks).
