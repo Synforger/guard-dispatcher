@@ -1795,9 +1795,11 @@ def spotlight_changes(roots: list[Path], since: float, known: dict) -> list[Path
                                                          stderr=subprocess.DEVNULL, text=True)))
         for root in tops:
             # Known paths and roots are both absolute and normalised, so a prefix is the parent test
-            # (building a Path per known document costs a second on tens of thousands of them).
+            # (building a Path per known document costs a second on tens of thousands of them). The keys
+            # are matched in C (map, compress) and only a match is looked for on disk, in the same order.
             inside = f"{root}{os.sep}"
-            probe = next((Path(k) for k in known if k.startswith(inside) and os.path.isfile(k)), None)
+            under = itertools.compress(known, map(str.startswith, known, itertools.repeat(inside)))
+            probe = next((Path(k) for k in under if os.path.isfile(k)), None)
             if probe is None:
                 found += unvouched_changes(root, known)
                 continue
