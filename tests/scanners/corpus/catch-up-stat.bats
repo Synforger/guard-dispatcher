@@ -115,3 +115,114 @@ PY
     [ "$status" -eq 0 ]
     [ "$output" = '[["a/NOTES.SQLITE", "a/chat.db", "b/three.md"], []]' ]
 }
+
+# --- roots Spotlight answers for, and roots it does not ----------------------------------------
+
+# fake_spotlight — mdutil and mdfind first on PATH. mdutil says every volume is indexed. mdfind
+# answers for a folder outside the roots named in FAKE_SPOTLIGHT_BLIND (colon-joined): it finds
+# the probed document, and names a/two.md as the one document changed under the root. Under a
+# blind root it finds nothing, as Spotlight does for a folder it does not index.
+fake_spotlight() {
+    mkdir -p "${BATS_TEST_TMPDIR}/bin"
+    printf '#!/usr/bin/env python3\nimport sys\nprint(f"{sys.argv[-1]}:\\n\\tIndexing enabled.")\n' \
+        > "${BATS_TEST_TMPDIR}/bin/mdutil"
+    cat > "${BATS_TEST_TMPDIR}/bin/mdfind" <<'PY'
+#!/usr/bin/env python3
+import os, sys
+folder = os.path.realpath(sys.argv[sys.argv.index("-onlyin") + 1])
+blind = [os.path.realpath(b) for b in os.environ.get("FAKE_SPOTLIGHT_BLIND", "").split(":") if b]
+if any(folder == b or folder.startswith(b + os.sep) for b in blind):
+    sys.exit(0)
+if "-name" in sys.argv:
+    print(os.path.join(sys.argv[sys.argv.index("-onlyin") + 1], sys.argv[sys.argv.index("-name") + 1]))
+else:
+    print(os.path.join(sys.argv[sys.argv.index("-onlyin") + 1], "a", "two.md"))
+PY
+    chmod +x "${BATS_TEST_TMPDIR}/bin/mdutil" "${BATS_TEST_TMPDIR}/bin/mdfind"
+    export PATH="${BATS_TEST_TMPDIR}/bin:${PATH}"
+}
+
+# four_roots — four areas of one root each (r0 to r3), their tables built, then in every root a
+# document added (a/new.md), one rewritten (a/one.md) and one removed (b/three.md). The cache as it
+# was before any look is kept in cache.kept, for each case to start from.
+four_roots() {
+    : > "${GUARD_CONFIG_DIR}/areas.txt"
+    for n in 0 1 2 3; do
+        mkdir -p "${BATS_TEST_TMPDIR}/roots/r${n}/a" "${BATS_TEST_TMPDIR}/roots/r${n}/b"
+        printf 'root %s keeps the first page of its ledger\n' "${n}" > "${BATS_TEST_TMPDIR}/roots/r${n}/a/one.md"
+        printf 'root %s keeps the second page of its ledger\n' "${n}" > "${BATS_TEST_TMPDIR}/roots/r${n}/a/two.md"
+        printf 'root %s keeps the third page of its ledger\n' "${n}" > "${BATS_TEST_TMPDIR}/roots/r${n}/b/three.md"
+        printf 'area%s %s\n' "${n}" "${BATS_TEST_TMPDIR}/roots/r${n}" >> "${GUARD_CONFIG_DIR}/areas.txt"
+    done
+    python3 "${SCAN}" --refresh >/dev/null 2>&1
+    cp -R "${GUARD_CORPUS_CACHE}" "${BATS_TEST_TMPDIR}/cache.kept"
+    for n in 0 1 2 3; do
+        printf 'root %s adds a new page to its ledger\n' "${n}" > "${BATS_TEST_TMPDIR}/roots/r${n}/a/new.md"
+        printf 'and one more line on the first page\n' >> "${BATS_TEST_TMPDIR}/roots/r${n}/a/one.md"
+        rm "${BATS_TEST_TMPDIR}/roots/r${n}/b/three.md"
+    done
+}
+
+# per_root <blind roots…> — found_changes() from the kept cache with Spotlight blind to the named
+# roots (r0…r3): per root, `spotlight` when what it found is what Spotlight said (a/two.md), `stat`
+# when it is what the stat fallback finds (a/new.md and a/one.md changed, b/three.md removed);
+# `walk` alone when it asks for a full walk first (None).
+per_root() {
+    rm -rf "${GUARD_CORPUS_CACHE}"
+    cp -R "${BATS_TEST_TMPDIR}/cache.kept" "${GUARD_CORPUS_CACHE}"
+    local blind=() name
+    for name in "$@"; do
+        blind+=("${BATS_TEST_TMPDIR}/roots/${name}")
+    done
+    FAKE_SPOTLIGHT_BLIND="$(IFS=:; printf '%s' "${blind[*]}")" python3 - "${SCAN}" <<'PY'
+import importlib.util, json, time, sys
+spec = importlib.util.spec_from_file_location("corpus_scan", sys.argv[1])
+scan = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(scan)
+areas = scan.load_areas()
+roots = [r for n, rs in areas.items() if n not in scan.UNSCANNED for r in rs]
+index = json.loads(scan.INDEX.read_text())
+found = scan.found_changes(roots, time.time() - 3600, index)
+if found is None:
+    print("walk")
+    sys.exit(0)
+changed, removed = found
+said = {"changed": ["a/two.md"], "removed": []}
+fallback = {"changed": ["a/new.md", "a/one.md"], "removed": ["b/three.md"]}
+words = []
+for root in sorted(roots):
+    inside = lambda paths: sorted({str(p)[len(str(root)) + 1:] for p in paths if str(p).startswith(f"{root}/")})
+    mine = {"changed": inside(changed), "removed": inside(removed)}
+    words.append(f"{root.name}:" + ("spotlight" if mine == said else "stat" if mine == fallback else json.dumps(mine)))
+print(" ".join(words))
+PY
+}
+
+@test "catch-up stat: Spotlight's answer is used for each root it answers for, and the stat fallback runs for each one it does not" {
+    fake_spotlight
+    four_roots
+    run per_root
+    [ "$status" -eq 0 ]
+    [ "$output" = "r0:spotlight r1:spotlight r2:spotlight r3:spotlight" ]
+    run per_root r2
+    [ "$status" -eq 0 ]
+    [ "$output" = "r0:spotlight r1:spotlight r2:stat r3:spotlight" ]
+    run per_root r1 r3
+    [ "$status" -eq 0 ]
+    [ "$output" = "r0:spotlight r1:stat r2:spotlight r3:stat" ]
+    run per_root r0 r1 r2 r3
+    [ "$status" -eq 0 ]
+    [ "$output" = "r0:stat r1:stat r2:stat r3:stat" ]
+}
+
+@test "catch-up stat: with no folder list a full walk is asked for only when a root is not answered for" {
+    fake_spotlight
+    four_roots
+    find "${BATS_TEST_TMPDIR}/cache.kept" -name folders.json -delete
+    run per_root
+    [ "$status" -eq 0 ]
+    [ "$output" = "r0:spotlight r1:spotlight r2:spotlight r3:spotlight" ]
+    run per_root r2
+    [ "$status" -eq 0 ]
+    [ "$output" = "walk" ]
+}

@@ -292,6 +292,8 @@ FOLDERS = DOCS / "folders.json"
 # Past this many changed documents since the last full walk, a full walk is due (= the delta is still
 # written, so nothing changed goes unseen until the walk folds it into the area's table).
 MAX_DELTA = int(os.environ.get("GUARD_CORPUS_MAX_DELTA", "200"))
+# How long a Spotlight question (mdutil, mdfind) is waited for before its root counts as not answered.
+SPOTLIGHT_WAIT = 30
 # How long a scan waits for a full walk it started (walk_apart). Past it the scan goes on with the
 # tables on disk and the walk finishes apart. A caller that gives the whole scan a time (--budget,
 # send-scan.py) gets less when bringing the tables up to date has already used it: reading thousands
@@ -1770,29 +1772,31 @@ def _build_locked(areas: dict[str, list[Path]], full: bool) -> dict:
     return summary
 
 
-def spotlight_changes(roots: list[Path], since: float, known: dict) -> list[Path] | None:
-    """Files under roots whose content changed since `since`, as Spotlight knows them.
-    None when Spotlight cannot be trusted to answer: not macOS, indexing off, an error, or a
-    root it does not index (= it cannot find a document already known to be there).
+def spotlight_changes(roots: list[Path], since: float, known: dict) -> dict[Path, list[Path] | None]:
+    """Per outermost root (one not inside another of roots), the files under it whose content
+    changed since `since`, as Spotlight knows them -- or None for a root Spotlight cannot be trusted
+    to answer for: its volume's indexing is off, a question about it failed or ran past
+    SPOTLIGHT_WAIT, or it is not indexed (= Spotlight cannot find a document already known to be
+    there). A failure tied to no root (not macOS: the tools do not start) is every root's.
 
     A root that holds no document known yet gives Spotlight nothing to be checked against, and
     Spotlight answers nothing for a folder it does not index: such a root is walked instead
     (unvouched_changes), so a document created in a new area is read at the next scan."""
     stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(since - 60))   # a minute of slack for the indexer
-    tops = [r for r in set(roots) if not any(o != r and o in r.parents for o in roots)]
-    mounts = set()
+    tops = [r for r in dict.fromkeys(roots) if not any(o != r and o in r.parents for o in roots)]
+    mount_of: dict[Path, Path] = {}
     for root in tops:
         mount = root
         while not os.path.ismount(mount) and mount != mount.parent:
             mount = mount.parent
-        mounts.add(mount)
-    # Every question at once: each is a separate indexer round trip.
-    asks: list[tuple[str, Path | None, subprocess.Popen]] = []
-    found: list[Path] = []
+        mount_of[root] = mount
+    answers: dict[Path, list[Path] | None] = {root: [] for root in tops}
+    # Every question at once: each is a separate indexer round trip. Each names the roots it answers for.
+    asks: list[tuple[str, list[Path], Path | None, subprocess.Popen]] = []
     try:
-        for mount in mounts:
-            asks.append(("state", None, subprocess.Popen(["mdutil", "-s", str(mount)], stdout=subprocess.PIPE,
-                                                         stderr=subprocess.DEVNULL, text=True)))
+        for mount in dict.fromkeys(mount_of.values()):
+            asks.append(("state", [r for r in tops if mount_of[r] == mount], None, subprocess.Popen(
+                ["mdutil", "-s", str(mount)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)))
         for root in tops:
             # Known paths and roots are both absolute and normalised, so a prefix is the parent test
             # (building a Path per known document costs a second on tens of thousands of them). The keys
@@ -1801,31 +1805,38 @@ def spotlight_changes(roots: list[Path], since: float, known: dict) -> list[Path
             under = itertools.compress(known, map(str.startswith, known, itertools.repeat(inside)))
             probe = next((Path(k) for k in under if os.path.isfile(k)), None)
             if probe is None:
-                found += unvouched_changes(root, known)
+                answers[root] += unvouched_changes(root, known)
                 continue
-            asks.append(("probe", probe, subprocess.Popen(
+            asks.append(("probe", [root], probe, subprocess.Popen(
                 ["mdfind", "-onlyin", str(probe.parent), "-name", probe.name],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)))
-            asks.append(("changed", root, subprocess.Popen(
+            asks.append(("changed", [root], root, subprocess.Popen(
                 ["mdfind", "-onlyin", str(root), f"kMDItemFSContentChangeDate >= $time.iso({stamp})"],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)))
     except OSError:
-        return None
-    for kind, subject, ask in asks:
+        for _, _, _, ask in asks:
+            ask.kill()
+            ask.communicate()
+        return dict.fromkeys(tops)
+    for kind, owners, subject, ask in asks:
+        if all(answers[r] is None for r in owners):
+            # A root already found not answered: its later questions are not waited for.
+            ask.kill()
+            ask.communicate()
+            continue
         try:
-            out, _ = ask.communicate(timeout=30)
+            out, _ = ask.communicate(timeout=SPOTLIGHT_WAIT)
         except subprocess.TimeoutExpired:
             ask.kill()
-            return None
-        if ask.returncode != 0:
-            return None
-        if kind == "state" and "Indexing enabled" not in out:
-            return None
-        if kind == "probe" and str(subject) not in out.splitlines():
-            return None
-        if kind == "changed":
-            found += [Path(p) for p in out.splitlines() if p]
-    return found
+            ask.communicate()
+            answers.update(dict.fromkeys(owners))
+            continue
+        if (ask.returncode != 0 or (kind == "state" and "Indexing enabled" not in out)
+                or (kind == "probe" and str(subject) not in out.splitlines())):
+            answers.update(dict.fromkeys(owners))
+        elif kind == "changed":
+            answers[subject] += [Path(p) for p in out.splitlines() if p]
+    return answers
 
 
 def unvouched_changes(root: Path, known: dict) -> list[Path]:
@@ -1888,20 +1899,26 @@ def stat_changes(index: dict) -> tuple[list[Path], list[Path]]:
     return changed, removed
 
 
-def folder_changes(index: dict) -> list[Path] | None:
+def folder_changes(index: dict, within: list[Path] | None = None) -> list[Path] | None:
     """Files the index does not know yet in the folders whose modification time moved since the
     last look -- the documents created since then, which stat_changes() cannot see (creating,
     removing or renaming a file changes its folder's time). Only those folders are listed; a new
-    folder is walked whole. The folder list is brought up to date. None when there is no folder
-    list yet (a cache from before it was kept): the caller then walks everything once."""
+    folder is walked whole. The folder list is brought up to date. `within`: only the folders at or
+    under these roots are looked at (the rest of the list is kept as it is). None when there is no
+    folder list yet (a cache from before it was kept): the caller then walks everything once."""
     if not FOLDERS.is_file():
         return None
     folders = json.loads(FOLDERS.read_text())
+    looked = list(folders.items())
+    if within is not None:
+        tops = {str(root) for root in within}
+        prefixes = tuple(f"{top}{os.sep}" for top in tops)
+        looked = [(folder, mtime) for folder, mtime in looked if folder in tops or folder.startswith(prefixes)]
     new: list[Path] = []
     moved = False
     # The folders' keys are the normalised paths os.walk gave: they are stat'ed as strings and what is
     # in one is named by its DirEntry's path (= folder/name). A Path is made only of what is returned.
-    for folder, mtime in list(folders.items()):
+    for folder, mtime in looked:
         try:
             now = os.stat(folder).st_mtime_ns
         except OSError:
@@ -1932,10 +1949,44 @@ def folder_changes(index: dict) -> list[Path] | None:
     return new
 
 
+def found_changes(roots: list[Path], since: float, index: dict) -> tuple[list[Path], list[Path]] | None:
+    """(changed, removed) under roots since `since`: what Spotlight answers for each root it answers
+    for, and what the stat fallback finds under the others (stat_changes, folder_changes, and a walk of
+    each of their roots that holds no known document). Only the fallback finds a document removed.
+    None = a full walk is needed first: a root Spotlight does not answer for, and no folder list yet."""
+    answers = spotlight_changes(roots, since, index)
+    blind = [root for root, answer in answers.items() if answer is None]
+    changed = [path for answer in answers.values() if answer is not None for path in answer]
+    if not blind:
+        return changed, []
+    if len(blind) == len(answers):
+        # No root answered: the whole index and folder list, as when Spotlight cannot answer at all.
+        within, part, walked = None, index, roots
+    else:
+        # The known documents and the roots under the roots not answered for, by their prefix (matched in C).
+        within = blind
+        prefixes = tuple(f"{root}{os.sep}" for root in blind)
+        part = dict(itertools.compress(index.items(), map(str.startswith, index, itertools.repeat(prefixes))))
+        walked = [root for root in roots if root in blind or str(root).startswith(prefixes)]
+    created = folder_changes(index, within)
+    if created is None:
+        return None
+    stat_changed, removed = stat_changes(part)
+    changed += stat_changed + created
+    # A root made after the last walk is in no folder list: one holding no known document is walked.
+    # The test runs over every known path for each root: its prefix is made once, and the loop
+    # over the keys stays in C (map) rather than a generator step per key.
+    for root in walked:
+        inside = f"{root}{os.sep}"
+        if not any(map(str.startswith, part, itertools.repeat(inside))):
+            changed += unvouched_changes(root, index)
+    return changed, removed
+
+
 def catch_up(areas: dict[str, list[Path]], summary: dict) -> dict | None:
     """Add the documents changed since the last look to per-area delta tables. Past MAX_DELTA of
     them the summary says a full walk is due (`walk_due`). None = a full walk is needed first
-    (Spotlight could not answer and there is no folder list yet to fall back to). A document whose
+    (a root Spotlight could not answer for and no folder list yet to fall back to: found_changes). A document whose
     prints are in an area's table and that was rewritten or deleted since leaves its old prints in
     that table, and a sentence taken out of a draft went on being the area's text for hours: a small
     area's table is merged anew here from the prints kept per document (no document is read again),
@@ -1951,21 +2002,10 @@ def catch_up(areas: dict[str, list[Path]], summary: dict) -> dict | None:
         began = time.time()
         index = json.loads(INDEX.read_text()) if INDEX.is_file() else {}
         roots = [r for n, rs in areas.items() if n not in UNSCANNED for r in rs]
-        changed = spotlight_changes(roots, summary["checked"], index)
-        removed: list[Path] = []
-        if changed is None:
-            created = folder_changes(index)
-            if created is None:
-                return None
-            changed, removed = stat_changes(index)
-            changed += created
-            # A root made after the last walk is in no folder list: one holding no known document is walked.
-            # The test runs over every known path for each root: its prefix is made once, and the loop
-            # over the keys stays in C (map) rather than a generator step per key.
-            for root in roots:
-                inside = f"{root}{os.sep}"
-                if not any(map(str.startswith, index, itertools.repeat(inside))):
-                    changed += unvouched_changes(root, index)
+        found = found_changes(roots, summary["checked"], index)
+        if found is None:
+            return None
+        changed, removed = found
         started = time.time()
         found_in = started - began
         # Many documents, or a long read, before the scan answers: say so with the time the reads so
