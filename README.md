@@ -1152,7 +1152,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   with its links followed, `T="$(cd -P "$(mktemp -d)" && pwd)"`) is known as that new folder, and a
   commit there is judged where it lies. A push from it is refused as one from a folder not known,
   since where it goes is not told, but for a command with a git config of its own whose every git
-  stays in what it makes (above): that push stays on this machine.
+  stays in what it makes (above): that push stays on this machine. One that `mktemp` makes where the
+  command stands (`mktemp -d x.XXXXXX`, a template with no `/` and no `-t`, `-p` or `--tmpdir`) is
+  new only where the command stands in a new folder: elsewhere it may lie in a repository that was
+  there, and git goes up into it.
   A literal the command gives a variable before a script it runs (`BASE=/a/b bash run.sh`) is
   known inside the script, unless the script may change it: the name stands anywhere but inside
   an expansion (`$BASE`, `${BASE:-…}`) or among the words `echo` prints, the script runs other code
@@ -1193,10 +1196,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   folder. Code that uses the standard library alone and names where it writes is looked at there
   only. In picking these places, unlike in what is judged before the call, a variable set to
   `$(mktemp …)` is a new temporary place (`2> "$errors"` is not a file of the folder the command
-  stands in), unless the command names `TMPDIR` or fills that variable another way (`read`, a
-  `for` loop, `+=`), a path inside a sentence Python code only prints is not a place it writes, and
-  of the words handed to a script that uses them where its text does not say, only one that holds a
-  `/` or names something there now is a place, not a number or an option.
+  stands in; a template with no `/` and no `-t`, `-p` or `--tmpdir`, as in `mktemp x.XXXXXX`, does
+  make it there, and where `mktemp` makes it in an area, the folder that holds it is looked at in
+  full, its real name not being known), unless the command names `TMPDIR` or fills that variable
+  another way (`read`, a `for` loop, `+=`), a path inside a sentence Python code only prints is not
+  a place it writes, and of the words handed to a script that uses them where its text does not say,
+  only one that holds a `/` or names something there now is a place, not a number or an option.
   A folder of an area the session may not read, inside an area it reads, is never looked at,
   and none of its files is named. A call with no such code and no such path leaves no mark and costs
   nothing after it: no folder is walked. The whole look, the walk of the places and the scan of what
@@ -1250,7 +1255,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   is read as any other code). What the command line itself writes into the clone, a redirection of that
   program's output included, is still refused. A name holding a variable set to `$(mktemp …)` is a new
   temporary file or folder, not a file of the clone (`2> "$tmp"` after `tmp=$(mktemp)`), and so is a name
-  made under such a folder that does not leave it by `..`, unless the command names `TMPDIR`; any other
+  made under such a folder that does not leave it by `..`, unless the command names `TMPDIR` (one that
+  `mktemp` makes where the command stands, from a template with no `/`, is a file of that folder); any other
   variable whose value the command does not show is read from where the command stands, as everywhere. A plain word (a
   number, an option) handed to a script whose use of its words cannot be read is not taken for a file of the
   clone.

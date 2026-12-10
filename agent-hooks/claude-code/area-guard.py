@@ -3415,10 +3415,11 @@ RESOLVED_MKTEMP = re.compile(r"""\$\(\s*cd(?:\s+-P)?(?:\s+--)?\s+("?)\$\(\s*(mkt
 
 def plain_mktemp(command: str) -> str:
     """The command with each RESOLVED_MKTEMP of a new folder (`mktemp -d`) written as `$(mktemp -d)`,
-    which names the same folder."""
+    which names the same folder. One made where the command stands is left as written: the full path
+    holds when the command moves, the name mktemp prints does not."""
     def plain(m: re.Match) -> str:
         made = f"$({m.group(2)})"
-        return made if fresh_folder(made) is not None else m.group(0)
+        return made if os.path.isabs(fresh_folder(made) or "") else m.group(0)
     return RESOLVED_MKTEMP.sub(plain, command)
 
 
@@ -3435,11 +3436,17 @@ def leaves_fresh_folder(path: str) -> bool:
     return ".." in names[at + 1:]
 
 
+#: A redirection among the words of a command (`2>/dev/null`), and one whose file is the word after it.
+REDIRECTION_WORD = re.compile(r"(?:\d*|&)[<>]")
+BARE_REDIRECTION = re.compile(r"(?:\d*|&)(?:>>?|<)")
+
+
 def fresh_folder(value: str, *, files_too: bool = False) -> str | None:
     """The folder a variable set to `$(mktemp -d ...)` names, as a path in the folder mktemp makes it in
-    (the template's folder, `-p`/`--tmpdir`, else `$TMPDIR`), or None when the value is not that. The
-    folder is new: no remote, nothing in it but what the command puts there. With `files_too`, the file
-    a `$(mktemp ...)` with no `-d` makes is named the same way."""
+    (mktemp_parent), or None when the value is not that. The folder is new: no remote, nothing in it but
+    what the command puts there. With `files_too`, the file a `$(mktemp ...)` with no `-d` makes is
+    named the same way. A path that is not absolute lies in the folder the command stands in, which may
+    be inside a repository that was there."""
     m = MKTEMP_WORD.fullmatch(value.strip())
     if not m:
         return None
@@ -3450,25 +3457,44 @@ def fresh_folder(value: str, *, files_too: bool = False) -> str | None:
     if not files_too and not {"-d", "--directory"} & set(words) \
             and not any(re.fullmatch(r"-[A-Za-z]*d[A-Za-z]*", w) for w in words):
         return None
-    parent = os.environ.get("TMPDIR") or "/tmp"
-    templates: list[str] = []
-    valued = False
-    for i, word in enumerate(words):
-        if valued:
-            valued = False
-            if words[i - 1] in ("-p", "--tmpdir"):
-                parent = word
-        elif word in ("-p", "--tmpdir", "-t"):
-            valued = True
-        elif word.startswith("--tmpdir="):
-            parent = word.split("=", 1)[1]
-        elif not word.startswith("-"):
-            templates.append(word)
-    if templates and "/" in templates[-1]:
-        parent = os.path.dirname(templates[-1])
+    parent = mktemp_parent(words)
     if UNKNOWN.search(parent):
         return None
     return str(Path(os.path.expanduser(parent)) / FRESH_FOLDER_NAME)
+
+
+def mktemp_parent(words: list[str]) -> str:
+    """The folder `mktemp` makes its file or folder in, given the words after it: the folder of a
+    template that holds a `/`; else the one `-p` or `--tmpdir=` names; else `$TMPDIR` with `-t`, a bare
+    `--tmpdir` or no template; else the folder the command stands in (an empty string). Short options
+    may be written together (`-dt`, `-dp <folder>`)."""
+    named = template = ""
+    in_tmpdir = False
+    rest = iter(words)
+    for word in rest:
+        if word in ("|", "||", "&", "&&", ";"):
+            break
+        if REDIRECTION_WORD.match(word):
+            if BARE_REDIRECTION.fullmatch(word):
+                next(rest, None)
+        elif word.startswith("--tmpdir"):
+            named = word.partition("=")[2]
+            in_tmpdir = True
+        elif word.startswith("-") and not word.startswith("--"):
+            for at, letter in enumerate(word[1:], 1):
+                if letter == "p":
+                    named = word[at + 1:] or next(rest, "")
+                    break
+                in_tmpdir = in_tmpdir or letter == "t"
+        elif not word.startswith("-"):
+            template = word
+    if "/" in template:
+        return os.path.dirname(template)
+    if named:
+        return named
+    if in_tmpdir or not template:
+        return os.environ.get("TMPDIR") or "/tmp"
+    return ""
 
 
 @functools.lru_cache(maxsize=None)
@@ -3569,7 +3595,10 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                 folder = fresh_folder(value)
                 if folder is not None and name not in once_unknown and name not in values:
                     values[name] = folder
-                    fresh.update({folder, str(real(folder))})
+                    # One made where the command stands may lie in a repository that was there, and git
+                    # goes up into it: it is new only where the command stands in a new folder.
+                    if os.path.isabs(folder):
+                        fresh.update({folder, str(real(folder))})
                 elif UNKNOWN.search(value):
                     values.pop(name, None)
                     once_unknown.add(name)
@@ -4267,6 +4296,14 @@ def refills_temporary(code: str) -> bool:
     return bool(re.search(rf"{FILLS_NAMED}(?<=[ \t]){one}|\b(?:for|select)[ \t]+{one}|{one}\+=", code, re.M))
 
 
+def holding_fresh(target: Path) -> Path:
+    """Where to look for what is written at `target`: for a path through the name fresh_folder gives
+    what mktemp makes, the folder that holds it, since the name it will have is not known."""
+    if FRESH_FOLDER_NAME not in target.parts:
+        return target
+    return Path(*target.parts[:target.parts.index(FRESH_FOLDER_NAME)])
+
+
 def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]:
     """The folders of areas that keep a word list of their own that this command may write text into,
     for the check after the call (area_after): what code writes is made when it runs, and what a copy
@@ -4300,7 +4337,7 @@ def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]
     said = script_argument_orders(command, cwd, None, refuses=lambda path: bool(area_word_lists([path], areas)),
                                   fresh_temporary=fresh, printed_paths=False, plain_guesses=False)[0] if ran else []
     written = named_with_folders(command, cwd, fresh_temporary=fresh, printed_paths=False)[0]
-    targets = [target for target in [*written, *said]
+    targets = [target for target in map(holding_fresh, [*written, *said])
                if agents is None or not (target == agents or agents in target.parents)]
     unknown = unread \
         or any(not SHELL_CODE.fullmatch(source.program) and (

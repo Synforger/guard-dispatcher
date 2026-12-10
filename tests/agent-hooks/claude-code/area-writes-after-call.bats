@@ -657,7 +657,10 @@ verdict="$(ls 2>"${checks_err}" | cat)"
 SH
     local n=0
     for command in 'E="$(mktemp)"; ls 2>"$E"' 'E=$(mktemp); ls > "${E}"' 'D="$(mktemp -d)"; ls > "$D/list"' \
-                   "bash ${TOOL}/checks.sh"; do
+                   'E="$(mktemp -t x)"; ls > "$E"' 'D="$(mktemp -dt x)"; ls > "$D/list"' \
+                   'E="$(mktemp --tmpdir x.XXXXXX)"; ls > "$E"' 'E="$(mktemp --tmpdir=/tmp x.XXXXXX)"; ls > "$E"' \
+                   'D="$(mktemp -dp /tmp x.XXXXXX)"; ls > "$D/list"' 'E="$(mktemp -p /tmp)"; ls > "$E"' \
+                   'E="$(mktemp 2>/dev/null)"; ls > "$E"' "bash ${TOOL}/checks.sh"; do
         n=$((n + 1))
         CWD="${H}/org/team" before "${command}" "toolu_${n}"
         passed
@@ -714,5 +717,24 @@ SH
         CWD="${H}/org/team" before "bash ${TOOL}/land.sh ${word}" "toolu_${n}"
         passed
         marked "toolu_${n}"
+    done
+}
+
+@test "after-call: what mktemp makes in the area, from a template with no slash or a folder named to it, is looked at" {
+    local n=0
+    for command in 'T=$(mktemp x.XXXXXX); cat '"${TOOL}"'/notes-dirty.txt > "$T"' \
+                   'T="$(mktemp -q x.XXXXXX)"; cat '"${TOOL}"'/notes-dirty.txt > "$T"' \
+                   'D="$(mktemp -d x.XXXXXX)"; cp '"${TOOL}"'/notes-dirty.txt "$D/notes.txt"' \
+                   'D="$(mktemp -d x.XXXXXX)"; cd "$D" && cat '"${TOOL}"'/notes-dirty.txt > notes.txt' \
+                   'D="$(mktemp -d -p '"${H}"'/org/team)"; cp '"${TOOL}"'/notes-dirty.txt "$D/notes.txt"' \
+                   'D="$(mktemp -d '"${H}"'/org/team/y.XXXXXX)"; cp '"${TOOL}"'/notes-dirty.txt "$D/notes.txt"'; do
+        n=$((n + 1))
+        CWD="${H}/org/team" before "${command}" "toolu_${n}"
+        passed
+        marked "toolu_${n}"
+        (cd "${H}/org/team" && eval "${command}")
+        after "toolu_${n}"
+        reported || { echo "not reported: ${command}: ${output}"; return 1; }
+        [[ "${output}" == *"${H}/org/team/"* ]]
     done
 }
