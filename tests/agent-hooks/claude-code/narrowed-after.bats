@@ -4,8 +4,9 @@
 # session is marked with the area of any of them it names, or with all of them when it cannot tell.
 #
 # A throwaway HOME holds a company with the hub that gathers it and two clients inside it, each with
-# one channel. The results are made up in the shape of a search's: one text block naming, per
-# message, its channel and the channel's id.
+# one channel. The results are made up in the shape of a detailed search's: one text block holding a
+# JSON answer whose `results` gives, under a heading for each message, its channel and the channel's
+# id.
 
 load ../../_internal/helpers
 
@@ -58,13 +59,22 @@ after() {
            else {hook_event_name: "PostToolUse", tool_response: $r} end')"
     run python3 "${AFTER}" <<< "${event}"
 }
-# result <channel id>... — a search's result: one message per channel.
+TITLE='# Search Results for: release'
+# message <number> <of> <channel line> — one result of a detailed answer.
+message() {
+    printf '### Result %s of %s\n%s\nFrom: Someone (ID: U0PERSON123)\nText:\n%s\n' "$1" "$2" "$3" "${BODY}"
+}
+# answer <results text> — the response of a search.
+answer() { jq -n --arg t "$1" '[{type: "text", text: ({results: $t, pagination_info: ""} | tojson)}]'; }
+# result <channel id>... — a detailed answer with one message per channel.
 result() {
-    local text="# Search Results" channel
+    local text="${TITLE}"$'\n\n'"## Messages ($# results)" channel number=0
+    local of=$#
     for channel in "$@"; do
-        text+=$'\n\n'"Channel: #room (ID: ${channel})"$'\n'"Text: ${BODY}"
+        number=$((number + 1))
+        text+=$'\n'"$(message "${number}" "${of}" "Channel: #room (ID: ${channel})")"
     done
-    jq -n --arg t "${text}" '[{type: "text", text: $t}]'
+    answer "${text}"
 }
 marks() { jq -r '.areas | join(",")' "${AREA_GUARD_STATE}/s1.json"; }
 
@@ -92,16 +102,38 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
     [ "$(marks)" = "company" ]
 }
 
-@test "narrowed after: a result that cannot be checked marks every area that was left out" {
+# unchecked <response json>... — each leaves the session marked with both clients.
+unchecked() {
     local response
-    # no channel id anywhere, an empty answer, a shape with no text at all
-    for response in '[{"type": "text", "text": "Channel: #room\nText: CONFIDENTIAL"}]' '[]' '{"ok": true}' '17'; do
+    for response in "$@"; do
         rm -rf "${AREA_GUARD_STATE}"
         search toolu_1
         after "${SEARCH}" toolu_1 "${response}"
         reported || { echo "not told: ${response}"; return 1; }
         [ "$(marks)" = "client-a,client-b,company" ] || { echo "not marked: ${response}"; return 1; }
     done
+}
+
+@test "narrowed after: a result that does not give its channel's id marks every area that was left out" {
+    local named="Channel: #room (ID: ${CHANNEL_OPEN})"
+    # the concise form: a name, and an id that is a person's
+    unchecked "$(answer "${TITLE}"$'\n'"$(message 1 1 'Channel: #room')")" \
+        "$(answer "${TITLE}"$'\n'"$(message 1 2 "${named}")"$'\n'"$(message 2 2 'Channel: #other')")" \
+        "$(answer "${TITLE}"$'\n'"$(message 1 1 "Text: see ${named}")")"
+}
+
+@test "narrowed after: a response of a shape not known here marks every area that was left out" {
+    local one
+    one="$(message 1 1 "Channel: #room (ID: ${CHANNEL_OPEN})")"
+    # a result missing from the count, another section, words before the first result, no result at
+    # all, a text that is no JSON, more in the answer than the results
+    unchecked "$(answer "${TITLE}"$'\n'"$(message 1 2 "Channel: #room (ID: ${CHANNEL_OPEN})")")" \
+        "$(answer "${TITLE}"$'\n'"${one}"$'\n## Files (1 results)\n- notes.pdf')" \
+        "$(answer "${TITLE}"$'\n- #room: hello\n'"${one}")" \
+        "$(answer "${TITLE}"$'\n\n## Messages (0 results)')" \
+        "$(jq -n --arg t "${one}" '[{type: "text", text: $t}]')" \
+        "$(jq -n --arg t "${one}" '[{type: "text", text: ({results: $t, files: "notes.pdf"} | tojson)}]')" \
+        '[]' '{"ok": true}' '17'
 }
 
 @test "narrowed after: a search that ended in an error marks every area that was left out" {

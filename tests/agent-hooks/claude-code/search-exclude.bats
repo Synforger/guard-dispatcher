@@ -85,6 +85,15 @@ rewritten() { [ "${status}" -eq 0 ] && [ "$(jq -r '.hookSpecificOutput | has("up
     [ "$(input .only_my_channels)" = "true" ]
 }
 
+@test "search exclude: the narrowed search asks for the detailed answer, whatever the call asked for" {
+    search '{"keywords": ["release"]}'
+    rewritten
+    [ "$(input .response_format)" = "detailed" ]
+    search '{"keywords": ["release"], "response_format": "concise"}'
+    rewritten
+    [ "$(input .response_format)" = "detailed" ]
+}
+
 @test "search exclude: what was added is kept in the session's file, past a later call" {
     search '{"keywords": ["release"]}'
     rewritten

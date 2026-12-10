@@ -4,9 +4,9 @@ Called by area-guard.py before such a call (`leave`: which channels it leaves ou
 are) and by handed.py after each tool call (`reasons`). Leaving the channels out rests on the
 service reading the added terms as "in none of these", which cannot be seen before the call. So the
 result is read: when it names a channel that was left out, the session is marked with that channel's
-area. When it cannot be checked -- there is none (the call failed), or it names no channel by id at
-all -- the session is marked with every area that was left out. The agent is told which areas, and
-neither the channel nor anything the result holds.
+area. When it cannot be checked -- there is none (the call failed), or it is not an answer in which
+every result gives its channel's id -- the session is marked with every area that was left out. The
+agent is told which areas, and neither the channel nor anything the result holds.
 
 A note is one file per call under `<marks folder>/narrowed/`, named by the session and the call,
 and is removed by the check that reads it. The list the session's file keeps (`narrowed`) does not
@@ -28,9 +28,16 @@ import guard_places  # noqa: E402
 from area_marks import UNNAMED_CALL  # noqa: E402
 
 STATE = guard_places.marks_folder()
-#: A channel's id as a word of its own: `C` and 8 to 11 capitals and digits, a digit among them (so
-#: that a word written in capitals is not one).
-CHANNEL_ID = re.compile(r"(?<![A-Za-z0-9])C(?=[A-Z]*[0-9])[A-Z0-9]{8,11}(?![A-Za-z0-9])")
+# The detailed answer of a search is a JSON object whose `results` is a text: a title, then for each
+# result a heading and, on the line under it, the result's channel.
+ANSWER_KEYS = frozenset({"results", "pagination_info"})
+RESULT_HEADING = re.compile(r"^### Result (\d+) of (\d+)[ \t]*$", re.MULTILINE)
+#: The line under the heading: the channel (or the direct message) with its id.
+CHANNEL_LINE = re.compile(r"Channel:.*\(ID: [CDG][A-Z0-9]{8,11}\)")
+#: What may stand before the first result.
+TITLE_LINE = re.compile(r"#{1,2} (?:Search Results|Messages)\b.*")
+#: A section of anything but messages: what it lists is not held to the shape above.
+OTHER_SECTION = re.compile(r"^## (?!Messages\b)", re.MULTILINE)
 
 
 def leave(session: str, call: str | None, exclusions: list, lines: list, added: str, readable: set[str]) -> None:
@@ -54,10 +61,12 @@ def reasons(event: dict, session: str) -> list[str]:
         channels: dict[str, list[str]] = json.loads(note.read_text())
     except FileNotFoundError:
         return []
-    text = "\n".join(_strings(event.get("tool_response")))
-    areas = {area for channel, owners in channels.items() if channel in text for area in owners}
-    why = "names a channel that was to be left out of it"
-    if not areas and not carries_channel_ids(text):
+    response = event.get("tool_response")
+    if each_result_names_its_channel(response):
+        text = "\n".join(_strings(response))
+        areas = {area for channel, owners in channels.items() if channel in text for area in owners}
+        why = "names a channel that was to be left out of it"
+    else:
         areas = {area for owners in channels.values() for area in owners}
         why = "cannot be checked for the channels left out of it"
     if areas:
@@ -68,10 +77,50 @@ def reasons(event: dict, session: str) -> list[str]:
     return [f"area-guard: the result of this search {why}: this session is now marked with {', '.join(sorted(areas))}."]
 
 
-def carries_channel_ids(text: str) -> bool:
-    """Whether a search's result is of the shape that names its channels by id. One that is not
-    cannot show that a channel was left out, however little it names."""
-    return CHANNEL_ID.search(text) is not None
+def each_result_names_its_channel(response: object) -> bool:
+    """Whether a search's response shows where each of its results is from: the detailed answer, whose
+    results are counted through and each open with their channel's id. Anything else -- another
+    shape, a result with no id, no result at all -- cannot show that a channel was left out."""
+    results = _results_text(response)
+    if results is None or OTHER_SECTION.search(results):
+        return False
+    headings = list(RESULT_HEADING.finditer(results))
+    if not headings or not _counted_through(headings):
+        return False
+    title = results[:headings[0].start()].splitlines()
+    if any(line.strip() and not TITLE_LINE.fullmatch(line.strip()) for line in title):
+        return False
+    ends = [*(heading.start() for heading in headings[1:]), len(results)]
+    return all(CHANNEL_LINE.fullmatch(results[heading.end():end].lstrip().split("\n", 1)[0].strip())
+               for heading, end in zip(headings, ends))
+
+
+def _results_text(response: object) -> str | None:
+    """The `results` of a search's answer, or None when the response is not one text holding that
+    answer and nothing else."""
+    if isinstance(response, dict) and "content" in response:
+        response = response["content"]
+    if isinstance(response, list) and len(response) == 1 and isinstance(response[0], dict):
+        response = response[0].get("text")
+    if isinstance(response, str):
+        try:
+            response = json.loads(response)
+        except ValueError:
+            return None
+    if isinstance(response, dict) and set(response) <= ANSWER_KEYS and isinstance(response.get("results"), str):
+        return response["results"]
+    return None
+
+
+def _counted_through(headings: list[re.Match]) -> bool:
+    """Whether the headings run 1 of n to n of n, once or more: none is missing and none is cut off."""
+    due, total = 1, None
+    for heading in headings:
+        number, of = int(heading[1]), int(heading[2])
+        if number != due or number > of or total not in (None, of):
+            return False
+        due, total = (number + 1, of) if number < of else (1, None)
+    return total is None
 
 
 def _channels_left_out(exclusions: list, lines: list, added: str, readable: set[str]) -> dict[str, list[str]]:
