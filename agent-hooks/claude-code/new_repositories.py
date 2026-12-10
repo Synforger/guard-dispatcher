@@ -28,9 +28,9 @@ CONFIG_OPTIONS = frozenset({"--global", "--local", "--add", "--bool", "--int", "
 REWRITES = re.compile(r"insteadof|pushurl|\[\s*(?:url|include|includeif|remote)\b", re.I)
 #: Subcommands that work in their own repository, whatever words follow.
 LOCAL = frozenset({
-    "add", "branch", "cat-file", "checkout", "commit", "diff", "for-each-ref", "log", "ls-files", "ls-tree", "merge",
-    "merge-base", "mv", "reset", "rev-list", "rev-parse", "rm", "show", "show-ref", "status", "switch", "symbolic-ref",
-    "tag", "update-ref"})
+    "add", "branch", "cat-file", "checkout", "commit", "commit-tree", "diff", "for-each-ref", "hash-object", "log",
+    "ls-files", "ls-tree", "merge", "merge-base", "mktree", "mv", "read-tree", "reset", "rev-list", "rev-parse", "rm",
+    "show", "show-ref", "status", "switch", "symbolic-ref", "tag", "update-index", "update-ref", "write-tree"})
 #: Subcommands whose first word that is no option says which repository they talk to.
 ADDRESSED = frozenset({"fetch", "ls-remote", "pull", "push"})
 ADDRESSED_OPTIONS = frozenset({
