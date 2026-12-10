@@ -71,6 +71,8 @@ agent-hooks/claude-code/calls/line_writes.py  | tests/agent-hooks/claude-code/wr
 agent-hooks/claude-code/credentials.py      | tests/agent-hooks/claude-code/credentials.bats              | An agent's call that changes a password, a key, a token or a login passes only on the operator's yes to it; a call that only looks passes.
 agent-hooks/claude-code/area-guard.py       | tests/agent-hooks/claude-code/gate-probes.bats              | Every command form a review judged the reading with is held or passed by the whole hook as the line of the form says.
 agent-hooks/claude-code/path_checks.py      | tests/agent-hooks/claude-code/path-checks.bats              | A call naming a path or an address that cannot be answered for breaks nothing: what writes or sends is refused as what cannot be told, and what only reads is judged as before.
+agent-hooks/claude-code/local_doors.py      | tests/agent-hooks/claude-code/local-doors.bats              | An endpoint of this machine given to an area is reached only by a session that may read the area, and marks it; one given to `unmarked` is read by everyone and written only by a session that has read inside no area.
+agent-hooks/claude-code/closed_files.py     | tests/agent-hooks/claude-code/closed-files.bats             | A file closed.txt lists is read, written, removed or handed on by no session, nor taken with a whole folder that holds it; the files beside it are used as before.
 
 # --- the gh command guard ---
 gh-shim/gh-guard.sh                         | tests/gh-shim/gh-guard.bats                                 | A gh call that carries text (arguments, a body file, stdin, an api payload, a gist) is scanned before it runs and refused when flagged; a call that only reads passes.
