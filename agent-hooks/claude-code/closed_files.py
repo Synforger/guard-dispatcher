@@ -1,5 +1,5 @@
 """The files closed to every session, as the machine's closed.txt lists them. Called by area-guard.py,
-which finds the paths a call reaches and asks here whether one of them is closed.
+which finds the paths and globs a call reaches and asks here whether one of them is closed.
 
 One path or glob per line, absolute or from the home folder (`~/service/config.yml`,
 `~/service/service.db*`); a `#` after a blank starts a comment. A `*` stands for the letters of one
@@ -20,6 +20,8 @@ from pathlib import Path
 
 COMMENT = re.compile(r"(?:^|\s)#")
 GLOB_CHARACTER = re.compile(r"[*?\[]")
+#: What a glob of one name is made of: a set of letters, or a character by itself.
+GLOB_PIECE = re.compile(r"\[!?\]?[^\]]*\]|.", re.DOTALL)
 
 #: The names of a path from the root down, without their case.
 Names = tuple[str, ...]
@@ -30,7 +32,7 @@ class ClosedFilesBroken(Exception):
 
 
 class ClosedFiles:
-    """The listed paths, asked whether a path is one of them or a folder holds one."""
+    """The listed paths, asked whether a path is one of them, a folder holds one or a glob reaches one."""
 
     @classmethod
     def load(cls, table: Path) -> ClosedFiles | None:
@@ -66,6 +68,19 @@ class ClosedFiles:
                    and not any(fnmatch.fnmatchcase(part, pattern) for part in line[len(names):-1] for pattern in excluded)
                    for names in _spellings(str(folder)) for line in self._listed)
 
+    def reached_by(self, pattern: str) -> bool:
+        """Whether an absolute glob can match a listed path, what lies under one, or a folder that holds
+        one, whatever is there now: it is compared with each line name by name, as deep as both go. A
+        `**` stands for any number of names, and a `..` after a glob leads where its matches say, so
+        such a glob is asked about as everything under the folder it starts in."""
+        parts = Path(pattern).parts
+        plain = _plain_depth(parts)
+        if "**" in pattern or ".." in parts[plain:]:
+            return self.held_under(os.path.join(*parts[:plain]))
+        written = os.path.normpath(pattern)
+        return any(all(map(_may_share, names, line))
+                   for names in (_names(written), _names(_followed(written))) for line in self._listed)
+
 
 def _names(path: str) -> Names:
     return tuple(part.casefold() for part in Path(path).parts)
@@ -81,16 +96,68 @@ def _spellings(path: str) -> list[Names]:
     return list(dict.fromkeys([_names(written), _names(led)]))
 
 
+def _plain_depth(parts: tuple[str, ...]) -> int:
+    """How many names of a path stand before its first glob."""
+    return next((at for at, part in enumerate(parts) if GLOB_CHARACTER.search(part)), len(parts))
+
+
+def _followed(path: str) -> str:
+    """A path or a glob with the links of the names before its first glob followed."""
+    parts = Path(path).parts
+    plain = _plain_depth(parts)
+    return os.path.join(os.path.realpath(os.path.join(*parts[:plain])), *parts[plain:])
+
+
 def _spellings_of_line(line: str) -> list[Names]:
     """A line as it is written, with the links of the names before its first glob followed, and where
     each file it matches now leads."""
-    parts = Path(line).parts
-    plain = next((at for at, part in enumerate(parts) if GLOB_CHARACTER.search(part)), len(parts))
-    followed = os.path.join(os.path.realpath(os.path.join(*parts[:plain])), *parts[plain:])
-    matches = glob.glob(line) if plain < len(parts) else []
-    return [_names(line), _names(followed), *(_names(os.path.realpath(match)) for match in matches)]
+    matches = glob.glob(line) if GLOB_CHARACTER.search(line) else []
+    return [_names(line), _names(_followed(line)), *(_names(os.path.realpath(match)) for match in matches)]
 
 
 def _match(names: Names, line: Names) -> bool:
     """Whether each name of a line matches the name of the path at its depth (as many as the line has)."""
     return all(name == pattern or fnmatch.fnmatchcase(name, pattern) for name, pattern in zip(names, line))
+
+
+def _may_share(one: str, other: str) -> bool:
+    """Whether two globs of one name (a plain name is one) can match the same name."""
+    if not GLOB_CHARACTER.search(one):
+        return one == other or fnmatch.fnmatchcase(one, other)
+    if not GLOB_CHARACTER.search(other):
+        return fnmatch.fnmatchcase(other, one)
+    left, right = GLOB_PIECE.findall(one), GLOB_PIECE.findall(other)
+    # Each place is how far both globs have got over one name they both match.
+    waiting, seen = [(0, 0)], set()
+    while waiting:
+        place = waiting.pop()
+        if place in seen:
+            continue
+        seen.add(place)
+        i, j = place
+        if place == (len(left), len(right)):
+            return True
+        star_left = i < len(left) and left[i] == "*"
+        star_right = j < len(right) and right[j] == "*"
+        # A star may take nothing more.
+        waiting += [(i + 1, j)] if star_left else []
+        waiting += [(i, j + 1)] if star_right else []
+        if i == len(left) or j == len(right):
+            continue
+        # The next character of the name: a star stays where it is and takes it.
+        if star_left and not star_right:
+            waiting.append((i, j + 1))
+        elif star_right and not star_left:
+            waiting.append((i + 1, j))
+        elif not star_left and _may_be_same(left[i], right[j]):
+            waiting.append((i + 1, j + 1))
+    return False
+
+
+def _may_be_same(one: str, other: str) -> bool:
+    """Whether two pieces that each stand for one character can stand for the same one. Two sets are
+    taken to share one."""
+    for character, piece in ((one, other), (other, one)):
+        if len(character) == 1 and character != "?":
+            return piece == "?" or fnmatch.fnmatchcase(character, piece)
+    return True

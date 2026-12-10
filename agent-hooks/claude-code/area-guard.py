@@ -1504,12 +1504,20 @@ def overflows(pattern: str) -> bool:
     return len(first_matches(pattern, GLOB_MATCHES + 1)) > GLOB_MATCHES
 
 
+def globs_past_looking(command: str, cwd: str) -> list[tuple[str, Path]]:
+    """Each glob that matches more files than are looked at (GLOB_MATCHES), of those a command
+    names and those its Python code globs by (walked_reads), with the folder it starts in
+    (code_walks.fixed_front)."""
+    named = [(name, real(code_walks.fixed_front(name))) for name in names_of(command, cwd) if overflows(name)]
+    return [*named, *walked_reads(command, cwd).overflowing]
+
+
 def overflowing_globs(command: str, cwd: str) -> list[tuple[Path, list[str]]]:
-    """For each glob a command names that matches more files than named_paths looks at
-    (GLOB_MATCHES), the folder it starts in (code_walks.fixed_front), shaped as recursive_reads
-    gives folders: what lies past those files is read too, so everything under that folder counts."""
-    fronts = [code_walks.fixed_front(name) for name in names_of(command, cwd) if overflows(name)]
-    return [(real(front), []) for front in dict.fromkeys(fronts)]
+    """The folder each of those globs starts in, shaped as recursive_reads gives folders: what lies
+    past the files looked at is read too, so for the areas and the conversation records everything
+    under that folder counts. The files closed to every session are compared with the glob itself
+    (command_reaches_closed)."""
+    return [(front, []) for front in dict.fromkeys(front for _, front in globs_past_looking(command, cwd))]
 
 
 def record_areas(tool: str, args: dict, cwd: str) -> set[str]:
@@ -3009,10 +3017,12 @@ UNDER_HOME = re.compile(r"(?:~|\$HOME|\$\{HOME\})/+(?!\.\.?(?:/|\s|$))(?=[^/\s])
 
 class WalkedReads(NamedTuple):
     """What the Python code a command runs reads by walking and globbing: the folders it reads every
-    file under, shaped as recursive_reads gives them (nothing left out), and the files its globs match."""
+    file under, shaped as recursive_reads gives them (nothing left out), the files its globs match,
+    and the globs that match more than are looked at, each with the folder it starts in."""
 
     folders: tuple[tuple[Path, list[str]], ...]
     files: tuple[Path, ...]
+    overflowing: tuple[tuple[str, Path], ...]
 
 
 @functools.lru_cache(maxsize=None)
@@ -3022,12 +3032,13 @@ def walked_reads(command: str, cwd: str) -> WalkedReads:
     what the calls are pointed at is not all told, every folder the code names (named_folders) and
     the folders of conversation records its pieces spell the way to (records.folders_spelled). The
     files: what each glob that goes down into no folder matches, as a glob a command names does
-    (glob_paths); past what is looked at, everything under the folder it starts in. The folder the
+    (glob_paths); one that matches more than are looked at is given besides. The folder the
     code runs in, walked by itself, is left out for the committed code of an agent's own tools
     (agent_tooling). Where what the code walks is not all told, the folders a glob matches count as
     folders it names, as named_folders are."""
     folders: list[Path] = []
     files: list[Path] = []
+    overflowing: list[tuple[str, Path]] = []
     for code, words, here, source in python_runs(command, cwd):
         if (walk := code_walks.walk_of(code)) is None:
             continue
@@ -3048,8 +3059,9 @@ def walked_reads(command: str, cwd: str) -> WalkedReads:
             folders += [] if walk.complete else [path for path in matched if os.path.isdir(path)]
             front = code_walks.fixed_front(pattern)
             if overflows(spelled) and not left_out(front, source):
-                folders.append(real(front, here))
-    return WalkedReads(tuple((folder, []) for folder in dict.fromkeys(folders)), tuple(dict.fromkeys(files)))
+                overflowing.append((spelled, real(front, here)))
+    return WalkedReads(tuple((folder, []) for folder in dict.fromkeys(folders)), tuple(dict.fromkeys(files)),
+                       tuple(dict.fromkeys(overflowing)))
 
 
 #: Where code was read from: (the file, the text read from it); None for code written into the command.
@@ -3196,7 +3208,9 @@ def reaches_closed(tool: str, args: dict, cwd: str, closed: closed_files.ClosedF
 def command_reaches_closed(command: str, cwd: str, closed: closed_files.ClosedFiles) -> bool:
     """Whether a Bash command reaches a closed file: one it or the code it runs names, matches by a glob,
     writes or removes; or a folder holding one that it reads every file under, moves, removes, links or
-    packs. The line is read as written and again with the variables it sets to a literal written out."""
+    packs. A glob that matches more than are looked at reaches one by what it can match
+    (ClosedFiles.reached_by). The line is read as written and again with the variables it sets to a
+    literal written out."""
     values = destination_words.known_values(command)
     filled = VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), command)
     for line in dict.fromkeys([command, filled]):
@@ -3207,7 +3221,9 @@ def command_reaches_closed(command: str, cwd: str, closed: closed_files.ClosedFi
                    for path in glob_paths(each)]
         if any(map(closed.closes, [*spelled, *walked.files, *written, *removed, *landed])):
             return True
-        folders = [*recursive_reads(line, cwd), *walked.folders, *overflowing_globs(line, cwd),
+        if any(closed.reached_by(pattern) for pattern, _ in globs_past_looking(line, cwd)):
+            return True
+        folders = [*recursive_reads(line, cwd), *walked.folders,
                    *((folder, []) for folder in [*removed, *taken])]
         if any(closed.held_under(folder, excluded) for folder, excluded in folders):
             return True
