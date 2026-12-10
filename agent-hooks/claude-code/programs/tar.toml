@@ -1,12 +1,11 @@
-# tar: packs and unpacks archives
-names = ["tar"]
+# tar: packs and unpacks archives; bsdtar and gtar are the two makes under their own names
+names = ["tar", "bsdtar", "gtar"]
 
+# What it packs is told by the `archive` rows below (its mode, and the folder `-C` moves it to).
 [[walks]]
 operand = "all"
 recursive_when = "copy"
-options_with_value = [
-  "--exclude", "--files-from", "--include", "--rsh", "-C", "-T", "-e", "-f", "-x",
-]
+reads_piped_names = true     # `find dir | tar -cf a.tar -T -`
 
 # The mode is one letter (alone or in a bundle, with or without a dash: `cf`, `-czf`, `xzf`) or a long option;
 # the archive is the value of `-f` / `--file` (in a bundle, the word that stands for its `f`).
@@ -16,4 +15,4 @@ unpack_modes = ["x", "--extract", "--get"]
 read_modes = ["t", "d", "--list", "--diff", "--compare"]
 file_options = ["-f", "--file"]
 folder_options = ["-C", "--directory"]
-valued_options = ["-b", "-T", "-X", "--files-from", "--exclude-from", "--blocking-factor"]
+valued_options = ["-b", "-T", "-X", "--files-from", "--exclude-from", "--blocking-factor", "--exclude", "--include"]
