@@ -38,10 +38,14 @@ KEPT_WORD = re.compile(r"-?(?:from|with|creator|has|hasmy|is|before|after|on|dur
 KEYWORD_SYNTAX = re.compile(r"""in:|[()|"'“”‘’]""")
 #: Words that join or turn around what stands beside them.
 OPERATORS = frozenset({"or", "and", "not", "-"})
+#: What a narrowed search is told to answer in, whatever the call asked for: the form that gives each
+#: result's channel by id, which the check after the call needs (narrowed_after.py).
+ANSWER_FORM = {"response_format": "detailed"}
 
 
 class Narrowed(NamedTuple):
-    """A call's input with the terms added, and what was added to which argument."""
+    """A call's input with the terms added and the answer's form set, and what was added to which
+    argument."""
 
     arguments: dict
     argument: str
@@ -65,7 +69,8 @@ def narrowed(exclusions: list[Exclusion], lines: list[rules.Line], destination: 
     terms = _terms(term, lines, destination, readable, beyond)
     if terms is None:
         return None
-    return Narrowed({**arguments, argument: " ".join([*given.split(), *terms])}, argument, " ".join(terms))
+    changed = {**arguments, argument: " ".join([*given.split(), *terms]), **ANSWER_FORM}
+    return Narrowed(changed, argument, " ".join(terms))
 
 
 def _plain_keywords(keywords: object) -> bool:

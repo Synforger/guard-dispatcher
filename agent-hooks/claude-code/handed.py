@@ -13,8 +13,9 @@ first session to see it (`<marks folder>/handed/`), so another session's file is
 twice.
 
 The same hook also runs area_after.py for a call that left a mark before it ran: the files the
-code of a command wrote into an area's folders are held to that area's word list. The two are
-told together, in one reply.
+code of a command wrote into an area's folders are held to that area's word list. And
+narrowed_after.py for a search the guard let run with channels left out: its result is looked at for
+them. All are told together, in one reply.
 
 A file whose text cannot be taken out while it is still being written (a PDF an application is
 saving) is held, not reported: it is looked at again at each later call, and reported only once it
@@ -52,6 +53,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import area_after  # noqa: E402
 import call_changes  # noqa: E402
 import guard_places  # noqa: E402
+import narrowed_after  # noqa: E402
 from path_forms import resolved  # noqa: E402
 
 SEND_SCAN = Path(__file__).resolve().parents[2] / "scanners/destinations/send-scan.py"
@@ -218,7 +220,8 @@ def main() -> int:
     session = event.get("session_id") or "unknown"
     # when the call began is read (and the session's stamp moved) only by a check that has files to look at
     began = functools.cache(lambda: call_changes.call_began(event, session))
-    reasons = handed_reasons(began) + area_after.reasons(event, session, began)
+    # the search's result first: its marks are kept even if looking at the files fails
+    reasons = narrowed_after.reasons(event, session) + handed_reasons(began) + area_after.reasons(event, session, began)
     if reasons:
         print(json.dumps({"decision": "block", "reason": "\n\n".join(reasons)}, ensure_ascii=False))
     return 0
