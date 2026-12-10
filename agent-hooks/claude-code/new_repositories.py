@@ -19,8 +19,9 @@ CONFIG_VARIABLES = ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYST
 #: Variables naming a file or a folder git works from: each must lie in a new folder.
 PLACE_VARIABLES = frozenset({"GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR",
                              "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"})
-#: Config keys that change neither where git works nor where it sends (`-c user.name=t`).
-HARMLESS_KEYS = re.compile(r"(?:user|commit|tag|init|advice|gc|protocol)\.", re.I)
+#: Config keys that change neither where git works nor where it sends, nor bring in code to run
+#: (`-c user.name=t`). Of `init`, the first branch's name alone: `init.templateDir` brings in hooks.
+HARMLESS_KEYS = re.compile(r"(?:user|commit|tag|advice|gc|protocol)\.|init\.defaultbranch\b", re.I)
 CONFIG_READS = frozenset({"--get", "--get-all", "--get-regexp", "--list", "-l"})
 CONFIG_OPTIONS = frozenset({"--global", "--local", "--add", "--bool", "--int", "--replace-all"})
 #: What a config file written by the command may hold that moves where git sends, or reads more config.

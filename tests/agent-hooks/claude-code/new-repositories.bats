@@ -205,6 +205,7 @@ SH
         "${MADE}"'; git -C "$T/r" config --global url.git@github.com:o/.insteadOf "$T/"' \
         "${MADE}"'; git -C "$T/r" config remote.origin.url git@github.com:o/tool.git' \
         "${MADE}"'; git -C "$T/r" -c url.git@github.com:o/.insteadOf="$T/" commit -m x' \
+        "${MADE}"'; git -c init.templateDir="$T/t" init -q "$T/s"' \
         'T="$(mktemp -d)"; GIT_CONFIG_GLOBAL='"${H}"'/.gitconfig; export GIT_CONFIG_GLOBAL; git init -q "$T/r"; git -C "$T/r" commit -m x' \
         "${MADE}; GIT_CONFIG_GLOBAL=${H}/other git -C \"\$T/r\" commit -m x" \
         "${MADE}"'; git -C "$T/r" submodule update --init' \

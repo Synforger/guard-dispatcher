@@ -1067,8 +1067,8 @@ step earlier, before each tool call, from the same `areas.txt`:
     URL given to `git remote add` / `set-url`) is a path in a new folder, and a remote called by
     its name is one the command set;
   - the config file named is `/dev/null` or lies in a new folder, and the command neither sets
-    (`git config`, `git -c`) any key but those of `user`, `commit`, `tag`, `init`, `advice`, `gc`
-    and `protocol` nor writes `insteadOf`, `pushurl` or a `[url]`, `[include]` or `[remote]`
+    (`git config`, `git -c`) any key but those of `user`, `commit`, `tag`, `advice`, `gc` and
+    `protocol` and `init.defaultBranch` (not `init.templateDir`, which brings in hooks) nor writes `insteadOf`, `pushurl` or a `[url]`, `[include]` or `[remote]`
     section;
   - it sends nothing through `gh`, and no loop or builtin (`for`, `read`, `printf -v`) sets a
     name that holds a new folder or one of git's variables of places.
@@ -1076,7 +1076,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   A subcommand or an option the guard does not know for this (`git submodule`, `--receive-pack`,
   `"$@"` in a function that wraps git) counts as going outside. The refusal names the first thing
   that did (`new_repositories.py`). Not seen: the git that a program other than a shell runs, or a
-  script the guard cannot read, and what `cp` or another program puts into a new folder.
+  script the guard cannot read, what `cp` or another program puts into a new folder, and what a
+  config file the command writes itself runs (`core.fsmonitor`, `filter.*`, `diff.external`): its
+  text is read for the words above alone.
   Clearing the marks, creating the off switch and removing the hooks are read one command at a
   time, a command line handed on (`eval`, a shell's `-c` string, a heredoc fed to a shell) as
   commands of its own; the text of a heredoc fed to anything else is none.
