@@ -133,6 +133,7 @@ import commit_scope  # noqa: E402
 import word_table  # noqa: E402
 import force_push  # noqa: E402
 import guard_places  # noqa: E402
+import ide_attachments  # noqa: E402
 import monitor_calls  # noqa: E402
 import narrowed_after  # noqa: E402
 import path_checks  # noqa: E402
@@ -4762,7 +4763,13 @@ def main() -> int:
         areas, mending = [], True   # judged as a change of the settings, with the session's marks
     if areas:
         mark_passed_reads(session, areas)
-    tool, args = monitor_calls.as_shell(tool, args)
+        ide_attachments.mark(event.get("transcript_path"), session, lambda file: areas_of_read(
+            {"tool_name": "Read", "tool_input": {"file_path": file}, "cwd": cwd}, areas),
+            {name for name, _ in areas} - {EXEMPT, NO_AREA})
+    if why := ide_attachments.refusal(tool, args):
+        deny(why)
+        return 0
+    tool, args = monitor_calls.as_shell(*ide_attachments.as_read(tool, args))
     if tool == "Bash":
         calls.judging(args.get("command", ""), cwd)
     tab = os.environ.get("PWA_SID")
