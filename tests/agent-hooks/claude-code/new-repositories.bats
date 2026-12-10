@@ -88,6 +88,10 @@ mkdir -p "${WORK}/repo/docs"
 echo guide > "${WORK}/repo/docs/guide.md"
 git -C "${WORK}/repo" add docs/guide.md
 git -C "${WORK}/repo" -c user.name=t -c user.email=t@example.invalid commit -q -m docs
+blob="$(echo body | git -C "${WORK}/repo" hash-object -w --stdin)"
+tree="$(printf '100644 blob %s\tf\n' "${blob}" | git -C "${WORK}/repo" mktree)"
+git -C "${WORK}/repo" -c user.name=t -c user.email=t@example.invalid commit-tree "${tree}" -m made
+git -C "${WORK}/repo" update-index --refresh
 SH
     cat > "${H}/markers.sh" <<'SH'
 CHECK="$(cd "$(dirname "$0")/.." && pwd)/check.sh"
