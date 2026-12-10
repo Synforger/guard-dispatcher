@@ -1,0 +1,5 @@
+# cpio: packs the files whose names are piped to it
+names = ["cpio", "bsdcpio", "gcpio"]
+
+[[walks]]
+reads_piped_names = true     # `find dir | cpio -o`

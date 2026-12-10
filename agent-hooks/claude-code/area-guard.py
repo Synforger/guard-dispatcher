@@ -692,6 +692,15 @@ def brace_expanded(word: str) -> list[str]:
     return done + waiting
 
 
+def with_braces(word: str) -> list[str]:
+    """A word of a command line as written, and each word the shell makes of it when it expands its
+    braces (brace_expanded, as for a write). A word longer than a name may be (NAME_LIMIT) is taken
+    as written alone: it is data."""
+    if len(word) > NAME_LIMIT:
+        return [word]
+    return list(dict.fromkeys([word, *brace_expanded(word)]))
+
+
 # Where a path begins when a stretch of a command names it by itself: at the start of the stretch,
 # or after what joins it to an option, a variable, a remote or an upload (`--file=/a`, `A=/a:/b`,
 # `host:/a`, `-d @/a`), a short flag (`-C/a`), a file mode (`</a`) or `file://`. A variable whose value is
@@ -1291,7 +1300,9 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
     folder the command stands in when it reaches it (Standing):
 
     - a word of the command line, a redirection's file, and the same inside a command substitution,
-      a shell's `-c` string, `eval`, or a heredoc or here-string fed to a shell;
+      a shell's `-c` string, `eval`, or a heredoc or here-string fed to a shell; with it each word
+      its braces make (with_braces). A file an archive program packs stands in the folder `-C` has
+      moved it to by then (packed_from);
     - a string of code written into the command for an interpreter (`python3 -c`, `node -e`, a
       heredoc or a here-string fed to one), a line of a string that runs over lines, and a word of the
       code outside its strings (literals);
@@ -1321,12 +1332,13 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
     except ValueError:
         # An unclosed quote: the words cannot be told from the sentences, so every run of the line
         # between spaces and quotes is taken as a word.
-        yield from (Said(word, standing.here, WORD) for word in re.split(r"""[\s'"`]+""", line))
+        yield from (Said(each, standing.here, WORD) for word in re.split(r"""[\s'"`]+""", line)
+                    for each in with_braces(word))
         commands = []
     waiting = list(fed)         # a heredoc's body is read where the command it feeds stands
     for (words, redirects, here_string, ended_by), labels in zip(commands, labels_from(commands)):
         here = standing.here
-        yield from (Said(target, here, WORD) for _, target in redirects)
+        yield from (Said(each, here, WORD) for _, target in redirects for each in with_braces(target))
         rest, lines, nested = program_words(words)
         tool = os.path.basename(rest[0]) if rest else ""
         shell, flags = bool(SHELL_CODE.fullmatch(tool)), code_flags(tool)
@@ -1339,12 +1351,14 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
         # relative path of its folder.
         tiers = len(rest) > 1 and any(entry.get("subcommand") == rest[1] and entry.get("operands_are_values")
                                       for entry in registry.entries(tool, "reads"))
+        moved = {first + place: folder for place, folder in packed_from(tool, rest[1:], here)}
         for at, word in enumerate(words):
             if code:                            # the code after `-c` / `-e`: read as what it is
                 yield from handed(tool, word, here)
             else:
                 pattern = word.split("=", 1)[0] in matched or (at > 0 and words[at - 1] in matched)
-                yield Said(word, here, None if pattern or at >= labels or (tiers and at >= first) else WORD)
+                kind = None if pattern or at >= labels or (tiers and at >= first) else WORD
+                yield from (Said(each, moved.get(at, here), kind) for each in with_braces(word))
                 for m in SUBSTITUTION.finditer(word) if depth < NESTED else []:
                     yield from said(m.group(1) or m.group(2) or "", here, depth + 1)
             code = not code and at >= first and (word in flags or (shell and bool(re.fullmatch(r"-[A-Za-z]*c", word))))
@@ -1415,8 +1429,9 @@ NAME_LIMIT = 4096
 def relative_standing(stretch: Said) -> list[str]:
     """The files a stretch names by a relative name, spelled from the folder the command stood in:
     the whole stretch and, for a word with no blank in it, what follows what joins it to an option,
-    a variable or an upload (JOINED). A word's braces and globs are expanded, as for a write
-    (named_with_folders). Only what is there now counts: a word that is no path names nothing."""
+    a variable or an upload (JOINED). A word's globs are expanded, as for a write (named_with_folders;
+    its braces already are, see said). Only what is there now counts: a word that is no path names
+    nothing."""
     text = stretch.text.strip()
     if stretch.kind is None or not text:
         return []
@@ -1430,12 +1445,11 @@ def relative_standing(stretch: Said) -> list[str]:
     for part in dict.fromkeys(parts):
         if not part or part.startswith("/") or len(part) > NAME_LIMIT:      # an absolute path is standing's
             continue
-        for each in brace_expanded(part) if word else [part]:
-            if os.path.lexists(spelled := from_folder(each, stretch.here)):
-                found.append(spelled)
-            elif word and GLOB.search(each) \
-                    and first_matches(pattern := from_folder(each, glob.escape(stretch.here)), 1):
-                found.append(pattern)
+        if os.path.lexists(spelled := from_folder(part, stretch.here)):
+            found.append(spelled)
+        elif word and GLOB.search(part) \
+                and first_matches(pattern := from_folder(part, glob.escape(stretch.here)), 1):
+            found.append(pattern)
     return found
 
 
@@ -1876,36 +1890,39 @@ class ArchiveUse(NamedTuple):
     folder: str | None          # the folder an "unpack" puts the files in, None for the one the command stands in
 
 
-def archive_options(tool: str, args: list[str], valued: frozenset[str]) -> list[tuple[str, str | None]]:
-    """The options of a tar call in order, each as (`-c` for a letter, `--create` for a long option; its value or None).
+def archive_words(args: list[str], valued: frozenset[str]) -> list[tuple[str | None, str | None, int]]:
+    """The words of a tar call in order: an option as (`-c` for a letter, `--create` for a long one; its value
+    or None; its place among `args`), a word that is no option or value as (None, the word, its place).
     The mode may stand first without a dash (`cf a.tar dir`), and its letters that take a word (`valued`) take
-    the words that follow it in turn; a dashed bundle's letter takes the rest of the bundle, or the next word."""
-    args = list(args)
-    found: list[tuple[str, str | None]] = []
-    if args and not args[0].startswith("-"):
-        bundle, args = args[0], args[1:]
-        for letter in bundle:
-            taken = args.pop(0) if f"-{letter}" in valued and args else None
-            found.append((f"-{letter}", taken))
+    the words that follow it in turn; a dashed bundle's letter takes the rest of the bundle, or the next word.
+    `--` is given as an option and what follows is read on: bsdtar still moves at a `-C` there."""
+    found: list[tuple[str | None, str | None, int]] = []
     at = 0
+    if args and not args[0].startswith("-"):
+        at = 1
+        for letter in args[0]:
+            value = None
+            if f"-{letter}" in valued and at < len(args):
+                value, at = args[at], at + 1
+            found.append((f"-{letter}", value, 0))
     while at < len(args):
-        word = args[at]
+        word, place = args[at], at
         at += 1
-        if word == "--":
-            break
         if word.startswith("--"):
             flag, eq, value = word.partition("=")
             if flag in valued and not eq and at < len(args):
                 value, at = args[at], at + 1
-            found.append((flag, value if flag in valued else None))
+            found.append((flag, value if flag in valued else None, place))
         elif word.startswith("-") and len(word) > 1:
-            for place, letter in enumerate(word[1:], 2):
+            for after, letter in enumerate(word[1:], 2):
                 if f"-{letter}" in valued:
-                    value = word[place:] or (args[at] if at < len(args) else None)
-                    at += 0 if word[place:] or at >= len(args) else 1
-                    found.append((f"-{letter}", value))
+                    value = word[after:] or (args[at] if at < len(args) else None)
+                    at += 0 if word[after:] or at >= len(args) else 1
+                    found.append((f"-{letter}", value, place))
                     break
-                found.append((f"-{letter}", None))
+                found.append((f"-{letter}", None, place))
+        else:
+            found.append((None, word, place))
     return found
 
 
@@ -1933,7 +1950,10 @@ def archive_use(tool: str, args: list[str]) -> ArchiveUse:
         return ArchiveUse(mode, archive, folder if mode == "unpack" else None)
     file_options = listed("file_options")
     mode = archive = folder = None
-    for key, value in archive_options(tool, args, file_options | folder_options | listed("valued_options")):
+    words = archive_words(args, file_options | folder_options | listed("valued_options"))
+    for key, value, _ in itertools.takewhile(lambda each: each[0] != "--", words):
+        if key is None:
+            continue
         name = key if key.startswith("--") else key[1:]
         mode = mode or next((kind for kind in ("write", "unpack", "read") if name in listed(f"{kind}_modes")), None)
         if key in file_options:
@@ -1941,6 +1961,26 @@ def archive_use(tool: str, args: list[str]) -> ArchiveUse:
         elif key in folder_options:
             folder = value
     return ArchiveUse(mode, archive if mode == "write" and archive != "-" else None, folder if mode == "unpack" else None)
+
+
+def packed_from(tool: str, args: list[str], here: str) -> list[tuple[int, str]]:
+    """The files a call that packs an archive in a mode of its own (tar: `-c`, `-r`, `-u`, `--create`, ...)
+    is handed, each as (its place among `args`, the folder it is read from): the command's folder `here`,
+    moved by every `-C` / `--directory` before the word, each from where the one before left it. A move to
+    a folder the line does not tell leaves it where it was. Nothing for any other call."""
+    def listed(key: str) -> frozenset[str]:
+        return registry.words_of(tool, "archive", key)
+
+    if not listed("write_modes") or archive_use(tool, args).mode != "write":
+        return []
+    folder_options = listed("folder_options")
+    folder, found = here, []
+    for option, value, place in archive_words(args, folder_options | listed("file_options") | listed("valued_options")):
+        if option is None:
+            found.append((place, folder))
+        elif option in folder_options and value and not UNKNOWN.search(value):
+            folder = str(real(value, folder))
+    return found
 
 
 def unpacks_into(tool: str, args: list[str]) -> str | None:
@@ -2758,13 +2798,30 @@ def _grep_recursive(words: list[str]) -> bool:
     return False
 
 
+#: The options with which a copying program goes down into folders, where its table names none of its
+#: own (`recursive_options`): a letter, alone or in a bundle, or a long option.
+RECURSIVE_OPTIONS = frozenset({"r", "R", "a", "--recursive", "--archive"})
+
+
 def _copy_recursive(tool: str, words: list[str]) -> bool:
-    if tool in ("rsync", "ditto"):
+    """Whether a copying or packing program, called so, reads every file under the folders it is given:
+    one with a mode that packs (tar), in that mode; one that always goes down (`every_copy`); any other,
+    with an option that says so."""
+    if registry.words_of(tool, "archive", "write_modes"):
+        return archive_use(tool, words).mode == "write"
+    if tool in registry.names_with("walks", every_copy=True):
         return True
-    if tool == "tar":
-        mode = next((w for w in words if not w.startswith("--")), "")
-        return "c" in mode.lstrip("-") or "r" in mode.lstrip("-") or "u" in mode.lstrip("-")
-    return any(re.fullmatch(r"-[A-Za-z]*[rRa][A-Za-z]*", w) or w in ("--recursive", "--archive") for w in words)
+    marks = registry.words_of(tool, "walks", "recursive_options") or RECURSIVE_OPTIONS
+    return any(w in marks or (re.fullmatch(r"-[A-Za-z]+", w) is not None and not marks.isdisjoint(w[1:]))
+               for w in words)
+
+
+def takes_piped_names(words: list[str]) -> bool:
+    """Whether a command reads the files whose names are piped to it (`reads_piped_names`: `xargs`, `cpio`,
+    `pax`, `tar -T -`), whatever runs it."""
+    rest = program_words(words)[0]
+    return any(os.path.basename(word) in registry.names_with("walks", reads_piped_names=True)
+               for word in words[:len(words) - len(rest) + 1])
 
 
 def _operands(words: list[str], valued: set[str]) -> list[str]:
@@ -2795,8 +2852,9 @@ def _excluded_dirs(words: list[str]) -> list[str]:
 
 def recursive_reads(command: str, cwd: str, depth: int = 0) -> list[tuple[Path, list[str]]]:
     """The folders a Bash command reads every file under, each with the folder names its walk
-    leaves out: what a recursive grep, rg, a `find` that runs a command on what it finds (or hands
-    it to xargs), or a recursive copy is given, and the command's folder when it is given nothing.
+    leaves out: what a recursive grep, rg, a `find` that runs a command on what it finds (or pipes it
+    to a program that reads what is named so), or a recursive copy is given, and the command's folder
+    when it is given nothing (but for a program that may take its names from a pipe).
     A shell's `-c` string, and a shell script the command runs from a file (calls.read), is
     followed the same way. A relative folder is the one the command stands
     in when it reaches it (= `cd /b && grep -r x .` reads /b; see Standing)."""
@@ -2860,18 +2918,24 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
         given = operands if pattern_given else operands[1:]
     elif tool == "find":
         runs = any(w in find_runs() for w in args)
-        piped = ended_by == "|" and index + 1 < len(steps) and steps[index + 1][0][:1] == ["xargs"]
+        piped = ended_by == "|" and index + 1 < len(steps) and takes_piped_names(steps[index + 1][0])
         if runs or piped:
             given = list(itertools.takewhile(lambda w: not w.startswith(("-", "(", "!")), args))
     elif tool in registry.names_with("walks", recursive_when="copy") and _copy_recursive(tool, args):
-        operands = _operands(args, registry.words_of(tool, "walks", "options_with_value"))
-        # The last word of cp / rsync / scp / ditto is where it copies to. An archive's name and
-        # tar's mode word are no folders, so the folders among tar's and zip's words are what it reads.
-        given = operands[:-1] if tool in registry.names_with("walks", operand="all_but_last") else operands
-    if given is None:
+        if registry.words_of(tool, "archive", "write_modes"):
+            # tar: what it is handed, each from the folder `-C` has moved it to by then.
+            given = [str(real(each, folder)) for place, folder in packed_from(tool, args, cwd)
+                     for each in brace_expanded(args[place])]
+        else:
+            operands = [each for word in _operands(args, registry.words_of(tool, "walks", "options_with_value"))
+                        for each in brace_expanded(word)]
+            # The last word of cp / rsync / scp / ditto is where it copies to. An archive's name is no
+            # folder, so the folders among zip's words are what it reads.
+            given = operands[:-1] if tool in registry.names_with("walks", operand="all_but_last") else operands
+    if given is None or (not given and tool in registry.names_with("walks", reads_piped_names=True)):
         return found
     excluded = _excluded_dirs(args)
-    for name in given or ["."]:
+    for name in [each for word in given or ["."] for each in brace_expanded(word)]:
         folder = real(name, cwd)
         # `os.path.isdir` takes a word too long to be a name for no folder, where `Path.is_dir` raises.
         if os.path.isdir(folder):
@@ -3087,16 +3151,10 @@ def command_reaches_closed(command: str, cwd: str, closed: closed_files.ClosedFi
     return False
 
 
-#: A word of tar that says it packs files into an archive: `-czf`, `--create`, and the bare first word `czf`.
-TAR_PACKS = re.compile(r"-[A-Za-z]*[cru][A-Za-z]*|--create|--append|--update")
-TAR_BARE_PACKS = re.compile(r"[A-Za-z]*[cru][A-Za-z]*")
-TAR_MOVES = frozenset({"-C", "--directory"})
-
-
 def taken_whole(command: str, cwd: str, depth: int = 0) -> tuple[list[Path], list[Path]]:
     """(the folders a command takes whole, besides those a walk is told of (recursive_reads): what `ln`
-    links to, and what `tar` packs, from the folder `-C` moves it to; the files a copy or a move lands
-    in a folder it is given, by their own names)."""
+    links to, and what an archive program packs, from the folder `-C` has moved it to (packed_from);
+    the files a copy or a move lands in a folder it is given, by their own names)."""
     written = spell_home(command)
     line, _ = split_heredocs(written)
     standing = Standing(cwd)
@@ -3111,12 +3169,10 @@ def taken_whole(command: str, cwd: str, depth: int = 0) -> tuple[list[Path], lis
             if SHELL_CODE.fullmatch(tool):
                 inner += [args[at + 1] for at, word in enumerate(args[:-1]) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
             if tool == "ln":
-                folders += [real(word, here) for word in (operands[:-1] if len(operands) > 1 else operands)]
-            if tool == "tar" and args and (TAR_BARE_PACKS.fullmatch(args[0]) or any(map(TAR_PACKS.fullmatch, args))):
-                moved = [args[at + 1] for at, word in enumerate(args[:-1]) if word in TAR_MOVES]
-                moved += [word.partition("=")[2] for word in args if word.startswith("--directory=")]
-                bases = [str(real(place, here)) for place in moved] or [here]
-                folders += [real(word, base) for base in bases for word in _operands(args, set(TAR_MOVES))]
+                folders += [real(each, here) for word in (operands[:-1] if len(operands) > 1 else operands)
+                            for each in brace_expanded(word)]
+            folders += [real(each, folder) for place, folder in packed_from(tool, args, here)
+                        for each in brace_expanded(args[place])]
             if tool in registry.names_with("writes", operand="last", remote=None) and len(operands) > 1:
                 landing = real(operands[-1], here)
                 if os.path.isdir(landing):
