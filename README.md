@@ -347,7 +347,7 @@ inside the area only:
 | `patterns/<name>.txt` | a shape of the identifiers of an area within it | a shape that does not compile |
 | `ignore.txt` | a folder inside it that holds none of its documents; with a wildcard in a name, when the names before it lead to the area or a folder inside it | a folder outside it |
 | `roles.txt` | `<role> <folder> [outside]`: the name the session working in a folder inside the area goes by (below) | a folder outside it, a line that is not two words and `outside`, an `outside` name that names an area or holds a listed word |
-| `reads.txt` | a service whose reading calls read inside the area or an area within it (below) | an area outside it, a pattern that catches every destination, a line that is not `<destination> <area> [<argument>=<shape>]...` |
+| `reads.txt` | a service whose reading calls read inside the area or an area within it; an `exclude` line, how a search is narrowed to leave them out (below) | an area outside it, a pattern that catches every destination, a line that is not `<destination> <area> [<argument>=<shape>]...` or `<destination> exclude <argument>=<term>` |
 | `lists/<list>.drive` | a list of Drive files that a `reads.txt` line of the same area names with `<argument>=@<list>` (below) | — (a list that is missing or broken refuses the calls it would have judged) |
 
 `reads.txt` places what a service holds inside an area, so a session that may not
@@ -395,6 +395,49 @@ mcp__<server>__slack_list_user_channels    company               # this one read
 mcp__*Slack*__slack_search_public*         hub                   # a search may reach ...
 mcp__*Slack*__slack_search_public*         client-x              # ... either of the two
 ```
+
+So a search over every channel is refused to a session that may not read inside
+one of them. An `exclude` line lets it run without those channels:
+
+```
+# areas/company/reads.txt
+mcp__*Slack*__*                      company                       # every channel ...
+mcp__*Slack*__slack_read_channel     client-x  channel_id=C0123ABCD  # ... but the one handed to a case
+mcp__*Slack*__slack_search_public*   client-x                      # a search may reach it
+mcp__*Slack*__slack_search_public*   exclude   filters=-in:<#{channel_id}>
+```
+
+It reads `<destination> exclude <argument>=<term>`: the term opens with `-` and
+holds one `{<name>}`, and on this line a `#` opens a comment only after a space.
+When the guard would refuse an MCP call to the destination, it adds to the
+argument one term for each value of `<name>` that a line with that condition
+places in an area the session may not read, after the words already there, and
+hands Claude Code the new input (`updatedInput`, with no permission decision of
+its own). The call then counts as reading what is left, the session is marked
+with that alone, and the session's file among the marks keeps what was added
+(`narrowed`). The channels of areas the session may read stay in, and a call it
+may make as it stands is not touched.
+
+The call is refused as before, with nothing added, whenever it cannot be known to
+stay out:
+
+- no `exclude` line of the area, or of an area around it, names the destination
+- an area to be left out has no value to name, has one written as a glob or a
+  `@<list>`, or also holds the values no line names (a line of it with no
+  conditions covers a tool where the lines tell channels apart)
+- the terms would be more than 10
+- the argument already holds anything but `from:`, `with:`, `creator:`, `has:`,
+  `hasmy:`, `is:`, `before:`, `after:`, `on:` or `during:` words
+- a word of `keywords` holds `in:`, a bracket, a bar or a quote, or is `OR`,
+  `AND`, `NOT` or `-`
+- the call gives an argument other than these two and the ones that choose no
+  conversation or only narrow them (`after`, `before`, `channel_types`,
+  `content_types`, `cursor`, `include_bots`, `include_context`, `limit`,
+  `max_context_length`, `only_my_channels`, `response_format`, `sort`,
+  `sort_dir`)
+
+In Claude Code's auto mode, a call whose input a hook changed with no permission
+decision can be denied.
 
 `roles.txt` names the sessions of an area by what they do, so another session
 of the area can address one without learning where it works:

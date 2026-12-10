@@ -143,6 +143,7 @@ import search_call  # noqa: E402
 from path_forms import resolved  # noqa: E402
 import orders_edit  # noqa: E402
 import service_reads  # noqa: E402
+from service_reads import search_exclude  # noqa: E402
 import syntax_checks  # noqa: E402
 import ticket_places  # noqa: E402
 import work_reads  # noqa: E402
@@ -153,6 +154,8 @@ CONFIG = guard_places.settings_folder()
 AREAS = guard_places.setting("areas.txt")
 HANDOFF = guard_places.setting("handoff.txt")
 STATE = guard_places.marks_folder()
+#: How many of the searches it narrowed a session's file keeps, the newest ones.
+NARROWED_KEPT = 100
 # The operator's approvals of forced pushes (git-hooks' force_push.py): what lets a push that rewrites
 # history through the pre-push hook. Kept like the marks: an agent that wrote it would approve its own push.
 GRANTS = force_push.grants_folder()
@@ -447,6 +450,21 @@ def service_areas(tool: str, args: dict, cwd: str, tabs: dict) -> tuple[set[str]
         if destination.startswith("browser:") or (tool.startswith("mcp__") and out.reads_only(tool, args)):
             found = service_reads.rules.areas_read(lines, destination, args, lists)
     return found, lists.unverified
+
+
+def narrowed_search(tool: str, args: dict, readable: set[str], beyond: set[str]) -> search_exclude.Narrowed | None:
+    """The call narrowed to stay out of the areas in `beyond`, by the `exclude` lines of `reads.txt`
+    (service_reads/search_exclude.py), or None when it cannot be. Only an MCP call has an input to
+    narrow."""
+    if not tool.startswith("mcp__"):
+        return None
+    corpus = corpus_module()
+    try:
+        areas = corpus.load_areas(AREAS)
+        return search_exclude.narrowed(corpus.kept_excludes(areas), corpus.kept_reads(areas), tool, args,
+                                       readable, beyond)
+    except Exception:  # noqa: BLE001 — what cannot be narrowed is refused
+        return None
 
 
 class AreasBroken(Exception):
@@ -3442,14 +3460,18 @@ def destination(target: Path, dest_args: list[str]) -> tuple[Path | None, str | 
 
 def load_state(session: str) -> dict:
     """A session's marks and the pages its browser tabs were opened at:
-    {"areas": [...], "tabs": {tabId: host}}. A bare list is the older file (marks only)."""
+    {"areas": [...], "tabs": {tabId: host}}, and once the guard has narrowed a search of the session,
+    "narrowed": [{"call", "tool", "argument", "added"}]. A bare list is the older file (marks only)."""
     try:
         data = json.loads((STATE / f"{session}.json").read_text())
     except (OSError, ValueError):
         data = []
     if isinstance(data, list):
         return {"areas": sorted(data), "tabs": {}}
-    return {"areas": sorted(data.get("areas") or []), "tabs": dict(data.get("tabs") or {})}
+    state = {"areas": sorted(data.get("areas") or []), "tabs": dict(data.get("tabs") or {})}
+    if data.get("narrowed"):
+        state["narrowed"] = list(data["narrowed"])
+    return state
 
 
 def add_marks(session: str, names: set[str]) -> None:
@@ -4641,6 +4663,13 @@ def deny(reason: str) -> None:
         "permissionDecisionReason": reason}}, ensure_ascii=False))
 
 
+def replace_input(arguments: dict) -> None:
+    """Let the call run with `arguments` as its input. No permissionDecision: the guard narrows a call
+    and approves none."""
+    # Escaped to ASCII: an answer that cannot be written out would let the call run as it was.
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": arguments}}))
+
+
 #: What a refusal says of path_checks.Unjudged. No path is named: it may carry the name of an area.
 UNJUDGED = ("area-guard: this call names a place the file system cannot answer for (a name too long, or a "
             "folder that may not be looked into), so where it writes cannot be told: name a place that can be read")
@@ -4915,16 +4944,28 @@ def main() -> int:
     remote |= read
     recorded = record_areas(tool, args, cwd) - {EXEMPT, NO_AREA}
     new = {a for a in (area_of(p, areas) for p in touched) if a and a != EXEMPT} | remote | recorded
+    narrowed = None
     if (reachable := reach(areas)) is not None and (beyond := new - reachable):
-        deny(f"area-guard: this session reads only inside {', '.join(sorted(reachable)) or 'no area'} "
-             f"(it works in {work_folder()}), and this call reads inside {', '.join(sorted(beyond))}"
-             f"{' (it cannot be checked: ' + '; '.join(unchecked) + ')' if unchecked else ''}"
-             f"{' (a conversation record holds what its session read inside)' if beyond & recorded else ''}. "
-             f"{ask_whom(beyond, areas, marks)}")
-        return 0
-    if new - marks:
+        # A search that reads beyond only for naming no channel runs with those channels left out,
+        # and counts as reading what is left.
+        if beyond <= read and not unchecked:
+            narrowed = narrowed_search(tool, args, reachable, beyond)
+        if narrowed is None:
+            deny(f"area-guard: this session reads only inside {', '.join(sorted(reachable)) or 'no area'} "
+                 f"(it works in {work_folder()}), and this call reads inside {', '.join(sorted(beyond))}"
+                 f"{' (it cannot be checked: ' + '; '.join(unchecked) + ')' if unchecked else ''}"
+                 f"{' (a conversation record holds what its session read inside)' if beyond & recorded else ''}. "
+                 f"{ask_whom(beyond, areas, marks)}")
+            return 0
+        new -= beyond
+        added = {"call": event.get("tool_use_id"), "tool": tool, "argument": narrowed.argument,
+                 "added": narrowed.added}
+        state["narrowed"] = [*state.get("narrowed", []), added][-NARROWED_KEPT:]
+    if new - marks or narrowed:
         state["areas"] = sorted(read_marks | new)
         save_state(session, state)
+    if narrowed:
+        replace_input(narrowed.arguments)
     return passed()
 
 

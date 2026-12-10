@@ -667,6 +667,22 @@ def kept_destinations(areas: dict[str, list[Path]]) -> list[tuple[str, str, bool
 
 #: A condition of a reads.txt line: an argument of the call and the shape its value has.
 READ_CONDITION = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.+)$")
+#: Stands where a line of reads.txt names an area, on a line that says how a search is narrowed to
+#: leave areas out (`kept_excludes`).
+EXCLUDE = "exclude"
+#: What such a line adds: `<argument>=<term>`, the term opening with `-` and holding one `{<argument>}`.
+EXCLUDE_TERM = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(-[^{}]*\{[A-Za-z_][A-Za-z0-9_]*\}[^{}]*)$")
+#: A comment of such a line opens a word of its own: the term may hold a `#` (`<#...>`).
+WORD_COMMENT = re.compile(r"(?:^|\s)#")
+
+
+def names_a_service(pattern: str) -> bool:
+    """Whether a destination pattern of reads.txt names a service or a site, rather than catching all."""
+    # Every MCP tool's name opens with `mcp__`: it names no service.
+    literal = pattern.lower().removeprefix("mcp__")
+    for kind in DESTINATION_KINDS:
+        literal = literal.removeprefix(kind)
+    return len(re.sub(r"[*?\[\]_]", "", literal)) >= 3
 
 
 def kept_reads(areas: dict[str, list[Path]]) -> list[tuple[str, str, tuple[tuple[str, str], ...]]]:
@@ -675,25 +691,45 @@ def kept_reads(areas: dict[str, list[Path]]) -> list[tuple[str, str, tuple[tuple
     `<destination> <area> [<argument>=<shape>]...`, the destination named as the send guard names
     it (an MCP tool, `browser:<host>`, `host:<host>`). Placing a read outside the area that keeps the
     line, a line catching every destination, or a line that does not read as one is skipped and
-    named."""
+    named. An `exclude` line is not one of these (`kept_excludes`)."""
     out = []
     for owner, path, line in kept_lines("reads.txt", areas):
         words = line.split("#", 1)[0].split()
+        if words[1:2] == [EXCLUDE]:
+            continue
         conditions = [READ_CONDITION.match(w) for w in words[2:]]
         if len(words) < 2 or not all(conditions):
             skip(path, line, "is not `<destination> <area> [<argument>=<shape>]...`")
             continue
         pattern, target = words[0], words[1]
-        # Every MCP tool's name opens with `mcp__`: it names no service.
-        literal = pattern.lower().removeprefix("mcp__")
-        for kind in DESTINATION_KINDS:
-            literal = literal.removeprefix(kind)
         if not (target in areas and within(target, owner, areas)):
             skip(path, line, f"{target} is no area within {owner}")
-        elif len(re.sub(r"[*?\[\]_]", "", literal)) < 3:
+        elif not names_a_service(pattern):
             skip(path, line, "catches every destination: name the service or the site")
         else:
             out.append((pattern, target, tuple((m.group(1), m.group(2)) for m in conditions)))
+    return out
+
+
+def kept_excludes(areas: dict[str, list[Path]]) -> list[tuple[str, frozenset[str], str, str]]:
+    """(destination pattern, the areas the line may leave out, argument, term) of the lines each area
+    keeps in `reads.txt` as `<destination> exclude <argument>=<term>`: how a search that would read
+    inside an area is narrowed to stay out of it (the entry guard's service_reads/search_exclude.py).
+    A line leaves out only the area that keeps it and the areas within. A line catching every
+    destination, or one that does not read as such a line, is skipped and named."""
+    out = []
+    for owner, path, line in kept_lines("reads.txt", areas):
+        words = WORD_COMMENT.split(line, maxsplit=1)[0].split()
+        if words[1:2] != [EXCLUDE]:
+            continue
+        added = EXCLUDE_TERM.match(words[2]) if len(words) == 3 else None
+        if added is None:
+            skip(path, line, f"is not `<destination> {EXCLUDE} <argument>=-...{{<argument>}}...`")
+        elif not names_a_service(words[0]):
+            skip(path, line, "catches every destination: name the service or the site")
+        else:
+            covered = frozenset(name for name in areas if within(name, owner, areas))
+            out.append((words[0], covered, added.group(1), added.group(2)))
     return out
 
 
@@ -784,6 +820,7 @@ def skipped_settings() -> list[str]:
     kept_ignored(areas)
     kept_destinations(areas)
     kept_reads(areas)
+    kept_excludes(areas)
     kept_roles(areas)
     outward_roles(areas)
     for name in areas:
