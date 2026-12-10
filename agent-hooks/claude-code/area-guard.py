@@ -109,6 +109,7 @@ import json
 import os
 import re
 import shlex
+import string
 import sys
 import urllib.parse
 from collections.abc import Callable, Iterable, Iterator
@@ -854,7 +855,14 @@ def _string_pieces(pieces: list[str]) -> list[str]:
 def _alone(code: str, m: re.Match) -> bool:
     """Whether a string literal stands for a whole path: not one piece glued to another (`H + 'x'`,
     `base / 'x'`, `'%s/x' % H`), not a template filled in when the code runs (an f-string, `{}`)."""
-    prefix = re.search(r"[A-Za-z]*$", code[:m.start()]).group(0).lower()
+    # The letters just before the quote, those before a line end that stands there too. Walked back
+    # from the quote: a search from the start of the code, once for each string, takes tens of seconds
+    # on a file of a few thousand lines.
+    end = m.start() - (code[m.start() - 1:m.start()] == "\n")
+    start = end
+    while start and code[start - 1] in string.ascii_letters:
+        start -= 1
+    prefix = code[start:end].lower()
     body = next(g for g in (m.group(2), m.group(4), m.group(5)) if g is not None)
     if "f" in prefix or TEMPLATE.search(body):
         return False
