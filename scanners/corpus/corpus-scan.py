@@ -160,6 +160,8 @@ from own_paths import without_own_paths  # noqa: E402
 from link_heads import link_heads  # noqa: E402
 from read_estimate import LOUD_SECONDS, estimate, updated  # noqa: E402
 from style_lines import is_style_line  # noqa: E402
+import tier_files  # noqa: E402
+import tier_lines  # noqa: E402
 
 
 class later:
@@ -506,22 +508,56 @@ def _areas_of(lines: list[str]) -> dict[str, list[Path]]:
                 child = expand(str(child))
                 if child not in named:
                     areas.setdefault(template.replace("*", child.name), []).append(child)
-    return areas
+    # A folder written twice (in the machine's file and in a tier's) is one folder of the area.
+    return {name: list(dict.fromkeys(roots)) for name, roots in areas.items()}
+
+
+#: What the tiers declare, by what was read: one call of the guard puts the areas together several times.
+DECLARED: dict[tuple, tier_lines.Declared] = {}
+
+
+def tier_declared(base: list[str]) -> tier_lines.Declared:
+    """What the tiers' boundary.txt files add to `base`, the lines of the machine's areas.txt.
+    ValueError for one that cannot be read: where the boundaries are is not known."""
+    files = []
+    try:
+        found = tier_files.files()
+    except OSError as error:
+        raise ValueError(f"the tiers' {tier_files.NAME} files cannot be listed ({error})") from error
+    for file in found:
+        try:
+            if not file.is_file():
+                raise OSError("it is not a file")
+            files.append((file, read_lines(file)))
+        except (OSError, UnicodeDecodeError) as error:
+            raise ValueError(f"{file} cannot be read ({error})") from error
+    read = (tuple(base), tuple((file, tuple(lines)) for file, lines in files))
+    if read not in DECLARED:
+        DECLARED[read] = tier_lines.declared(files, base, areas_of=_areas_of, expand=expand, within=within, skip=skip)
+    return DECLARED[read]
+
+
+def tier_boundaries() -> list[tier_lines.Boundary]:
+    """The boundary each tier's boundary.txt opens, and the one its tier lies inside."""
+    return tier_declared(read_lines(guard_places.setting("areas.txt"))).boundaries
 
 
 def area_lines(source: Path | None = None) -> list[str]:
-    """The lines of areas.txt, then each area's own lines that stay inside it: a sub-area whose
-    folders here lie inside the area's (and its roots on other machines), or a `_carries` line
-    between areas within it. A line that sets a folder apart from every area (`_exempt`,
-    `_outside`), reaches an area defined elsewhere, or names a folder outside is skipped."""
+    """The lines of areas.txt, those the tiers' boundary.txt files stand for (tier_lines), then each
+    area's own lines that stay inside it: a sub-area whose folders here lie inside the area's (and
+    its roots on other machines), or a `_carries` line between areas within it. A line that sets a
+    folder apart from every area (`_exempt`, `_outside`), reaches an area defined elsewhere, or
+    names a folder outside is skipped."""
     path = source or guard_places.setting("areas.txt")
     lines = read_lines(path)
     # The machine's own file, however its path is spelled (a symlink, a relative config folder):
     # an area's own lines missed here would drop the sub-areas they draw, a boundary gone silent.
-    if path.resolve() != (guard_places.setting("areas.txt")).resolve() or not area_folders():
+    if path.resolve() != (guard_places.setting("areas.txt")).resolve():
         return lines
-    top = _areas_of(lines)
-    carries: list[tuple[str, Path, list[str], str]] = []
+    tiers = tier_declared(lines)
+    lines += tiers.lines
+    carries = list(tiers.carries)
+    top = _areas_of(lines) if area_folders() else {}
     for owner, own, line in kept_lines("areas.txt", top):
         try:
             parts = shlex.split(line, comments=True)
@@ -1486,7 +1522,8 @@ def public_is_behind(source: Path) -> bool:
 def public_is_edited(cached: Path, source: Path) -> bool:
     """background.txt, or a file of areas that decides which published files are an area's, was
     written after the table was built: what is public changed."""
-    lines = [guard_places.setting("areas.txt"), *(folder / "areas.txt" for _, folder in area_folders())]
+    lines = [guard_places.setting("areas.txt"), *(folder / "areas.txt" for _, folder in area_folders()),
+             *tier_files.files()]
     built = cached.stat().st_mtime
     return source.stat().st_mtime >= built or any(f.is_file() and f.stat().st_mtime >= built for f in lines)
 
@@ -1748,6 +1785,7 @@ def _build_locked(areas: dict[str, list[Path]], full: bool) -> dict:
     here, or by catch_up() before: `stale` in the summary), or the table made under other settings
     (tables_mark)."""
     started = time.time()
+    tier_files.walk()       # the list of the tiers' boundary.txt files is made anew with the tables
     public = background_prints()
     allowed: set[int] = set()
     for phrase in read_lines(guard_places.setting("allow.txt")):

@@ -1,0 +1,128 @@
+"""What the tiers' `boundary.txt` files add to the areas: the lines of areas.txt they stand for.
+corpus-scan.py calls it as it puts the areas together, and reads from it which boundary each file
+opens. It reads no file: the caller hands it what each one holds.
+
+A boundary.txt opens one boundary, and the tier it sits in is always inside it. A line is held to
+what an area's own areas.txt may say. In a tier that lies inside another boundary, that boundary's:
+folders inside it, and no name of an area outside it. In the outermost tier the line may name any
+folder. A `_carries` line names areas within the boundary it is held to, which the caller checks
+with the rest of the areas' own `_carries` lines.
+"""
+
+from __future__ import annotations
+
+import os
+import shlex
+from pathlib import Path
+from typing import Callable, NamedTuple
+
+from path_forms import resolved
+
+CARRIES = "_carries"
+SHOWS = "_shows"
+REMOTE = "host:"
+
+Areas = dict[str, list[Path]]
+
+
+class Boundary(NamedTuple):
+    """What one boundary.txt declares."""
+
+    file: Path
+    name: str | None        # the boundary it opens, None when none of its lines does
+    around: str | None      # the boundary its tier lies inside, None for the outermost
+
+
+class Declared(NamedTuple):
+    """What every boundary.txt declares, together."""
+
+    lines: list[str]                                        # lines of areas.txt
+    carries: list[tuple[str, Path, list[str], str]]         # (held to, file, words, line)
+    boundaries: list[Boundary]
+
+
+def around(tier: Path, areas: Areas) -> str | None:
+    """The innermost boundary the folder lies inside, not counting one it is itself a folder of."""
+    above = {str(folder): depth for depth, folder in enumerate(reversed(tier.parents))}   # made once: it is asked often
+    held = [(above[str(root)], name) for name, roots in areas.items() if not name.startswith("_")
+            for root in roots if str(root) in above]
+    return max(held)[1] if held else None
+
+
+def opened_name(lines: list[str]) -> str | None:
+    """The boundary a boundary.txt holding these lines would open: the name of its first line that
+    can open one."""
+    for line in lines:
+        try:
+            words = shlex.split(line, comments=True)
+        except ValueError:
+            continue
+        if words and not words[0].startswith("_") and "*" not in words[0]:
+            return words[0]
+    return None
+
+
+def declared(files: list[tuple[Path, list[str]]], base: list[str], *, areas_of: Callable[[list[str]], Areas],
+             expand: Callable[[str], Path], within: Callable[[str, str, Areas], bool],
+             skip: Callable[[Path, str, str], None]) -> Declared:
+    """What the files (path, lines) add to `base`, the lines of the machine's areas.txt. An outer
+    tier is read before the tiers inside it. A line that is not read is handed to `skip`."""
+    areas = areas_of(base)
+    lines: list[str] = []
+    carries: list[tuple[str, Path, list[str], str]] = []
+    boundaries: list[Boundary] = []
+    for file, content in sorted(files, key=lambda f: (len(f[0].parts), str(f[0]))):
+        tier = resolved(file.parent)
+        outer = around(tier, areas)
+        name: str | None = None
+        carried: list[tuple[list[str], str]] = []
+        for line in content:
+            try:
+                words = shlex.split(line, comments=True)
+            except ValueError:
+                skip(file, line, "is not a line of areas.txt")
+                continue
+            if not words:
+                continue
+            head = words[0]
+            if head == CARRIES:
+                carried.append((words, line))
+            elif head == SHOWS:
+                skip(file, line, "only the machine's own areas.txt shows an area's name outside it")
+            elif head.startswith("_"):
+                skip(file, line, "only the machine's own areas.txt sets a folder apart from every area")
+            elif "*" in head:
+                skip(file, line, "a boundary.txt opens one boundary, and a name with `*` stands for many")
+            elif name is not None:
+                skip(file, line, f"a boundary.txt opens one boundary, and this one opens {name}")
+            elif outer is not None and head in areas and not within(head, outer, areas):
+                skip(file, line, f"{head} is an area outside {outer}, which this tier lies inside")
+            else:
+                name = head
+                folders = [str(tier)]
+                for written in words[1:]:
+                    if written.startswith(REMOTE):
+                        folders.append(written)
+                        continue
+                    full = written if written.startswith(("/", "~", "$")) else os.path.join(tier, written)
+                    if outer is not None and not any(root in expand(full.removesuffix("/*")).parents
+                                                     for root in areas[outer]):
+                        skip(file, line, f"{written} is not a folder inside {outer}")
+                    else:
+                        folders.append(full)
+                added = shlex.join([name, *folders])
+                lines.append(added)
+                if any(folder.endswith("/*") for folder in folders):
+                    drawn = areas_of([added])
+                else:   # the line says its folders as they are: no need to read it back
+                    drawn = {name: [tier, *(expand(f) for f in folders[1:] if not f.startswith(REMOTE))]}
+                for each, roots in drawn.items():
+                    areas[each] = areas.get(each, []) + roots
+        holder = outer or name
+        for words, line in carried:
+            if holder is None:
+                skip(file, line, "this file opens no boundary")
+            else:
+                carries.append((holder, file, words, line))
+        boundaries.append(Boundary(file, name, outer))
+    return Declared(lines, carries, boundaries)
