@@ -164,6 +164,37 @@ all_pass() {
     call Read "$(jq -n --arg f "${GUARD_CONFIG_DIR}/closed.txt" '{file_path: $f}')"; passed
 }
 
+@test "closed: no program the guard ships spells a glob so wide that running it reads everything from the root" {
+    # A command that runs a file reads its code, comments included. A pattern from the root that matches
+    # too much there takes the whole disk, closed files and all, so the guard would refuse to run itself.
+    run python3 - "${GUARD_ROOT}" "${H}/work" <<'PY'
+import importlib.util, os, sys
+root, cwd = sys.argv[1:3]
+hooks = f"{root}/agent-hooks/claude-code"
+sys.path.insert(0, hooks)
+spec = importlib.util.spec_from_file_location("area_guard", f"{hooks}/area-guard.py")
+guard = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(guard)
+programs, wide = 0, []
+for folder in ("agent-hooks/claude-code", "gh-shim", "git-hooks", "scanners", "scripts"):
+    for here, _, files in os.walk(f"{root}/{folder}"):
+        for name in files:
+            path = os.path.join(here, name)
+            with open(path, "rb") as program:
+                first = program.readline()
+            if not first.startswith(b"#!"):
+                continue
+            programs += 1
+            command = f"{'python3' if b'python' in first else 'bash'} {path}"
+            guard.calls.judging(command, cwd)
+            if any(str(taken) == "/" for taken, _ in guard.overflowing_globs(command, cwd)):
+                wide.append(os.path.relpath(path, root))
+print(f"programs={programs} wide={sorted(wide)}")
+sys.exit(0 if programs >= 30 and not wide else 1)
+PY
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}
+
 @test "closed: may-write answers no for a listed file" {
     run python3 "${HOOK}" may-write s1 "${RUN}/config.yml"
     [ "${status}" -eq 1 ]
