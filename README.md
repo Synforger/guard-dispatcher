@@ -362,7 +362,7 @@ _carries company client-x
 
 | line | what it does |
 |---|---|
-| `<name> [<path> ...]` | opens the boundary, one in a file. The tier's folder is always inside it. A path is absolute, starts with `~` or `$VAR`, or is written from the tier's folder; `<path>/*` and `host:<host>:<path>` mean what they do in `areas.txt` |
+| `<name> [<path> ...]` | opens the boundary, one in a file. The tier's folder is always inside it. A path is absolute, starts with `~` or `$VAR`, or is written from the tier's folder; `<path>/*` and `host:<host>:<path>` mean what they do in `areas.txt`. A path written inside the tier that a link leads out of it is not read: a folder outside comes in only by its own path |
 | `_carries <area> <other> ...` | as in an area's own `areas.txt`: areas within the boundary, no globs. A line that lets a repository hold the text of an area outside it goes in the machine's `areas.txt` |
 | not read | `_exempt` / `_outside` / `_shows`, a second line that opens a boundary, a name with `*` |
 

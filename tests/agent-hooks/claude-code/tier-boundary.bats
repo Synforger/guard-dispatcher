@@ -206,6 +206,38 @@ same_as_expected() {
     reads s1 "${PERSONAL}/readme.md"; passed
 }
 
+@test "tier-boundary: a path written inside the tier that a link leads out of it is not read" {
+    tiers_alone
+    printf 'minutes\n' > "${WORK}/minutes/m.md"
+    printf 'shop docs\n' > "${SHOP}/boundary.txt"     # written while docs is not there yet
+    ln -s "${WORK}/minutes" "${SHOP}/docs"
+    export GUARD_WORK_FOLDER="${SHOP}"
+    reads s1 "${WORK}/minutes/m.md"; denied          # still the company's
+    run python3 "${SCAN}" --settings
+    [[ "${output}" == *"docs is written inside the tier and a link leads out of it"* ]]
+    # the same written in full, and by the sub-folders of a folder of the tier
+    printf 'shop %s/docs\n' "${SHOP}" > "${SHOP}/boundary.txt"
+    reads s2 "${WORK}/minutes/m.md"; denied
+    mkdir -p "${SHOP}/more"
+    ln -s "${WORK}/minutes" "${SHOP}/more/minutes"
+    printf 'shop more/*\n' > "${SHOP}/boundary.txt"
+    reads s3 "${WORK}/minutes/m.md"; denied
+    # a link that stays in the tier is read, and a folder outside comes in by its own path
+    mkdir -p "${SHOP}/real"
+    ln -s "${SHOP}/real" "${SHOP}/alias"
+    printf 'shop alias\n' > "${SHOP}/boundary.txt"
+    run python3 "${SCAN}" --settings
+    [[ "${output}" != *"alias"* ]]
+    printf 'shop %s/minutes\n' "${WORK}" > "${SHOP}/boundary.txt"
+    reads s4 "${WORK}/minutes/m.md"; passed
+    # a path written outside that a link brings into the tier takes the machine's key all the same
+    printf 'shop\n' > "${SHOP}/boundary.txt"
+    ln -s "${SHOP}/real" "${H}/pointer"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    grants 'areas/shop'
+    writes s5 "${SHOP}/boundary.txt" "shop ~/pointer"; denied
+}
+
 @test "tier-boundary: only folders of tiers are looked into" {
     printf '_exempt ~/notes\n' > "${GUARD_CONFIG_DIR}/areas.txt"
     local not_a_tier

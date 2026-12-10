@@ -140,7 +140,7 @@ def keys(file: Path, tool: str | None, args: dict, boundaries: list[tier_lines.B
         return machine
     old, new = _lines(before), _lines(after)
     # Which folders another boundary holds is not for this one's keeper to change.
-    if tier_lines.folders_outside(new, tier) - tier_lines.folders_outside(old, tier):
+    if tier_lines.folders_outside(new, file.parent) - tier_lines.folders_outside(old, file.parent):
         return machine
     return _of_areas(list(dict.fromkeys([held.name, tier_lines.opened_name(new) or held.name]))) or machine
 

@@ -2,7 +2,9 @@
 corpus-scan.py calls it as it puts the areas together, and reads from it which boundary each file
 opens. It reads no file: the caller hands it what each one holds.
 
-A boundary.txt opens one boundary, and the tier it sits in is always inside it. A line is held to
+A boundary.txt opens one boundary, and the tier it sits in is always inside it. A path written
+inside the tier is read only while it stays there: one a link leads out of it is not, so a folder
+outside comes in only by its own path, which whoever wrote the file could see. A line is held to
 what an area's own areas.txt may say. In a tier that lies inside another boundary, that boundary's:
 folders inside it, and no name of an area outside it. In the outermost tier the line may name any
 folder. A `_carries` line names areas within the boundary it is held to, which the caller checks
@@ -70,18 +72,50 @@ def opened_name(lines: list[str]) -> str | None:
 
 def folders_outside(lines: list[str], tier: Path) -> set[str]:
     """What a boundary.txt holding these lines takes into its boundary from outside its tier: the
-    folders it names that do not stay in the tier, and its roots on other machines. A path whose end
-    is not told by the file counts as outside: one with `$VAR`, which each session expands its own
-    way, and a `<path>/*`, whose sub-folders may be links that lead anywhere."""
+    folders it writes as outside or that are outside now, and its roots on other machines. A path
+    whose end is not told by the file counts as outside: one with `$VAR`, which each session expands
+    its own way, and a `<path>/*`, whose sub-folders may be links that lead anywhere."""
     found: set[str] = set()
     for written in opening(lines)[1:]:
         if written.startswith(REMOTE) or "$" in written or written.endswith("/*"):
             found.add(written)
             continue
-        folder = resolved(os.path.join(tier, os.path.expanduser(written)))
-        if folder != tier and tier not in folder.parents:
+        path = os.path.join(tier, os.path.expanduser(written))
+        folder = resolved(path)
+        # A path written outside the tier that a link brings back in may lead elsewhere tomorrow.
+        if not _written_inside(path, tier) or not _stays_in(folder, tier):
             found.add(str(folder))
     return found
+
+
+def leads_out(path: str, tier: Path) -> bool:
+    """Whether a path of a boundary.txt is written inside its tier and a link leads it, or for a
+    `<path>/*` one of the folders it stands for, out of it."""
+    whole = os.path.expanduser(os.path.expandvars(path))
+    folder = whole.removesuffix("/*")
+    if not _written_inside(folder, tier):
+        return False
+    if not _stays_in(resolved(folder), resolved(tier)):
+        return True
+    if folder == whole:
+        return False
+    try:
+        with os.scandir(folder) as entries:
+            return any(entry.is_symlink() and entry.is_dir() and not entry.name.startswith(".")
+                       and not _stays_in(resolved(entry.path), resolved(tier)) for entry in entries)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
+def _written_inside(path: str, tier: Path) -> bool:
+    """Whether a path read letter by letter, no link followed, stays under the tier's folder, spelled
+    as it was found or as its links end."""
+    written = os.path.normpath(path)
+    return any(_stays_in(Path(written), Path(spelled)) for spelled in (tier, resolved(tier)))
+
+
+def _stays_in(folder: Path, tier: Path) -> bool:
+    return folder == tier or tier in folder.parents
 
 
 def has_comment(line: str) -> bool:
@@ -136,8 +170,11 @@ def declared(files: list[tuple[Path, list[str]]], base: list[str], *, areas_of: 
                         folders.append(written)
                         continue
                     full = written if written.startswith(("/", "~", "$")) else os.path.join(tier, written)
-                    if outer is not None and not any(root in expand(full.removesuffix("/*")).parents
-                                                     for root in areas[outer]):
+                    if leads_out(full, file.parent):
+                        skip(file, line, f"{written} is written inside the tier and a link leads out of it: write "
+                                         f"the folder outside by its own path")
+                    elif outer is not None and not any(root in expand(full.removesuffix("/*")).parents
+                                                       for root in areas[outer]):
                         skip(file, line, f"{written} is not a folder inside {outer}")
                     else:
                         folders.append(full)
