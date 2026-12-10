@@ -366,11 +366,35 @@ host:api.hubapi.com    hub                       # a curl that only fetches
 The destination is named as the send guard names it. A reading MCP call counts
 (a tool whose name says it reads, as for a send); a call that sends or drafts
 reads nothing here, its send is judged as before. Every call to a browser tab
-opened at the site counts, and a `curl` / `wget` with no body. A line with
-conditions (`<argument>=<shape>`, a glob) sets apart what those values reach; the
-lines with none take the rest. A call that gives no value for a condition (a
-search over every channel) reads where every line of the destination points, and
-a call that gives several values reads where each of them does.
+opened at the site counts, and a `curl` / `wget` with no body.
+
+A line with conditions (`<argument>=<shape>`, a glob) sets apart what those
+values reach, and the lines with none take the rest:
+
+- A call that gives no value to any argument those conditions name (a search over
+  every channel) reads where every line with conditions points, and takes the
+  lines with none as well.
+- A call that gives a value to some of them is inside a line with conditions only
+  when it gives each argument that line asks for: with one line on `channel_id`
+  and another on `list_id`, a call that names only a list is judged by the list.
+  A call that gives several values reads where each of them does.
+- The lines with none are left out when every value the call gives to those
+  arguments is claimed by a line it is inside.
+- Among the lines with none, one that writes the destination in full (no `*`, `?`
+  or `[`) stands alone, and the glob lines are left out. Without such a line,
+  every glob line that matches adds its area.
+
+Only the lines whose destination matches the call count, so conditions written on
+the tools that take the argument leave every other tool of the service alone:
+
+```
+# areas/company/reads.txt
+mcp__*Slack*__*                            hub
+mcp__*Slack*__slack_read_*                 client-x  channel_id=C0123ABCD
+mcp__<server>__slack_list_user_channels    company               # this one reads company, not hub
+mcp__*Slack*__slack_search_public*         hub                   # a search may reach ...
+mcp__*Slack*__slack_search_public*         client-x              # ... either of the two
+```
 
 So a search over every channel is refused to a session that may not read inside
 one of them. An `exclude` line lets it run without those channels:
@@ -467,8 +491,8 @@ in its cache.
 
 - **Only a call that names a file fits.** A call that gives no value (a
   `search_files`, a `list_recent_files`) is outside such a line, unlike a glob
-  condition, which a call with no value still fits. Files outside the list stay
-  readable by everyone.
+  condition, which a call that gives none of the arguments still fits. Files
+  outside the list stay readable by everyone.
 - **A new file is found.** A kept table of 60 seconds or less is trusted. An older
   one is trusted for a file it holds; for a file it does not hold the Drive is
   asked again before the call is judged, so a document made since (a meeting that
