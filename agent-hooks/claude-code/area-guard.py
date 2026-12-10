@@ -96,7 +96,10 @@ known, so a script that writes where its arguments say asks before it writes:
 
 It exits 0 when the session may write every path (the same judgement an Edit of the path gets),
 and 1 with one line per refused path on stderr. It only answers: it marks nothing and changes
-nothing.
+nothing. A tool that walks folders the hook cannot tell from the call asks before it reads, and
+leaves out the paths it is answered with:
+
+    area-guard.py may-read <path>...
 """
 
 from __future__ import annotations
@@ -5128,7 +5131,22 @@ def ask(argv: list[str]) -> int:
     session of `GUARD_WORK_FOLDER` may read (words_table). Exit 0.
 
     `reach`: the areas a session of `GUARD_WORK_FOLDER` may read inside, one name per line in name
-    order; nothing when no work folder is named. Exit 0."""
+    order; nothing when no work folder is named. Exit 0.
+
+    `may-read <path>...`: whether a session of `GUARD_WORK_FOLDER` may read each path, told by the
+    area the path lies in. For a tool that walks folders the hook cannot tell from the call. A
+    relative path resolves from the caller's working directory. Exit 0: every path may be read (also
+    with the entry guard off, with no areas and with no work folder named). Exit 1: each refused
+    path on a line of stderr, as the caller wrote it, so the caller can leave those out."""
+    if argv[:1] == ["may-read"] and argv[1:]:
+        if OFF.exists() or work_folder() is None:
+            return 0
+        areas = load_areas()
+        readable = {None, EXEMPT, *reach(areas)}
+        refused = [path for path in argv[1:] if area_of(real(path, os.getcwd()), areas) not in readable]
+        for path in refused:
+            print(path, file=sys.stderr)
+        return 1 if refused else 0
     if argv[:1] == ["words"]:
         print(words_table(), end="")
         return 0
@@ -5138,7 +5156,8 @@ def ask(argv: list[str]) -> int:
             print("\n".join(sorted(names)))
         return 0
     if len(argv) < 3 or argv[0] != "may-write" or not argv[1]:
-        print("usage: area-guard.py may-write <session_id> <path>... | reach | words", file=sys.stderr)
+        print("usage: area-guard.py may-write <session_id> <path>... | may-read <path>... | reach | words",
+              file=sys.stderr)
         return 2
     if OFF.exists():
         return 0
