@@ -4232,11 +4232,13 @@ def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]
     may not read, inside one it reads, is not looked at (`skips`): what changes there is not named to
     a session that may not read it.
 
-    This reading only says where to look and refuses nothing, so it takes two things for what they
+    This reading only says where to look and refuses nothing, so it takes three things for what they
     are, which the readings before a call do not: a variable set to `$(mktemp ...)` names a new
     temporary place (`2> "$errors"` is no file of the folder the command stands in; not where the line
-    or a script it runs names TMPDIR or fills such a variable another way), and a path inside a
-    sentence Python code prints is no place it writes."""
+    or a script it runs names TMPDIR or fills such a variable another way), a path inside a sentence
+    Python code prints is no place it writes, and a number or an option handed to a script whose use
+    of its words cannot be read (`306`, `--squash`) is no file it writes (script_argument_orders
+    without `plain_guesses`)."""
     ran = ran_scripts_with_arguments(command, cwd)
     run_codes = {source.text for source, _ in ran}
     fresh = not re.search(r"\bTMPDIR\b", command) \
@@ -4248,7 +4250,7 @@ def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]
     agents = guard_places.agents_folder()
     # what the code writes where the words handed to it say is a target too (`python3 fix.py <path>`)
     said = script_argument_orders(command, cwd, None, refuses=lambda path: bool(area_word_lists([path], areas)),
-                                  fresh_temporary=fresh, printed_paths=False)[0] if ran else []
+                                  fresh_temporary=fresh, printed_paths=False, plain_guesses=False)[0] if ran else []
     written = named_with_folders(command, cwd, fresh_temporary=fresh, printed_paths=False)[0]
     targets = [target for target in [*written, *said]
                if agents is None or not (target == agents or agents in target.parents)]

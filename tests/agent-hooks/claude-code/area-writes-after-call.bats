@@ -135,8 +135,10 @@ noted() {
     [ "${status}" -eq 0 ] && [[ "${output}" == *'"hookEventName": "PostToolUse", "additionalContext"'* ]] \
         && [[ "${output}" != *'"decision"'* ]]
 }
-# marked <call id> — whether the entry guard left a mark for the call.
+# marked <call id> — whether the entry guard left a mark for the call; unmarked <call id> — that it left none.
+# (A `! marked` that fails stops a test only as its last line.)
 marked() { [ -e "${H}/state/area-writes/marks/s1_$1" ]; }
+unmarked() { [ ! -e "${H}/state/area-writes/marks/s1_$1" ]; }
 
 @test "after-call: a script that builds a file in the area's folder from notes with a word of its list is reported" {
     command="python3 build.py ${H}/org/team/settings.txt notes-dirty.txt"
@@ -627,7 +629,7 @@ PY
         tells "${line}"
         before "python3 tell.py"
         passed
-        ! marked toolu_1
+        unmarked toolu_1
     done
 }
 
@@ -659,7 +661,7 @@ SH
         n=$((n + 1))
         CWD="${H}/org/team" before "${command}" "toolu_${n}"
         passed
-        ! marked "toolu_${n}"
+        unmarked "toolu_${n}"
     done
 }
 
@@ -672,6 +674,44 @@ SH
                    'D="$(mktemp -d)"; f="$D/x"; read f < names; ls > "$f"'; do
         n=$((n + 1))
         CWD="${H}/org/team" before "${command}" "toolu_${n}"
+        passed
+        marked "toolu_${n}"
+    done
+}
+
+# A script that takes its words in a loop with `shift`, so the guard cannot read what it does with them,
+# and writes only a file mktemp made (a tool that lands a pull request by its number).
+takes_a_number() {
+    cat > "${TOOL}/land.sh" <<'SH'
+pr=""; how=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        [0-9]*) pr="$1" ;;
+        *) how="$1" ;;
+    esac
+    shift
+done
+checks_err="$(mktemp)"
+trap 'rm -f "${checks_err}"' EXIT
+verdict="$(ls "${pr}" 2>"${checks_err}" | cat)"
+SH
+}
+
+@test "after-call: a number and an option handed to a script the guard cannot follow are no files it writes where the command stands" {
+    takes_a_number
+    CWD="${H}/org/team" before "bash ${TOOL}/land.sh 12 --squash"
+    passed
+    unmarked toolu_1
+}
+
+@test "after-call: a word that holds a slash, or names something there, handed to such a script still has its folder walked" {
+    takes_a_number
+    mkdir -p "${H}/org/team/out"
+    touch "${H}/org/team/kept"
+    local n=0
+    for word in out/report.txt kept "--out=out/report.txt"; do
+        n=$((n + 1))
+        CWD="${H}/org/team" before "bash ${TOOL}/land.sh ${word}" "toolu_${n}"
         passed
         marked "toolu_${n}"
     done

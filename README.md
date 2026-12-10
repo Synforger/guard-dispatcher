@@ -1165,7 +1165,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   only. In picking these places, unlike in what is judged before the call, a variable set to
   `$(mktemp …)` is a new temporary place (`2> "$errors"` is not a file of the folder the command
   stands in), unless the command names `TMPDIR` or fills that variable another way (`read`, a
-  `for` loop, `+=`), and a path inside a sentence Python code only prints is not a place it writes.
+  `for` loop, `+=`), a path inside a sentence Python code only prints is not a place it writes, and
+  of the words handed to a script that uses them where its text does not say, only one that holds a
+  `/` or names something there now is a place, not a number or an option.
   A folder of an area the session may not read, inside an area it reads, is never looked at,
   and none of its files is named. A call with no such code and no such path leaves no mark and costs
   nothing after it: no folder is walked. The whole look, the walk of the places and the scan of what
