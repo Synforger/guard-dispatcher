@@ -221,3 +221,22 @@ outsider_passes() {
         'pax -w -f /dev/null ~/template' 'pax -f ~/template/old.pax''find ~/template | pax -w -f /dev/null' \
         'find ~/org -name "*.txt" | wc -l'
 }
+
+@test "brace and pack reads: a brace range of a billion words is judged at once" {
+    # brace_expanded alone, timed: the whole hook's time moves with the machine's load.
+    run python3 - "${HOOK}" <<'PY'
+import importlib.machinery, importlib.util, sys, time
+loader = importlib.machinery.SourceFileLoader("area_guard", sys.argv[1])
+spec = importlib.util.spec_from_loader("area_guard", loader)
+guard = importlib.util.module_from_spec(spec)
+loader.exec_module(guard)
+began = time.monotonic()
+words = guard.brace_expanded("plan{1..1000000000}.txt")
+print(len(words), words[0], words[-1], f"{time.monotonic() - began:.3f}")
+PY
+    [ "${status}" -eq 0 ]
+    read -r count first last took <<< "${output}"
+    [ "${count}" -eq 257 ] && [ "${first}" = "plan1.txt" ] && [ "${last}" = "plan{1..1000000000}.txt" ]
+    awk -v took="${took}" 'BEGIN { exit !(took < 1) }'
+    outsider_is_refused 'cat ~/org/agents/helper/projects/acme/plan{1..1000000000}.txt'
+}

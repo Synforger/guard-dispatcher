@@ -668,7 +668,8 @@ BRACE_LIMIT = 256
 def brace_expanded(word: str) -> list[str]:
     """The words a word stands for once the shell expands its braces (`a/{b,c}.txt` is `a/b.txt` and
     `a/c.txt`, `{1..3}` is 1 2 3), or the word itself when it has none. Past BRACE_LIMIT words, the
-    rest stay as they are spelled."""
+    rest stay as they are spelled: a range longer than that gives its first BRACE_LIMIT words and the
+    word as spelled, and is never counted through (`{1..1000000000}` costs what `{1..256}` does)."""
     done: list[str] = []
     waiting = [word]
     while waiting and len(done) + len(waiting) < BRACE_LIMIT:
@@ -682,11 +683,15 @@ def brace_expanded(word: str) -> list[str]:
         if span := BRACE_RANGE.fullmatch(inside):
             if span.group(4):
                 first, last = ord(span.group(4)), ord(span.group(5))
-                items = [chr(c) for c in range(first, last + (1 if last >= first else -1), 1 if last >= first else -1)]
+                counted = range(first, last + (1 if last >= first else -1), 1 if last >= first else -1)
+                items = [chr(c) for c in counted[:BRACE_LIMIT]]
             else:
                 first, last = int(span.group(1)), int(span.group(2))
                 step = abs(int(span.group(3) or 1)) or 1
-                items = [str(n) for n in range(first, last + (1 if last >= first else -1), step if last >= first else -step)]
+                counted = range(first, last + (1 if last >= first else -1), step if last >= first else -step)
+                items = [str(n) for n in counted[:BRACE_LIMIT]]
+            if len(counted) > BRACE_LIMIT:
+                done.append(current)        # the rest of the range stays as it is spelled
         else:
             items = inside.split(",")
         waiting += [current[:found.start()] + item + current[found.end():] for item in items]
