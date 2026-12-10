@@ -15,7 +15,8 @@ glob character). One that does not go down walks no folder: its pattern is given
 match against the files, as a glob a command names is. The folder the code runs in is given as any
 other (`.`, `Path.cwd()`: `is_run_folder` tells it). Where what a call is pointed at cannot be
 composed, or a walking call is handed on without being called, what the code walks is not all told,
-and the caller judges by every folder the code names as well.
+and the caller judges by every folder the code names as well. What such a call is pointed at when
+composed widely (path_values) is given besides.
 
 The code is read as a syntax tree, so an imported name is the call it stands for (`from os import
 walk`) and another module's function of the same name is not (`ast.walk`). Code that does not parse
@@ -92,6 +93,8 @@ GLOB_CHARACTER = re.compile(r"[*?\[]")
 #: A call in code that does not parse: the dot of a method, and the name as it stands.
 CALLED = re.compile(r"(\.?)\b([A-Za-z_][\w.]*)\s*\(")
 RECURSIVE_GLOB = re.compile(r"\brecursive\s*=\s*True\b|\*\*[/'\"]")
+#: Code that holds the home folder: what gives it, the variable that names it, or a string that opens with `~`.
+HOLDS_HOME = re.compile(r"""\bexpanduser\b|\bexpandvars\b|\.home\s*\(|\bHOME\b|['"]~""")
 
 
 class Walk(NamedTuple):
@@ -155,6 +158,7 @@ def walk_of(code: str) -> Walk | None:
     patterns: list[str] = []
     complete = True
     pointed = 0
+    widely: path_values.PathValues | None = None
     for node, function, method in named:
         if not (function in walking or method in walking_methods):
             continue
@@ -165,6 +169,11 @@ def walk_of(code: str) -> Walk | None:
         if function in _globs() and not every_level and not _recurses(call):
             continue                  # a glob that gives names, in code whose other glob goes down
         found = _pointed_at(call, function, method, values)
+        if not found.complete:
+            # What composes only widely is walked besides every folder the code names, not in their place.
+            widely = widely or path_values.PathValues(tree, imported, widely=True)
+            more = _pointed_at(call, function, method, widely)
+            found = Pointed(found.folders | more.folders, found.patterns | more.patterns, complete=False)
         pointed += 1
         folders += sorted(found.folders)
         patterns += sorted(found.patterns)
@@ -190,6 +199,26 @@ def running_code(code: str) -> str:
         return ast.unparse(tree)
     except (ValueError, RecursionError):
         return code
+
+
+def home_pieces(code: str) -> frozenset[str]:
+    """The names the strings of code that holds the home are made of, for a path it builds from the home
+    in a way that is not composed (`str.format`, `%`, a name taken from a dict): a string without a `/`
+    is one, and a path without a blank gives each of its names. A string with both is a sentence, and
+    one with a backslash a regular expression: neither names anything. Code that does not hold the
+    home, or does not parse, gives none."""
+    tree = _parsed(code) if HOLDS_HOME.search(code) else None
+    if tree is None:
+        return frozenset()
+    pieces: set[str] = set()
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)) or "\\" in node.value:
+            continue
+        if "/" not in node.value:
+            pieces.add(node.value)
+        elif not any(character.isspace() for character in node.value):
+            pieces.update(node.value.split("/"))
+    return frozenset(pieces)
 
 
 def is_run_folder(path: str) -> bool:
