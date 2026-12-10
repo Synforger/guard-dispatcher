@@ -149,6 +149,7 @@ import push_options  # noqa: E402
 import records  # noqa: E402
 import search_call  # noqa: E402
 from path_forms import resolved  # noqa: E402
+import boundary_keys  # noqa: E402
 import orders_edit  # noqa: E402
 import service_reads  # noqa: E402
 from service_reads import search_exclude  # noqa: E402
@@ -493,21 +494,23 @@ def doors_of(tool: str, args: dict, cwd: str, tabs: dict) -> local_doors.Doors:
 
 
 class AreasBroken(Exception):
-    """The areas.txt files are there and cannot be read, so where the boundaries are is not known."""
+    """The areas.txt or boundary.txt files are there and cannot be read, so where the boundaries are
+    is not known."""
 
-    hint = (f"{AREAS}, or an area's own areas.txt under {guard_places.setting('areas')}, cannot be read, so "
-            f"where the boundaries are is not known; an Edit or a Write of one of those files is still judged "
-            f"as a change of the guard's settings, so it can be mended")
+    hint = (f"{AREAS}, an area's own areas.txt under {guard_places.setting('areas')}, or a tier's boundary.txt "
+            f"cannot be read, so where the boundaries are is not known; an Edit or a Write of one of those files "
+            f"is still judged as a change of the guard's settings, so it can be mended")
 
 
 def load_areas() -> list[tuple[str, Path]]:
-    """(name, real path), longest path first so the innermost area wins. Empty with no areas.txt;
-    AreasBroken for one that cannot be read, which refuses every call that changes anything
-    (fail_closed.py)."""
-    if not (AREAS.exists() or AREAS.is_symlink()):
+    """(name, real path), longest path first so the innermost area wins. Empty with no areas.txt and no
+    tier's boundary.txt; AreasBroken for one that cannot be read, which refuses every call that changes
+    anything (fail_closed.py)."""
+    there = AREAS.exists() or AREAS.is_symlink()
+    if not there and guard_places.agents_folder() is None:
         return []
     try:
-        if not AREAS.is_file():
+        if there and not AREAS.is_file():
             raise OSError(f"{AREAS} is not a file")
         areas = corpus_module().load_areas(AREAS)
         out = [(name, real(root)) for name, roots in areas.items() for root in roots]
@@ -518,12 +521,13 @@ def load_areas() -> list[tuple[str, Path]]:
 
 def mends_areas(tool: str, args: dict, cwd: str) -> bool:
     """Whether a call is an Edit or a Write of an areas.txt, the machine's or one an area keeps
-    (`areas/<area>/areas.txt`): the way left to mend a broken one."""
+    (`areas/<area>/areas.txt`), or of a tier's boundary.txt: the way left to mend a broken one."""
     if tool not in ("Edit", "Write"):
         return False
     target = real(args.get("file_path") or "", cwd)
     parts = (settings_name(target) or "").split(os.sep)
-    return same_file(target, AREAS) or (len(parts) == 3 and parts[0] == "areas" and parts[2] == "areas.txt")
+    return same_file(target, AREAS) or (len(parts) == 3 and parts[0] == "areas" and parts[2] == "areas.txt") \
+        or boundary_keys.boundary_file(target) is not None
 
 
 @functools.cache
@@ -2596,6 +2600,8 @@ def holds_openings(path: Path) -> bool:
 
 
 CLONE_WHY = "the guard's clone is written only by the guard's own deployment (guard-update.sh)"
+OWN_BOUNDARY_WHY = ("a session does not draw the boundary of the tier it works in: it is the operator's, or "
+                    "another session's to write")
 
 
 @functools.lru_cache(maxsize=None)
@@ -2645,6 +2651,8 @@ def kept(path: Path, transcript: str | None, marks: set[str] | None = None) -> t
     has read inside, this call included (None: not known, and no grant applies)."""
     if in_guard_clone(path):
         return "the guard's clone", CLONE_WHY
+    if (boundary := boundary_keys.boundary_file(path)) is not None:
+        return boundary_refusal(boundary, marks)
     if in_settings(path):
         if marks is not None and granted(path, marks):
             if only_takes_openings(path):
@@ -2664,6 +2672,85 @@ def kept(path: Path, transcript: str | None, marks: set[str] | None = None) -> t
     if only_takes_openings(path):
         return f"a file openings.txt includes ({path.name})", f"{SETTINGS_WHY}, and {ADDS_ONLY}"
     return None
+
+
+def boundary_refusal(file: Path, marks: set[str] | None, tool: str | None = None,
+                     args: dict | None = None) -> tuple[str, str] | None:
+    """(what, why) for a write of a tier's boundary.txt the session may not make, or None. `tool` and
+    `args` are the call's when it is an Edit or a Write; else the write is a command's (boundary_keys)."""
+    what = f"the boundary of a tier ({file})"
+    if boundary_keys.works_in(file, work_folder()):
+        return what, OWN_BOUNDARY_WHY
+    try:
+        corpus = corpus_module()
+        boundaries, areas = corpus.tier_boundaries(), corpus.load_areas(AREAS)
+    except Exception:  # noqa: BLE001 — a file that does not read is mended with the machine's key
+        boundaries, areas = None, {}
+    needed = boundary_keys.keys(file, tool, args or {}, boundaries, areas)
+    if marks is not None and all(granted(key, marks) for key in needed):
+        return None
+    names = " and ".join(settings_name(key) or key.name for key in needed)
+    return what, (f"{SETTINGS_WHY}: writing it takes the key of {names}, which agent-writes.txt does not hand "
+                  f"this session")
+
+
+def boundaries_touched(tool: str, args: dict, cwd: str, written: str, transcript: str | None) -> list[Path]:
+    """The tiers' boundary.txt files a call writes, makes, removes or moves."""
+    if guard_places.agents_folder() is None:
+        return []
+    if tool in WRITES:
+        return boundary_keys.touched([Path(written)], [])
+    if tool != "Bash":
+        return []
+    command = args.get("command", "")
+    wrote, removed, _ = named_with_folders(command, cwd)
+    by_argument, _ = script_argument_orders(command, cwd, transcript,
+                                            refuses=lambda path: bool(boundary_keys.touched([path], [path])))
+    wrote, removed = [*wrote, *by_argument], list(removed)
+    for places, sub, rest, _ in send_places(command, cwd)[4]:
+        by_git, gone_by_git = boundary_keys.git_changes(sub, rest)
+        for place in places:
+            wrote += [real(word, str(place)) for word in by_git]
+            removed += [real(word, str(place)) for word in gone_by_git]
+    copies = [file for copy in copies_of(command, cwd) for file in boundary_keys.copied(*copy)]
+    return list(dict.fromkeys([*boundary_keys.touched(wrote, removed), *copies]))
+
+
+#: The programs whose last operand is where they put the others.
+COPIERS = frozenset({"cp", "mv", "ln", "rsync", "ditto", "install"})
+
+
+def copies_of(command: str, cwd: str) -> list[tuple[Path, bool, list[Path]]]:
+    """(destination, whether folders are copied whole, sources) of each command of a line that copies,
+    moves or links files."""
+    written = spell_home(in_run_order(command))
+    line, _ = split_heredocs(written)
+    standing = Standing(cwd, line=line)
+    found = []
+    for words, _, _, ended_by in read_steps(line, written=written):
+        head = program_words(words)[0]
+        tool = os.path.basename(head[0]) if head else ""
+        if head and not standing.move(tool, head[1:]) and tool in COPIERS:
+            operands = [real(word, standing.here) for word in head[1:] if not word.startswith("-")]
+            if len(operands) > 1:
+                whole = tool in ("mv", "ditto") or _copy_recursive(tool, head[1:])
+                found.append((operands[-1], whole, operands[:-1]))
+        if ended_by == "(":
+            standing.open()
+        elif ended_by == ")":
+            standing.close()
+    return found
+
+
+def changed_boundaries(command: str, cwd: str, boundaries: list[Path]) -> set[Path]:
+    """The paths a command names in order to change a boundary.txt: the files it writes or removes, and
+    the folders holding one that it removes or moves. Naming them so reads nothing inside the boundary."""
+    if not boundaries:
+        return set()
+    wrote, removed = named(command, cwd)
+    files = {real(file) for file in boundaries}
+    return {real(path) for path in [*wrote, *removed] if real(path) in files} \
+        | {real(path) for path in removed if boundary_keys.touched([], [path])}
 
 
 def adds_relay_lines(path: Path, tool: str, args: dict) -> bool:
@@ -5041,6 +5128,7 @@ def ask(argv: list[str]) -> int:
     if not marks:
         return 1 if kept_here else 0
     targets = [t for t in targets if t not in {k for k, _ in kept_here}]
+    targets = [t for t in targets if boundary_keys.boundary_file(t) is None]    # judged by their keys above
     refused = [t for t in targets if not may_write(t, marks, areas) and handoff_of(t) is None]
     for target in targets:
         if target not in refused and not may_write(target, marks, areas):
@@ -5060,7 +5148,7 @@ def words_table() -> str:
     send = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(send)
     corpus = corpus_module()
-    named = corpus.load_areas(AREAS) if AREAS.is_file() else {}
+    named = corpus.load_areas(AREAS)
     visible = reach(load_areas())
     shown = {name: roots for name, roots in named.items() if visible is None or name in visible}
     every = send.rules()
@@ -5295,16 +5383,29 @@ def main() -> int:
             deny(f"area-guard: a session does not widen what it may read: {own} is the operator's, "
                  f"or another session's to write")
             return 0
+    transcript = event.get("transcript_path")
+    boundaries = boundaries_touched(tool, args, cwd, written, transcript)
+    if own_boundary := next((f for f in boundaries if boundary_keys.works_in(f, work_folder())), None):
+        deny(f"area-guard: an agent does not write or remove the boundary of a tier ({own_boundary}): "
+             f"{OWN_BOUNDARY_WHY}")
+        return 0
     # What the guard judges from is the operator's to write, on every machine, but for what the operator
     # grants a session that has read inside no area. The call's own reading counts: marks are kept after it.
-    transcript = event.get("transcript_path")
     writer = set(marks)
     if tool == "Bash" and areas and GRANT.is_file():
         command = args.get("command", "")
-        writer |= {a for a in (area_of(p, areas) for p in bash_marks(command, cwd, areas)) if a and a != EXEMPT}
+        changed = changed_boundaries(command, cwd, boundaries)
+        reads = (p for p in bash_marks(command, cwd, areas) if real(p) not in changed)
+        writer |= {a for a in (area_of(p, areas) for p in reads) if a and a != EXEMPT}
         writer |= remote_marks(command, cwd)
-    what = kept(Path(written), transcript, writer) if tool in WRITES else \
-        kept_by(args.get("command", ""), cwd, transcript, writer) if tool == "Bash" else None
+    if boundaries and tool in boundary_keys.TELL_NEW_TEXT:
+        what = boundary_refusal(boundaries[0], writer, tool, args)
+    else:
+        what = kept(Path(written), transcript, writer) if tool in WRITES else \
+            kept_by(args.get("command", ""), cwd, transcript, writer) if tool == "Bash" else None
+        # A folder taken away or moved takes the boundary.txt files in it along, naming none of them.
+        if not what:
+            what = next((why for f in boundaries if (why := boundary_refusal(f, writer))), None)
     unread = None
     if what and tool in WRITES and (what[1].endswith(ADDS_ONLY) or settings_name(Path(written)) == "orders.txt"):
         unread = unread_addition(Path(written), tool, args)
@@ -5318,7 +5419,8 @@ def main() -> int:
         if tool in WRITES:
             paths = [Path(written)]
         else:
-            paths = [p for found in named(args.get("command", ""), cwd) for p in found if in_settings(p)]
+            paths = [*boundaries,
+                     *(p for found in named(args.get("command", ""), cwd) for p in found if in_settings(p))]
         why = approval(tool, shown, event, paths or [real(cwd)], areas) if is_setting else None
         if not is_setting or why:
             deny(f"area-guard: an agent does not write or remove {what[0]}: {what[1]} "
@@ -5391,7 +5493,8 @@ def main() -> int:
         touched += read_places(tool, args, cwd, areas)
     elif tool == "Bash":
         command = args.get("command", "")
-        touched += bash_marks(command, cwd, areas)
+        changed = changed_boundaries(command, cwd, boundaries)
+        touched += [p for p in bash_marks(command, cwd, areas) if real(p) not in changed]
         remote = remote_marks(command, cwd)
         def refuses(path: Path) -> bool:
             return not may_write(path, marks, areas)
@@ -5399,13 +5502,14 @@ def main() -> int:
         argument_writes = script_argument_orders(command, cwd, None, marks, refuses=refuses)[0] if marks else []
         written, removed = named(command, cwd) if marks else ([], [])
         for target in [*written, *argument_writes]:
-            if not may_write(target, marks, areas):
+            # A boundary.txt that got here was let through by its key, as a setting is.
+            if target not in boundaries and not may_write(target, marks, areas):
                 deny(f"area-guard: this session has read inside {', '.join(sorted(marks))}, so it cannot "
                      f"write {target} (areas: {AREAS}). Do it in another session{handoff_unset_note()}")
                 return 0
         # What the command removes (`rm`, `unlink`, `rmdir`, `shred`, the source of `mv`) carries no text.
         for target in removed:
-            if not may_remove(target, marks, areas):
+            if target not in boundaries and not may_remove(target, marks, areas):
                 deny(f"area-guard: this session has read inside {', '.join(sorted(marks))}, so it cannot "
                      f"write or remove {target}, which lies in another area (areas: {AREAS}). Do it in another session")
                 return 0
@@ -5436,7 +5540,7 @@ def main() -> int:
                 deny(f"area-guard: this session has read inside {', '.join(sorted(marks))}, so it cannot "
                      f"send to {where}{caveat} (areas: {AREAS}). Do it in another session")
                 return 0
-    elif tool in WRITES:
+    elif tool in WRITES and not boundaries:
         target = real(args.get("file_path") or args.get("notebook_path") or "", cwd)
         if marks and not may_write(target, marks, areas) and (folder := handoff_of(target)):
             if why := handoff_refusal(folder, written_text(tool, args), areas):

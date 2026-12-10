@@ -1,0 +1,421 @@
+#!/usr/bin/env bats
+# A tier's boundary.txt: the boundaries declared in the folders of the agents' tiers, read beside the
+# machine's areas.txt, and who may write those files.
+#
+# A throwaway platform root holds an agent with a company tier, a team's tier inside it and a shop's
+# tier; the company also has a work folder outside the tiers. The same boundaries are written in the
+# guard's settings and in the tiers, and one table of calls is judged under each.
+
+load ../../_internal/helpers
+
+HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
+SCAN="${GUARD_ROOT}/scanners/corpus/corpus-scan.py"
+
+setup() {
+    H="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)/home"
+    AGENT="${H}/platform/agents/helper"
+    CO="${AGENT}/tiers/co"
+    LAB="${CO}/tiers/lab"
+    SHOP="${AGENT}/projects/shop"
+    WORK="${H}/field/co"
+    TOOL="${H}/checkouts/tool"
+    PERSONAL="${H}/checkouts/public-tool"
+
+    export HOME="${H}"
+    export AGENT_PLATFORM_ROOT="${H}/platform"
+    export GUARD_CONFIG_DIR="${H}/.config/guard"
+    export GUARD_CORPUS_CACHE="${H}/.cache/guard-corpus"
+    export AREA_GUARD_STATE="${H}/state"
+    unset GIT_CONFIG_GLOBAL PWA_SID
+    mkdir -p "${GUARD_CONFIG_DIR}" "${LAB}/repo" "${SHOP}" "${WORK}/minutes" "${TOOL}" "${PERSONAL}"
+    local repo
+    for repo in "${AGENT}" "${WORK}/minutes" "${LAB}/repo" "${PERSONAL}"; do git init -q "${repo}"; done
+    git -C "${PERSONAL}" remote add origin git@github.com:me/public-tool.git
+    seed_visibility me/public-tool public
+    printf 'company\n' > "${CO}/notes.md"
+    printf 'team\n' > "${LAB}/notes.md"
+    printf 'shop\n' > "${SHOP}/notes.md"
+    printf 'plan\n' > "${WORK}/plan.md"
+    printf 'public\n' > "${PERSONAL}/readme.md"
+    printf 'shop   # what the tool is built for\n' > "${TOOL}/guard-reads.txt"
+    : > "${H}/nothing.txt"
+    mkdir -p "${H}/hooks"
+    printf '#!/bin/sh\n' > "${H}/hooks/pre-push"
+    printf '[core]\n\thooksPath = %s\n' "${H}/hooks" > "${H}/.gitconfig"
+}
+
+# The boundaries as the guard's settings hold them: the machine's file, and the company's own.
+in_the_settings() {
+    printf 'co    %s ~/field/co\nshop  %s\n_exempt ~/notes\n' "${CO}" "${SHOP}" > "${GUARD_CONFIG_DIR}/areas.txt"
+    mkdir -p "${GUARD_CONFIG_DIR}/areas/co"
+    printf 'lab %s\n_carries co lab\n' "${LAB}" > "${GUARD_CONFIG_DIR}/areas/co/areas.txt"
+}
+
+# The same boundaries, each declared in its tier.
+in_the_tiers() {
+    printf 'co ~/field/co\n_carries co lab\n' > "${CO}/boundary.txt"
+    printf 'lab\n' > "${LAB}/boundary.txt"
+    printf '# the shop\nshop\n' > "${SHOP}/boundary.txt"
+}
+
+tiers_alone() {
+    printf '_exempt ~/notes\n' > "${GUARD_CONFIG_DIR}/areas.txt"
+    in_the_tiers
+}
+
+# call <session> <tool> <input json> — the hook on one tool call.
+call() {
+    local event
+    event="$(jq -n --arg session "$1" --arg tool "$2" --argjson input "$3" --arg cwd "${H}" \
+        '{session_id: $session, tool_name: $tool, tool_input: $input, cwd: $cwd, hook_event_name: "PreToolUse"}')"
+    run python3 "${HOOK}" <<< "${event}"
+}
+
+reads() { call "$1" Read "$(jq -n --arg p "$2" '{file_path: $p}')"; }
+writes() { call "$1" Write "$(jq -n --arg p "$2" --arg c "${3:-x}" '{file_path: $p, content: $c}')"; }
+edits() { call "$1" Edit "$(jq -n --arg p "$2" --arg o "$3" --arg n "$4" '{file_path: $p, old_string: $o, new_string: $n}')"; }
+runs() { call "$1" Bash "$(jq -n --arg c "$2" '{command: $c}')"; }
+
+passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
+denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
+
+verdict() {
+    if passed; then echo pass; elif denied; then echo deny; else echo "no verdict (${status}): ${output}"; fi
+}
+
+# checked <repository> — the areas a send from it is checked against.
+checked() { python3 "${SCAN}" --checked --text "${H}/nothing.txt" --repo "$1" 2>&1; }
+
+# The calls every way of writing the boundaries judges. samples <the company tier's folder>
+samples() {
+    local co="$1" lab="$1/tiers/lab"
+    export GUARD_WORK_FOLDER="${WORK}"
+    reads a1 "${co}/notes.md";          echo "the company reads its tier: $(verdict)"
+    reads a2 "${PERSONAL}/readme.md";   echo "the company reads outside every boundary: $(verdict)"
+    reads a3 "${SHOP}/notes.md";        echo "the company reads the shop: $(verdict)"
+    reads a4 "${lab}/notes.md";         echo "the company reads the team inside it: $(verdict)"
+    export GUARD_WORK_FOLDER="${co}"
+    reads b1 "${WORK}/plan.md";         echo "the company's tier reads the work folder outside it: $(verdict)"
+    export GUARD_WORK_FOLDER="${lab}"
+    reads c1 "${lab}/notes.md";         echo "the team reads itself: $(verdict)"
+    reads c1 "${co}/notes.md";          echo "the team reads the company around it: $(verdict)"
+    reads c2 "${SHOP}/notes.md";        echo "the team reads the shop: $(verdict)"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    reads d1 "${co}/notes.md";          echo "a stranger reads the company: $(verdict)"
+    reads d2 "${WORK}/plan.md";         echo "a stranger reads the company's work folder: $(verdict)"
+    export GUARD_WORK_FOLDER="${TOOL}"
+    reads e1 "${SHOP}/notes.md";        echo "guard-reads.txt reads the shop it names: $(verdict)"
+    reads e2 "${co}/notes.md";          echo "guard-reads.txt reads a company it does not name: $(verdict)"
+    unset GUARD_WORK_FOLDER
+    reads f1 "${lab}/notes.md"
+    writes f1 "${WORK}/minutes/m.md";   echo "the company's minutes carry the team's text: $(verdict)"
+    writes f1 "${SHOP}/m.md";           echo "the team's text goes to the shop: $(verdict)"
+    reads f2 "${WORK}/plan.md"
+    writes f2 "${PERSONAL}/a.md";       echo "the company's text goes to a public repository: $(verdict)"
+    echo "a send from the company's minutes is checked against: $(checked "${WORK}/minutes")"
+    echo "a send from the team is checked against: $(checked "${lab}/repo")"
+    echo "a send to a public repository is checked against: $(checked "${PERSONAL}")"
+}
+
+expected() {
+    cat <<'TABLE'
+the company reads its tier: pass
+the company reads outside every boundary: pass
+the company reads the shop: deny
+the company reads the team inside it: deny
+the company's tier reads the work folder outside it: pass
+the team reads itself: pass
+the team reads the company around it: pass
+the team reads the shop: deny
+a stranger reads the company: deny
+a stranger reads the company's work folder: deny
+guard-reads.txt reads the shop it names: pass
+guard-reads.txt reads a company it does not name: deny
+the company's minutes carry the team's text: pass
+the team's text goes to the shop: deny
+the company's text goes to a public repository: deny
+a send from the company's minutes is checked against: lab,shop
+a send from the team is checked against: co,shop
+a send to a public repository is checked against: co,lab,shop
+TABLE
+}
+
+same_as_expected() {
+    diff <(expected) <(samples "$1")
+}
+
+# --- the boundaries are the same wherever they are written ---------------------
+
+@test "tier-boundary: written in the guard's settings, the calls are judged so" {
+    in_the_settings
+    same_as_expected "${CO}"
+}
+
+@test "tier-boundary: written in the tiers alone, the calls are judged the same" {
+    tiers_alone
+    same_as_expected "${CO}"
+}
+
+@test "tier-boundary: written in both, the calls are judged the same" {
+    in_the_settings
+    in_the_tiers
+    same_as_expected "${CO}"
+}
+
+@test "tier-boundary: a tier moved under a new one takes its boundary along" {
+    tiers_alone
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    reads s1 "${CO}/notes.md"; denied       # judged once where it was, so the list of tiers is kept
+    mkdir -p "${AGENT}/tiers/group/tiers"
+    mv "${CO}" "${AGENT}/tiers/group/tiers/co"
+    same_as_expected "${AGENT}/tiers/group/tiers/co"
+}
+
+@test "tier-boundary: a boundary.txt made after calls were judged is read by the next one" {
+    printf '_exempt ~/notes\n' > "${GUARD_CONFIG_DIR}/areas.txt"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    reads s1 "${SHOP}/notes.md"; passed
+    sleep 1.1       # the list of tiers is trusted only for folders that have been still for a second
+    reads s2 "${SHOP}/notes.md"; passed
+    printf 'shop\n' > "${SHOP}/boundary.txt"
+    reads s3 "${SHOP}/notes.md"; denied
+    rm "${SHOP}/boundary.txt"
+    reads s4 "${SHOP}/notes.md"; passed
+}
+
+@test "tier-boundary: a machine with no areas.txt has the boundaries the tiers declare" {
+    in_the_tiers
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    reads s1 "${SHOP}/notes.md"; denied
+}
+
+@test "tier-boundary: only folders of tiers are looked into" {
+    printf '_exempt ~/notes\n' > "${GUARD_CONFIG_DIR}/areas.txt"
+    local not_a_tier
+    for not_a_tier in "${AGENT}" "${AGENT}/projects/_archive" "${SHOP}/journal" "${SHOP}/pages/p1" "${AGENT}/.git" \
+                      "${AGENT}/notes/tiers/x"; do
+        mkdir -p "${not_a_tier}"
+        printf 'ghost ~/checkouts/public-tool\n' > "${not_a_tier}/boundary.txt"
+    done
+    export GUARD_WORK_FOLDER="${TOOL}"
+    reads s1 "${PERSONAL}/readme.md"; passed
+}
+
+@test "tier-boundary: what a boundary.txt may not say is skipped and named, as in an area's own areas.txt" {
+    tiers_alone
+    printf 'co ~/field/co\n_carries co lab\n_carries co shop\n_carries co l*\n_exempt ~/checkouts\n_outside ~/x\n_shows co co\nsecond ~/checkouts/tool\n' \
+        > "${CO}/boundary.txt"
+    printf 'lab ~/checkouts/tool\n' > "${LAB}/boundary.txt"     # a folder outside the company
+    run python3 "${SCAN}" --settings
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"_carries co shop"*"names areas within co only"* ]]
+    [[ "${output}" == *"_carries co l*"*"without globs"* ]]
+    [[ "${output}" == *"_exempt ~/checkouts"* ]]
+    [[ "${output}" == *"_outside ~/x"* ]]
+    [[ "${output}" == *"_shows co co"* ]]
+    [[ "${output}" == *"this one opens co"* ]]
+    [[ "${output}" == *"~/checkouts/tool is not a folder inside co"* ]]
+    # the tier stays inside its boundary whatever the rest of its line says
+    export GUARD_WORK_FOLDER="${WORK}"
+    reads s1 "${LAB}/notes.md"; denied
+}
+
+@test "tier-boundary: a name of a boundary elsewhere is not taken by a tier inside another" {
+    tiers_alone
+    printf 'shop\n' > "${LAB}/boundary.txt"
+    run python3 "${SCAN}" --settings
+    [[ "${output}" == *"shop is an area outside co"* ]]
+    # the tier is the company's, so a session of the shop does not read it
+    export GUARD_WORK_FOLDER="${SHOP}"
+    reads s1 "${LAB}/notes.md"; denied
+}
+
+@test "tier-boundary: a path in a boundary.txt may be written from the tier's folder" {
+    printf '_exempt ~/notes\n' > "${GUARD_CONFIG_DIR}/areas.txt"
+    printf 'shop ../../../../../field/co\n' > "${SHOP}/boundary.txt"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    reads s1 "${WORK}/plan.md"; denied
+    [[ "${output}" == *"reads inside shop"* ]]
+}
+
+@test "tier-boundary: a boundary.txt that cannot be read refuses what changes anything, and can be mended" {
+    tiers_alone
+    printf 'shop \xff\n' > "${SHOP}/boundary.txt"
+    printf 'areas.txt\n' > "${GUARD_CONFIG_DIR}/agent-writes.txt"
+    writes s1 "${PERSONAL}/a.md"; denied
+    [[ "${output}" == *"boundary.txt"* ]]
+    runs s1 "touch ${PERSONAL}/a.md"; denied
+    reads s1 "${PERSONAL}/readme.md"; passed
+    writes s1 "${SHOP}/boundary.txt" "shop"; passed
+    : > "${GUARD_CONFIG_DIR}/agent-writes.txt"
+    writes s1 "${SHOP}/boundary.txt" "shop"; denied
+}
+
+# --- who may write a boundary.txt ----------------------------------------------
+
+grants() { printf '%s\n' "$@" > "${GUARD_CONFIG_DIR}/agent-writes.txt"; }
+
+@test "tier-boundary: a session working in a tier, or below it, does not write, make, remove or move its boundary.txt" {
+    tiers_alone
+    grants '*'
+    local file="${CO}/boundary.txt" command
+    for GUARD_WORK_FOLDER in "${CO}" "${CO}/pages"; do
+        export GUARD_WORK_FOLDER
+        mkdir -p "${GUARD_WORK_FOLDER}"
+        writes s1 "${file}" "co"; denied
+        edits s1 "${file}" "co " "co2 "; denied
+        for command in "echo co > ${file}" "rm ${file}" "mv ${file} ${H}/kept" "ln -sf ${H}/nothing.txt ${file}" \
+                       "cp ${H}/nothing.txt ${file}" "rm -rf ${CO}" "mv ${CO} ${AGENT}/tiers/other" \
+                       "python3 -c \"open('${file}','w').write('x')\""; do
+            runs s1 "${command}"
+            denied || { echo "from ${GUARD_WORK_FOLDER} passed: ${command}"; false; }
+        done
+    done
+    # a new one in its own tier
+    export GUARD_WORK_FOLDER="${AGENT}/tiers/fresh"
+    mkdir -p "${GUARD_WORK_FOLDER}"
+    writes s1 "${AGENT}/tiers/fresh/boundary.txt" "fresh"; denied
+}
+
+@test "tier-boundary: with no grant, no session writes a tier's boundary.txt" {
+    tiers_alone
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    local command
+    writes s1 "${CO}/boundary.txt" "co"; denied
+    writes s1 "${AGENT}/tiers/fresh/boundary.txt" "fresh"; denied
+    for command in "echo x >> ${CO}/boundary.txt" "rm ${CO}/boundary.txt" "mv ${SHOP}/boundary.txt ${H}/kept" \
+                   "rm -rf ${SHOP}" "mv ${CO} ${H}/old-co" "rm -rf ${AGENT}/tiers" \
+                   "ln -sf ${H}/nothing.txt ${SHOP}/boundary.txt" "echo x > ${SHOP}/Boundary.TXT"; do
+        runs s1 "${command}"
+        denied || { echo "passed: ${command}"; false; }
+    done
+}
+
+@test "tier-boundary: an outermost boundary.txt takes its own boundary's key, an inner one the outer's" {
+    tiers_alone
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    grants 'areas/co co'
+    writes s1 "${CO}/boundary.txt" $'co ~/field/co\n_carries co lab'; passed
+    edits s1 "${CO}/boundary.txt" "~/field/co" "~/field/co ~/field/more"; passed
+    writes s1 "${LAB}/boundary.txt" "lab"; passed
+    writes s1 "${SHOP}/boundary.txt" "shop"; denied
+    # the inner boundary's own key does not write it: its definition is the outer one's
+    grants 'areas/lab'
+    writes s1 "${LAB}/boundary.txt" "lab"; denied
+}
+
+@test "tier-boundary: a new boundary.txt takes the outer boundary's key, or the machine's where there is none" {
+    tiers_alone
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    grants 'areas/co co' 'areas/fresh'
+    writes s1 "${CO}/tiers/team/boundary.txt" "team"; passed
+    writes s1 "${AGENT}/tiers/fresh/boundary.txt" "fresh"; denied
+    grants 'areas.txt'
+    writes s1 "${AGENT}/tiers/fresh/boundary.txt" "fresh"; passed
+    writes s1 "${CO}/tiers/team/boundary.txt" "team"; denied
+}
+
+@test "tier-boundary: an Edit or a Write that renames an outermost boundary takes the keys of both names" {
+    tiers_alone
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    grants 'areas/co'
+    writes s1 "${CO}/boundary.txt" "shop ~/checkouts/tool"; denied
+    edits s1 "${CO}/boundary.txt" "co ~/field/co" "shop ~/field/co"; denied
+    grants 'areas/shop'
+    writes s1 "${CO}/boundary.txt" "shop ~/checkouts/tool"; denied
+    grants 'areas/co' 'areas/shop'
+    writes s1 "${CO}/boundary.txt" "shop ~/checkouts/tool"; passed
+    edits s1 "${CO}/boundary.txt" "co ~/field/co" "shop ~/field/co"; passed
+}
+
+@test "tier-boundary: a command takes the machine's key, so the shell renames no boundary with an area's key" {
+    tiers_alone
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    grants 'areas/co' 'areas/shop'
+    local command
+    for command in "echo 'shop ~/checkouts/tool' > ${CO}/boundary.txt" "sed -i '' 's/^co /shop /' ${CO}/boundary.txt" \
+                   "rm ${CO}/boundary.txt" "rm -rf ${CO}" "mv ${CO} ${AGENT}/tiers/renamed" \
+                   "echo lab > ${LAB}/boundary.txt" "echo new > ${CO}/tiers/team/boundary.txt"; do
+        runs s1 "${command}"
+        denied || { echo "passed: ${command}"; false; }
+    done
+    grants 'areas.txt'
+    for command in "echo co > ${CO}/boundary.txt" "rm ${SHOP}/boundary.txt" \
+                   "mv ${CO} ${AGENT}/tiers/renamed"; do
+        runs s1 "${command}"
+        passed || { echo "refused: ${command}: ${output}"; false; }
+    done
+}
+
+@test "tier-boundary: a folder that brings a boundary.txt into the agents' folder takes the machine's key" {
+    tiers_alone
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    mkdir -p "${H}/prepared"
+    printf 'co ~/checkouts/public-tool\n' > "${H}/prepared/boundary.txt"
+    runs s1 "mv ${H}/prepared ${AGENT}/tiers/prepared"; denied
+    grants 'areas.txt'
+    runs s1 "mv ${H}/prepared ${AGENT}/tiers/prepared"; passed
+}
+
+@test "tier-boundary: git, and a copy that names no boundary.txt, change one as any other command does" {
+    tiers_alone
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    grants 'areas/co' 'areas/shop'
+    mkdir -p "${H}/loose" "${H}/prepared"
+    printf 'co ~/checkouts/public-tool\n' > "${H}/loose/boundary.txt"
+    printf 'co ~/checkouts/public-tool\n' > "${H}/prepared/boundary.txt"
+    local command
+    for command in "git -C ${AGENT} rm tiers/co/boundary.txt" "git -C ${AGENT} mv tiers/co tiers/renamed" \
+                   "git -C ${AGENT} checkout HEAD -- projects/shop/boundary.txt" \
+                   "git -C ${AGENT} restore projects/shop/boundary.txt" "git -C ${AGENT} rm -r projects/shop" \
+                   "cp ${H}/loose/boundary.txt ${SHOP}/" "cp -r ${H}/prepared ${AGENT}/tiers/prepared" \
+                   "rsync -a ${H}/prepared/ ${SHOP}/"; do
+        runs s1 "${command}"
+        denied || { echo "passed: ${command}"; false; }
+    done
+    export GUARD_WORK_FOLDER="${SHOP}"
+    grants '*'
+    for command in "git -C ${AGENT} rm projects/shop/boundary.txt" "cp ${H}/loose/boundary.txt ${SHOP}/" \
+                   "rsync -a ${H}/prepared/ ${SHOP}/"; do
+        runs s2 "${command}"
+        denied || { echo "from its own tier passed: ${command}"; false; }
+    done
+}
+
+@test "tier-boundary: writing the file a boundary.txt links to is writing the boundary.txt" {
+    tiers_alone
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    printf 'shop\n' > "${H}/elsewhere.txt"
+    ln -sf "${H}/elsewhere.txt" "${SHOP}/boundary.txt"
+    writes s1 "${H}/elsewhere.txt" "other"; denied
+    runs s1 "echo other >> ${H}/elsewhere.txt"; denied
+    ln -s "${SHOP}" "${H}/shortcut"
+    writes s1 "${H}/shortcut/boundary.txt" "other"; denied
+}
+
+@test "tier-boundary: a session that has read inside the boundary writes it with the key its mark is named on" {
+    tiers_alone
+    export GUARD_WORK_FOLDER="${WORK}"
+    grants 'areas/co co'
+    reads s1 "${CO}/notes.md"; passed
+    writes s1 "${CO}/boundary.txt" "co ~/field/co"; passed
+    writes s1 "${LAB}/boundary.txt" "lab"; passed
+}
+
+@test "tier-boundary: other files of a tier are written as before" {
+    tiers_alone
+    export GUARD_WORK_FOLDER="${CO}"
+    writes s1 "${CO}/vision.md"; passed
+    writes s1 "${CO}/journal/boundary.txt"; passed
+    runs s1 "echo x > ${CO}/notes.md"; passed
+    runs s1 "cp ${CO}/notes.md ${CO}/copy.md"; passed
+    runs s1 "rm ${CO}/copy.md"; passed
+    runs s1 "cp ${CO}/notes.md ${CO}/"; passed
+    mkdir -p "${CO}/assets"
+    runs s1 "cp -r ${CO}/assets ${CO}/assets-2"; passed
+    runs s1 "cd ${AGENT} && cp -r ${CO}/assets tiers/co/assets-3"; passed
+    runs s1 "cp -r ${CO}/assets ${CO}/assets-4 && ls ${CO}"; passed
+    runs s1 "rm -rf ${CO}/assets-4 && ls ${AGENT}"; passed
+    runs s1 "git -C ${AGENT} status"; passed
+    runs s1 "git -C ${AGENT} checkout -b topic"; passed
+}

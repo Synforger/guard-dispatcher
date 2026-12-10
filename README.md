@@ -319,6 +319,8 @@ documents themselves. Everything it reads is configured on this machine only:
                                         no area, or only inside the areas named, may keep up to
                                         date (see *Agent entry guard*)
 ~/.config/guard/areas/<area>/           the settings an area keeps for itself (see below)
+<tier>/boundary.txt                     a boundary declared in the folder of an agent's tier,
+                                        under a platform root (see below)
 ```
 
 The path of a folder that holds the roots of two or more areas (written from your home
@@ -331,6 +333,58 @@ send there as well: a client's repository may link to the client's own files, ev
 the company's notes name the same path. A relative path is read from the folder of the
 file it is written in, and from your home folder. A path naming a place outside those
 areas, or one that does not exist, is compared as any other text.
+
+#### A boundary declared in a tier
+
+Under a platform root, an agent's folder is a tree of tiers, and a tier that is a boundary can
+declare it in its own folder, in a file named `boundary.txt`, so the declaration moves with the
+tier when the tree is rearranged. These files are read beside `areas.txt` and the areas' own
+settings; a boundary named in several of them has the folders of all of them.
+
+A tier is a folder under `<root>/agents/<agent>/` reached through its `projects/`, `subprojects/`
+or `tiers/` folders, at any depth:
+
+```
+<root>/agents/<agent>/tiers/company/boundary.txt
+<root>/agents/<agent>/tiers/company/tiers/client-x/boundary.txt
+```
+
+Nothing else is looked into (not a tier's records, a folder that starts with `_` or a hidden one),
+and the agent's own folder is not a tier. The lines are those of `areas.txt`:
+
+```
+# <root>/agents/<agent>/tiers/company/boundary.txt
+company  /srv/company/shared     # the tier's folder is inside without being written
+_carries company client-x
+```
+
+| line | what it does |
+|---|---|
+| `<name> [<path> ...]` | opens the boundary, one in a file. The tier's folder is always inside it. A path is absolute, starts with `~` or `$VAR`, or is written from the tier's folder; `<path>/*` and `host:<host>:<path>` mean what they do in `areas.txt` |
+| `_carries <area> <other> ...` | as in an area's own `areas.txt`: areas within the boundary, no globs. A line that lets a repository hold the text of an area outside it goes in the machine's `areas.txt` |
+| not read | `_exempt` / `_outside` / `_shows`, a second line that opens a boundary, a name with `*` |
+
+A tier that lies inside another boundary opens a boundary within it, held to what that area's own
+`areas.txt` may say: a folder outside the outer boundary is left out (the tier's folder stays
+inside), a name that is already an area outside it is not read, and a `_carries` line names areas
+within the outer one. What is not read is named by `corpus-scan.py --settings`.
+
+The tree is not walked on each call: the list of the files is kept beside the marks, with the time
+each folder of tiers was last changed, and is made again when one of those has, so a boundary
+made, moved or removed counts from the next call.
+
+An agent writes a `boundary.txt` only where the operator's grant (`agent-writes.txt`, see *Agent
+entry guard*) hands it the settings file that would hold the same lines, or on the operator's yes:
+
+| the call | the grant it takes |
+|---|---|
+| an Edit or a Write of one in a tier inside another boundary, or one that makes it | `areas/<outer area>/areas.txt` |
+| an Edit or a Write of an outermost one | `areas/<area>/areas.txt` of the boundary it opens, before the change and after it |
+| an Edit or a Write that makes one outside every boundary | `areas.txt` |
+| a command that writes, makes, removes or moves one: a redirection, `rm`, `mv` of a tier, a copy that brings one in, `git rm` / `mv` / `checkout` / `restore` of it | `areas.txt`: what the file holds afterwards is not known before the command runs |
+
+A session working in the tier, or below it (`GUARD_WORK_FOLDER`), does not write it at all, as it
+does not write the `guard-reads.txt` of its folder.
 
 #### Settings an area keeps for itself
 
@@ -1417,11 +1471,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   that only reads it is judged as before. A browser call whose address cannot be
   read is refused, whatever the destinations declare.
 - **An `areas.txt` that cannot be read**, the machine's or one an area keeps
-  (`areas/<area>/areas.txt`), is such a failure: where the boundaries are is
-  not known, so only reading calls pass. An `Edit` or a `Write` of an
-  `areas.txt` is still judged, as any change of the guard's settings is (the
-  operator's grant, or the operator's yes), so it can be mended. A machine with
-  no `areas.txt` has no areas.
+  (`areas/<area>/areas.txt`), or a tier's `boundary.txt`, is such a failure:
+  where the boundaries are is not known, so only reading calls pass. An `Edit`
+  or a `Write` of one of those files is still judged, as any change of the
+  guard's settings is (the operator's grant, or the operator's yes; a
+  `boundary.txt` that does not read takes the grant for `areas.txt`), so it can
+  be mended. A machine with no `areas.txt` and no `boundary.txt` has no areas.
 - **The operator's switch** is one file: while `$GUARD_CONFIG_DIR/agent-off`
   exists, the entry guard passes every call. Installing or updating the guard
   leaves it alone, so a guard switched off stays off until the file is
@@ -2368,6 +2423,10 @@ What the guard is for is in *What it watches*; these lie outside it.
 
 ### Not covered — gaps inside the purpose
 
+- A tier's `boundary.txt` is changed unseen by a git that names no file
+  (`pull`, `rebase`, `reset`, `stash`, a `checkout` of a branch), by a program
+  that edits in place a file it is handed and the guard does not know to write
+  (`perl -pi`), and by an unpacked archive that holds one.
 - The hold a message from another machine puts on a session is read from the
   session's transcript, and only a tool call is refused: the agent still
   reads the message and still answers in words. A script the agent started
@@ -2451,6 +2510,7 @@ agent-hooks/        entry points an AI agent calls before each tool:
                     (read_only.py says what only reads);
                     claude-code/area-guard.py (with outgoing.py, the send guard,
                     closed_files.py, the files closed to every session,
+                    boundary_keys.py, who may write a tier's boundary.txt,
                     local_doors.py, the endpoints of this machine given to
                     someone, order.py, the operator's order for a send, push_options.py,
                     how a `git push` is read for a force, new_repositories.py, whether a
