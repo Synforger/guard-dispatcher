@@ -1611,22 +1611,18 @@ inside a client can tell the session that owns the tool, in its own words.
   # exit 0 passes, 1 refuses (one line why on stderr), 2 cannot judge
   ```
 
-What the operator typed in a session is judged apart from what an agent wrote
-there. An agent's message is scanned, and a paraphrase carries nothing of the
-documents; the operator's own words are not written with that care, and no
-scan knows what they say. They are taken to carry every area the session they
-were typed in has read inside, so a client that passes them on to another
-session asks with `--typed-in`:
+What the operator typed in a session is judged the way an agent's message is. A
+client that passes it on to another session asks with `--typed-in`:
 
 ```sh
 python3 ~/.git-hooks/agent-hooks/claude-code/peers.py --to <receiver> --text <file> --typed-in <the session they were typed in>
-# passes only to a session that has read inside each of those areas; scanned like any message besides
+# scanned like any message
 ```
 
-Words that only answer carry no area. A message that is one approving phrase
-or one order phrase of `orders.txt` and nothing else (`はい`, `はい。`, but not
-`はい?` or `はい、ついでに…`) says nothing of the documents, so it passes
-whatever the receiver has read; it is still scanned like any message.
+It passes unless it names an area the receiver has not read inside, or copies
+its documents. What the session it was typed in has read does not hold it back:
+an instruction to every session that names nothing reaches each of them. The
+same goes for `--to-place`.
 
 #### Tickets: where a request between sessions is kept
 
@@ -1857,10 +1853,9 @@ answered it, and the block is spent once, there or here. A message without
 the block, from a tab with no confirmed conversation, or from another machine
 takes no order and no yes.
 
-A bare yes is what makes this work between tabs that have read different
-boundaries: asked with `--typed-in`, a message that is only an approving or an
-order phrase is not held back for what the sending tab has read, so the
-client relays it with the operator's words.
+This works between tabs that have read different boundaries: asked with
+`--typed-in`, the operator's words are held back only for what they say, so a
+bare yes, which names nothing, is relayed with them.
 
 #### A message from another machine
 
