@@ -7,8 +7,9 @@ settings file that would hold its lines (a line of agent-writes.txt hands that f
 - a tier inside another boundary: that boundary's `areas/<area>/areas.txt`
 - an outermost tier: the `areas/<area>/areas.txt` of the boundary it opens, before the change and
   after it
-- a new one outside every boundary, and any change whose new text is not told (a command of the
-  shell: written, made, removed, moved): the machine's `areas.txt`
+- a new one outside every boundary, an outermost one that takes in a folder from outside its tier it
+  did not hold, and any change whose new text is not told (a command of the shell: written, made,
+  removed, moved): the machine's `areas.txt`
 
 A session working in the tier, or below it, does not write it whatever keys it holds, as it does not
 write the guard-reads.txt of its folder.
@@ -137,9 +138,27 @@ def keys(file: Path, tool: str | None, args: dict, boundaries: list[tier_lines.B
     after = orders_edit.text_after(tool, args, before)
     if after is None:
         return machine
-    new = tier_lines.opened_name([line.strip() for line in after.splitlines()
-                                  if line.strip() and not line.lstrip().startswith("#")])
-    return _of_areas(list(dict.fromkeys([held.name, new or held.name]))) or machine
+    old, new = _lines(before), _lines(after)
+    # Which folders another boundary holds is not for this one's keeper to change.
+    if tier_lines.folders_outside(new, tier) - tier_lines.folders_outside(old, tier):
+        return machine
+    return _of_areas(list(dict.fromkeys([held.name, tier_lines.opened_name(new) or held.name]))) or machine
+
+
+def text_after(file: Path, tool: str, args: dict) -> str | None:
+    """What the boundary.txt would hold after this call, or None when that is not told."""
+    if tool not in TELL_NEW_TEXT:
+        return None
+    try:
+        before = file.read_text(encoding="utf-8") if os.path.exists(file) else ""
+    except (OSError, UnicodeDecodeError):
+        return None
+    return orders_edit.text_after(tool, args, before)
+
+
+def _lines(text: str) -> list[str]:
+    """The lines of a boundary.txt that say something: no blank one, no comment."""
+    return [line.strip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
 
 
 def _of_areas(names: list[str]) -> list[Path]:

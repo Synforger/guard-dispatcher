@@ -350,7 +350,9 @@ or `tiers/` folders, at any depth:
 ```
 
 Nothing else is looked into (not a tier's records, a folder that starts with `_` or a hidden one),
-and the agent's own folder is not a tier. The lines are those of `areas.txt`:
+and the agent's own folder is not a tier. A link is not followed, whether it stands for an agent, a
+tier or a folder of tiers: what it leads to, a repository or someone else's folder, declares nothing.
+The lines are those of `areas.txt`:
 
 ```
 # <root>/agents/<agent>/tiers/company/boundary.txt
@@ -380,11 +382,18 @@ entry guard*) hands it the settings file that would hold the same lines, or on t
 |---|---|
 | an Edit or a Write of one in a tier inside another boundary, or one that makes it | `areas/<outer area>/areas.txt` |
 | an Edit or a Write of an outermost one | `areas/<area>/areas.txt` of the boundary it opens, before the change and after it |
+| an Edit or a Write of an outermost one that takes in more from outside its tier than it held: a path that leaves the tier, a root on another machine, or one whose end the file does not tell (`$VAR`, `<path>/*`) | `areas.txt`: the folder may be another boundary's |
 | an Edit or a Write that makes one outside every boundary | `areas.txt` |
 | a command that writes, makes, removes or moves one: a redirection, `rm`, `mv` of a tier, a copy that brings one in, `git rm` / `mv` / `checkout` / `restore` of it | `areas.txt`: what the file holds afterwards is not known before the command runs |
 
 A session working in the tier, or below it (`GUARD_WORK_FOLDER`), does not write it at all, as it
 does not write the `guard-reads.txt` of its folder.
+
+The grant says who declares a boundary, not what text may be moved there. A session that has read
+inside areas, and may not write the tier otherwise because it lies outside them, writes the file with
+an Edit or a Write only as the lines of a boundary: every line is one that is read, none holds a
+comment, and the text is scanned for copies of other areas' private documents as a note in a handoff
+folder is (see *Agent entry guard*).
 
 #### Settings an area keeps for itself
 

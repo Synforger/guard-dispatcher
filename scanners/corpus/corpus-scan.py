@@ -516,14 +516,19 @@ def _areas_of(lines: list[str]) -> dict[str, list[Path]]:
 DECLARED: dict[tuple, tier_lines.Declared] = {}
 
 
-def tier_declared(base: list[str]) -> tier_lines.Declared:
+def tier_declared(base: list[str], instead: tuple[Path, list[str]] | None = None) -> tier_lines.Declared:
     """What the tiers' boundary.txt files add to `base`, the lines of the machine's areas.txt.
+    `instead` (a boundary.txt, lines) reads that file as holding those lines, there or not yet.
     ValueError for one that cannot be read: where the boundaries are is not known."""
     files = []
     try:
         found = tier_files.files()
     except OSError as error:
         raise ValueError(f"the tiers' {tier_files.NAME} files cannot be listed ({error})") from error
+    if instead is not None:
+        tier = str(resolved(instead[0].parent)).casefold()
+        found = [file for file in found if str(resolved(file.parent)).casefold() != tier]
+        files.append(instead)
     for file in found:
         try:
             if not file.is_file():
@@ -542,7 +547,17 @@ def tier_boundaries() -> list[tier_lines.Boundary]:
     return tier_declared(read_lines(guard_places.setting("areas.txt"))).boundaries
 
 
-def area_lines(source: Path | None = None) -> list[str]:
+def unread_in(file: Path, lines: list[str]) -> list[str]:
+    """Why each of `lines` would not be read, were the boundary.txt `file` to hold them: one note per
+    line that is skipped, `<file>: <line> -- <why>`."""
+    SKIPPED.clear()
+    DECLARED.clear()        # a judgement kept from before would name none of the lines it skipped
+    area_lines(instead=(file, [line.strip() for line in lines
+                               if line.strip() and not line.lstrip().startswith("#")]))
+    return [note for note in SKIPPED if note.startswith(f"{file}: ")]
+
+
+def area_lines(source: Path | None = None, instead: tuple[Path, list[str]] | None = None) -> list[str]:
     """The lines of areas.txt, those the tiers' boundary.txt files stand for (tier_lines), then each
     area's own lines that stay inside it: a sub-area whose folders here lie inside the area's (and
     its roots on other machines), or a `_carries` line between areas within it. A line that sets a
@@ -554,7 +569,7 @@ def area_lines(source: Path | None = None) -> list[str]:
     # an area's own lines missed here would drop the sub-areas they draw, a boundary gone silent.
     if path.resolve() != (guard_places.setting("areas.txt")).resolve():
         return lines
-    tiers = tier_declared(lines)
+    tiers = tier_declared(lines, instead)
     lines += tiers.lines
     carries = list(tiers.carries)
     top = _areas_of(lines) if area_folders() else {}

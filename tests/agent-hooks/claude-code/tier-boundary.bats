@@ -189,6 +189,23 @@ same_as_expected() {
     reads s1 "${SHOP}/notes.md"; denied
 }
 
+@test "tier-boundary: a link is not followed, so what it leads to declares no boundary" {
+    printf '_exempt ~/notes\n' > "${GUARD_CONFIG_DIR}/areas.txt"
+    local elsewhere="${H}/checkouts/elsewhere" folder
+    for folder in "${elsewhere}/a-tier" "${elsewhere}/tiers-of-a-tier/x" "${elsewhere}/an-agent/tiers/y" \
+                  "${elsewhere}/under-a-linked-tier/tiers/z"; do
+        mkdir -p "${folder}"
+        printf 'ghost ~/checkouts/public-tool\n' > "${folder}/boundary.txt"
+    done
+    mkdir -p "${AGENT}/tiers"
+    ln -s "${elsewhere}/a-tier" "${AGENT}/tiers/linked"
+    ln -s "${elsewhere}/under-a-linked-tier" "${AGENT}/tiers/linked-too"
+    ln -s "${elsewhere}/tiers-of-a-tier" "${SHOP}/tiers"
+    ln -s "${elsewhere}/an-agent" "${H}/platform/agents/linked-agent"
+    export GUARD_WORK_FOLDER="${TOOL}"
+    reads s1 "${PERSONAL}/readme.md"; passed
+}
+
 @test "tier-boundary: only folders of tiers are looked into" {
     printf '_exempt ~/notes\n' > "${GUARD_CONFIG_DIR}/areas.txt"
     local not_a_tier
@@ -296,7 +313,7 @@ grants() { printf '%s\n' "$@" > "${GUARD_CONFIG_DIR}/agent-writes.txt"; }
     export GUARD_WORK_FOLDER="${PERSONAL}"
     grants 'areas/co co'
     writes s1 "${CO}/boundary.txt" $'co ~/field/co\n_carries co lab'; passed
-    edits s1 "${CO}/boundary.txt" "~/field/co" "~/field/co ~/field/more"; passed
+    edits s1 "${CO}/boundary.txt" "_carries co lab" "_carries co co"; passed
     writes s1 "${LAB}/boundary.txt" "lab"; passed
     writes s1 "${SHOP}/boundary.txt" "shop"; denied
     # the inner boundary's own key does not write it: its definition is the outer one's
@@ -319,13 +336,63 @@ grants() { printf '%s\n' "$@" > "${GUARD_CONFIG_DIR}/agent-writes.txt"; }
     tiers_alone
     export GUARD_WORK_FOLDER="${PERSONAL}"
     grants 'areas/co'
-    writes s1 "${CO}/boundary.txt" "shop ~/checkouts/tool"; denied
+    writes s1 "${CO}/boundary.txt" "shop ~/field/co"; denied
     edits s1 "${CO}/boundary.txt" "co ~/field/co" "shop ~/field/co"; denied
     grants 'areas/shop'
-    writes s1 "${CO}/boundary.txt" "shop ~/checkouts/tool"; denied
+    writes s1 "${CO}/boundary.txt" "shop ~/field/co"; denied
     grants 'areas/co' 'areas/shop'
-    writes s1 "${CO}/boundary.txt" "shop ~/checkouts/tool"; passed
+    writes s1 "${CO}/boundary.txt" "shop ~/field/co"; passed
     edits s1 "${CO}/boundary.txt" "co ~/field/co" "shop ~/field/co"; passed
+}
+
+@test "tier-boundary: an outermost boundary.txt that takes in more from outside its tier needs the machine's key" {
+    tiers_alone
+    printf 'shop\n' > "${SHOP}/boundary.txt"
+    mkdir -p "${SHOP}/docs"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    grants 'areas/shop' 'areas/co'
+    local text
+    # a folder of another boundary, a root on another machine, a path that leaves the tier, and two
+    # whose end the file does not tell
+    for text in "shop ~/field/co/minutes" "shop host:build1:/srv/co" "shop ../../tiers/co" 'shop $ELSEWHERE' \
+                "shop docs/*"; do
+        writes s1 "${SHOP}/boundary.txt" "${text}"
+        denied || { echo "passed: ${text}"; false; }
+    done
+    edits s1 "${SHOP}/boundary.txt" "shop" "shop ~/field/co/minutes"; denied
+    # nothing taken in from outside: the area's key is enough, and what was there may stay or go
+    writes s1 "${SHOP}/boundary.txt" "shop"; passed
+    writes s1 "${SHOP}/boundary.txt" "shop docs"; passed
+    writes s1 "${CO}/boundary.txt" "co ~/field/co"; passed
+    writes s1 "${CO}/boundary.txt" "co"; passed
+    grants 'areas.txt'
+    writes s1 "${SHOP}/boundary.txt" "shop ~/field/co/minutes"; passed
+}
+
+@test "tier-boundary: where a marked session may not write, its key lets through the lines of a boundary alone" {
+    tiers_alone
+    printf '新しい炉の温度分布は左側が高く出るので、補正の係数を掛けてから比べる。\n' > "${WORK}/report.md"
+    export GUARD_WORK_FOLDER="${WORK}"
+    grants 'areas/shop co' 'areas/co co'
+    reads s1 "${WORK}/report.md"; passed
+    # the shop lies outside what the session has read inside
+    writes s1 "${SHOP}/boundary.txt" "shop"; passed
+    writes s1 "${SHOP}/boundary.txt" $'shop\n\n'; passed
+    writes s1 "${SHOP}/boundary.txt" $'shop\n# kept for the next one'
+    denied; [[ "${output}" == *"a comment is free text"* ]]
+    writes s1 "${SHOP}/boundary.txt" "shop   # kept for the next one"
+    denied; [[ "${output}" == *"a comment is free text"* ]]
+    writes s1 "${SHOP}/boundary.txt" $'shop\n_exempt ~/notes'
+    denied; [[ "${output}" == *"would not be read"* ]]
+    writes s1 "${SHOP}/boundary.txt" $'shop\nthe rest of what was read'
+    denied; [[ "${output}" == *"would not be read"* ]]
+    writes s1 "${SHOP}/boundary.txt" $'shop\n_carries shop co'
+    denied; [[ "${output}" == *"would not be read"* ]]
+    writes s1 "${SHOP}/boundary.txt" "shop 新しい炉の温度分布は左側が高く出るので、補正の係数を掛けてから比べる。"
+    denied; [[ "${output}" == *"only as the lines of a boundary"* ]]
+    # where the session may write anyway, and for a session that has read nothing, a comment is a comment
+    writes s1 "${CO}/boundary.txt" $'# the company\nco ~/field/co'; passed
+    writes s2 "${SHOP}/boundary.txt" $'# the shop\nshop'; passed
 }
 
 @test "tier-boundary: a command takes the machine's key, so the shell renames no boundary with an area's key" {

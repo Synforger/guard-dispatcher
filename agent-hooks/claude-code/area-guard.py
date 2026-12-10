@@ -150,6 +150,7 @@ import records  # noqa: E402
 import search_call  # noqa: E402
 from path_forms import resolved  # noqa: E402
 import boundary_keys  # noqa: E402
+import tier_lines  # noqa: E402  (found where boundary_keys put it on the path)
 import orders_edit  # noqa: E402
 import service_reads  # noqa: E402
 from service_reads import search_exclude  # noqa: E402
@@ -2740,6 +2741,26 @@ def copies_of(command: str, cwd: str) -> list[tuple[Path, bool, list[Path]]]:
         elif ended_by == ")":
             standing.close()
     return found
+
+
+def boundary_text_refusal(file: Path, tool: str, args: dict, areas) -> str | None:
+    """Why a marked session may not leave this text in a tier's boundary.txt that lies where it may not
+    write, or None. Its key lets it declare the boundary, not carry text there: every line is one that
+    is read, none holds a comment, and the whole is scanned as what goes into a handoff folder is."""
+    after = boundary_keys.text_after(file, tool, args)
+    if after is None:
+        return "what the file would hold afterwards is not told before the call runs"
+    if any(tier_lines.has_comment(line) for line in after.splitlines()):
+        return "it holds a comment, and a comment is free text: write the lines of the boundary alone"
+    try:
+        unread = corpus_module().unread_in(file, after.splitlines())
+    except ValueError as error:
+        return f"what of it would be read cannot be told ({error})"
+    if unread:
+        return f"a line of it would not be read: {unread[0].removeprefix(f'{file}: ')}"
+    if not area_roles.innermost(file.parent, areas):
+        return "its tier lies in no area, so the text cannot be scanned for copies of private documents"
+    return handoff_refusal(file.parent, after, areas)
 
 
 def changed_boundaries(command: str, cwd: str, boundaries: list[Path]) -> set[Path]:
@@ -5540,7 +5561,16 @@ def main() -> int:
                 deny(f"area-guard: this session has read inside {', '.join(sorted(marks))}, so it cannot "
                      f"send to {where}{caveat} (areas: {AREAS}). Do it in another session")
                 return 0
-    elif tool in WRITES and not boundaries:
+    elif tool in WRITES and boundaries:
+        # Its key let a boundary.txt through. Where the session may not write otherwise, it writes the
+        # lines of a boundary and nothing else.
+        target = real(args.get("file_path") or args.get("notebook_path") or "", cwd)
+        if marks and not may_write(target, marks, areas) \
+                and (why := boundary_text_refusal(boundaries[0], tool, args, areas)):
+            deny(f"area-guard: this session has read inside {', '.join(sorted(marks))}, so it writes "
+                 f"{boundaries[0]} only as the lines of a boundary: {why}")
+            return 0
+    elif tool in WRITES:
         target = real(args.get("file_path") or args.get("notebook_path") or "", cwd)
         if marks and not may_write(target, marks, areas) and (folder := handoff_of(target)):
             if why := handoff_refusal(folder, written_text(tool, args), areas):

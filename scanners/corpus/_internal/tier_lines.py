@@ -49,17 +49,48 @@ def around(tier: Path, areas: Areas) -> str | None:
     return max(held)[1] if held else None
 
 
-def opened_name(lines: list[str]) -> str | None:
-    """The boundary a boundary.txt holding these lines would open: the name of its first line that
-    can open one."""
+def opening(lines: list[str]) -> list[str]:
+    """The words of the line a boundary.txt holding these lines would open its boundary with: its
+    first line that can open one. Empty when none can."""
     for line in lines:
         try:
             words = shlex.split(line, comments=True)
         except ValueError:
             continue
         if words and not words[0].startswith("_") and "*" not in words[0]:
-            return words[0]
-    return None
+            return words
+    return []
+
+
+def opened_name(lines: list[str]) -> str | None:
+    """The boundary a boundary.txt holding these lines would open."""
+    words = opening(lines)
+    return words[0] if words else None
+
+
+def folders_outside(lines: list[str], tier: Path) -> set[str]:
+    """What a boundary.txt holding these lines takes into its boundary from outside its tier: the
+    folders it names that do not stay in the tier, and its roots on other machines. A path whose end
+    is not told by the file counts as outside: one with `$VAR`, which each session expands its own
+    way, and a `<path>/*`, whose sub-folders may be links that lead anywhere."""
+    found: set[str] = set()
+    for written in opening(lines)[1:]:
+        if written.startswith(REMOTE) or "$" in written or written.endswith("/*"):
+            found.add(written)
+            continue
+        folder = resolved(os.path.join(tier, os.path.expanduser(written)))
+        if folder != tier and tier not in folder.parents:
+            found.add(str(folder))
+    return found
+
+
+def has_comment(line: str) -> bool:
+    """Whether a line holds anything a reader of it passes over: a comment, or words that do not read
+    as a line at all."""
+    try:
+        return shlex.split(line, comments=True) != shlex.split(line)
+    except ValueError:
+        return True
 
 
 def declared(files: list[tuple[Path, list[str]]], base: list[str], *, areas_of: Callable[[list[str]], Areas],
