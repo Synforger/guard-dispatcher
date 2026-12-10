@@ -1976,6 +1976,14 @@ write_text() {
     bash_in "${H}" "cat ${H}/org/clients/beta/memo.md"; denied
 }
 
+@test "area-guard: a work folder spelled in another case than the area's line does not read inside the area" {
+    export GUARD_WORK_FOLDER="${H}/ORG/Clients/ACME"
+    agent Read file_path "${CASE}/received/memo.md"; denied
+    [[ "${output}" == *"this call reads inside client"* ]]
+    export GUARD_WORK_FOLDER="${CASE}"
+    agent Read file_path "${CASE}/received/memo.md" "${H}" s2; passed
+}
+
 @test "area-guard: a session working outside every area reads inside none, and a refused read leaves no mark" {
     export GUARD_WORK_FOLDER="${PERSONAL}"
     agent Read file_path "${CASE}/received/memo.md"; denied

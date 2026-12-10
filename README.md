@@ -622,8 +622,9 @@ apart from an area's folder either, on any file system: `~/Org/memo.md` is insid
 the area whose line says `~/org`, as macOS opens the same file by both (where a
 file system tells them apart, a folder differing only in case counts too). What
 loosens goes by the letters as written: an `_exempt` or `_outside` line takes out
-only a path spelled as it is, and a repository goes unasked whether it publishes
-outside only where its path is spelled as an area's line is.
+only a path spelled as it is, a repository goes unasked whether it publishes
+outside only where its path is spelled as an area's line is, and a work folder
+(below) reaches an area only when spelled as that line.
 
 A place's own areas are the innermost ones holding it: those whose folder holding
 the place lies deepest. Two areas that each hold a folder of the other (a company

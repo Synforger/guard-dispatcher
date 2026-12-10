@@ -13,7 +13,7 @@ import fnmatch
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from path_forms import holds, holds_below, line_holds
+from path_forms import holds_as_written, holds_below, line_holds
 
 EXEMPT = "_exempt"
 NO_AREA = "_outside"
@@ -45,9 +45,11 @@ def innermost(place: Path, areas: Areas) -> set[str]:
 def reach_from(home: Path, areas: Areas, named: Iterable[str]) -> set[str]:
     """The areas a session working in `home` may read inside: the areas holding the folder, the
     areas around them, and the names the folder's reads file gives (`named`). A name written as a
-    glob (`client-*`) reaches every area it matches, so an area made later needs no line of its own."""
+    glob (`client-*`) reaches every area it matches, so an area made later needs no line of its own.
+    An area holds the folder only as its line spells it, as this widens what is read: a folder that
+    differs in case, on a file system that tells the two apart, reaches nothing by it."""
     names = {n for n, _ in areas if n not in (EXEMPT, NO_AREA)}
-    held = {n for n, r in areas if n in names and holds(r, home)}
+    held = {n for n, r in areas if n in names and holds_as_written(r, home)}
     around = {n for n in names if any(outer(n, h, areas) for h in held)}
     words = set(named)
     globbed = {n for n in names if any(fnmatch.fnmatchcase(n, w) for w in words)}
