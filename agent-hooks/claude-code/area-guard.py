@@ -146,7 +146,7 @@ from programs import registry  # noqa: E402
 import push_options  # noqa: E402
 import records  # noqa: E402
 import search_call  # noqa: E402
-from path_forms import resolved  # noqa: E402
+from path_forms import holds, holds_below, resolved  # noqa: E402
 import orders_edit  # noqa: E402
 import service_reads  # noqa: E402
 from service_reads import search_exclude  # noqa: E402
@@ -538,14 +538,14 @@ def load_carries() -> dict[str, list[str]]:
 
 def area_of(path: Path, areas) -> str | None:
     for name, root in areas:
-        if path == root or root in path.parents:
+        if holds(root, path):
             return None if name == NO_AREA else name
     return None
 
 
 def inside(path: Path, name: str, areas) -> bool:
     """A root of name holds path, and no `_outside` folder inside that root holds it too."""
-    held = [(n, r) for n, r in areas if path == r or r in path.parents]
+    held = [(n, r) for n, r in areas if holds(r, path)]
     cut = max((len(r.parts) for n, r in held if n == NO_AREA), default=0)
     return any(n == name and len(r.parts) > cut for n, r in held)
 
@@ -3132,9 +3132,9 @@ def roots_under(folders: list[tuple[Path, list[str]]], areas) -> list[Path]:
     found = []
     for folder, excluded in folders:
         for name, root in areas:
-            if name in (EXEMPT, NO_AREA) or folder not in root.parents:
+            if name in (EXEMPT, NO_AREA) or not holds_below(folder, root):
                 continue
-            between = root.relative_to(folder).parts
+            between = root.parts[len(folder.parts):]
             if not any(fnmatch.fnmatchcase(part, pattern) for part in between for pattern in excluded):
                 found.append(root)
     return found
@@ -3945,7 +3945,7 @@ def area_word_lists(targets: list[Path], areas) -> dict[str, tuple[Path, Path]]:
         if agents is not None and (target == agents or agents in target.parents):
             continue
         for name, folder in areas:
-            if name not in found and (target == folder or folder in target.parents) \
+            if name not in found and holds(folder, target) \
                     and (words := lists / f"{name}.txt").is_file():
                 found[name] = (words, target)
     return found
@@ -4266,13 +4266,13 @@ def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]
         if not (words := lists / f"{name}.txt").is_file():
             continue
         walks = [(target, True) if path_checks.is_dir(target, untold=True) else (target.parent, runs_code)
-                 for target in targets if target == folder or folder in target.parents]
-        if home is not None and (home == folder or folder in home.parents):
+                 for target in targets if holds(folder, target)]
+        if home is not None and holds(folder, home):
             walks.append((home, True))
         if walks:
-            skips = tuple(inner for other, inner in areas if inner != folder and folder in inner.parents
+            skips = tuple(inner for other, inner in areas if holds_below(folder, inner)
                           and reachable is not None and other not in reachable and other not in (EXEMPT, NO_AREA))
-            named = tuple(target for target in targets if (target == folder or folder in target.parents)
+            named = tuple(target for target in targets if holds(folder, target)
                           and not path_checks.is_dir(target, untold=True))
             marks.append(area_marks.AreaMark(name, str(folder), str(words), walks, skips, named))
     return marks
@@ -4922,7 +4922,7 @@ def words_table() -> str:
     names = sorted(set(named) - corpus.UNSCANNED)
     roots = {name: [real(root) for root in named[name]] for name in names}
     enclosing = {inner: {outer for outer in names if outer != inner and all(
-        any(o == r or o in r.parents for o in roots[outer]) for r in roots[inner])} for inner in names}
+        any(holds(o, r) for o in roots[outer]) for r in roots[inner])} for inner in names}
     return word_table.table(lists, destinations, names, visible, enclosing)
 
 

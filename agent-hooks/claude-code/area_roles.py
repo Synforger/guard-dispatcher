@@ -13,6 +13,8 @@ import fnmatch
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
+from path_forms import holds, holds_below
+
 EXEMPT = "_exempt"
 NO_AREA = "_outside"
 
@@ -22,7 +24,7 @@ Role = tuple[str, Path, str]
 
 def outer(name: str, inner: str, areas: Areas) -> bool:
     """A root of `name` holds a root of `inner` (the company around one of its clients)."""
-    return any(n == name and m == inner and r != i and r in i.parents for n, r in areas for m, i in areas)
+    return any(n == name and m == inner and holds_below(r, i) for n, r in areas for m, i in areas)
 
 
 def innermost(place: Path, areas: Areas) -> set[str]:
@@ -30,7 +32,7 @@ def innermost(place: Path, areas: Areas) -> set[str]:
     inside the company: the client), `_exempt` and `_outside` left out, and no area whose root an
     `_outside` folder holding the place cuts it off from. Only the roots that hold this place count,
     so two areas that each hold a root of the other elsewhere still leave the place its owner."""
-    holding = [(n, r) for n, r in areas if place == r or r in place.parents]
+    holding = [(n, r) for n, r in areas if holds(r, place)]
     cut = max((len(r.parts) for n, r in holding if n == NO_AREA), default=0)
     depth: dict[str, int] = {}
     for name, root in holding:
@@ -45,7 +47,7 @@ def reach_from(home: Path, areas: Areas, named: Iterable[str]) -> set[str]:
     areas around them, and the names the folder's reads file gives (`named`). A name written as a
     glob (`client-*`) reaches every area it matches, so an area made later needs no line of its own."""
     names = {n for n, _ in areas if n not in (EXEMPT, NO_AREA)}
-    held = {n for n, r in areas if n in names and (home == r or r in home.parents)}
+    held = {n for n, r in areas if n in names and holds(r, home)}
     around = {n for n in names if any(outer(n, h, areas) for h in held)}
     words = set(named)
     globbed = {n for n in names if any(fnmatch.fnmatchcase(n, w) for w in words)}

@@ -453,6 +453,77 @@ pty.spawn(["git", "push", "--no-verify"])'; do
     bash_in "${PERSONAL}" "git commit -m x"; passed
 }
 
+# Areas are compared without case on every file system, so these run where ORG and org are two folders
+# too (Linux, which CI runs on). What only a file system that takes either case can show is asked
+# there alone: a relative name counts, and a repository is found, only where the spelling opens one.
+folds_case() { [ -d "${H}/ORG" ]; }
+
+@test "area-guard: a read of an area written in another case is a read inside that area" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    agent Read file_path "${H}/Org/repos/internal/notes.md"; denied
+    [[ "${output}" == *"this call reads inside company"* ]]
+    agent Grep path "${H}/ORG/Repos"; denied
+    bash_in "${H}" "cat ${H}/Org/repos/internal/notes.md"; denied
+    bash_in "${H}/ORG" "ls"; denied
+    # the client's own folders in another case: the client, not only the company around it
+    agent Read file_path "${H}/org/Clients/ACME/received/memo.md"; denied
+    [[ "${output}" == *"this call reads inside client"* ]]
+    if folds_case; then
+        bash_in "${H}" "cat Org/Repos/Internal/NOTES.md"; denied
+    fi
+}
+
+@test "area-guard: a decomposed spelling of an area's folder, in either case, is read as inside it" {
+    mkdir -p "${H}/org/clients/ガイド"
+    printf 'guide value 7.25\n' > "${H}/org/clients/ガイド/memo.md"
+    printf 'guide ~/org/clients/ガイド\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    local typed
+    typed="$(python3 -c 'import sys, unicodedata; print(unicodedata.normalize("NFD", sys.argv[1]))' "ガイド/memo.md")"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    local path
+    for path in "${H}/org/clients/${typed}" "${H}/ORG/Clients/${typed}"; do
+        agent Read file_path "${path}"; denied
+        [[ "${output}" == *"guide"* ]]
+        bash_in "${H}" "cat ${path}"; denied
+        [[ "${output}" == *"guide"* ]]
+    done
+}
+
+@test "area-guard: a marked session's write written in another case is judged where it lands" {
+    mkdir -p "${H}/org/clients/beta"
+    printf 'beta ~/org/clients/beta\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    read_case
+    write_to "${H}/ORG/Clients/Beta/note.md"; denied
+    bash_in "${H}" "echo x > ${H}/Org/clients/BETA/note.md"; denied
+    # and its own area in another case is still its own
+    write_to "${H}/Org/Clients/Acme/received/note.md"; passed
+    if folds_case; then
+        write_to "${H}/ORG/Repos/internal/a.py"; denied
+    fi
+}
+
+@test "area-guard: the private-document scan finds a place's areas in another case too" {
+    printf 'a line to send\n' > "${BATS_TEST_TMPDIR}/sent.txt"
+    local scan="${GUARD_ROOT}/scanners/corpus/corpus-scan.py"
+    run python3 "${scan}" --checked --text "${BATS_TEST_TMPDIR}/sent.txt" --repo "${CASE}"
+    [ "${status}" -eq 0 ]
+    local inside="${output}"
+    run python3 "${scan}" --checked --text "${BATS_TEST_TMPDIR}/sent.txt" --repo "${PERSONAL}"
+    [ "${status}" -eq 0 ]
+    [ "${output}" != "${inside}" ]
+    run python3 "${scan}" --checked --text "${BATS_TEST_TMPDIR}/sent.txt" --repo "${H}/ORG/Clients/ACME"
+    [ "${status}" -eq 0 ]
+    [ "${output}" = "${inside}" ] || { echo "checked against '${output}', not '${inside}'"; return 1; }
+}
+
+@test "area-guard: a hard-linked file is judged by the name it is read by" {
+    ln "${COMPANY_REPO}/notes.md" "${PERSONAL}/other-name.md"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    agent Read file_path "${PERSONAL}/other-name.md"; passed
+    agent Read file_path "${COMPANY_REPO}/notes.md"; denied
+    [[ "${output}" == *"this call reads inside company"* ]]
+}
+
 @test "area-guard: a folder whose name is stored decomposed is inside the area its line names composed" {
     # Finder and downloads store `ガ` as `カ` and a combining mark (NFD); a line is typed composed (NFC).
     local stored

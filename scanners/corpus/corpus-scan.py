@@ -155,7 +155,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_internal"))
 import guard_places  # noqa: E402
-from path_forms import composed, resolved  # noqa: E402
+from path_forms import composed, holds, holds_below, resolved  # noqa: E402
 from own_paths import without_own_paths  # noqa: E402
 from link_heads import link_heads  # noqa: E402
 from read_estimate import LOUD_SECONDS, estimate, updated  # noqa: E402
@@ -444,7 +444,7 @@ def skip(path: Path, line: str, why: str) -> None:
 
 def inside(path: Path, roots: list[Path]) -> bool:
     """Strictly inside one of the roots: a folder of the area, not the area itself."""
-    return any(root in path.parents for root in roots)
+    return any(holds_below(root, path) for root in roots)
 
 
 def within(name: str, owner: str, areas: dict[str, list[Path]]) -> bool:
@@ -1037,7 +1037,7 @@ def built_summary() -> dict | None:
 
 
 def contains(roots: list[Path], path: Path) -> bool:
-    return any(path == r or r in path.parents for r in roots)
+    return any(holds(r, path) for r in roots)
 
 
 def normalize(text: str) -> str:
@@ -1236,7 +1236,7 @@ class Repos:
         not the area's documents: only its Office files, PDFs and databases are read."""
         if repo is False:
             repo = self.of(path.parent)
-        if repo is not None and root is not None and not (repo == root or root in repo.parents):
+        if repo is not None and root is not None and not holds(root, repo):
             return unit_reader(path, tracked=False) if path.suffix.lower() in ANYWHERE else None
         if repo is not None and path.suffix.lower() not in ANYWHERE:
             relative = str(path.relative_to(repo))
@@ -1641,13 +1641,13 @@ def read_table(path: Path) -> array:
 
 def inner_roots(areas: dict[str, list[Path]], name: str) -> list[Path]:
     return [r for other, rs in areas.items() if other != name for r in rs
-            if any(r != root and root in r.parents for root in areas[name])]
+            if any(holds_below(root, r) for root in areas[name])]
 
 
 def area_root(areas: dict[str, list[Path]], path: Path) -> tuple[str, Path] | None:
     """(area, root) of the innermost area holding path (= the one whose root is longest), the root
     itself included; None inside `_outside`."""
-    best = max(((len(r.parts), n, r) for n, rs in areas.items() for r in rs if path == r or r in path.parents),
+    best = max(((len(r.parts), n, r) for n, rs in areas.items() for r in rs if holds(r, path)),
                default=None)
     return (best[1], best[2]) if best and best[1] != NO_AREA else None
 
@@ -2087,11 +2087,11 @@ def catch_up(areas: dict[str, list[Path]], summary: dict) -> dict | None:
             if found is None or found[0] == EXEMPT or is_ignored(path, ignored):
                 continue
             area, root = found
-            if path == root:
+            if len(path.parts) == len(root.parts):
                 # An area's root folder: Spotlight lists folders whose content moved, and asked
                 # under an outer area it lists a nested area's root among them. It is no document.
                 continue
-            if any(p in SKIP_DIRS or p.startswith(".") for p in path.relative_to(root).parts[:-1]):
+            if any(p in SKIP_DIRS or p.startswith(".") for p in path.parts[len(root.parts):-1]):
                 continue
             # Its prints are in the area's table when the last walk read it (no delta mark).
             before = index.get(str(path))
@@ -2375,7 +2375,7 @@ def clones(areas: dict[str, list[Path]]) -> dict[str, list[str]]:
 
 def outer(name: str, inner: str, areas: dict[str, list[Path]]) -> bool:
     """A root of `name` holds a root of `inner` (the company around one of its clients)."""
-    return any(r != i and r in i.parents for r in areas.get(name, []) for i in areas.get(inner, []))
+    return any(holds_below(r, i) for r in areas.get(name, []) for i in areas.get(inner, []))
 
 
 def innermost(place: Path, areas: dict[str, list[Path]]) -> set[str]:
