@@ -124,15 +124,18 @@ import area_marks  # noqa: E402
 import area_roles  # noqa: E402
 import calls  # noqa: E402
 import children  # noqa: E402
+import closed_files  # noqa: E402
 import clone_git  # noqa: E402
 import code_walks  # noqa: E402
 import code_writes  # noqa: E402
 import credentials  # noqa: E402
+import destination_words  # noqa: E402
 import commit_options  # noqa: E402
 import commit_scope  # noqa: E402
 import word_table  # noqa: E402
 import force_push  # noqa: E402
 import guard_places  # noqa: E402
+import local_doors  # noqa: E402
 import monitor_calls  # noqa: E402
 import narrowed_after  # noqa: E402
 import path_checks  # noqa: E402
@@ -167,6 +170,8 @@ OFF = guard_places.setting("agent-off")
 # switch: an agent that wrote those would grant itself, order its own sends, or switch the guard off.
 GRANT = guard_places.setting("agent-writes.txt")
 OPERATOR_ONLY = (GRANT.name, "orders.txt", OFF.name)
+# The files no session reads or writes, one path or glob per line (closed_files).
+CLOSED = guard_places.setting("closed.txt")
 CORPUS = Path(__file__).resolve().parents[2] / "scanners/corpus/corpus-scan.py"
 # The seconds a handoff's private-document scan is given: the scan waits for a walk only in what is
 # left of them (corpus-scan.py --budget).
@@ -473,6 +478,14 @@ def narrowed_search(tool: str, args: dict, readable: set[str], beyond: set[str])
                                        readable, beyond)
     except Exception:  # noqa: BLE001 — what cannot be narrowed is refused
         return None
+
+
+def doors_of(tool: str, args: dict, cwd: str, tabs: dict) -> local_doors.Doors:
+    """What a call does at the endpoints of this machine that destinations.txt gives to someone."""
+    out = outgoing_module()
+    if not out.send_scan_module(SEND_SCAN).gives_local_endpoints():
+        return local_doors.Doors()
+    return local_doors.reached(out.sends(tool, args, cwd, SEND_SCAN, tabs), out.destinations_read_once(SEND_SCAN))
 
 
 class AreasBroken(Exception):
@@ -3010,6 +3023,116 @@ def read_places(tool: str, args: dict, cwd: str, areas) -> list[Path]:
     return places
 
 
+def closed_refusal(tool: str, args: dict, cwd: str) -> str | None:
+    """Why a call is refused for the files closed to every session (closed.txt), or None. No marks and
+    no approval change it. A table that cannot be read refuses every call but one on the table itself."""
+    try:
+        closed = closed_files.ClosedFiles.load(CLOSED)
+    except closed_files.ClosedFilesBroken as broken:
+        target = args.get("file_path")
+        if tool in {"Read", *WRITES} and target and same_file(real(target, cwd), real(CLOSED)):
+            return None
+        return f"area-guard: {broken}, so every call is refused until it is fixed (a Read or an Edit of it passes)"
+    if closed is None:
+        return None
+    if tool == "Bash":
+        calls.judging(args.get("command", ""), cwd)
+    if not reaches_closed(tool, args, cwd, closed):
+        return None
+    return (f"area-guard: this call reaches a file closed to every session: it is listed in {CLOSED}. No session "
+            f"reads, writes, removes or hands it on, nor takes a whole folder that holds it: name the other "
+            f"files you need one by one")
+
+
+def reaches_closed(tool: str, args: dict, cwd: str, closed: closed_files.ClosedFiles) -> bool:
+    """Whether a call reaches a closed file: a tool that names it, a Grep of a folder that holds it, a
+    command (command_reaches_closed). A Glob lists names, so it reaches one only where it starts at it
+    or spells it out."""
+    if tool == "Bash":
+        return command_reaches_closed(args.get("command", ""), cwd, closed)
+    folder = real(args.get("path") or cwd, cwd)
+    if tool == "Glob":
+        spelled = code_walks.fixed_front(str(args.get("pattern") or ""))
+        return closed.closes(folder) or closed.closes(real(spelled, str(folder)))
+    if tool == "Grep":
+        return closed.closes(folder) or closed.held_under(folder)
+    if tool in READS or tool in WRITES or tool == "NotebookRead":
+        return any(closed.closes(real(args[key], cwd)) for key in ("file_path", "notebook_path", "path")
+                   if args.get(key))
+    # Any other tool handed a file: an upload names it by its path.
+    out = outgoing_module()
+    written_out = [real(text, cwd) for text in out.strings(args)
+                   if text.startswith(("/", "~")) and "\n" not in text and len(text) < NAME_LIMIT]
+    return any(map(closed.closes, [*written_out, *out.local_files(args, cwd)]))
+
+
+def command_reaches_closed(command: str, cwd: str, closed: closed_files.ClosedFiles) -> bool:
+    """Whether a Bash command reaches a closed file: one it or the code it runs names, matches by a glob,
+    writes or removes; or a folder holding one that it reads every file under, moves, removes, links or
+    packs. The line is read as written and again with the variables it sets to a literal written out."""
+    values = destination_words.known_values(command)
+    filled = VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), command)
+    for line in dict.fromkeys([command, filled]):
+        walked = walked_reads(line, cwd)
+        written, removed = named(line, cwd)
+        taken, landed = taken_whole(line, cwd)
+        spelled = [path for name in names_of(line, cwd) for each in [*brace_expanded(name), name.partition("?")[0]]
+                   for path in glob_paths(each)]
+        if any(map(closed.closes, [*spelled, *walked.files, *written, *removed, *landed])):
+            return True
+        folders = [*recursive_reads(line, cwd), *walked.folders, *overflowing_globs(line, cwd),
+                   *((folder, []) for folder in [*removed, *taken])]
+        if any(closed.held_under(folder, excluded) for folder, excluded in folders):
+            return True
+    return False
+
+
+#: A word of tar that says it packs files into an archive: `-czf`, `--create`, and the bare first word `czf`.
+TAR_PACKS = re.compile(r"-[A-Za-z]*[cru][A-Za-z]*|--create|--append|--update")
+TAR_BARE_PACKS = re.compile(r"[A-Za-z]*[cru][A-Za-z]*")
+TAR_MOVES = frozenset({"-C", "--directory"})
+
+
+def taken_whole(command: str, cwd: str, depth: int = 0) -> tuple[list[Path], list[Path]]:
+    """(the folders a command takes whole, besides those a walk is told of (recursive_reads): what `ln`
+    links to, and what `tar` packs, from the folder `-C` moves it to; the files a copy or a move lands
+    in a folder it is given, by their own names)."""
+    written = spell_home(command)
+    line, _ = split_heredocs(written)
+    standing = Standing(cwd)
+    folders: list[Path] = []
+    files: list[Path] = []
+    for words, _, _, ended_by in read_steps(line, written=written):
+        rest, lines, nested = program_words(words)
+        inner = [*lines, *map(shlex.join, nested)]
+        if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
+            tool, args, here = os.path.basename(rest[0]), rest[1:], standing.here
+            operands = _operands(args, set())
+            if SHELL_CODE.fullmatch(tool):
+                inner += [args[at + 1] for at, word in enumerate(args[:-1]) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
+            if tool == "ln":
+                folders += [real(word, here) for word in (operands[:-1] if len(operands) > 1 else operands)]
+            if tool == "tar" and args and (TAR_BARE_PACKS.fullmatch(args[0]) or any(map(TAR_PACKS.fullmatch, args))):
+                moved = [args[at + 1] for at, word in enumerate(args[:-1]) if word in TAR_MOVES]
+                moved += [word.partition("=")[2] for word in args if word.startswith("--directory=")]
+                bases = [str(real(place, here)) for place in moved] or [here]
+                folders += [real(word, base) for base in bases for word in _operands(args, set(TAR_MOVES))]
+            if tool in registry.names_with("writes", operand="last", remote=None) and len(operands) > 1:
+                landing = real(operands[-1], here)
+                if os.path.isdir(landing):
+                    files += [landing / os.path.basename(source.rstrip("/")) for source in operands[:-1]
+                              if os.path.basename(source.rstrip("/")) not in ("", ".", "..")]
+        for code in inner if depth < NESTED else []:
+            found = taken_whole(code, standing.here, depth + 1)
+            folders += found[0]
+            files += found[1]
+        if ended_by == "(":
+            standing.open()
+        elif ended_by == ")":
+            standing.close()
+    return folders, files
+
+
 def mark_passed_reads(session: str, areas) -> None:
     """Mark the session with what it read while the guard could not judge: fail_closed.py keeps each
     read it passed then, one file each. One that cannot be counted now counts as a read inside every
@@ -4567,6 +4690,11 @@ def ask(argv: list[str]) -> int:
     areas = load_areas()
     marks = set(load_state(argv[1])["areas"]) if areas else set()
     targets = [real(path, os.getcwd()) for path in argv[2:]]
+    shut = [t for t in targets if closed_refusal("Write", {"file_path": str(t)}, os.getcwd())]
+    for target in shut:
+        print(f"area-guard: {target} is closed to every session: it is listed in {CLOSED}", file=sys.stderr)
+    if shut:
+        return 1
     # What the guard judges from, as an Edit of it is judged, with marks or none.
     kept_here = [(t, what) for t in targets if (what := kept(t, None, marks))]
     for target, (what, why) in kept_here:
@@ -4749,6 +4877,10 @@ def main() -> int:
     shown = monitor_calls.as_shell(tool, args)[1]       # what the operator is shown, and says yes to
     if tool == "Bash" and "command" in args:
         args = {**args, "command": syntax_checks.as_reads(args["command"])}
+    # A closed file stays closed whatever the session read, and on a machine with no areas.
+    if why := closed_refusal(*monitor_calls.as_shell(tool, args), cwd):
+        deny(why)
+        return 0
     # A message from another machine holds the session until the operator types, areas or none.
     if tool not in HELD_RUNS and order_module().held(event.get("transcript_path")):
         deny(HELD)
@@ -4978,14 +5110,15 @@ def main() -> int:
             return 0
 
     read, unchecked = service_areas(tool, args, cwd, tabs)
-    remote |= read
+    doors = doors_of(tool, args, cwd, tabs)
+    remote |= read | doors.areas        # reaching an area's endpoint reads inside the area
     recorded = record_areas(tool, args, cwd) - {EXEMPT, NO_AREA}
     new = {a for a in (area_of(p, areas) for p in touched) if a and a != EXEMPT} | remote | recorded
     narrowed, searches = None, []
     if (reachable := reach(areas)) is not None and (beyond := new - reachable):
         # A search that reads beyond only for naming no channel runs with those channels left out,
         # and counts as reading what is left.
-        if beyond <= read and not unchecked:
+        if beyond <= read - doors.areas and not unchecked:
             narrowed = narrowed_search(tool, args, reachable, beyond)
         if narrowed is None:
             deny(f"area-guard: this session reads only inside {', '.join(sorted(reachable)) or 'no area'} "
@@ -5002,6 +5135,12 @@ def main() -> int:
         listed = corpus.load_areas(AREAS)
         narrowed_after.leave(session, event.get("tool_use_id"), corpus.kept_excludes(listed),
                              corpus.kept_reads(listed), narrowed.added, reachable)
+    # What the call itself reads counts: it could carry that to the endpoint in the same line.
+    if doors.written and (held := marks | new):
+        deny(f"area-guard: {doors.written[0]} is written only by a session that has read inside no area "
+             f"({guard_places.setting('destinations.txt')}), and this one has read inside {', '.join(sorted(held))}, "
+             f"counting this call. Reading it still works (a GET with no body); write to it from another session")
+        return 0
     if new - marks or narrowed:
         session_state.add(STATE, session, areas=read_marks | new, narrowed=searches)
     if narrowed:
