@@ -1598,6 +1598,27 @@ step earlier, before each tool call, from the same `areas.txt`:
   The commands in the branches of a `case`, a `for` or an `if` are read as the
   commands they are, in the folder the command stands in there.
 
+- **A tool asks before it reads where the guard cannot see it walk.** A tool
+  that goes over the tiers or the folders of the areas in a way the hook does
+  not read (*Not covered*, below) asks first, and leaves out what it is
+  answered with:
+
+  ```bash
+  python3 "$HOME/.git-hooks/agent-hooks/claude-code/area-guard.py" may-read "$@"
+  ```
+
+  It exits 0 when a session of `GUARD_WORK_FOLDER` may read every path named
+  (also with the switch off, with no areas, and with no work folder named), and
+  1 with each refused path on a line of stderr, as the caller wrote it. A path
+  is judged by the area it lies in — one in no area or under `_exempt` may be
+  read — so a tool asks about each folder before it goes into it: a folder that
+  holds an area further down is not refused for that. A relative path resolves
+  from the caller's working directory. When the areas cannot be read it exits 1
+  with one line that says so and names no path, and the tool reads none of
+  them. It does not answer for the files closed to every session, nor for what
+  a conversation record holds. It only answers: it adds no mark and changes
+  nothing.
+
 - **A session may hand work to a child of its own.** The client that opens a child's
   tab registers it with the guard (`area-guard.py child add --child TAB --parent TAB
   [--writes FILE]`; `child check --parent TAB --text FILE` judges the task text first). The
@@ -2443,6 +2464,10 @@ What the guard is for is in *What it watches*; these lie outside it.
   (`pull`, `rebase`, `reset`, `stash`, a `checkout` of a branch), by a program
   that edits in place a file it is handed and the guard does not know to write
   (`perl -pi`), and by an unpacked archive that holds one.
+- A walk made by a module the code imports, and one over a path put together
+  from `__file__`, an argument or what a call returns, are not read. A tool
+  that walks the tiers or the folders of the areas that way asks with
+  `may-read` before it walks, and leaves out what it may not read.
 - The hold a message from another machine puts on a session is read from the
   session's transcript, and only a tool call is refused: the agent still
   reads the message and still answers in words. A script the agent started
