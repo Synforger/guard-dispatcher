@@ -8,15 +8,14 @@ area. When it cannot be checked -- there is none (the call failed), or it is not
 every result gives its channel's id -- the session is marked with every area that was left out. The
 agent is told which areas, and neither the channel nor anything the result holds.
 
-A note is one file per call under `<marks folder>/narrowed/`, named by the session and the call,
-and is removed by the check that reads it. The list the session's file keeps (`narrowed`) does not
-serve: every call writes that file whole, so of searches run at the same time it holds only one. A
-call with no note costs one look for the file, and a tool that is no MCP's not even that.
+A note is one file per call under `<marks folder>/narrowed/`, named by the session and the call.
+It holds each channel left out with the areas it stands for, as the lines said when the call was
+narrowed, and is removed by the check that reads it. A call with no note costs one look for the
+file, and a tool that is no MCP's not even that.
 """
 
 from __future__ import annotations
 
-import fcntl
 import json
 import re
 import sys
@@ -25,6 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import guard_places  # noqa: E402
+import session_state  # noqa: E402
 from area_marks import UNNAMED_CALL  # noqa: E402
 
 STATE = guard_places.marks_folder()
@@ -74,7 +74,7 @@ def reasons(event: dict, session: str) -> list[str]:
         areas = {area for owners in channels.values() for area in owners}
         why = "cannot be checked for the channels left out of it"
     if areas:
-        _add_marks(session, areas)
+        session_state.add(STATE, session, areas=areas)
     note.unlink(missing_ok=True)
     if not areas:
         return []
@@ -160,25 +160,6 @@ def _strings(value: object) -> Iterator[str]:
     elif isinstance(value, list):
         for item in value:
             yield from _strings(item)
-
-
-def _add_marks(session: str, areas: set[str]) -> None:
-    """Add the areas to the marks in the session's file, in the form area-guard.py keeps. Locked, so
-    that the checks of two searches that end together both keep theirs."""
-    STATE.mkdir(parents=True, exist_ok=True)
-    with (STATE / f"{session}.json").open("a+") as file:
-        fcntl.flock(file, fcntl.LOCK_EX)
-        file.seek(0)
-        try:
-            state = json.loads(file.read())
-        except ValueError:
-            state = []
-        if isinstance(state, list):
-            state = {"areas": state, "tabs": {}}
-        state["areas"] = sorted(set(state.get("areas") or []) | areas)
-        file.seek(0)
-        file.truncate()
-        file.write(json.dumps(state))
 
 
 def _note(session: str, call: str | None) -> Path:
