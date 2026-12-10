@@ -1,7 +1,9 @@
 """doctor.sh's look at `local-names.txt`: whether its lines are what this machine serves now. It reads the
 file and asks `tailscale` (serve_names judges). Prints one line per finding and exits 1 when it
 differs, prints one line and exits 0 when it matches or cannot ask, and prints nothing with exit 3
-on a machine with no such file. It names ports only, not the machine's names.
+on a machine with no such file that serves nothing (or cannot be asked). A machine that serves names
+and keeps no file differs: a name served with no line reaches a blocked endpoint unblocked. It names
+ports only, not the machine's names.
 """
 
 from __future__ import annotations
@@ -24,8 +26,7 @@ NO_FILE = 3
 
 
 def main() -> int:
-    if not local_names.guard_places.setting("local-names.txt").is_file():
-        return NO_FILE
+    kept = local_names.guard_places.setting("local-names.txt").is_file()
     try:
         declared = set(local_names.declared())
     except ValueError as error:
@@ -36,9 +37,14 @@ def main() -> int:
         serve = json.loads(ask(cli, "serve", "status", "--json") or "{}")
         own = json.loads(ask(cli, "status", "--json"))["Self"]
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        if not kept:
+            return NO_FILE
         print("local-names.txt is not compared: tailscale could not be asked what this machine serves")
         return 0
-    stale, missing = serve_names.drift(declared, serve_names.served(serve, own))
+    served = serve_names.served(serve, own)
+    if not kept and not served:
+        return NO_FILE
+    stale, missing = serve_names.drift(declared, served)
     for label, found in (("line(s) no longer served", stale), ("name(s) served with no line", missing)):
         if found:
             ports = ", ".join(sorted({f"{port} -> {local}" for _, port, local in found}))
