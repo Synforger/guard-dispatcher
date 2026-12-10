@@ -1966,8 +1966,9 @@ def archive_use(tool: str, args: list[str]) -> ArchiveUse:
 def packed_from(tool: str, args: list[str], here: str) -> list[tuple[int, str]]:
     """The files a call that packs an archive in a mode of its own (tar: `-c`, `-r`, `-u`, `--create`, ...)
     is handed, each as (its place among `args`, the folder it is read from): the command's folder `here`,
-    moved by every `-C` / `--directory` before the word, each from where the one before left it. A move to
-    a folder the line does not tell leaves it where it was. Nothing for any other call."""
+    moved by every `-C` / `--directory` before the word, each from where the one before left it. A folder
+    spelled from a variable that goes up by `..` is the one it comes down to (standing); any other the
+    line does not tell leaves the command where it was, as for a `cd`. Nothing for any other call."""
     def listed(key: str) -> frozenset[str]:
         return registry.words_of(tool, "archive", key)
 
@@ -1978,8 +1979,11 @@ def packed_from(tool: str, args: list[str], here: str) -> list[tuple[int, str]]:
     for option, value, place in archive_words(args, folder_options | listed("file_options") | listed("valued_options")):
         if option is None:
             found.append((place, folder))
-        elif option in folder_options and value and not UNKNOWN.search(value):
-            folder = str(real(value, folder))
+        elif option in folder_options and value:
+            if not UNKNOWN.search(value):
+                folder = str(real(value, folder))
+            elif value.startswith("$") and (down := standing(value)):
+                folder = str(real(down[0]))
     return found
 
 
