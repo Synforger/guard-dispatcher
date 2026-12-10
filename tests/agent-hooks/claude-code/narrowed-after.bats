@@ -102,12 +102,15 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
     [ "$(marks)" = "company" ]
 }
 
-# unchecked <response json>... — each leaves the session marked with both clients.
+# unchecked <response json>... — each, as the result of a narrowed search, leaves the session marked
+# with both clients. The entry guard narrows the search once; each response starts from what it left.
 unchecked() {
     local response
+    search toolu_1
+    mv "${AREA_GUARD_STATE}" "${H}/as-narrowed"
     for response in "$@"; do
         rm -rf "${AREA_GUARD_STATE}"
-        search toolu_1
+        cp -R "${H}/as-narrowed" "${AREA_GUARD_STATE}"
         after "${SEARCH}" toolu_1 "${response}"
         reported || { echo "not told: ${response}"; return 1; }
         [ "$(marks)" = "client-a,client-b,company" ] || { echo "not marked: ${response}"; return 1; }
@@ -125,15 +128,45 @@ unchecked() {
 @test "narrowed after: a response of a shape not known here marks every area that was left out" {
     local one
     one="$(message 1 1 "Channel: #room (ID: ${CHANNEL_OPEN})")"
-    # a result missing from the count, another section, words before the first result, no result at
-    # all, a text that is no JSON, more in the answer than the results
+    # a result missing from the count, another section, words before the first result, no result
+    # said in another way, or with more beside it, a text that is no JSON, more in the answer than
+    # the results
     unchecked "$(answer "${TITLE}"$'\n'"$(message 1 2 "Channel: #room (ID: ${CHANNEL_OPEN})")")" \
         "$(answer "${TITLE}"$'\n'"${one}"$'\n## Files (1 results)\n- notes.pdf')" \
         "$(answer "${TITLE}"$'\n- #room: hello\n'"${one}")" \
         "$(answer "${TITLE}"$'\n\n## Messages (0 results)')" \
+        "$(answer "${TITLE}"$'\nNo results found.\n- #room: hello')" \
+        "$(answer 'No results found.')" \
         "$(jq -n --arg t "${one}" '[{type: "text", text: $t}]')" \
         "$(jq -n --arg t "${one}" '[{type: "text", text: ({results: $t, files: "notes.pdf"} | tojson)}]')" \
         '[]' '{"ok": true}' '17'
+}
+
+@test "narrowed after: a result that lists files marks every area that was left out" {
+    # a file does not say which channel it is from
+    local file=$'### Result 1 of 1\nTitle: notes.pdf\nPermalink: https://example.invalid/files/notes'
+    unchecked "$(answer "${TITLE}"$'\n\n## Files (1 results)\n'"${file}")" \
+        "$(answer "${TITLE}"$'\n\n## Messages (1 results)\n'"$(message 1 1 "Channel: #room (ID: ${CHANNEL_OPEN})")"$'\n## Files (1 results)\n'"${file}")"
+}
+
+@test "narrowed after: an answer that found nothing leaves the marks as they were" {
+    search toolu_1
+    after "${SEARCH}" toolu_1 "$(answer "${TITLE}"$'\nNo results found.')"
+    passed
+    [ "$(marks)" = "company" ]
+}
+
+@test "narrowed after: a direct message, a group one and a channel with a colon in its name give their ids" {
+    local text="${TITLE}"$'\n\n## Messages (4 results)' number=0 line
+    for line in 'Channel: DM (ID: D0PERSON123)' 'Channel: DM (ID: D0PERSONDM)' \
+        'Channel: Group DM (ID: C0GROUP1234)' "Channel: #team:topic:notes (ID: ${CHANNEL_OPEN})"; do
+        number=$((number + 1))
+        text+=$'\n'"$(message "${number}" 4 "${line}")"
+    done
+    search toolu_1
+    after "${SEARCH}" toolu_1 "$(answer "${text}")"
+    passed
+    [ "$(marks)" = "company" ]
 }
 
 @test "narrowed after: a search that ended in an error marks every area that was left out" {

@@ -36,8 +36,12 @@ RESULT_HEADING = re.compile(r"^### Result (\d+) of (\d+)[ \t]*$", re.MULTILINE)
 CHANNEL_LINE = re.compile(r"Channel:.*\(ID: [CDG][A-Z0-9]{8,11}\)")
 #: What may stand before the first result.
 TITLE_LINE = re.compile(r"#{1,2} (?:Search Results|Messages)\b.*")
-#: A section of anything but messages: what it lists is not held to the shape above.
+#: A section of anything but messages. What it lists is not held to the shape above: a file does not
+#: say which channel it is from.
 OTHER_SECTION = re.compile(r"^## (?!Messages\b)", re.MULTILINE)
+# A search that found nothing answers with its title and this line, and nothing else.
+FOUND_NOTHING_TITLE = "# Search Results for:"
+FOUND_NOTHING = "No results found."
 
 
 def leave(session: str, call: str | None, exclusions: list, lines: list, added: str, readable: set[str]) -> None:
@@ -79,11 +83,14 @@ def reasons(event: dict, session: str) -> list[str]:
 
 def each_result_names_its_channel(response: object) -> bool:
     """Whether a search's response shows where each of its results is from: the detailed answer, whose
-    results are counted through and each open with their channel's id. Anything else -- another
-    shape, a result with no id, no result at all -- cannot show that a channel was left out."""
+    results are counted through and each open with their channel's id, or the one that says it found
+    nothing. Anything else -- another shape, a result with no id, a file -- cannot show that a
+    channel was left out."""
     results = _results_text(response)
     if results is None or OTHER_SECTION.search(results):
         return False
+    if _found_nothing(results):
+        return True
     headings = list(RESULT_HEADING.finditer(results))
     if not headings or not _counted_through(headings):
         return False
@@ -93,6 +100,11 @@ def each_result_names_its_channel(response: object) -> bool:
     ends = [*(heading.start() for heading in headings[1:]), len(results)]
     return all(CHANNEL_LINE.fullmatch(results[heading.end():end].lstrip().split("\n", 1)[0].strip())
                for heading, end in zip(headings, ends))
+
+
+def _found_nothing(results: str) -> bool:
+    lines = [line.strip() for line in results.splitlines() if line.strip()]
+    return len(lines) == 2 and lines[0].startswith(FOUND_NOTHING_TITLE) and lines[1] == FOUND_NOTHING
 
 
 def _results_text(response: object) -> str | None:
