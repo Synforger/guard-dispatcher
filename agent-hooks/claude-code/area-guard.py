@@ -139,6 +139,7 @@ import guard_places  # noqa: E402
 import local_doors  # noqa: E402
 import monitor_calls  # noqa: E402
 import narrowed_after  # noqa: E402
+import new_repositories  # noqa: E402
 import path_checks  # noqa: E402
 from calls import Call  # noqa: E402
 from programs import registry  # noqa: E402
@@ -979,8 +980,9 @@ def distinct(found: list) -> tuple:
 @functools.lru_cache(maxsize=256)
 def in_run_order(command: str) -> str:
     """The command with what runs inside its words written ahead of them (shell_commands), for the
-    readers here, which take quoted text as one word: what it writes, sends and switches off."""
-    return with_inner_first(command)
+    readers here, which take quoted text as one word: what it writes, sends and switches off. A new
+    folder spelled with its links followed is read as the folder (plain_mktemp)."""
+    return with_inner_first(plain_mktemp(command))
 
 
 def program_words(words: list[str]) -> tuple[list[str], list[str], list[list[str]]]:
@@ -3386,6 +3388,19 @@ UNQUOTED_MKTEMP = re.compile(r"(?<![\w\"'])([A-Za-z_][A-Za-z0-9_]*=)(\$\(\s*mkte
 MKTEMP_WORD = re.compile(r"\$\(\s*(mktemp\b[^()`$]*)\)|`\s*(mktemp\b[^()`$]*)`")
 
 
+#: `$(cd -P "$(mktemp -d)" && pwd)`: the folder mktemp makes, spelled with its links followed.
+RESOLVED_MKTEMP = re.compile(r"""\$\(\s*cd(?:\s+-P)?(?:\s+--)?\s+("?)\$\(\s*(mktemp\b[^()`$"';&|\n]*)\)\1\s*&&\s*pwd(?:\s+-P)?\s*\)""")
+
+
+def plain_mktemp(command: str) -> str:
+    """The command with each RESOLVED_MKTEMP of a new folder (`mktemp -d`) written as `$(mktemp -d)`,
+    which names the same folder."""
+    def plain(m: re.Match) -> str:
+        made = f"$({m.group(2)})"
+        return made if fresh_folder(made) is not None else m.group(0)
+    return RESOLVED_MKTEMP.sub(plain, command)
+
+
 #: The name `fresh_folder` gives a folder mktemp makes: the random part of the real name is not known.
 FRESH_FOLDER_NAME = "mktemp.XXXXXX"
 
@@ -3438,7 +3453,7 @@ def fresh_folder(value: str, *, files_too: bool = False) -> str | None:
 @functools.lru_cache(maxsize=None)
 def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, str], ...] = ()) -> tuple[
         tuple[tuple[Path, list[str]], ...], tuple[str, ...], tuple[str, ...], tuple[tuple[Path, str, str], ...],
-        tuple[tuple[tuple[Path, ...], str, tuple[str, ...], bool], ...]]:
+        tuple[tuple[tuple[Path, ...], str, tuple[str, ...], bool], ...], tuple[str, ...]]:
     """(every send in a command -- git commit / push, a sending gh call -- as (repository it runs
     in, arguments naming its destination for corpus-scan), the words that leave a send's folder
     to be known only as the command runs, the commits whose options switch their hooks off
@@ -3446,8 +3461,11 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     the URL it sends to, the form that forces it), wherever they stand, and every git call whose folder
     can be read as (the folders it works in: where it runs, `--git-dir`, `GIT_DIR`, `GIT_WORK_TREE`; its
     subcommand; the words after it; whether a setting is given for the call, `-c` or `--config-env`), for what
-    it does to a repository (clone_git_refusal)). A commit
-    stays local, so its arguments are empty.
+    it does to a repository (clone_git_refusal), and what of its git reaches past the repositories the
+    command makes in new folders (new_repositories)). A commit
+    stays local, so its arguments are empty. So are those of a push from a new folder when the command
+    gives git a config of its own and nothing of its git reaches past what it makes: that push stays on
+    this machine. Any other push from a new folder goes to the second list.
 
     The command is read in order, following where it stands: `cd`, `pushd` / `popd` and a
     `( ... )` subshell move it, and each git runs where the command stands at that point, moved
@@ -3467,17 +3485,24 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         # into plain spaces, and a shell line quoted inside it would be read as a send.
         words = shell_words(UNQUOTED_MKTEMP.sub(r'\1"\2"', shell_heredocs_as_code(command)), shell_only=True)
     except ValueError:
-        return (), (), (), (), ()
+        return (), (), (), (), (), ()
     breaks = outgoing_module().SHELL_BREAK
     found: list[tuple[Path, list[str]]] = []
     unread: list[str] = []
     skipping: list[str] = []
     forcing: list[tuple[Path, str, str]] = []
     git_calls: list[tuple[tuple[Path, ...], str, tuple[str, ...], bool]] = []
+    # Folders a variable was set to by `$(mktemp -d)`: a commit there is judged where the folder lies;
+    # a push from one goes where only the commands before it say (new_repositories).
+    fresh: set[str] = set()
+    new = new_repositories.NewRepositories(fresh, real)
+    fresh_pushes: list[Path] = []
     # A shell script read from standard input (`bash < run.sh`): the words below drop redirections.
     for program, code, here in ran_scripts(command, cwd, fed_only=True) if depth < NESTED else []:
         if SHELL_CODE.fullmatch(program):
-            sends, unreadable, skips, forces, calls_of_git = send_places(code, here, depth + 1)
+            sends, unreadable, skips, forces, calls_of_git, reaching = send_places(code, here, depth + 1)
+            for reason in reaching:
+                new.add_outside(reason)
             found += sends
             unread += unreadable
             skipping += skips
@@ -3490,9 +3515,6 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     head = {} if starts_elsewhere else {name: value for name, value in given if not rebinds(command, name)}
     redefined = bool(REDEFINES_TEST.search(command))
     values: dict[str, str] = dict(head)
-    # Folders a variable was set to by `$(mktemp -d)`: a commit there is judged where the folder lies;
-    # a push from one has no remote the command shows, so its destination is not known before it runs.
-    fresh: set[str] = set()
     # Names once given a value not known: a branch read before may have left it there, so a fresh
     # folder given later does not stand for it. Nor does it for a name that holds a value already.
     once_unknown: set[str] = set()
@@ -3532,6 +3554,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                     once_unknown.add(name)
                 else:
                     values[name] = value
+                new.add_variable(name, values.get(name, value), standing.here)
             return
         # Skip what stands before the command: shell keywords (`do git push`), assignments
         # (`FOO=1 git ...`) and commands that run the next one (`sudo`, `env`, `nohup`, ...).
@@ -3540,8 +3563,10 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         while argv:
             if argv[0] in KEYWORDS or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", argv[0]):
                 name, is_assignment, value = argv[0].partition("=")
-                if is_assignment and argv[0] not in KEYWORDS and not UNKNOWN.search(value):
-                    gives[name] = value
+                if is_assignment and argv[0] not in KEYWORDS:
+                    new.add_variable(name, value, standing.here)
+                    if not UNKNOWN.search(value):
+                        gives[name] = value
                 argv = argv[1:]
             # A wrapper's options that take the next word as their value (`env -u NAME`, `sudo -u USER`,
             # `nice -n 10`): that word is no command. `env -C DIR` also runs the command in DIR.
@@ -3577,6 +3602,11 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             return
         argv, lines, nested = program_words(argv)     # past the programs the loop above does not know
         name, args = (os.path.basename(argv[0]), argv[1:]) if argv else ("", [])
+        if name in DECLARES:
+            # `declare -x GIT_DIR=…`: with an option before it, the setting is not read above.
+            for word in args:
+                if ASSIGNMENT.fullmatch(word):
+                    new.add_variable(*word.split("=", 1), standing.here)
         if name in ("cd", "pushd"):
             target = next((a for a in args if not a.startswith("-") or a == "-"), None)
             if name == "pushd":
@@ -3595,7 +3625,12 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         def inner(code: str, environment: tuple[tuple[str, str], ...] = handed) -> None:
             if depth >= NESTED:
                 return
-            sends, unreadable, skips, forces, calls_of_git = send_places(code, str(here), depth + 1, environment)
+            sends, unreadable, skips, forces, calls_of_git, reaching = send_places(code, str(here), depth + 1,
+                                                                                    environment)
+            for reason in reaching:
+                new.add_outside(reason)
+            if lost and (sends or calls_of_git):
+                new.add_outside(f"git in a folder only known as it runs ({lost})")
             found.extend([] if lost else sends)
             unread.extend([lost] * len(sends) if lost else [])
             unread.extend(unreadable)
@@ -3621,6 +3656,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             hooks_off = None
             configured = False
             git_dirs: list[Path] = []
+            settings: list[str] = []
             while i < len(args) and args[i].startswith("-"):
                 flag, eq, value = args[i].partition("=")
                 if flag in git_valued() and not eq:
@@ -3629,6 +3665,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                     flag, value = "-c", args[i][2:]
                 if flag in ("-c", "--config-env"):
                     configured = True
+                    settings.append(value if flag == "-c" else flag)
                     if value.lower().startswith(ONE_CALL_KEYS):
                         hooks_off = f"git {flag} {value.split('=', 1)[0]}"
                 if flag == "-C" and value:
@@ -3651,6 +3688,9 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                         place = unknown(given_to, place)
             if sub and not place:
                 git_calls.append(((repo, *git_dirs), sub, tuple(rest), configured))
+                new.add_call((repo, *git_dirs), settings, sub, rest)
+            elif sub:
+                new.add_outside(f"git {sub} in a folder only known as it runs ({place})")
             if sub in ("commit", "push") and hooks_off:
                 skipping.append(hooks_off)
             if sub == "commit" and commit_options.skips_hooks(rest):
@@ -3661,7 +3701,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             if sub in ("commit", "push") and place:
                 unread.append(place)
             elif sub == "push" and in_fresh:
-                unread.append(str(repo))
+                fresh_pushes.append(repo)
             elif sub == "commit":
                 found.append((repo, []))
             elif sub == "push":
@@ -3676,6 +3716,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             else:
                 reading = registry.words_of("gh", "sends", "except_subcommands")
                 sends = len(rest) >= 2 and rest[0] != "search" and rest[1] not in reading
+            if sends:
+                new.add_outside("a gh call that sends")
             if sends and lost:
                 unread.append(lost)
             elif sends:
@@ -3713,7 +3755,13 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             standing.open(lost)
         elif w == ")" and standing.inside():
             lost = standing.close()
-    return distinct(found), distinct(unread), distinct(skipping), distinct(forcing), distinct(git_calls)
+    new.check_code(_without_comments(command))
+    if new.has_own_config and not new.outside:
+        found.extend((repo, []) for repo in fresh_pushes)
+    else:
+        unread.extend(str(repo) for repo in fresh_pushes)
+    return (distinct(found), distinct(unread), distinct(skipping), distinct(forcing), distinct(git_calls),
+            distinct(list(new.outside)))
 
 
 def push_url(repo: Path, named: str | None) -> str:
@@ -4648,6 +4696,19 @@ CODE_GIT_BYPASS = re.compile(r"--no-ver(?:i|if|ify)?\b|core\.hookspath|GIT_CONFI
                              r"|\bHUSKY\b", re.I)
 
 
+def skip_variable(command: str, outside: tuple[str, ...]) -> str | None:
+    """Why a variable a sending command sets switches the guards off, or None. A git config of the
+    command's own (new_repositories.CONFIG_VARIABLES) passes where nothing of its git reaches past the
+    repositories it makes in new folders: `outside`, what does (send_places), is empty."""
+    names = [m.group(1) for m in BYPASS_ENV.finditer(command)]
+    if other := next((name for name in names if name not in new_repositories.CONFIG_VARIABLES), None):
+        return f"sends with {other} set"
+    if names and outside:
+        return (f"sends with {names[0]} set; that passes only where every git of the command stays in a repository "
+                f"it makes in a folder of `mktemp -d` and sends nowhere else, and here: {outside[0]}")
+    return None
+
+
 def bypass(command: str, cwd: str, areas, depth: int = 0) -> str | None:
     """Why a command switches the guards off or around, or None. It passes on the operator's yes
     (`approval`), but for the marks. A shell script the command runs from a file (ran_scripts) is
@@ -4683,11 +4744,11 @@ def bypass(command: str, cwd: str, areas, depth: int = 0) -> str | None:
     ordered_line = in_run_order(command)
     if config_writes_guard_key(ordered_line) and not writes_derived_scope(ordered_line, cwd):
         return "a git config that switches the hooks off"
-    sends, _, skipping, _, _ = send_places(command, cwd)
+    sends, _, skipping, _, _, outside = send_places(command, cwd)
     if not sends and not skipping:
         return None
-    if m := BYPASS_ENV.search(command):
-        return f"sends with {m.group(1)} set"
+    if reason := skip_variable(command, outside):
+        return reason
     if skipping:
         return skipping[0]
     for target, dest_args in sends:
