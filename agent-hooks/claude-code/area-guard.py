@@ -12,7 +12,8 @@ them.
            standing by itself -- a word of the command line, a string of inline code, a line of
            what a program is fed; inside a sentence it is text, which nothing opens (see said) --
            unless the command only checks it: a lone test / [ / stat / realpath / readlink /
-           ls -d with every argument literal; a folder on another machine (a `host:<host>:<path>`
+           ls -d with every argument literal; or only moves it within its areas: a lone `mv`
+           (see moves_within_areas); a folder on another machine (a `host:<host>:<path>`
            root) that an ssh / scp / rsync names; and a reading call to a service an area's
            `reads.txt` places in it (a mail search, a channel's history, a browser tab at the
            service's site; see service_reads), refused before it runs, like a folder, for a
@@ -111,6 +112,7 @@ import re
 import shlex
 import string
 import sys
+import unicodedata
 import urllib.parse
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
@@ -1574,6 +1576,73 @@ def path_only(command: str) -> bool:
     return name in registry.names_with("reads", attributes_only=True) or (name == "ls" and ls_names_only(args))
 
 
+# The options of an `mv` that only moves: none of them has it open a file or names another path.
+MOVE_FLAGS = re.compile(r"-[fniv]+")
+# A `~` every shell writes the home folder out for: it opens a word, unquoted, with `/` or nothing after.
+HOME_TILDE = re.compile(r"(?<![^ \t])~(?=/|[ \t]|$)")
+
+
+def areas_holding(path: Path, areas: area_roles.Areas) -> frozenset[str]:
+    """Every area a path lies in, `_exempt` among them."""
+    return frozenset(name for name, _ in areas if name != NO_AREA and inside(path, name, areas))
+
+
+def spelled_as_stored(path: Path) -> bool:
+    """Whether each part of a path that is there is written as its folder lists it: a file system that
+    takes either case opens `Org` for `org`, and the areas compare the letters. False where a folder
+    cannot be listed."""
+    try:
+        return all(not os.path.lexists(part)
+                   or part.name in (unicodedata.normalize("NFC", name) for name in os.listdir(part.parent))
+                   for part in [path, *path.parents][:-1])
+    except OSError:
+        return False
+
+
+def moves_within_areas(command: str, cwd: str, areas: area_roles.Areas) -> bool:
+    """True for an `mv` that leaves what it moves in the very areas it was in: it opens no file and
+    mixes no boundary, so the area paths it names are written down, not read. The command is one `mv`
+    of literal words (nothing joins another command to it, nothing in it expands but a leading `~`),
+    with no option but -f, -n, -i and -v, those before the paths. Every source and every place one
+    lands (`<target>/<its name>` when the target is a folder that is there, else the target) lies in
+    one and the same set of areas, not empty, `_exempt` counted; what lies at an area's root under
+    either end is in the same areas at the other end; every source is there, and neither a source nor
+    where it lands is a link or spelled in another case than stored. Any doubt is False."""
+    if JOINS.search(command) or EXPANDS.search(command) or "#" in command \
+            or command.count("~") != len(HOME_TILDE.findall(command)):
+        return False
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return False
+    if words[:1] != ["mv"]:
+        return False
+    operands = list(itertools.dropwhile(MOVE_FLAGS.fullmatch, words[1:]))
+    if len(operands) < 2 or any(not word or word.startswith(("-", "=")) for word in operands):
+        return False
+    *sources, target = [from_folder(word, cwd) for word in operands]
+    into_folder = os.path.isdir(target)
+    if len(sources) > 1 and not into_folder:
+        return False
+    held: set[frozenset[str]] = set()
+    for source in sources:
+        source = source.rstrip("/")
+        name = os.path.basename(source)
+        if name in ("", ".", "..") or not os.path.lexists(source):
+            return False
+        landing = os.path.join(target, name) if into_folder else target.rstrip("/")
+        if os.path.islink(source) or os.path.islink(landing):
+            return False
+        before, after = resolved(source), resolved(landing)
+        if not (spelled_as_stored(before) and spelled_as_stored(after)):
+            return False
+        under = {root.relative_to(end) for _, root in areas for end in (before, after) if end in root.parents}
+        if any(areas_holding(before / part, areas) != areas_holding(after / part, areas) for part in under):
+            return False
+        held |= {areas_holding(before, areas), areas_holding(after, areas)}
+    return len(held) == 1 and frozenset() not in held
+
+
 SHELL_CODE = re.compile(SHELLS)
 # Words of the shell that stand before a command and run it (`do rm x`, `then rm x`, `! rm x`, `{ rm x; }`).
 KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "}", "time"}
@@ -2852,11 +2921,12 @@ def operator_file_handed(command: str, cwd: str, depth: int = 0) -> Path | None:
 
 def bash_marks(command: str, cwd: str, areas) -> list[Path]:
     """What a Bash command reads from: its folder always, the area paths it names unless
-    it only checks them, the files the globs of its Python code match (walked_reads), and each
-    folder it reads every file under -- a recursive read, a walk of its Python code, the start of
-    a glob that matches too much to look at (overflowing_globs) -- with the roots of the areas
-    inside it."""
-    named = [] if path_only(command) else mentioned_paths(command, areas, cwd)
+    it only checks them or only moves them within their areas (moves_within_areas), the files the
+    globs of its Python code match (walked_reads), and each folder it reads every file under -- a
+    recursive read, a walk of its Python code, the start of a glob that matches too much to look at
+    (overflowing_globs) -- with the roots of the areas inside it."""
+    only_written = path_only(command) or moves_within_areas(command, cwd, areas)
+    named = [] if only_written else mentioned_paths(command, areas, cwd)
     walked = walked_reads(command, cwd)
     under = [*recursive_reads(command, cwd), *walked.folders, *overflowing_globs(command, cwd)]
     return [*named, real(cwd), *walked.files, *(folder for folder, _ in under), *roots_under(under, areas)]

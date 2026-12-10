@@ -934,7 +934,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   A command that only checks the paths it names marks nothing either: `test`,
   `[ … ]`, `stat`, `realpath`, `readlink` or `ls -d` run on its own, every
   argument literal (no second command, pipe, redirect, substitution, glob or
-  variable other than `$HOME`). Anything else is taken to read what it names.
+  variable other than `$HOME`). Nor does an `mv` run on its own, of literal
+  paths and with no option but `-f`, `-n`, `-i` and `-v`, that opens nothing and
+  only moves within the same areas: every source and where it lands, and each
+  area's folder carried along, are in the very same areas and none is a link
+  (the folder it runs in still counts). Anything else is taken to read what it
+  names.
   Marks are kept per session under `~/.cache/area-guard/`, so they outlive the
   agent compacting its context; they are only ever added, also by calls that run
   at the same time, and a read that passed while the guard could not judge
