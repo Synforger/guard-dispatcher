@@ -1364,7 +1364,7 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
         # relative path of its folder.
         tiers = len(rest) > 1 and any(entry.get("subcommand") == rest[1] and entry.get("operands_are_values")
                                       for entry in registry.entries(tool, "reads"))
-        moved = {first + place: folder for place, folder in packed_from(tool, rest[1:], here)}
+        moved = {first + place: folder for place, folder in packed_from(tool, rest[1:], here, line)}
         for at, word in enumerate(words):
             if code:                            # the code after `-c` / `-e`: read as what it is
                 yield from handed(tool, word, here)
@@ -1978,12 +1978,14 @@ def archive_use(tool: str, args: list[str]) -> ArchiveUse:
     return ArchiveUse(mode, archive if mode == "write" and archive != "-" else None, folder if mode == "unpack" else None)
 
 
-def packed_from(tool: str, args: list[str], here: str) -> list[tuple[int, str]]:
+def packed_from(tool: str, args: list[str], here: str, line: str) -> list[tuple[int, str]]:
     """The files a call that packs an archive in a mode of its own (tar: `-c`, `-r`, `-u`, `--create`, ...)
     is handed, each as (its place among `args`, the folder it is read from): the command's folder `here`,
-    moved by every `-C` / `--directory` before the word, each from where the one before left it. A folder
-    spelled from a variable that goes up by `..` is the one it comes down to (standing); any other the
-    line does not tell leaves the command where it was, as for a `cd`. Nothing for any other call."""
+    moved by every `-C` / `--directory` before the word, each from where the one before left it. A variable
+    in such a folder is the value `line`, the command line or script that holds the call, leaves in no
+    doubt (destination_words.known_values, as for the closed files). Where it leaves one, a folder spelled
+    from a variable that goes up by `..` is the one it comes down to (standing), and any other leaves the
+    command where it was, as for a `cd`. Nothing for any other call."""
     def listed(key: str) -> frozenset[str]:
         return registry.words_of(tool, "archive", key)
 
@@ -1995,6 +1997,9 @@ def packed_from(tool: str, args: list[str], here: str) -> list[tuple[int, str]]:
         if option is None:
             found.append((place, folder))
         elif option in folder_options and value:
+            if UNKNOWN.search(value):
+                values = destination_words.known_values(line)
+                value = VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), value)
             if not UNKNOWN.search(value):
                 folder = str(real(value, folder))
             elif value.startswith("$") and (down := standing(value)):
@@ -2883,7 +2888,7 @@ def recursive_reads(command: str, cwd: str, depth: int = 0) -> list[tuple[Path, 
     found: list[tuple[Path, list[str]]] = []
     standing = Standing(cwd)
     for index, (words, _, _, ended_by) in enumerate(steps):
-        found += _walked(words, steps, index, standing, depth)
+        found += _walked(words, steps, index, standing, depth, line)
         if ended_by == "(":
             standing.open()
         elif ended_by == ")":
@@ -2891,17 +2896,18 @@ def recursive_reads(command: str, cwd: str, depth: int = 0) -> list[tuple[Path, 
     return found
 
 
-def _walked(words: list[str], steps: list, index: int, standing: Standing, depth: int) -> list[tuple[Path, list[str]]]:
-    """The folders one command of a command line reads every file under (see recursive_reads), and
-    those of the command lines it hands on (`eval`, `trap`, `env -S`, `watch`). What `find -exec`
+def _walked(words: list[str], steps: list, index: int, standing: Standing, depth: int,
+            line: str) -> list[tuple[Path, list[str]]]:
+    """The folders one command of a command line (`line`) reads every file under (see recursive_reads),
+    and those of the command lines it hands on (`eval`, `trap`, `env -S`, `watch`). What `find -exec`
     runs is read with the find."""
     rest, lines, _ = program_words(words)
     handed = [read for code in (lines if depth < NESTED else []) for read in recursive_reads(code, standing.here, depth + 1)]
-    return handed + _program_walked(rest, steps, index, standing, depth)
+    return handed + _program_walked(rest, steps, index, standing, depth, line)
 
 
-def _program_walked(rest: list[str], steps: list, index: int, standing: Standing,
-                    depth: int) -> list[tuple[Path, list[str]]]:
+def _program_walked(rest: list[str], steps: list, index: int, standing: Standing, depth: int,
+                    line: str) -> list[tuple[Path, list[str]]]:
     """The folders a command reads every file under, its words taken from its program on."""
     if not rest:
         return []
@@ -2943,7 +2949,7 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
     elif tool in registry.names_with("walks", recursive_when="copy") and _copy_recursive(tool, args):
         if registry.words_of(tool, "archive", "write_modes"):
             # tar: what it is handed, each from the folder `-C` has moved it to by then.
-            given = [str(real(each, folder)) for place, folder in packed_from(tool, args, cwd)
+            given = [str(real(each, folder)) for place, folder in packed_from(tool, args, cwd, line)
                      for each in brace_expanded(args[place])]
         else:
             operands = [each for word in _operands(args, registry.words_of(tool, "walks", "options_with_value"))
@@ -3190,7 +3196,7 @@ def taken_whole(command: str, cwd: str, depth: int = 0) -> tuple[list[Path], lis
             if tool == "ln":
                 folders += [real(each, here) for word in (operands[:-1] if len(operands) > 1 else operands)
                             for each in brace_expanded(word)]
-            folders += [real(each, folder) for place, folder in packed_from(tool, args, here)
+            folders += [real(each, folder) for place, folder in packed_from(tool, args, here, line)
                         for each in brace_expanded(args[place])]
             if tool in registry.names_with("writes", operand="last", remote=None) and len(operands) > 1:
                 landing = real(operands[-1], here)

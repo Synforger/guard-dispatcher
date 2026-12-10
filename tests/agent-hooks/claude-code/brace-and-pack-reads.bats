@@ -166,6 +166,37 @@ outsider_passes() {
     reader_passes "${commands[@]}"
 }
 
+@test "pack reads: -C to a variable the line set to a literal moves tar to that folder" {
+    outsider_passes "T=${OUT}; tar -C \"\$T\" -czf /dev/null ." 'T=~/template; tar -C "${T}" -cf /dev/null .' \
+        'T="$HOME/template"; tar -C $T -cf /dev/null .' 'export T=~/template && tar --directory="$T" -cf /dev/null .' \
+        'T=~/template; tar --directory "$T/src" -cf /dev/null .'
+}
+
+@test "pack reads: -C to a variable that leads into an area reads there" {
+    local commands=(
+        'T=~/org/agents/helper/projects/acme; tar -C "$T" -czf /dev/null .'
+        'T=~/org/agents/helper/projects; tar -C "$T" -czf /dev/null acme'
+        'T=$HOME/org/agents/helper; tar -C "$T/projects" -cf /dev/null acme/plan.txt'
+        'T=~/org; tar --directory="${T}/agents/helper/projects" -cf /dev/null acme'
+    )
+    outsider_is_refused "${commands[@]}"
+    reader_passes "${commands[@]}"
+}
+
+@test "pack reads: -C to a value the line does not tell leaves tar where it stood" {
+    # The agent's folder, above the client: what tar may pack from there is read.
+    outsider_is_refused 'T=$(mktemp -d); tar -C "$T" -czf /dev/null .' 'tar -C "$ELSEWHERE" -czf /dev/null .' \
+        'T=~/template; T=$(mktemp -d); tar -C "$T" -czf /dev/null .' \
+        'T=~/template; read -r T; tar -C "$T" -czf /dev/null .' 'T=~/template tar -C "$T" -czf /dev/null .'
+}
+
+@test "pack reads: -C takes a variable a script set on a line before" {
+    printf 'T="$HOME/template"\ntar -C "$T" -czf /dev/null .\n' > "${H}/work/pack-outside.sh"
+    printf 'T="$HOME/org/agents/helper/projects"\ntar -C "$T" -czf /dev/null acme\n' > "${H}/work/pack-inside.sh"
+    outsider_passes "bash ${H}/work/pack-outside.sh"
+    outsider_is_refused "bash ${H}/work/pack-inside.sh"
+}
+
 @test "pack reads: every way of asking tar to pack, under each of its names" {
     local commands=(
         'tar --create --file=/dev/null ~/org'
