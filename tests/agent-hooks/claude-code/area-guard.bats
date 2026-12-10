@@ -516,6 +516,46 @@ folds_case() { [ -d "${H}/ORG" ]; }
     [ "${output}" = "${inside}" ] || { echo "checked against '${output}', not '${inside}'"; return 1; }
 }
 
+@test "area-guard: a line that takes places out of the areas takes out only what is spelled as it is" {
+    printf '_exempt ~/org/scratch\n_outside ~/org/own\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    agent Read file_path "${H}/org/scratch/a.md"; passed
+    agent Read file_path "${H}/org/own/a.md"; passed
+    local path
+    for path in "${H}/org/Scratch/a.md" "${H}/org/OWN/a.md"; do
+        agent Read file_path "${path}"
+        denied || { echo "taken out: ${path}"; return 1; }
+        [[ "${output}" == *"this call reads inside company"* ]]
+    done
+}
+
+@test "area-guard: a public repository in a folder spelled in another case than the area's line is asked about" {
+    mkdir -p "${H}/ORG/tool"
+    git init -q "${H}/ORG/tool"
+    origin "${H}/ORG/tool" me/public-tool
+    agent Read file_path "${COMPANY_REPO}/notes.md"; passed
+    write_to "${H}/ORG/tool/a.py"; denied
+}
+
+@test "area-guard: the walk of an area's documents leaves a nested area out in another case too" {
+    run python3 - "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" "${H}/org" <<'PY'
+import importlib.util, sys
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("corpus_scan", sys.argv[1])
+corpus = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(corpus)
+org = Path(sys.argv[2])
+areas = {"company": [org], "client": [org / "Clients" / "ACME"]}
+walked = {}
+list(corpus.documents([org], corpus.inner_roots(areas, "company"), [], corpus.Repos(), walked))
+print(*sorted(str(Path(folder).relative_to(org)) for folder in walked), sep="\n")
+PY
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"clients"* ]]
+    [[ "${output}" != *"clients/acme"* ]]
+}
+
 @test "area-guard: a hard-linked file is judged by the name it is read by" {
     ln "${COMPANY_REPO}/notes.md" "${PERSONAL}/other-name.md"
     export GUARD_WORK_FOLDER="${PERSONAL}"
@@ -1997,6 +2037,98 @@ write_text() {
     bash_in "${PERSONAL}" $'cd '"${H}"$' &&\n  grep -rn someword .'; denied
     bash_in "${PERSONAL}" $'cd '"${H}"$' # into the home\ngrep -rn someword .'; denied
     bash_in "${H}" $'grep -rn someword \\\n  '"${PERSONAL}"; passed
+}
+
+# A move that opens nothing and keeps what it moves in the same areas only writes the paths down.
+unmarked() { [ ! -e "${AREA_GUARD_STATE}/s1.json" ] || [ "$(jq -c .areas "${AREA_GUARD_STATE}/s1.json")" = '[]' ]; }
+
+@test "area-guard: an mv within the same areas reads nothing, from a session that may not read there" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    mkdir -p "${H}/org/tiers" "${CASE}/archive"
+    local command
+    for command in "mv ${COMPANY_REPO} ${H}/org/repos/renamed" \
+        "mv -f -v ~/org/repos/internal ~/org/internal" \
+        "mv -nv org/repos/internal org/internal" \
+        "mv ${CASE}/received ${CASE}/archive/received" \
+        "mv ${NOTES} ${H}/notes/renamed"; do
+        bash_in "${H}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+    unmarked
+}
+
+@test "area-guard: an mv into a folder that is there is judged by where each source lands" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    mkdir -p "${H}/org/tiers" "${H}/org/docs" "${H}/org/other/acme"
+    bash_in "${H}" "mv ${COMPANY_REPO} ${H}/org/tiers"; passed
+    bash_in "${H}" "mv ${COMPANY_REPO} ${H}/org/docs ${H}/org/tiers/"; passed
+    unmarked
+    # org/clients is the company's, but what lands there as acme is the client's
+    bash_in "${H}" "mv ${H}/org/other/acme ${H}/org/clients"; denied
+    [[ "${output}" == *"this call reads inside"* ]]
+}
+
+@test "area-guard: an mv from one area to another, into one or out of one is still refused" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    mkdir -p "${PERSONAL}/stuff"
+    local command
+    for command in "mv ${CASE}/received ${H}/org/received" \
+        "mv ${COMPANY_REPO} ${CASE}/internal" \
+        "mv ${COMPANY_REPO} ${PERSONAL}/internal" \
+        "mv ${PERSONAL}/stuff ${H}/org/stuff" \
+        "mv ${COMPANY_REPO} ${NOTES}/internal" \
+        "mv ${COMPANY_REPO} ${H}/org/docs ${CASE}"; do
+        bash_in "${H}" "${command}"
+        denied || { echo "passed: ${command}"; return 1; }
+    done
+}
+
+@test "area-guard: an mv that carries an area's folder along passes only where that area goes with it" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    # the client's folder lies under org/clients: moved as is, it would count as the company's alone
+    bash_in "${H}" "mv ${H}/org/clients ${H}/org/customers"; denied
+    [[ "${output}" == *"this call reads inside"* ]]
+    printf 'client ~/org/customers/acme\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    bash_in "${H}" "mv ${H}/org/clients ${H}/org/customers"; passed
+    unmarked
+}
+
+@test "area-guard: an mv that is not alone and literal reads what it names" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    ln -s "${H}/org/repos" "${H}/org/repos-link"
+    local from="${H}/org/repos/internal" to="${H}/org/renamed" command
+    for command in "mv ${from} ${to} && cat ${COMPANY_REPO}/notes.md" \
+        "mv ${from} ${to}; ls" \
+        "mv ${from} ${to} > /tmp/moved.txt" \
+        "mv ${from}/* ${H}/org/repos" \
+        "mv ${H}/org/repos/{internal,renamed}" \
+        "D=${to}; mv ${from} \$D" \
+        "mv ${from} \$(echo ${to})" \
+        "mv --backup=numbered ${from} ${to}" \
+        "mv ${from} -v ${to}" \
+        "mv ${from} ${to} # ${H}/org/x" \
+        "mv ~/org/repos/internal '~/org/renamed'" \
+        "mv ~/org/repos/internal ~\"\"/org/renamed" \
+        "mv ${H}/org/repos-link ${to}" \
+        "mv ${H}/org/Repos/internal ${to}" \
+        "cp ${COMPANY_REPO}/notes.md ${H}/org/copy.md"; do
+        bash_in "${H}" "${command}"
+        denied || { echo "passed: ${command}"; return 1; }
+    done
+}
+
+@test "area-guard: the folder an mv runs in is read as ever" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    bash_in "${H}/org" "mv repos/internal renamed"; denied
+    [[ "${output}" == *"this call reads inside company"* ]]
+}
+
+@test "area-guard: an mv of a folder that holds a closed file is refused" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    printf '%s/key.txt\n' "${COMPANY_REPO}" > "${GUARD_CONFIG_DIR}/closed.txt"
+    printf 'k\n' > "${COMPANY_REPO}/key.txt"
+    bash_in "${H}" "mv ${COMPANY_REPO} ${H}/org/renamed"; denied
+    [[ "${output}" == *"closed to every session"* ]]
 }
 
 @test "area-guard: the areas a work folder's guard-reads.txt names are read too" {

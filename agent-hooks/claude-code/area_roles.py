@@ -13,7 +13,7 @@ import fnmatch
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from path_forms import holds, holds_below
+from path_forms import holds, holds_below, line_holds
 
 EXEMPT = "_exempt"
 NO_AREA = "_outside"
@@ -32,7 +32,7 @@ def innermost(place: Path, areas: Areas) -> set[str]:
     inside the company: the client), `_exempt` and `_outside` left out, and no area whose root an
     `_outside` folder holding the place cuts it off from. Only the roots that hold this place count,
     so two areas that each hold a root of the other elsewhere still leave the place its owner."""
-    holding = [(n, r) for n, r in areas if holds(r, place)]
+    holding = [(n, r) for n, r in areas if line_holds(n, r, place)]
     cut = max((len(r.parts) for n, r in holding if n == NO_AREA), default=0)
     depth: dict[str, int] = {}
     for name, root in holding:

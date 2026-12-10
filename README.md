@@ -620,7 +620,10 @@ folder and a folder's listing. A line typed `client /srv/company/クライアン
 the folder however its name is stored. Upper and lower case do not tell a path
 apart from an area's folder either, on any file system: `~/Org/memo.md` is inside
 the area whose line says `~/org`, as macOS opens the same file by both (where a
-file system tells them apart, a folder differing only in case counts too).
+file system tells them apart, a folder differing only in case counts too). What
+loosens goes by the letters as written: an `_exempt` or `_outside` line takes out
+only a path spelled as it is, and a repository goes unasked whether it publishes
+outside only where its path is spelled as an area's line is.
 
 A place's own areas are the innermost ones holding it: those whose folder holding
 the place lies deepest. Two areas that each hold a folder of the other (a company
@@ -937,7 +940,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   A command that only checks the paths it names marks nothing either: `test`,
   `[ … ]`, `stat`, `realpath`, `readlink` or `ls -d` run on its own, every
   argument literal (no second command, pipe, redirect, substitution, glob or
-  variable other than `$HOME`). Anything else is taken to read what it names.
+  variable other than `$HOME`). Nor does an `mv` run on its own, of literal
+  paths and with no option but `-f`, `-n`, `-i` and `-v`, that opens nothing and
+  only moves within the same areas: every source and where it lands, and each
+  area's folder carried along, are in the very same areas and none is a link
+  (the folder it runs in still counts). Anything else is taken to read what it
+  names.
   Marks are kept per session under `~/.cache/area-guard/`, so they outlive the
   agent compacting its context; they are only ever added, also by calls that run
   at the same time, and a read that passed while the guard could not judge
@@ -1155,7 +1163,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   with its links followed, `T="$(cd -P "$(mktemp -d)" && pwd)"`) is known as that new folder, and a
   commit there is judged where it lies. A push from it is refused as one from a folder not known,
   since where it goes is not told, but for a command with a git config of its own whose every git
-  stays in what it makes (above): that push stays on this machine.
+  stays in what it makes (above): that push stays on this machine. One that `mktemp` makes where the
+  command stands (`mktemp -d x.XXXXXX`, a template with no `/` and no `-t`, `-p` or `--tmpdir`) is
+  new only where the command stands in a new folder: elsewhere it may lie in a repository that was
+  there, and git goes up into it.
   A literal the command gives a variable before a script it runs (`BASE=/a/b bash run.sh`) is
   known inside the script, unless the script may change it: the name stands anywhere but inside
   an expansion (`$BASE`, `${BASE:-…}`) or among the words `echo` prints, the script runs other code
@@ -1194,15 +1205,26 @@ step earlier, before each tool call, from the same `areas.txt`:
   shell variable, a module that is not of the standard library or a write through a file
   descriptor), the session's work folder (`GUARD_WORK_FOLDER`) in full, when that lies in such a
   folder. Code that uses the standard library alone and names where it writes is looked at there
-  only. A folder of an area the session may not read, inside an area it reads, is never looked at,
+  only. In picking these places, unlike in what is judged before the call, a variable set to
+  `$(mktemp …)` is a new temporary place (`2> "$errors"` is not a file of the folder the command
+  stands in; a template with no `/` and no `-t`, `-p` or `--tmpdir`, as in `mktemp x.XXXXXX`, does
+  make it there, and where `mktemp` makes it in an area, the folder that holds it is looked at in
+  full, its real name not being known), unless the command names `TMPDIR` or fills that variable
+  another way (`read`, a `for` loop, `+=`), a path inside a sentence Python code only prints is not
+  a place it writes, and of the words handed to a script that uses them where its text does not say,
+  only one that holds a `/` or names something there now is a place, not a number or an option.
+  A folder of an area the session may not read, inside an area it reads, is never looked at,
   and none of its files is named. A call with no such code and no such path leaves no mark and costs
   nothing after it: no folder is walked. The whole look, the walk of the places and the scan of what
   it found, takes at most four seconds (the walk two of them). A call that may write into more than
   one area's folders has the places of each walked for up to two seconds of their own, so that one
   large folder does not leave the next unwalked, and each walk after the first adds the time it takes
   to the four seconds (a call into three areas: eight seconds at most). The agents' own folders are
-  not walked. A call that wrote more files than the scan holds in that time is told how many of the files that changed were held to the list and that
-  the rest were not looked at, rather than that it was clean. The scan takes the files in this order:
+  not walked. A call that wrote more files than the scan holds in that time is told how many files
+  were looked at, how many of the files that changed were held to the list, where the rest is, and
+  that the rest were not looked at, rather than that it was clean. Where nothing found in what was
+  looked at holds a word of the list, this is a note beside the call's result (`additionalContext`),
+  not an error; a word found is an error, cut off or not. The scan takes the files in this order:
   those the command names as written, then the rest of the files the call changed, the newest first,
   then those an earlier look of the session did not reach. A walk that was cut off is told once to a
   session for the same places; a scan that was cut off before the call's own files were all held is
@@ -1244,7 +1266,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   is read as any other code). What the command line itself writes into the clone, a redirection of that
   program's output included, is still refused. A name holding a variable set to `$(mktemp …)` is a new
   temporary file or folder, not a file of the clone (`2> "$tmp"` after `tmp=$(mktemp)`), and so is a name
-  made under such a folder that does not leave it by `..`, unless the command names `TMPDIR`; any other
+  made under such a folder that does not leave it by `..`, unless the command names `TMPDIR` (one that
+  `mktemp` makes where the command stands, from a template with no `/`, is a file of that folder); any other
   variable whose value the command does not show is read from where the command stands, as everywhere. A plain word (a
   number, an option) handed to a script whose use of its words cannot be read is not taken for a file of the
   clone.

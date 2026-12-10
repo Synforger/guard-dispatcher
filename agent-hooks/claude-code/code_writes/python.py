@@ -249,6 +249,7 @@ DYNAMIC = frozenset({"eval", "exec", "compile", "getattr", "setattr", "delattr",
                      "breakpoint", "help"})
 
 
+@functools.lru_cache(maxsize=None)
 def written_code(code: str, *, known_writes_only: bool = False) -> str:
     """The source of every part of `code` that can name a file it writes, one part a line, or the
     whole code when it does not parse. With `known_writes_only`, only the names a call known to
@@ -258,7 +259,9 @@ def written_code(code: str, *, known_writes_only: bool = False) -> str:
     to only turn values into others (`os.path.join("d", "a")`, `Path("d", "a")`, `d + "/" + n`), and
     a path made of strings joined by `/` as one name too (`Path("d") / "a"` is also `d/a`). A string
     handed to a call this module does not know is that call's to place (`setting("areas.txt")` may
-    join it to a folder of its own), even inside a target (`open(setting("state.json"), "w")`)."""
+    join it to a folder of its own), even inside a target (`open(setting("state.json"), "w")`).
+
+    A call of the hook reads each code once, though it asks of it more than once."""
     try:
         tree = ast.parse(code)
     except (SyntaxError, ValueError):
@@ -317,6 +320,18 @@ def commands_run(code: str) -> list[str]:
     except (SyntaxError, ValueError):
         return []
     return _Reader(code, tree).commands_run()
+
+
+def without_printed_text(code: str) -> str:
+    """`code` with every string it only prints written as an empty one: what `print` (to a standard
+    stream), a write to one or `sys.exit` is handed as a plain string or an f-string that calls
+    nothing. A path in such a sentence is told to the reader, not opened. Code that does not parse is
+    given as it is."""
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError):
+        return code
+    return _Reader(code, tree).without_printed_text()
 
 
 def git_skip(code: str) -> str | None:
@@ -805,6 +820,30 @@ class _Reader:
             return found
         finally:
             self._resolving.difference_update(following)
+
+    def without_printed_text(self) -> str:
+        texts = [arg for node in ast.walk(self._tree) if isinstance(node, ast.Call) and self._prints(node)
+                 for arg in node.args if _plain_text(arg)]
+        source = self._code.encode("utf-8", "surrogatepass")
+        starts = [0]        # where each line starts, in bytes, as the tree counts its columns
+        for line in source.splitlines(keepends=True):
+            starts.append(starts[-1] + len(line))
+        for text in sorted(texts, key=lambda node: (node.lineno, node.col_offset), reverse=True):
+            start = starts[text.lineno - 1] + text.col_offset
+            end = starts[text.end_lineno - 1] + text.end_col_offset
+            source = source[:start] + b'""' + source[end:]
+        return source.decode("utf-8", "surrogatepass")
+
+    def _prints(self, call: ast.Call) -> bool:
+        """Whether what `call` is handed goes to a standard stream as text: `print` with no `file=` or
+        with a standard stream for it, a write to one, `sys.exit`. A `print` the code defines is not."""
+        name = self._dotted(call.func)
+        if name in ("sys.stdout.write", "sys.stderr.write", "sys.exit"):
+            return True
+        return name == "print" and "print" not in self._functions and all(
+            keyword.arg is not None
+            and (keyword.arg != "file" or self._dotted(keyword.value) in ("sys.stdout", "sys.stderr"))
+            for keyword in call.keywords)
 
     def _targets(self, call: ast.Call, *, known_writes_only: bool = False) -> list[ast.AST]:
         """What `call` writes (see the module's docstring); with `known_writes_only`, nothing for a
@@ -1532,6 +1571,14 @@ def _canonical(name: str) -> str:
             value = getattr(value, part)
         canonical = [value.__name__] if isinstance(value, types.ModuleType) else [*canonical, part]
     return ".".join(canonical)
+
+
+def _plain_text(node: ast.AST) -> bool:
+    """Whether the expression is a string as written, or an f-string that calls and binds nothing."""
+    if isinstance(node, ast.Constant):
+        return isinstance(node.value, str)
+    return isinstance(node, ast.JoinedStr) \
+        and not any(isinstance(inner, (ast.Call, ast.NamedExpr)) for inner in ast.walk(node))
 
 
 def _pure(name: str) -> bool:

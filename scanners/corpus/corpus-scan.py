@@ -155,7 +155,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_internal"))
 import guard_places  # noqa: E402
-from path_forms import composed, holds, holds_below, resolved  # noqa: E402
+from path_forms import composed, holds, holds_below, line_holds, named_by, resolved  # noqa: E402
 from own_paths import without_own_paths  # noqa: E402
 from link_heads import link_heads  # noqa: E402
 from read_estimate import LOUD_SECONDS, estimate, updated  # noqa: E402
@@ -1036,10 +1036,6 @@ def built_summary() -> dict | None:
         return None
 
 
-def contains(roots: list[Path], path: Path) -> bool:
-    return any(holds(r, path) for r in roots)
-
-
 def normalize(text: str) -> str:
     """Fold width, case and spacing so a copy is caught however it was re-typed."""
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text)).strip().casefold()
@@ -1292,10 +1288,12 @@ def content_stat(path: Path, st: os.stat_result) -> tuple[int, int]:
     return max(st.st_mtime_ns, extra.st_mtime_ns), st.st_size + extra.st_size
 
 
-def documents(roots: list[Path], inner: list[Path], ignored: list[Path], repos: Repos,
+def documents(roots: list[Path], inner: list[tuple[str, Path]], ignored: list[Path], repos: Repos,
               folders: dict | None = None):
-    """(path, stamp, read) for every document under roots, skipping nested areas and ignored folders.
-    Every folder walked goes into `folders` with its modification time (for catch_up())."""
+    """(path, stamp, read) for every document under roots, skipping nested areas (`inner`, as
+    inner_roots gives them) and ignored folders. Every folder walked goes into `folders` with its
+    modification time (for catch_up())."""
+    nested = named_by(inner)
     for root in roots:
         repo_of = {root: repos.of(root)}     # a folder's repository is its own, or its parent's
         for folder, dirs, files in os.walk(root):
@@ -1304,7 +1302,7 @@ def documents(roots: list[Path], inner: list[Path], ignored: list[Path], repos: 
                 repo_of[here] = here if (here / ".git").exists() else repo_of[here.parent]
             # A listing gives names as stored: compared in the spelling the roots are in.
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")
-                       and composed(here / d) not in inner and not is_ignored(composed(here / d), ignored)]
+                       and not nested(composed(here / d)) and not is_ignored(composed(here / d), ignored)]
             if folders is not None:
                 with contextlib.suppress(OSError):
                     folders[folder] = here.stat().st_mtime_ns
@@ -1639,15 +1637,16 @@ def read_table(path: Path) -> array:
     return table
 
 
-def inner_roots(areas: dict[str, list[Path]], name: str) -> list[Path]:
-    return [r for other, rs in areas.items() if other != name for r in rs
+def inner_roots(areas: dict[str, list[Path]], name: str) -> list[tuple[str, Path]]:
+    """(name, root) of every other line of the areas whose folder lies inside one of `name`'s."""
+    return [(other, r) for other, rs in areas.items() if other != name for r in rs
             if any(holds_below(root, r) for root in areas[name])]
 
 
 def area_root(areas: dict[str, list[Path]], path: Path) -> tuple[str, Path] | None:
     """(area, root) of the innermost area holding path (= the one whose root is longest), the root
     itself included; None inside `_outside`."""
-    best = max(((len(r.parts), n, r) for n, rs in areas.items() for r in rs if holds(r, path)),
+    best = max(((len(r.parts), n, r) for n, rs in areas.items() for r in rs if line_holds(n, r, path)),
                default=None)
     return (best[1], best[2]) if best and best[1] != NO_AREA else None
 
@@ -2383,7 +2382,7 @@ def innermost(place: Path, areas: dict[str, list[Path]]) -> set[str]:
     the company is the client's. Only the roots that hold this place count, so two areas that each
     hold a root of the other elsewhere (mutually_around) still leave the place its owner."""
     held = holding(place, areas)
-    depth = {n: max(len(r.parts) for r in areas[n] if contains([r], place)) for n in held}
+    depth = {n: max(len(r.parts) for r in areas[n] if line_holds(n, r, place)) for n in held}
     deepest = max(depth.values(), default=0)
     return {n for n, d in depth.items() if d == deepest}
 
@@ -2399,9 +2398,9 @@ def mutually_around(areas: dict[str, list[Path]]) -> list[tuple[str, str]]:
 def holding(place: Path, areas: dict[str, list[Path]]) -> frozenset[str]:
     """Every area place is inside (a client inside the company is inside both), less those an
     `_outside` folder cuts it off from: an area whose root holds that folder."""
-    cut = max((len(r.parts) for r in areas.get(NO_AREA, []) if contains([r], place)), default=0)
+    cut = max((len(r.parts) for r in areas.get(NO_AREA, []) if line_holds(NO_AREA, r, place)), default=0)
     return frozenset(n for n, roots in areas.items() if n != NO_AREA
-                     and any(len(r.parts) > cut and contains([r], place) for r in roots))
+                     and any(len(r.parts) > cut and line_holds(n, r, place) for r in roots))
 
 
 def repo_rules() -> list[tuple[str, str, bool]]:

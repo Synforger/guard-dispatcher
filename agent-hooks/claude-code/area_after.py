@@ -19,9 +19,12 @@ Looking takes at most CHECK_LIMIT_S, the walk of the folders at most WALK_LIMIT_
 marks for more than one area has the places of each walked for WALK_LIMIT_S of their own, so that one
 large folder does not leave the next unwalked, and the time of each walk after the first is added to
 CHECK_LIMIT_S. A folder too large to look at in that time is not called clean: the agent is told that
-not all of it was looked at (of the files that changed, how many were). That a look was cut off is told once to a session for the
-same places (area_marks.cut_off_told): the next call there would only say it again. What a command
-left running writes after its call has ended is seen by the next call that looks at the same place.
+not all of it was looked at (how many files were looked at, how many of them had changed and were held
+to the list, and where the rest is). Where nothing was found in what was looked at, that is a note and
+not an error: there is nothing to rewrite, and an error would read like a word that was found. That a
+look was cut off is told once to a session for the same places (area_marks.cut_off_told): the next
+call there would only say it again. What a command left running writes after its call has ended is
+seen by the next call that looks at the same place.
 
 A file in an agent's own folder (`<platform root>/agents/`) is the agent's notes and is not held to
 the list, as before a write: those folders are not walked. Each change of a file is judged once per
@@ -42,6 +45,7 @@ import call_changes  # noqa: E402
 import guard_places  # noqa: E402
 from area_marks import (AreaMark, UNNAMED_CALL, cut_off_told, judged_before, keep_unlooked, remember,  # noqa: E402
                         remember_cut_off, take, take_unlooked)
+from path_forms import holds, holds_below  # noqa: E402
 
 ANON_SCAN = Path(__file__).resolve().parents[2] / "scanners/words/anon-scan.sh"
 # The names of the files one scan is given ride in an environment variable, which the system holds to
@@ -62,36 +66,42 @@ WALK_LIMIT_S = float(os.environ.get("GUARD_AREA_WALK_LIMIT_S", "2"))
 CHECK_LIMIT_S = float(os.environ.get("GUARD_AREA_CHECK_LIMIT_S", "4"))
 
 
-def reasons(event: dict, session: str, began: Callable[[], float]) -> list[str]:
-    """What to tell the agent about the files that changed in an area's folders during this call: one
-    paragraph per area that holds a word of its list, or whose places were too large to look at in
-    full. Empty when the call left no mark, wrote nothing there, or wrote nothing that carries such a
-    word."""
+def reasons(event: dict, session: str, began: Callable[[], float]) -> tuple[list[str], list[str]]:
+    """What to tell the agent about the files that changed in an area's folders during this call: (what
+    it has to act on, one paragraph per area where a file holds a word of its list or could not be
+    read; the notes, one per area whose places were too large to look at in full and where nothing was
+    found). Both are empty when the call left no mark, wrote nothing there, or wrote nothing that
+    carries such a word."""
     marks = take(session, event.get("tool_use_id") or UNNAMED_CALL)
     if not marks or not ANON_SCAN.is_file():
-        return []
+        return [], []
     since = began()
     check_deadline = time.monotonic() + CHECK_LIMIT_S
     agents = guard_places.agents_folder()
     unwalked = (agents,) if agents is not None else ()
-    paragraphs = []
+    refused, notes = [], []
     for at, mark in enumerate(marks):
+        tally = call_changes.Tally()
         walk_started = time.monotonic()
         changed, walked = call_changes.changed_files_within(
             mark.walks, since, hidden=True, deadline=walk_started + WALK_LIMIT_S, skipping=mark.skips + unwalked,
-            stamp=call_changes.change_ns)
+            stamp=call_changes.change_ns, tally=tally)
         if at:
             check_deadline += time.monotonic() - walk_started
-        if paragraph := _judged(session, mark, changed, walked, check_deadline):
-            paragraphs.append(paragraph)
-    return paragraphs
+        found, cut = _judged(session, mark, changed, walked, tally.files, check_deadline)
+        if found:
+            refused.append("\n".join(part for part in (found, cut) if part))
+        elif cut:
+            notes.append(f"{cut}\nNothing found in what was looked at holds such a word: this is a note, not a finding.")
+    return refused, notes
 
 
-def _judged(session: str, mark: AreaMark, changed: list[tuple[Path, int]], walked: bool, deadline: float
-            ) -> str | None:
-    """Why the files of `changed` in the mark's places may not stay there, and that not all of them
-    were looked at (the walk did not reach them all, `walked` False, or `time.monotonic()` passed
-    `deadline` before they were all held to the list), or None."""
+def _judged(session: str, mark: AreaMark, changed: list[tuple[Path, int]], walked: bool, seen_count: int,
+            deadline: float) -> tuple[str, str]:
+    """(why the files of `changed` in the mark's places may not stay there; that not all of them
+    were looked at: the walk did not reach them all, `walked` False after `seen_count` files, or
+    `time.monotonic()` passed `deadline` before the changed ones were all held to the list). Each is
+    empty when there is nothing of it to say."""
     agents = guard_places.agents_folder()
     carried, unchanged = _carried(session, mark, agents)
     # A file an earlier look left that has not changed since is that call's, though it changed close
@@ -120,13 +130,13 @@ def _judged(session: str, mark: AreaMark, changed: list[tuple[Path, int]], walke
     # earlier look left are held quietly in the time that remains: a word found in one is told, and
     # running out of time before them is not.
     cut = ""
-    own_left = sum(1 for path in mine if path in left)
+    own_left = [path for path in mine if path in left]
     if own_left:
-        cut = _cut_off_notice(mark, name, walked=walked, found_count=len(mine), looked_count=len(mine) - own_left)
+        cut = _cut_off_notice(mark, name, walked=walked, seen_count=seen_count, found_count=len(mine), left=own_left)
     elif not walked and not cut_off_told(session, mark):
         remember_cut_off(session, mark)
-        cut = _cut_off_notice(mark, name, walked=walked, found_count=len(mine), looked_count=len(mine))
-    return "\n".join(part for part in (found, cut) if part) or None
+        cut = _cut_off_notice(mark, name, walked=walked, seen_count=seen_count, found_count=len(mine), left=[])
+    return found, cut
 
 
 def _carried(session: str, mark: AreaMark, agents: Path | None) -> tuple[dict[Path, int], set[Path]]:
@@ -139,7 +149,7 @@ def _carried(session: str, mark: AreaMark, agents: Path | None) -> tuple[dict[Pa
             changed_ns = call_changes.change_ns(path.stat())
         except OSError:
             continue
-        if not any(skipped in path.parents for skipped in mark.skips) \
+        if not any(holds_below(skipped, path) for skipped in mark.skips) \
                 and not (agents is not None and agents in path.parents) and not judged_before(mark.area, path, changed_ns):
             carried[path] = changed_ns
             if kept_ns is None or kept_ns == changed_ns:
@@ -155,25 +165,35 @@ def _in_order(mark: AreaMark, mine: dict[Path, int], carried: dict[Path, int]) -
     return list(dict.fromkeys([*named, *rest, *(path for path in carried if path not in mine)]))
 
 
-def _cut_off_notice(mark: AreaMark, name: str, *, walked: bool, found_count: int, looked_count: int) -> str:
-    """The paragraph that says looking at the mark's places was cut off, and how many of the files
-    found were held to the list."""
-    where = f"area-guard: this call may have changed files in {mark.folder}, in {mark.area}, but "
-    advice = "Check the files it wrote there yourself, or write fewer files into a smaller folder."
-    if looked_count == found_count:
-        return (f"{where}looking at what changed there took longer than {WALK_LIMIT_S:g}s and was cut off: "
-                f"not all of it was held to {name}. {advice}")
-    more = "" if walked else ", and looking for the changed files was cut off too, so there may be more"
-    return (f"{where}holding what changed there to {name} took longer than {CHECK_LIMIT_S:g}s and was cut off: "
-            f"of the {found_count} files that changed there {looked_count} were held to it, the rest were not "
-            f"looked at{more}. {advice}")
+def _cut_off_notice(mark: AreaMark, name: str, *, walked: bool, seen_count: int, found_count: int,
+                    left: list[Path]) -> str:
+    """The paragraph that says looking at the mark's places was cut off: how many files were looked at,
+    how many of those that changed were held to the list (all but `left`), and where the rest is: the
+    places of a walk that did not finish, and the folders of the files left."""
+    if left:
+        slow, limit_s = f"holding what changed there to {name}", CHECK_LIMIT_S
+        more = "" if walked else ", and looking for the changed files was cut off too, so there may be more"
+    else:
+        slow, limit_s = "looking for what changed there", WALK_LIMIT_S
+        more = ", so there may be more changed files than these"
+    # a place inside a folder the session may not read is not named
+    places = [] if walked else [folder for folder, _ in mark.walks
+                                if not any(holds(skipped, folder) for skipped in mark.skips)]
+    unlooked = list(dict.fromkeys(map(str, [*places, *sorted(path.parent for path in left)])))
+    shown = unlooked[:SHOWN_FILES] + ([f"... and {len(unlooked) - SHOWN_FILES} more"]
+                                      if len(unlooked) > SHOWN_FILES else [])
+    return (f"area-guard: this call may have changed files in {mark.folder}, in {mark.area}, but {slow} took "
+            f"longer than {limit_s:g}s and was cut off. Files looked at: {seen_count}; of the {found_count} files "
+            f"that changed there {found_count - len(left)} were held to {name}, the rest were not looked at{more}. "
+            f"Check the files it wrote there yourself, or write fewer files into a smaller folder. "
+            f"Not looked at in full:" + "".join(f"\n  {place}" for place in shown))
 
 
 def _in_places(path: Path, mark: AreaMark) -> bool:
     """Whether the file is in one of the mark's places (under a folder looked at in full, or in a folder
     looked at for the files in it) and in no folder the session may not read."""
     return any(path.parent == folder or (deep and folder in path.parents) for folder, deep in mark.walks) \
-        and not any(skipped in path.parents for skipped in mark.skips)
+        and not any(holds_below(skipped, path) for skipped in mark.skips)
 
 
 def _scan(mark: AreaMark, files: list[Path], deadline: float) -> tuple[dict[Path, int], set[Path], set[Path]]:

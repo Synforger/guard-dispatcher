@@ -15,7 +15,8 @@ twice.
 The same hook also runs area_after.py for a call that left a mark before it ran: the files the
 code of a command wrote into an area's folders are held to that area's word list. And
 narrowed_after.py for a search the guard let run with channels left out: its result is looked at for
-them. All are told together, in one reply.
+them. All are told together, in one reply. What the agent has to act on blocks the reply; a look at
+an area's folders that was cut off with nothing found is only a note beside the call's result.
 
 A file whose text cannot be taken out while it is still being written (a PDF an application is
 saving) is held, not reported: it is looked at again at each later call, and reported only once it
@@ -221,9 +222,14 @@ def main() -> int:
     # when the call began is read (and the session's stamp moved) only by a check that has files to look at
     began = functools.cache(lambda: call_changes.call_began(event, session))
     # the search's result first: its marks are kept even if looking at the files fails
-    reasons = narrowed_after.reasons(event, session) + handed_reasons(began) + area_after.reasons(event, session, began)
+    reasons = narrowed_after.reasons(event, session) + handed_reasons(began)
+    refused, notes = area_after.reasons(event, session, began)
+    reasons += refused
     if reasons:
-        print(json.dumps({"decision": "block", "reason": "\n\n".join(reasons)}, ensure_ascii=False))
+        print(json.dumps({"decision": "block", "reason": "\n\n".join(reasons + notes)}, ensure_ascii=False))
+    elif notes:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": event.get("hook_event_name", "PostToolUse"),
+                                                 "additionalContext": "\n\n".join(notes)}}, ensure_ascii=False))
     return 0
 
 
