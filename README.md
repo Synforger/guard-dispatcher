@@ -1055,6 +1055,30 @@ step earlier, before each tool call, from the same `areas.txt`:
   (`guard.localHooks` / `guard.hookOwners`, set or given to one call with `git -c`), clearing the marks, creating the off switch, removing
   the installed hooks, or sending from a repository the git hooks do not reach. Each passes on
   the operator's yes (see *A change the operator approves* below), but clearing the marks.
+  One of these passes without it: a git config of the command's own (`GIT_CONFIG_GLOBAL`,
+  `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_NOSYSTEM`; the other `GIT_CONFIG_…` variables stay refused),
+  as a test sets one to keep the machine's hooks out of its throwaway repository, where every git
+  of the command, or of the shell script it runs, stays in what it makes in a new folder
+  (`mktemp -d`):
+  - each call runs in a repository the command made there with `git init`, `git clone` or
+    `git worktree add` (a new folder it makes none in is not enough: git goes up from it), and so
+    do `-C`, `--git-dir`, `--work-tree`, `GIT_DIR` and `GIT_WORK_TREE`;
+  - every address (what a clone is taken from, where a push, fetch, pull or `ls-remote` goes, the
+    URL given to `git remote add` / `set-url`) is a path in a new folder, and a remote called by
+    its name is one the command set;
+  - the config file named is `/dev/null` or lies in a new folder, and the command neither sets
+    (`git config`, `git -c`) any key but those of `user`, `commit`, `tag`, `advice`, `gc` and
+    `protocol` and `init.defaultBranch` (not `init.templateDir`, which brings in hooks) nor writes `insteadOf`, `pushurl` or a `[url]`, `[include]` or `[remote]`
+    section;
+  - it sends nothing through `gh`, and no loop or builtin (`for`, `read`, `printf -v`) sets a
+    name that holds a new folder or one of git's variables of places.
+
+  A subcommand or an option the guard does not know for this (`git submodule`, `--receive-pack`,
+  `"$@"` in a function that wraps git) counts as going outside. The refusal names the first thing
+  that did (`new_repositories.py`). Not seen: the git that a program other than a shell runs, or a
+  script the guard cannot read, what `cp` or another program puts into a new folder, and what a
+  config file the command writes itself runs (`core.fsmonitor`, `filter.*`, `diff.external`): its
+  text is read for the words above alone.
   Clearing the marks, creating the off switch and removing the hooks are read one command at a
   time, a command line handed on (`eval`, a shell's `-c` string, a heredoc fed to a shell) as
   commands of its own; the text of a heredoc fed to anything else is none.
@@ -1124,6 +1148,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   environment (`$HOME`) written out. A folder still only known as the command runs
   (`cd $W` with `W` set elsewhere, `git -C "$(…)"`) is refused, with the reason asking for the
   folder written out: the guard cannot tell which repository's hooks and areas the send meets.
+  A variable set to a folder `mktemp -d` makes (`T="$(mktemp -d)"`, and the same folder spelled
+  with its links followed, `T="$(cd -P "$(mktemp -d)" && pwd)"`) is known as that new folder, and a
+  commit there is judged where it lies. A push from it is refused as one from a folder not known,
+  since where it goes is not told, but for a command with a git config of its own whose every git
+  stays in what it makes (above): that push stays on this machine.
   A literal the command gives a variable before a script it runs (`BASE=/a/b bash run.sh`) is
   known inside the script, unless the script may change it: the name stands anywhere but inside
   an expansion (`$BASE`, `${BASE:-…}`) or among the words `echo` prints, the script runs other code
@@ -1171,12 +1200,15 @@ step earlier, before each tool call, from the same `areas.txt`:
   A folder of an area the session may not read, inside an area it reads, is never looked at,
   and none of its files is named. A call with no such code and no such path leaves no mark and costs
   nothing after it: no folder is walked. The whole look, the walk of the places and the scan of what
-  it found, takes at most four seconds (the walk two of them); a call that wrote more files than the
-  scan holds in that time is told how many files were looked at, how many of the files that changed
-  were held to the list, where the rest is, and that the rest were not looked at, rather than that it
-  was clean. Where nothing found in what was looked at holds a word of the list, this is a note
-  beside the call's result (`additionalContext`), not an error; a word found is an error, cut off or
-  not. The scan takes the files in this order:
+  it found, takes at most four seconds (the walk two of them). A call that may write into more than
+  one area's folders has the places of each walked for up to two seconds of their own, so that one
+  large folder does not leave the next unwalked, and each walk after the first adds the time it takes
+  to the four seconds (a call into three areas: eight seconds at most). The agents' own folders are
+  not walked. A call that wrote more files than the scan holds in that time is told how many files
+  were looked at, how many of the files that changed were held to the list, where the rest is, and
+  that the rest were not looked at, rather than that it was clean. Where nothing found in what was
+  looked at holds a word of the list, this is a note beside the call's result (`additionalContext`),
+  not an error; a word found is an error, cut off or not. The scan takes the files in this order:
   those the command names as written, then the rest of the files the call changed, the newest first,
   then those an earlier look of the session did not reach. A walk that was cut off is told once to a
   session for the same places; a scan that was cut off before the call's own files were all held is
@@ -2410,7 +2442,8 @@ agent-hooks/        entry points an AI agent calls before each tool:
                     closed_files.py, the files closed to every session,
                     local_doors.py, the endpoints of this machine given to
                     someone, order.py, the operator's order for a send, push_options.py,
-                    how a `git push` is read for a force, peers.py,
+                    how a `git push` is read for a force, new_repositories.py, whether a
+                    command's git stays in the repositories it makes, peers.py,
                     another session as a destination, and children/, the
                     register of a session's children and what each may do);
                     claude-code/programs/, the table of what each program does

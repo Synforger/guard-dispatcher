@@ -80,23 +80,23 @@ def changed_files_within(places: list[tuple[Path, bool]], since: float, *, hidde
     for folder, deep in _outermost(places):
         if _barred(folder, barred):
             continue
-        for here, dirs, files in os.walk(folder):
-            dirs[:] = [d for d in dirs if deep and d != REPOSITORY_STORE and (hidden or not d.startswith("."))
-                       and os.path.join(here, d) not in barred]
-            for name in files:
+        # the folders still to look into, the next one last: a folder's own files come before what is under it
+        waiting = [str(folder)]
+        while waiting:
+            files, folders = _listed(waiting.pop(), hidden=hidden)
+            for entry in files:
                 if deadline is not None and time.monotonic() > deadline:
                     return found, False
-                if name.startswith(".") and not hidden:
-                    continue
                 if tally is not None:
                     tally.files += 1
-                path = Path(here) / name
                 try:
-                    stat = path.stat()
+                    stat = entry.stat()
                 except OSError:
                     continue
                 if stamp(stat) / 1e9 >= since:
-                    found.append((path, stamp(stat)))
+                    found.append((Path(entry.path), stamp(stat)))
+            if deep:
+                waiting += [path for path in reversed(folders) if path not in barred]
     return found, True
 
 
@@ -117,6 +117,33 @@ def call_began(event: dict, session: str) -> float:
     except OSError:
         pass
     return began
+
+
+def _listed(folder: str, *, hidden: bool) -> tuple[list[os.DirEntry[str]], list[str]]:
+    """(the files in the folder, the folders in it to look into); hidden ones are left out unless
+    `hidden`, and a repository's own store always. A link to a folder is in neither: it is not
+    followed. A folder that cannot be listed holds nothing.
+
+    The entries of `os.scandir` are used as they are: building a path object for every file of a large
+    folder takes as long as looking at it."""
+    files: list[os.DirEntry[str]] = []
+    folders: list[str] = []
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if entry.name.startswith(".") and not hidden:
+                    continue
+                try:
+                    is_folder = entry.is_dir()
+                except OSError:
+                    is_folder = False
+                if not is_folder:
+                    files.append(entry)
+                elif entry.name != REPOSITORY_STORE and not entry.is_symlink():
+                    folders.append(entry.path)
+    except OSError:
+        pass
+    return files, folders
 
 
 def _barred(folder: Path, barred: set[str]) -> bool:
