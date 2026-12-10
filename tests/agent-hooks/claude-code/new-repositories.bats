@@ -186,6 +186,20 @@ SH
         "${OWN}"'; git -C "$T" commit -m x'
 }
 
+@test "new repositories: a folder of mktemp made where the command stands is no new folder, though a repository is made in it" {
+    every_one switched_off \
+        'T="$(mktemp -d x.XXXXXX)"; export GIT_CONFIG_GLOBAL=/dev/null; git init -q "$T"; git -C "$T" commit -m x' \
+        'T="$(mktemp -d ./x.XXXXXX)"; export GIT_CONFIG_GLOBAL=/dev/null; git init -q "$T/r"; git -C "$T/r" commit -m x' \
+        "${OWN}"'; U="$(mktemp -d x.XXXXXX)"; git init -q "$U"; git -C "$U" commit -m x'
+}
+
+@test "new repositories: a folder of mktemp made where the command stands in a new folder is new too, as is one under TMPDIR" {
+    every_one passed \
+        "${OWN}"'; cd "$T" && U="$(mktemp -d x.XXXXXX)" && git init -q "$U" && git -C "$U" commit -q --allow-empty -m x' \
+        "${OWN}"'; U="$(mktemp -d -t x)"; git init -q "$U"; git -C "$U" commit -q --allow-empty -m x' \
+        "${OWN}"'; U="$(mktemp -dt x)"; git init -q "$U"; git -C "$U" commit -q --allow-empty -m x'
+}
+
 @test "new repositories: a push to a URL or to a repository that was there is refused" {
     every_one denied \
         "${MADE}"'; git -C "$T/r" push git@github.com:o/tool.git HEAD' \

@@ -1802,7 +1802,23 @@ def code_flags(tool: str) -> frozenset[str]:
     return registry.words_of(name, "code", "option", interpreter=True)
 
 
-def code_paths(code: str, cwd: str, *, relative: bool = True, known_writes: str = "") -> list[str]:
+def home_pieces(text: str) -> list[str]:
+    """The paths under the home folder that the runs of path pieces inside `text` may name: those
+    whose folder is there."""
+    return [path for m in PATH_PIECES.finditer(text)
+            if (path := os.path.join(str(Path.home()), m.group(1)))
+            and path_checks.is_dir(Path(path).parent, untold=True)]
+
+
+def printed_only_pieces(code: str) -> set[str]:
+    """The home_pieces of Python code that stand only inside text it prints."""
+    def pieces(source: str) -> set[str]:
+        return {path for text, _ in literals(source) for path in home_pieces(text)}
+    return pieces(code) - pieces(code_writes.python.without_printed_text(code))
+
+
+def code_paths(code: str, cwd: str, *, relative: bool = True, known_writes: str = "",
+               printed_paths: bool = True) -> list[str]:
     """Every path inline code names (literals): an absolute or home path that stands by itself
     (standing), and, unless `relative` is False, a whole string that reads as a relative path (one
     word that holds a `/`, ends in an extension, or names something that exists in the command's
@@ -1811,16 +1827,17 @@ def code_paths(code: str, cwd: str, *, relative: bool = True, known_writes: str 
     of the command's folder. A string with no name in it (`/`, `./`) names no file.
 
     `known_writes` is more source, the names a call known to write is handed as they stand: its
-    relative names count even where `relative` is False. A path named more than once is listed once."""
+    relative names count even where `relative` is False. A path named more than once is listed once.
+    With `printed_paths` False, a path pieced out of a sentence that Python code only prints is left
+    out (printed_only_pieces)."""
     found = []
     for source, counts_relative in ((code, relative), (known_writes, True)):
         hinted = bool(HOME_HINT.search(source))
+        printed = printed_only_pieces(source) if hinted and not printed_paths else set()
         for text, whole in literals(source):
             found += [path for path in standing(text) if path.strip("/.")]
             if hinted:
-                found += [path for m in PATH_PIECES.finditer(text)
-                          if (path := os.path.join(str(Path.home()), m.group(1)))
-                          and path_checks.is_dir(Path(path).parent, untold=True)]
+                found += [path for path in home_pieces(text) if path not in printed]
             if not counts_relative or not whole or text.startswith("/") or "://" in text or not text.strip("/.") \
                     or not CODE_WORD.fullmatch(text):
                 continue
@@ -2138,7 +2155,7 @@ def only_reads_tmpdir(command: str) -> bool:
 
 @functools.lru_cache(maxsize=None)
 def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code: bool = True,
-                       fresh_temporary: bool = False,
+                       fresh_temporary: bool = False, printed_paths: bool = True,
                        ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """(paths a Bash command names as a place it writes, paths it names as removed, the orders that
     replace, empty or fill a folder: see FolderOrder).
@@ -2157,7 +2174,8 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     written into the command; with `deployed_code` False, one of the guard's own programs as its
     deployment placed it (deployed_program) is not read. With `fresh_temporary`, a variable set to
     `$(mktemp ...)` names a new file or folder where mktemp makes it, unless the code read names TMPDIR
-    (which may move that place); otherwise its value is not known. A heredoc's body fed to anything else is not
+    (which may move that place); otherwise its value is not known. `printed_paths` is handed to
+    code_paths for the code read. A heredoc's body fed to anything else is not
     read (it is text, not commands).
 
     A relative name is a file of the folder the command stands in when it reaches that word: `cd`,
@@ -2206,7 +2224,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
             if depth >= NESTED:
                 return
             inner = named_with_folders(code, base, depth + 1, deployed_code=deployed_code,
-                                       fresh_temporary=fresh_temporary)
+                                       fresh_temporary=fresh_temporary, printed_paths=printed_paths)
             found[0].extend(inner[0])
             found[1].extend(inner[1])
             found[2].extend(inner[2])
@@ -2214,13 +2232,14 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
             is_python = tool.startswith("python")
             parts = code_writes.python.written_code(code) if is_python else code
             known = code_writes.python.written_code(code, known_writes_only=True) if from_file and is_python else ""
-            for path in code_paths(parts, base, relative=not from_file, known_writes=known):
+            for path in code_paths(parts, base, relative=not from_file, known_writes=known,
+                                   printed_paths=printed_paths or not is_python):
                 written.append((path, base))
                 # code that only looks the config folders up (`glob(home / ".claude*")`) changes none of them
                 folder_orders.append((path, base, RECORDS))
             for line in code_command_lines(tool, code) if depth < NESTED else []:
                 inner = named_with_folders(line, base, depth + 1, deployed_code=deployed_code,
-                                           fresh_temporary=fresh_temporary)
+                                           fresh_temporary=fresh_temporary, printed_paths=printed_paths)
                 found[0].extend(inner[0])
                 found[1].extend(inner[1])
                 found[2].extend(inner[2])
@@ -2717,7 +2736,7 @@ def holds_transcripts(path: Path, reach: str) -> bool:
 def script_argument_orders(command: str, cwd: str, transcript: str | None, marks: set[str] | None = None,
                            depth: int = 0, *, refuses: Callable[[Path], bool] | None = None,
                            deployed_code: bool = True, plain_guesses: bool = True, fresh_temporary: bool = False,
-                           ) -> tuple[list[Path], list[FolderOrder]]:
+                           printed_paths: bool = True) -> tuple[list[Path], list[FolderOrder]]:
     """(the paths, the orders on a folder) a file of code the command runs writes where its arguments say,
     when one of the words handed to it names what the agent may not write: a thing `kept` judges, or
     the folder of transcripts or one in it (`holds_transcripts`). A script that takes the path from its
@@ -2730,7 +2749,7 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
     may not write. With `deployed_code` False, one of the guard's own programs as its deployment placed
     it (deployed_program) is not read; with `plain_guesses` False, the guess that a script writes every
     word takes only a word that holds a `/` or names something there now, not a number or an option;
-    `fresh_temporary` is handed to named_with_folders."""
+    `fresh_temporary` and `printed_paths` are handed to named_with_folders."""
     paths: list[Path] = []
     orders: list[FolderOrder] = []
 
@@ -2766,27 +2785,29 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
             wrote = False
             for text in texts:
                 written, removed, folders = named_with_folders(text, here, deployed_code=deployed_code,
-                                                               fresh_temporary=fresh_temporary)
+                                                               fresh_temporary=fresh_temporary,
+                                                               printed_paths=printed_paths)
                 paths += [*written, *removed]
                 orders += folders
                 wrote = wrote or bool(written or removed or folders)
                 if depth < NESTED:
                     inner_paths, inner_orders = script_argument_orders(
                         text, here, transcript, marks, depth + 1, refuses=refuses, deployed_code=deployed_code,
-                        plain_guesses=plain_guesses, fresh_temporary=fresh_temporary)
+                        plain_guesses=plain_guesses, fresh_temporary=fresh_temporary, printed_paths=printed_paths)
                     paths += inner_paths
                     orders += inner_orders
             if unreadable and wrote:
                 writes_all(words, here)
         elif source.program.startswith("python"):
             parts = calls.arguments.python_written(source)
-            for name in code_paths(parts, here):
+            for name in code_paths(parts, here, printed_paths=printed_paths):
                 resolved, written = spelled(name, here)
                 paths.append(resolved)
                 orders.append(FolderOrder(resolved, written, RECORDS))
             for line in calls.arguments.python_runs(source):
                 written, removed, folders = named_with_folders(line, here, deployed_code=deployed_code,
-                                                               fresh_temporary=fresh_temporary)
+                                                               fresh_temporary=fresh_temporary,
+                                                               printed_paths=printed_paths)
                 paths += [*written, *removed]
                 orders += folders
         elif calls.arguments.writes_where_told(source):
@@ -3464,10 +3485,11 @@ RESOLVED_MKTEMP = re.compile(r"""\$\(\s*cd(?:\s+-P)?(?:\s+--)?\s+("?)\$\(\s*(mkt
 
 def plain_mktemp(command: str) -> str:
     """The command with each RESOLVED_MKTEMP of a new folder (`mktemp -d`) written as `$(mktemp -d)`,
-    which names the same folder."""
+    which names the same folder. One made where the command stands is left as written: the full path
+    holds when the command moves, the name mktemp prints does not."""
     def plain(m: re.Match) -> str:
         made = f"$({m.group(2)})"
-        return made if fresh_folder(made) is not None else m.group(0)
+        return made if os.path.isabs(fresh_folder(made) or "") else m.group(0)
     return RESOLVED_MKTEMP.sub(plain, command)
 
 
@@ -3484,11 +3506,17 @@ def leaves_fresh_folder(path: str) -> bool:
     return ".." in names[at + 1:]
 
 
+#: A redirection among the words of a command (`2>/dev/null`), and one whose file is the word after it.
+REDIRECTION_WORD = re.compile(r"(?:\d*|&)[<>]")
+BARE_REDIRECTION = re.compile(r"(?:\d*|&)(?:>>?|<)")
+
+
 def fresh_folder(value: str, *, files_too: bool = False) -> str | None:
     """The folder a variable set to `$(mktemp -d ...)` names, as a path in the folder mktemp makes it in
-    (the template's folder, `-p`/`--tmpdir`, else `$TMPDIR`), or None when the value is not that. The
-    folder is new: no remote, nothing in it but what the command puts there. With `files_too`, the file
-    a `$(mktemp ...)` with no `-d` makes is named the same way."""
+    (mktemp_parent), or None when the value is not that. The folder is new: no remote, nothing in it but
+    what the command puts there. With `files_too`, the file a `$(mktemp ...)` with no `-d` makes is
+    named the same way. A path that is not absolute lies in the folder the command stands in, which may
+    be inside a repository that was there."""
     m = MKTEMP_WORD.fullmatch(value.strip())
     if not m:
         return None
@@ -3499,25 +3527,44 @@ def fresh_folder(value: str, *, files_too: bool = False) -> str | None:
     if not files_too and not {"-d", "--directory"} & set(words) \
             and not any(re.fullmatch(r"-[A-Za-z]*d[A-Za-z]*", w) for w in words):
         return None
-    parent = os.environ.get("TMPDIR") or "/tmp"
-    templates: list[str] = []
-    valued = False
-    for i, word in enumerate(words):
-        if valued:
-            valued = False
-            if words[i - 1] in ("-p", "--tmpdir"):
-                parent = word
-        elif word in ("-p", "--tmpdir", "-t"):
-            valued = True
-        elif word.startswith("--tmpdir="):
-            parent = word.split("=", 1)[1]
-        elif not word.startswith("-"):
-            templates.append(word)
-    if templates and "/" in templates[-1]:
-        parent = os.path.dirname(templates[-1])
+    parent = mktemp_parent(words)
     if UNKNOWN.search(parent):
         return None
     return str(Path(os.path.expanduser(parent)) / FRESH_FOLDER_NAME)
+
+
+def mktemp_parent(words: list[str]) -> str:
+    """The folder `mktemp` makes its file or folder in, given the words after it: the folder of a
+    template that holds a `/`; else the one `-p` or `--tmpdir=` names; else `$TMPDIR` with `-t`, a bare
+    `--tmpdir` or no template; else the folder the command stands in (an empty string). Short options
+    may be written together (`-dt`, `-dp <folder>`)."""
+    named = template = ""
+    in_tmpdir = False
+    rest = iter(words)
+    for word in rest:
+        if word in ("|", "||", "&", "&&", ";"):
+            break
+        if REDIRECTION_WORD.match(word):
+            if BARE_REDIRECTION.fullmatch(word):
+                next(rest, None)
+        elif word.startswith("--tmpdir"):
+            named = word.partition("=")[2]
+            in_tmpdir = True
+        elif word.startswith("-") and not word.startswith("--"):
+            for at, letter in enumerate(word[1:], 1):
+                if letter == "p":
+                    named = word[at + 1:] or next(rest, "")
+                    break
+                in_tmpdir = in_tmpdir or letter == "t"
+        elif not word.startswith("-"):
+            template = word
+    if "/" in template:
+        return os.path.dirname(template)
+    if named:
+        return named
+    if in_tmpdir or not template:
+        return os.environ.get("TMPDIR") or "/tmp"
+    return ""
 
 
 @functools.lru_cache(maxsize=None)
@@ -3618,7 +3665,10 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                 folder = fresh_folder(value)
                 if folder is not None and name not in once_unknown and name not in values:
                     values[name] = folder
-                    fresh.update({folder, str(real(folder))})
+                    # One made where the command stands may lie in a repository that was there, and git
+                    # goes up into it: it is new only where the command stands in a new folder.
+                    if os.path.isabs(folder):
+                        fresh.update({folder, str(real(folder))})
                 elif UNKNOWN.search(value):
                     values.pop(name, None)
                     once_unknown.add(name)
@@ -4296,6 +4346,34 @@ def runs_unread_code(command: str, cwd: str, depth: int = 0) -> bool:
     return False
 
 
+#: A variable given what mktemp prints (group 1: its name).
+MKTEMP_ASSIGNED = re.compile(r"""\b([A-Za-z_]\w*)=["']?(?:\$\(|`)\s*mktemp\b""")
+#: Where a command that fills the variables it is named starts: `read`, and its kind.
+FILLS_NAMED = (r"""(?:^|[;&|({]|\b(?:while|until|if|then|do|else)\b)[ \t]*(?:IFS=(?:'[^']*'|"[^"]*"|[^\s'"]*)[ \t]+)?"""
+               r"""(?:read|mapfile|readarray|getopts|printf[ \t]+-v)\b[^;&|<\n#]*?""")
+
+
+def refills_temporary(code: str) -> bool:
+    """Whether shell code gives a variable what mktemp prints, or a name under it (`f="$T/x"`), and also
+    fills that variable another way (`read T`, `for T in`, `T+=`): what it holds where it is used is
+    then not told."""
+    names = set(MKTEMP_ASSIGNED.findall(code))
+    for name in list(names):
+        names.update(re.findall(rf"""\b([A-Za-z_]\w*)=["']?\$\{{?{name}\b""", code))
+    if not names:
+        return False
+    one = rf"(?<![\w$])(?:{'|'.join(sorted(names))})(?!\w)"
+    return bool(re.search(rf"{FILLS_NAMED}(?<=[ \t]){one}|\b(?:for|select)[ \t]+{one}|{one}\+=", code, re.M))
+
+
+def holding_fresh(target: Path) -> Path:
+    """Where to look for what is written at `target`: for a path through the name fresh_folder gives
+    what mktemp makes, the folder that holds it, since the name it will have is not known."""
+    if FRESH_FOLDER_NAME not in target.parts:
+        return target
+    return Path(*target.parts[:target.parts.index(FRESH_FOLDER_NAME)])
+
+
 def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]:
     """The folders of areas that keep a word list of their own that this command may write text into,
     for the check after the call (area_after): what code writes is made when it runs, and what a copy
@@ -4307,18 +4385,29 @@ def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]
     its notes, is none of them. Where code is run, the folder of a file it names is looked at in full:
     the code may write below it; for a copy only the folder it names. A folder of an area the session
     may not read, inside one it reads, is not looked at (`skips`): what changes there is not named to
-    a session that may not read it."""
+    a session that may not read it.
+
+    This reading only says where to look and refuses nothing, so it takes three things for what they
+    are, which the readings before a call do not: a variable set to `$(mktemp ...)` names a new
+    temporary place (`2> "$errors"` is no file of the folder the command stands in; not where the line
+    or a script it runs names TMPDIR or fills such a variable another way), a path inside a sentence
+    Python code prints is no place it writes, and a number or an option handed to a script whose use
+    of its words cannot be read (`306`, `--squash`) is no file it writes (script_argument_orders
+    without `plain_guesses`)."""
     ran = ran_scripts_with_arguments(command, cwd)
     run_codes = {source.text for source, _ in ran}
+    fresh = not re.search(r"\bTMPDIR\b", command) \
+        and not any(refills_temporary(text) for text in [command, *run_codes])
     inline = [(program, code) for program, code, _ in handed_code(command, cwd) if code not in run_codes]
     unread = runs_unread_code(command, cwd)
     runs_code = bool(ran or inline or unread)
     lists = guard_places.words_folder()
     agents = guard_places.agents_folder()
     # what the code writes where the words handed to it say is a target too (`python3 fix.py <path>`)
-    said = script_argument_orders(command, cwd, None, refuses=lambda path: bool(area_word_lists([path], areas)))[0] \
-        if ran else []
-    targets = [target for target in [*write_targets(command, cwd), *said]
+    said = script_argument_orders(command, cwd, None, refuses=lambda path: bool(area_word_lists([path], areas)),
+                                  fresh_temporary=fresh, printed_paths=False, plain_guesses=False)[0] if ran else []
+    written = named_with_folders(command, cwd, fresh_temporary=fresh, printed_paths=False)[0]
+    targets = [target for target in map(holding_fresh, [*written, *said])
                if agents is None or not (target == agents or agents in target.parents)]
     unknown = unread \
         or any(not SHELL_CODE.fullmatch(source.program) and (

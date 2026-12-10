@@ -112,7 +112,7 @@ with_client() {
 # before <command> [call id] — the entry guard on a Bash call, before it runs (in the session SESSION, s1 if unset).
 before() {
     local event
-    event="$(jq -n --arg c "$1" --arg d "${TOOL}" --arg id "${2:-toolu_1}" --arg s "${SESSION:-s1}" \
+    event="$(jq -n --arg c "$1" --arg d "${CWD:-${TOOL}}" --arg id "${2:-toolu_1}" --arg s "${SESSION:-s1}" \
         '{session_id: $s, tool_name: "Bash", tool_input: {command: $c}, cwd: $d,
           tool_use_id: $id, hook_event_name: "PreToolUse"}')"
     run python3 "${HOOK}" <<< "${event}"
@@ -130,6 +130,15 @@ ran() { (cd "${TOOL}" && eval "$1"); }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
 reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* ]]; }
+# noted — told beside the call's result, and not as an error.
+noted() {
+    [ "${status}" -eq 0 ] && [[ "${output}" == *'"hookEventName": "PostToolUse", "additionalContext"'* ]] \
+        && [[ "${output}" != *'"decision"'* ]]
+}
+# marked <call id> — whether the entry guard left a mark for the call; unmarked <call id> — that it left none.
+# (A `! marked` that fails stops a test only as its last line.)
+marked() { [ -e "${H}/state/area-writes/marks/s1_$1" ]; }
+unmarked() { [ ! -e "${H}/state/area-writes/marks/s1_$1" ]; }
 
 @test "after-call: a script that builds a file in the area's folder from notes with a word of its list is reported" {
     command="python3 build.py ${H}/org/team/settings.txt notes-dirty.txt"
@@ -273,14 +282,18 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
     [[ "${output}" != *"elsewhere.txt"* ]]
 }
 
-@test "after-call: a look that runs out of time is cut off and said so, not called clean" {
+@test "after-call: a look that runs out of time with nothing found is a note that says what was not looked at, not an error" {
     command="python3 build.py ${H}/org/team/settings.txt notes-clean.txt"
     before "${command}"
     ran "${command}"
     GUARD_AREA_WALK_LIMIT_S=0 after
-    reported
+    noted
     [[ "${output}" == *"cut off"* ]]
     [[ "${output}" == *"company.txt"* ]]
+    [[ "${output}" == *"Files looked at: 0; of the 0 files that changed there 0 were held"* ]]
+    [[ "${output}" == *"the rest were not looked at"* ]]
+    [[ "${output}" == *"Not looked at in full:\n  ${H}/org/team"* ]]
+    [[ "${output}" == *"a note, not a finding"* ]]
     [[ "${output}" != *"${SENTINEL}"* ]]
     # with time enough the same call is clean
     before "${command}" toolu_2
@@ -458,12 +471,14 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
     start="$(now_ms)"
     GUARD_AREA_CHECK_LIMIT_S=1 after toolu_1 3000
     end="$(now_ms)"
-    reported
+    noted
     # without a limit the same look takes some nine seconds
     [ "$((end - start))" -lt 4000 ]
     [[ "${output}" =~ of\ the\ 2000\ files\ that\ changed\ there\ ([0-9]+)\ were\ held ]]
     [ "${BASH_REMATCH[1]}" -gt 0 ] && [ "${BASH_REMATCH[1]}" -lt 2000 ]
     [[ "${output}" == *"the rest were not looked at"* ]]
+    [[ "${output}" == *"Files looked at: 2000;"* ]]
+    [[ "${output}" == *"Not looked at in full:\n  ${H}/org/team/gen/d"* ]]
     [[ "${output}" != *"${SENTINEL}"* ]]
 }
 
@@ -474,7 +489,7 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
         ran "${command}"
         GUARD_AREA_WALK_LIMIT_S=0 after "${id}"
         if [ "${id}" = toolu_1 ]; then
-            reported
+            noted
             [[ "${output}" == *"cut off"* ]]
         else
             passed
@@ -485,12 +500,12 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
     mkdir -p "${H}/org/team/other"
     ran "python3 build.py ${H}/org/team/other/settings.txt notes-clean.txt"
     GUARD_AREA_WALK_LIMIT_S=0 after toolu_4
-    reported
+    noted
     [[ "${output}" == *"cut off"* ]]
     SESSION=s2 before "${command}" toolu_5
     ran "${command}"
     SESSION=s2 GUARD_AREA_WALK_LIMIT_S=0 after toolu_5
-    reported
+    noted
     [[ "${output}" == *"cut off"* ]]
     # a word found in a look that is not cut off is told, with no cut-off in it, whatever was told before
     command="python3 build.py ${H}/org/team/settings.txt notes-dirty.txt"
@@ -507,7 +522,9 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
     before "${command}"
     ran "${command}"
     GUARD_AREA_CHECK_LIMIT_S=1 after
+    # a word was found, so the call is held to it, cut off or not
     reported
+    [[ "${output}" != *"additionalContext"* ]]
     [[ "${output}" == *"gen/settings.txt"* ]]
     [[ "${output}" == *"the rest were not looked at"* ]]
     [[ "${output}" != *"${SENTINEL}"* ]]
@@ -519,7 +536,7 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
         before "${command}" "${id}"
         ran "${command}"
         GUARD_AREA_CHECK_LIMIT_S=1 after "${id}"
-        reported
+        noted
         [[ "${output}" =~ of\ the\ ([0-9]+)\ files\ that\ changed\ there\ ([0-9]+)\ were\ held ]]
         [ "${BASH_REMATCH[2]}" -lt "${BASH_REMATCH[1]}" ]
         [[ "${output}" == *"the rest were not looked at"* ]]
@@ -532,7 +549,7 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
     # the oldest file of the call, which the newest-first scan reaches last
     ran "printf 'x %s\n' '${SENTINEL}' > ${H}/org/team/gen/left-behind.txt; ${command}"
     GUARD_AREA_CHECK_LIMIT_S=1 after toolu_1
-    reported
+    noted
     [[ "${output}" == *"the rest were not looked at"* ]]
     [[ "${output}" != *"left-behind.txt"* ]]
     # the next call writes one file, and has time to look at all that was left
@@ -555,7 +572,7 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
     before "${command}" toolu_1
     ran "${command}"
     GUARD_AREA_CHECK_LIMIT_S=1 after toolu_1
-    reported
+    noted
     [[ "${output}" == *"the rest were not looked at"* ]]
     # a later call writes one clean file, held first; the time left does not reach all that was left
     sleep 1
@@ -572,7 +589,7 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
     # the oldest file of the call, which the newest-first scan reaches last
     ran "printf 'x %s\n' '${SENTINEL}' > ${H}/org/team/gen/left-behind.txt; ${command}"
     GUARD_AREA_CHECK_LIMIT_S=1 after toolu_1
-    reported
+    noted
     [[ "${output}" != *"left-behind.txt"* ]]
     # another hand moves its change time, and the next call writes into another folder of the area
     chmod 600 "${H}/org/team/gen/left-behind.txt"
@@ -583,4 +600,141 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
     GUARD_AREA_CHECK_LIMIT_S=120 after toolu_2 300
     reported
     [[ "${output}" == *"gen/left-behind.txt"* ]]
+}
+
+# A script that speaks of the home folder and hands a method on, so the guard reads all of its code, with
+# a sentence that names a path piece in a folder of the area.
+tells() {
+    cat > "${TOOL}/tell.py" <<PY
+import os
+
+
+class Stick:
+    def bound(self):
+        return 0
+
+
+order = sorted([Stick()], key=Stick.bound)
+home = os.path.expanduser("~")
+$1
+PY
+    mkdir -p "${H}/org/team"
+}
+
+@test "after-call: a path inside a sentence Python code prints is no place it writes, though all of its code is read" {
+    for line in 'print(f"no ledger under {home}: see org/team/ledger.toml.example")' \
+                'import sys; print("see org/team/ledger.toml.example", file=sys.stderr)' \
+                'import sys; sys.stderr.write("see org/team/ledger.toml.example\\n")' \
+                'import sys; sys.exit("see org/team/ledger.toml.example")'; do
+        tells "${line}"
+        before "python3 tell.py"
+        passed
+        unmarked toolu_1
+    done
+}
+
+@test "after-call: the same sentence kept, handed to a call, or printed beside a use of it still marks the folder" {
+    local n=0
+    for line in 'message = "see org/team/ledger.toml.example"' \
+                'print(os.path.join(home, "see org/team/ledger.toml.example"))' \
+                'print("see org/team/ledger.toml.example"); target = "org/team/ledger.toml.example"' \
+                'with open("notes.txt", "w") as f: print("see org/team/ledger.toml.example", file=f)'; do
+        n=$((n + 1))
+        tells "${line}"
+        before "python3 tell.py" "toolu_${n}"
+        passed
+        marked "toolu_${n}"
+    done
+}
+
+@test "after-call: a redirection to a file mktemp made does not have the folder the command stands in walked" {
+    cat > "${TOOL}/checks.sh" <<'SH'
+# read what the checks say, for each file
+checks_err="$(mktemp)"
+while read -r line; do echo "${line} ${checks_err}"; done < /dev/null
+trap 'rm -f "${checks_err}"' EXIT
+verdict="$(ls 2>"${checks_err}" | cat)"
+SH
+    local n=0
+    for command in 'E="$(mktemp)"; ls 2>"$E"' 'E=$(mktemp); ls > "${E}"' 'D="$(mktemp -d)"; ls > "$D/list"' \
+                   'E="$(mktemp -t x)"; ls > "$E"' 'D="$(mktemp -dt x)"; ls > "$D/list"' \
+                   'E="$(mktemp --tmpdir x.XXXXXX)"; ls > "$E"' 'E="$(mktemp --tmpdir=/tmp x.XXXXXX)"; ls > "$E"' \
+                   'D="$(mktemp -dp /tmp x.XXXXXX)"; ls > "$D/list"' 'E="$(mktemp -p /tmp)"; ls > "$E"' \
+                   'E="$(mktemp 2>/dev/null)"; ls > "$E"' "bash ${TOOL}/checks.sh"; do
+        n=$((n + 1))
+        CWD="${H}/org/team" before "${command}" "toolu_${n}"
+        passed
+        unmarked "toolu_${n}"
+    done
+}
+
+@test "after-call: a redirection to a variable the guard cannot read still has the folder the command stands in walked" {
+    local n=0
+    for command in 'ls 2>"$E"' 'E="$(date +%s)"; ls > "$E"' 'E="$(mktemp)"; E="$(date +%s)"; ls > "$E"' \
+                   'TMPDIR=.; E="$(mktemp)"; ls > "$E"' 'E="$(mktemp ./XXXXXX)"; ls > "$E"' \
+                   'E="$(mktemp)"; read -r E < names; ls > "$E"' 'E="$(mktemp)"; while IFS= read -r E; do ls > "$E"; done < names' \
+                   'E="$(mktemp)"; for E in a b; do ls > "$E"; done' 'E="$(mktemp)"; E+=.log; ls > "$E"' \
+                   'D="$(mktemp -d)"; f="$D/x"; read f < names; ls > "$f"'; do
+        n=$((n + 1))
+        CWD="${H}/org/team" before "${command}" "toolu_${n}"
+        passed
+        marked "toolu_${n}"
+    done
+}
+
+# A script that takes its words in a loop with `shift`, so the guard cannot read what it does with them,
+# and writes only a file mktemp made (a tool that lands a pull request by its number).
+takes_a_number() {
+    cat > "${TOOL}/land.sh" <<'SH'
+pr=""; how=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        [0-9]*) pr="$1" ;;
+        *) how="$1" ;;
+    esac
+    shift
+done
+checks_err="$(mktemp)"
+trap 'rm -f "${checks_err}"' EXIT
+verdict="$(ls "${pr}" 2>"${checks_err}" | cat)"
+SH
+}
+
+@test "after-call: a number and an option handed to a script the guard cannot follow are no files it writes where the command stands" {
+    takes_a_number
+    CWD="${H}/org/team" before "bash ${TOOL}/land.sh 12 --squash"
+    passed
+    unmarked toolu_1
+}
+
+@test "after-call: a word that holds a slash, or names something there, handed to such a script still has its folder walked" {
+    takes_a_number
+    mkdir -p "${H}/org/team/out"
+    touch "${H}/org/team/kept"
+    local n=0
+    for word in out/report.txt kept "--out=out/report.txt"; do
+        n=$((n + 1))
+        CWD="${H}/org/team" before "bash ${TOOL}/land.sh ${word}" "toolu_${n}"
+        passed
+        marked "toolu_${n}"
+    done
+}
+
+@test "after-call: what mktemp makes in the area, from a template with no slash or a folder named to it, is looked at" {
+    local n=0
+    for command in 'T=$(mktemp x.XXXXXX); cat '"${TOOL}"'/notes-dirty.txt > "$T"' \
+                   'T="$(mktemp -q x.XXXXXX)"; cat '"${TOOL}"'/notes-dirty.txt > "$T"' \
+                   'D="$(mktemp -d x.XXXXXX)"; cp '"${TOOL}"'/notes-dirty.txt "$D/notes.txt"' \
+                   'D="$(mktemp -d x.XXXXXX)"; cd "$D" && cat '"${TOOL}"'/notes-dirty.txt > notes.txt' \
+                   'D="$(mktemp -d -p '"${H}"'/org/team)"; cp '"${TOOL}"'/notes-dirty.txt "$D/notes.txt"' \
+                   'D="$(mktemp -d '"${H}"'/org/team/y.XXXXXX)"; cp '"${TOOL}"'/notes-dirty.txt "$D/notes.txt"'; do
+        n=$((n + 1))
+        CWD="${H}/org/team" before "${command}" "toolu_${n}"
+        passed
+        marked "toolu_${n}"
+        (cd "${H}/org/team" && eval "${command}")
+        after "toolu_${n}"
+        reported || { echo "not reported: ${command}: ${output}"; return 1; }
+        [[ "${output}" == *"${H}/org/team/"* ]]
+    done
 }
