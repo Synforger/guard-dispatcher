@@ -109,6 +109,7 @@ import json
 import os
 import re
 import shlex
+import string
 import sys
 import urllib.parse
 from collections.abc import Callable, Iterable, Iterator
@@ -863,7 +864,14 @@ def _string_pieces(pieces: list[str]) -> list[str]:
 def _alone(code: str, m: re.Match) -> bool:
     """Whether a string literal stands for a whole path: not one piece glued to another (`H + 'x'`,
     `base / 'x'`, `'%s/x' % H`), not a template filled in when the code runs (an f-string, `{}`)."""
-    prefix = re.search(r"[A-Za-z]*$", code[:m.start()]).group(0).lower()
+    # The letters just before the quote, those before a line end that stands there too. Walked back
+    # from the quote: a search from the start of the code, once for each string, takes tens of seconds
+    # on a file of a few thousand lines.
+    end = m.start() - (code[m.start() - 1:m.start()] == "\n")
+    start = end
+    while start and code[start - 1] in string.ascii_letters:
+        start -= 1
+    prefix = code[start:end].lower()
     body = next(g for g in (m.group(2), m.group(4), m.group(5)) if g is not None)
     if "f" in prefix or TEMPLATE.search(body):
         return False
@@ -1379,7 +1387,9 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
         yield from handed(program, body, str(real(cwd)))
 
 
-# How many of the files a glob matches are looked at (a pattern such as `/*/*/*` matches a disk).
+# How many of the files a glob matches are looked at: a few stars from the root match a whole disk.
+# No such pattern is spelled out in the guard's code: the comments of a file a command runs are read
+# too, so running the guard would then read everything under the root.
 GLOB_MATCHES = 64
 
 
