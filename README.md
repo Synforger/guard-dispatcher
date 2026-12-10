@@ -617,7 +617,14 @@ A path is compared in its composed spelling (Unicode NFC), whatever spelling the
 disk stores: Finder, downloads and synced drives often store a voiced kana or an
 accent decomposed (NFD), and macOS hands that spelling back from the working
 folder and a folder's listing. A line typed `client /srv/company/クライアント` holds
-the folder however its name is stored.
+the folder however its name is stored. Upper and lower case do not tell a path
+apart from an area's folder either, on any file system: `~/Org/memo.md` is inside
+the area whose line says `~/org`, as macOS opens the same file by both (where a
+file system tells them apart, a folder differing only in case counts too). What
+loosens goes by the letters as written: an `_exempt` or `_outside` line takes out
+only a path spelled as it is, a repository goes unasked whether it publishes
+outside only where its path is spelled as an area's line is, and a work folder
+(below) reaches an area only when spelled as that line.
 
 A place's own areas are the innermost ones holding it: those whose folder holding
 the place lies deepest. Two areas that each hold a folder of the other (a company

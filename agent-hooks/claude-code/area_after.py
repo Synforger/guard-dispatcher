@@ -45,6 +45,7 @@ import call_changes  # noqa: E402
 import guard_places  # noqa: E402
 from area_marks import (AreaMark, UNNAMED_CALL, cut_off_told, judged_before, keep_unlooked, remember,  # noqa: E402
                         remember_cut_off, take, take_unlooked)
+from path_forms import holds, holds_below  # noqa: E402
 
 ANON_SCAN = Path(__file__).resolve().parents[2] / "scanners/words/anon-scan.sh"
 # The names of the files one scan is given ride in an environment variable, which the system holds to
@@ -148,7 +149,7 @@ def _carried(session: str, mark: AreaMark, agents: Path | None) -> tuple[dict[Pa
             changed_ns = call_changes.change_ns(path.stat())
         except OSError:
             continue
-        if not any(skipped in path.parents for skipped in mark.skips) \
+        if not any(holds_below(skipped, path) for skipped in mark.skips) \
                 and not (agents is not None and agents in path.parents) and not judged_before(mark.area, path, changed_ns):
             carried[path] = changed_ns
             if kept_ns is None or kept_ns == changed_ns:
@@ -177,7 +178,7 @@ def _cut_off_notice(mark: AreaMark, name: str, *, walked: bool, seen_count: int,
         more = ", so there may be more changed files than these"
     # a place inside a folder the session may not read is not named
     places = [] if walked else [folder for folder, _ in mark.walks
-                                if not any(skipped == folder or skipped in folder.parents for skipped in mark.skips)]
+                                if not any(holds(skipped, folder) for skipped in mark.skips)]
     unlooked = list(dict.fromkeys(map(str, [*places, *sorted(path.parent for path in left)])))
     shown = unlooked[:SHOWN_FILES] + ([f"... and {len(unlooked) - SHOWN_FILES} more"]
                                       if len(unlooked) > SHOWN_FILES else [])
@@ -192,7 +193,7 @@ def _in_places(path: Path, mark: AreaMark) -> bool:
     """Whether the file is in one of the mark's places (under a folder looked at in full, or in a folder
     looked at for the files in it) and in no folder the session may not read."""
     return any(path.parent == folder or (deep and folder in path.parents) for folder, deep in mark.walks) \
-        and not any(skipped in path.parents for skipped in mark.skips)
+        and not any(holds_below(skipped, path) for skipped in mark.skips)
 
 
 def _scan(mark: AreaMark, files: list[Path], deadline: float) -> tuple[dict[Path, int], set[Path], set[Path]]:

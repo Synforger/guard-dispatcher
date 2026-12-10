@@ -328,6 +328,19 @@ unmarked() { [ ! -e "${H}/state/area-writes/marks/s1_$1" ]; }
     passed
 }
 
+@test "after-call: a client's folder whose line is spelled in another case than the disk is not looked at either" {
+    mkdir -p "${H}/org/clients/acme"
+    printf 'client ~/org/Clients/ACME\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    printf '%s\n' "${SENTINEL}" > "${H}/.config/anon-words/client.txt"
+    export GUARD_WORK_FOLDER="${H}/org"
+    export DEST="${H}/org/clients/acme/from-env.txt"
+    before "python3 build-from-env.py"
+    passed
+    ran "python3 build-from-env.py"
+    after
+    passed
+}
+
 @test "after-call: a file moved in with its old time, copied with it, or set back to it is reported" {
     printf 'prepared: %s\n' "${SENTINEL}" > "${TOOL}/prepared.txt"
     touch -t 202001010000 "${TOOL}/prepared.txt"
