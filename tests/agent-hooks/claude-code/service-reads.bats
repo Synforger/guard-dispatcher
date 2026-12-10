@@ -350,3 +350,77 @@ denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "d
     call "${DRIVE_READ}" '{"fileId": "sc1"}'
     denied
 }
+
+# company_slack — a Slack kept the way a company keeps one: every call the hub's, channels and lists
+# placed by their ids on the tools that take them, a tool that always reads one area named in full,
+# and the searches, which name no channel, placed in each area they may reach. The tab that plays it
+# may read every area, so its marks are exactly what a call read.
+company_slack() {
+    cat > "${GUARD_CONFIG_DIR}/areas/company/reads.txt" <<'LINES'
+mcp__*Slack*__*                                  hub
+mcp__*Slack*__slack_read_*                       company   channel_id=C*
+mcp__*Slack*__slack_read_*                       client    channel_id=C0CLIENTA
+mcp__*Slack*__slack_read_list*                   company   list_id=F0LIST
+mcp__claude_ai_Slack__slack_list_user_channels   company
+mcp__*Slack*__slack_search_public*               company
+mcp__*Slack*__slack_search_public*               client
+LINES
+    mkdir -p "${H}/everything"
+    printf 'company\nhub\nclient\n' > "${H}/everything/guard-reads.txt"
+    as "${H}/everything"
+}
+# reads <areas> <slack tool> <input json> — the call passes and reads exactly those areas.
+reads() {
+    READS_SESSION=$(( ${READS_SESSION:-0} + 1 ))
+    call "mcp__claude_ai_Slack__$2" "$3" "reads${READS_SESSION}"
+    passed || return 1
+    [ "$(marks "reads${READS_SESSION}")" = "$1" ] || { echo "$2 $3 read '$(marks "reads${READS_SESSION}")', not '$1'"; return 1; }
+}
+
+@test "service reads: a line that names the tool in full wins over a glob, when neither has a condition" {
+    company_slack
+    reads company slack_list_user_channels '{}'
+}
+
+@test "service reads: a channel is read where its own lines point, and one no line names is the rest's" {
+    company_slack
+    reads company slack_read_channel '{"channel_id": "C0GENERAL"}'
+    reads client,company slack_read_channel '{"channel_id": "C0CLIENTA"}'
+    reads hub slack_read_channel '{"channel_id": "D0PRIVATE"}'
+}
+
+@test "service reads: a call that gives one of two keys is judged by that key alone" {
+    company_slack
+    reads company slack_read_list_items '{"list_id": "F0LIST"}'
+}
+
+@test "service reads: a call that gives none of the keys reads where every line of its tool points" {
+    company_slack
+    reads client,company,hub slack_read_file '{"file_id": "F0FILE"}'
+}
+
+@test "service reads: a search that names no channel reads where each glob line with no condition points" {
+    company_slack
+    reads client,company,hub slack_search_public '{"query": "release"}'
+}
+
+@test "service reads: a channel tool given no value reads where every line of it points" {
+    company_slack
+    reads client,company,hub slack_read_channel '{}'
+    reads client,company,hub slack_read_channel '{"channel_id": ""}'
+    reads client,company,hub slack_read_channel '{"channel_id": []}'
+}
+
+@test "service reads: a call that gives several values reads where each points, and one no line names adds the rest's" {
+    company_slack
+    reads client,company slack_read_channel '{"channel_id": ["C0GENERAL", "C0CLIENTA"]}'
+    reads company,hub slack_read_channel '{"channel_id": ["C0GENERAL", "D0PRIVATE"]}'
+    reads company,hub slack_read_list_items '{"list_id": "F0OTHER", "channel_id": "C0GENERAL"}'
+}
+
+@test "service reads: a line with two conditions claims nothing from a call that gives only one of them" {
+    company_slack
+    printf 'mcp__*Slack*__*   client   thread_ts=17*   team_id=T0CLIENT\n' >> "${GUARD_CONFIG_DIR}/areas/company/reads.txt"
+    reads client slack_read_thread '{"thread_ts": "1700000000", "team_id": "T0CLIENT"}'
+    reads hub slack_read_thread '{"thread_ts": "1700000000"}'
+}
