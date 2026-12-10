@@ -2907,7 +2907,8 @@ class WalkedReads(NamedTuple):
 def walked_reads(command: str, cwd: str) -> WalkedReads:
     """What the Python code a command runs reads where it walks folders (code_walks). The folders:
     those its walking calls are pointed at, those among the words the command hands it and, where
-    what the calls are pointed at is not all told, every folder the code names (named_folders). The
+    what the calls are pointed at is not all told, every folder the code names (named_folders) and
+    the folders of conversation records its pieces spell the way to (records.folders_spelled). The
     files: what each glob that goes down into no folder matches, as a glob a command names does
     (glob_paths); past what is looked at, everything under the folder it starts in. The folder the
     code runs in, walked by itself, is left out for the committed code of an agent's own tools
@@ -2923,7 +2924,10 @@ def walked_reads(command: str, cwd: str) -> WalkedReads:
         # `os.path.isdir` takes a word too long to be a name for no folder, where `Path.is_dir` raises.
         folders += [real(name, here) for name in [*walked, *handed]
                     if name and os.path.isdir(os.path.join(here, os.path.expanduser(name)))]
-        folders += [] if walk.complete else named_folders(code)
+        if not walk.complete:
+            folders += named_folders(code)
+            pieces = code_walks.home_pieces(code_walks.running_code(code))
+            folders += [real(folder) for folder in records.folders_spelled(pieces, Path.home())]
         for pattern in walk.patterns:
             spelled = os.path.join(glob.escape(here), pattern)
             matched = glob_paths(spelled)

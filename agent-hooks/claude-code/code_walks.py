@@ -93,6 +93,8 @@ GLOB_CHARACTER = re.compile(r"[*?\[]")
 #: A call in code that does not parse: the dot of a method, and the name as it stands.
 CALLED = re.compile(r"(\.?)\b([A-Za-z_][\w.]*)\s*\(")
 RECURSIVE_GLOB = re.compile(r"\brecursive\s*=\s*True\b|\*\*[/'\"]")
+#: Code that holds the home folder: what gives it, the variable that names it, or a string that opens with `~`.
+HOLDS_HOME = re.compile(r"""\bexpanduser\b|\bexpandvars\b|\.home\s*\(|\bHOME\b|['"]~""")
 
 
 class Walk(NamedTuple):
@@ -197,6 +199,26 @@ def running_code(code: str) -> str:
         return ast.unparse(tree)
     except (ValueError, RecursionError):
         return code
+
+
+def home_pieces(code: str) -> frozenset[str]:
+    """The names the strings of code that holds the home are made of, for a path it builds from the home
+    in a way that is not composed (`str.format`, `%`, a name taken from a dict): a string without a `/`
+    is one, and a path without a blank gives each of its names. A string with both is a sentence, and
+    one with a backslash a regular expression: neither names anything. Code that does not hold the
+    home, or does not parse, gives none."""
+    tree = _parsed(code) if HOLDS_HOME.search(code) else None
+    if tree is None:
+        return frozenset()
+    pieces: set[str] = set()
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)) or "\\" in node.value:
+            continue
+        if "/" not in node.value:
+            pieces.add(node.value)
+        elif not any(character.isspace() for character in node.value):
+            pieces.update(node.value.split("/"))
+    return frozenset(pieces)
 
 
 def is_run_folder(path: str) -> bool:
