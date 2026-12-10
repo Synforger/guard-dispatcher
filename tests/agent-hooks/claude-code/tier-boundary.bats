@@ -238,6 +238,27 @@ same_as_expected() {
     writes s5 "${SHOP}/boundary.txt" "shop ~/pointer"; denied
 }
 
+@test "tier-boundary: a folder written in another case is the same folder, as in areas.txt" {
+    tiers_alone
+    printf 'minutes\n' > "${WORK}/minutes/m.md"
+    # the team takes in a folder of the company's, which the company's line spells otherwise
+    printf 'co ~/Field/CO\n_carries co lab\n' > "${CO}/boundary.txt"
+    printf 'lab ~/field/co/Minutes ~/field/co/minutes\n' > "${LAB}/boundary.txt"
+    run python3 "${SCAN}" --settings
+    [[ "${output}" != *"is not a folder inside co"* ]]
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    reads s1 "${WORK}/minutes/m.md"; denied
+    [[ "${output}" == *"reads inside lab"* ]]
+    # a line of the settings in another case lies around the tiers inside it: theirs is the outer key
+    printf '_exempt ~/notes\nco %s/Platform/agents/helper/tiers/CO\n' "${H}" > "${GUARD_CONFIG_DIR}/areas.txt"
+    rm "${CO}/boundary.txt"
+    printf 'lab\n' > "${LAB}/boundary.txt"
+    grants 'areas/lab'
+    writes s2 "${LAB}/boundary.txt" "lab"; denied
+    grants 'areas/co'
+    writes s3 "${LAB}/boundary.txt" "lab"; passed
+}
+
 @test "tier-boundary: only folders of tiers are looked into" {
     printf '_exempt ~/notes\n' > "${GUARD_CONFIG_DIR}/areas.txt"
     local not_a_tier

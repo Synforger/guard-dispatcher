@@ -2777,8 +2777,9 @@ def changed_boundaries(command: str, cwd: str, boundaries: list[Path]) -> set[Pa
         return set()
     wrote, removed = named(command, cwd)
     files = {real(file) for file in boundaries}
+    # Letter for letter: what is taken out of the reading is not widened by a spelling in doubt.
     return {real(path) for path in [*wrote, *removed] if real(path) in files} \
-        | {real(path) for path in removed if boundary_keys.touched([], [path])}
+        | {real(path) for path in removed if any(holds_as_written(real(path), file) for file in files)}
 
 
 def adds_relay_lines(path: Path, tool: str, args: dict) -> bool:

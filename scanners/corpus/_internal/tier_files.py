@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 import guard_places
-from path_forms import resolved
+from path_forms import holds_below, resolved
 
 #: The name of the file a tier declares its boundary in.
 NAME = "boundary.txt"
@@ -49,8 +49,7 @@ def tier_of(path: Path) -> Path | None:
         if spelled.name.casefold() != NAME:
             continue
         for root in dict.fromkeys((agents, resolved(agents))):
-            prefix = str(root).casefold() + os.sep
-            if str(spelled).casefold().startswith(prefix) and _names_a_tier(str(spelled)[len(prefix):].split(os.sep)[:-1]):
+            if holds_below(root, spelled) and _names_a_tier(list(spelled.parts[len(root.parts):-1])):
                 return spelled.parent
     return None
 

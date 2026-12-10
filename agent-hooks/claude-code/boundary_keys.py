@@ -28,23 +28,28 @@ import guard_places  # noqa: E402
 import orders_edit  # noqa: E402
 import tier_files  # noqa: E402
 import tier_lines  # noqa: E402
-from path_forms import resolved  # noqa: E402
+from path_forms import holds, holds_below, resolved  # noqa: E402
 
 #: The tools whose input tells what the file holds afterwards.
 TELL_NEW_TEXT = ("Write", "Edit")
 
 
+def _same(one: Path, other: Path) -> bool:
+    """Whether two real paths name one place, in whatever case either is written."""
+    return len(one.parts) == len(other.parts) and holds(one, other)
+
+
 @functools.cache
-def _listed() -> tuple[tuple[Path, str, str | None], ...]:
+def _listed() -> tuple[tuple[Path, Path, Path | None], ...]:
     """(file, where it lies, where its link ends or None) of each tier's boundary.txt there is, the
-    places followed to their ends and folded to one case; none when the tiers cannot be listed (the
-    areas do not read then, and the call is refused for that). Kept for the one call the hook judges."""
+    places followed to their ends; none when the tiers cannot be listed (the areas do not read then,
+    and the call is refused for that). Kept for the one call the hook judges."""
     try:
         files = tier_files.files()
     except OSError:
         return ()
-    return tuple((file, str(resolved(file.parent) / file.name).casefold(),
-                  str(resolved(file)).casefold() if file.is_symlink() else None) for file in files)
+    return tuple((file, resolved(file.parent) / file.name, resolved(file) if file.is_symlink() else None)
+                 for file in files)
 
 
 def boundary_file(path: Path) -> Path | None:
@@ -54,8 +59,8 @@ def boundary_file(path: Path) -> Path | None:
         return None
     if (tier := tier_files.tier_of(path)) is not None:
         return tier / tier_files.NAME
-    end = str(resolved(path)).casefold()
-    return next((file for file, _, link_end in _listed() if link_end == end), None)
+    end = resolved(path)
+    return next((file for file, _, link_end in _listed() if link_end is not None and _same(link_end, end)), None)
 
 
 def touched(written: list[Path], removed: list[Path]) -> list[Path]:
@@ -65,11 +70,11 @@ def touched(written: list[Path], removed: list[Path]) -> list[Path]:
     if agents is None:
         return []
     found = [file for path in [*written, *removed] if (file := boundary_file(path)) is not None]
-    roots = {str(agents).casefold() + os.sep, str(resolved(agents)).casefold() + os.sep}
-    moves_in = any(str(resolved(path)).casefold().startswith(root) for path in written for root in roots)
+    roots = (agents, resolved(agents))
+    moves_in = any(holds_below(root, resolved(path)) for path in written for root in roots)
     for folder in removed:
-        above = str(resolved(folder)).casefold() + os.sep
-        found += [file for file, place, _ in _listed() if place.startswith(above)]
+        above = resolved(folder)
+        found += [file for file, place, _ in _listed() if holds_below(above, place)]
         if moves_in:
             found += tier_files.brought_by(folder)
     return list(dict.fromkeys(found))
@@ -93,7 +98,7 @@ def copied(destination: Path, whole: bool, sources: list[Path]) -> list[Path]:
     boundary.txt put into a tier's folder, and the tiers a folder copied whole into the agents'
     folder brings along."""
     agents = guard_places.agents_folder()
-    if agents is None or resolved(agents) not in (resolved(destination), *resolved(destination).parents):
+    if agents is None or not holds(resolved(agents), resolved(destination)):
         return []
     inside = tier_files.tier_of(destination / tier_files.NAME)
     found: list[Path] = []
@@ -109,11 +114,7 @@ def copied(destination: Path, whole: bool, sources: list[Path]) -> list[Path]:
 
 def works_in(file: Path, work_folder: Path | None) -> bool:
     """Whether a session working in `work_folder` works in the tier of this boundary.txt or below it."""
-    if work_folder is None:
-        return False
-    tier = str(resolved(file.parent)).casefold()
-    home = str(resolved(work_folder)).casefold()
-    return home == tier or home.startswith(tier + os.sep)
+    return work_folder is not None and holds(resolved(file.parent), resolved(work_folder))
 
 
 def keys(file: Path, tool: str | None, args: dict, boundaries: list[tier_lines.Boundary] | None,
@@ -125,7 +126,7 @@ def keys(file: Path, tool: str | None, args: dict, boundaries: list[tier_lines.B
     if tool not in TELL_NEW_TEXT or boundaries is None:
         return machine
     tier = resolved(file.parent)
-    held = next((b for b in boundaries if str(resolved(b.file.parent)).casefold() == str(tier).casefold()), None)
+    held = next((b for b in boundaries if _same(resolved(b.file.parent), tier)), None)
     outer = held.around if held else tier_lines.around(tier, areas)
     if outer is not None:
         return _of_areas([outer]) or machine

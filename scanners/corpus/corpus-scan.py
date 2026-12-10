@@ -526,8 +526,9 @@ def tier_declared(base: list[str], instead: tuple[Path, list[str]] | None = None
     except OSError as error:
         raise ValueError(f"the tiers' {tier_files.NAME} files cannot be listed ({error})") from error
     if instead is not None:
-        tier = str(resolved(instead[0].parent)).casefold()
-        found = [file for file in found if str(resolved(file.parent)).casefold() != tier]
+        tier = resolved(instead[0].parent)
+        found = [file for file in found
+                 if not (len(resolved(file.parent).parts) == len(tier.parts) and holds(tier, resolved(file.parent)))]
         files.append(instead)
     for file in found:
         try:

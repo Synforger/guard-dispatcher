@@ -18,7 +18,7 @@ import shlex
 from pathlib import Path
 from typing import Callable, NamedTuple
 
-from path_forms import resolved
+from path_forms import holds, holds_as_written, holds_below, resolved
 
 CARRIES = "_carries"
 SHOWS = "_shows"
@@ -44,10 +44,10 @@ class Declared(NamedTuple):
 
 
 def around(tier: Path, areas: Areas) -> str | None:
-    """The innermost boundary the folder lies inside, not counting one it is itself a folder of."""
-    above = {str(folder): depth for depth, folder in enumerate(reversed(tier.parents))}   # made once: it is asked often
-    held = [(above[str(root)], name) for name, roots in areas.items() if not name.startswith("_")
-            for root in roots if str(root) in above]
+    """The innermost boundary the folder lies inside, not counting one it is itself a folder of, in
+    whatever case either is written."""
+    held = [(len(root.parts), name) for name, roots in areas.items() if not name.startswith("_")
+            for root in roots if holds_below(root, tier)]
     return max(held)[1] if held else None
 
 
@@ -82,40 +82,39 @@ def folders_outside(lines: list[str], tier: Path) -> set[str]:
             continue
         path = os.path.join(tier, os.path.expanduser(written))
         folder = resolved(path)
-        # A path written outside the tier that a link brings back in may lead elsewhere tomorrow.
-        if not _written_inside(path, tier) or not _stays_in(folder, tier):
+        # Inside only letter for letter: a spelling in doubt takes the stronger key. A path written
+        # outside the tier that a link brings back in may lead elsewhere tomorrow.
+        if not _written_inside(path, tier, holds_as_written) or not holds_as_written(resolved(tier), folder):
             found.add(str(folder))
     return found
 
 
 def leads_out(path: str, tier: Path) -> bool:
     """Whether a path of a boundary.txt is written inside its tier and a link leads it, or for a
-    `<path>/*` one of the folders it stands for, out of it."""
+    `<path>/*` one of the folders it stands for, out of it. A spelling in doubt leads out: it is
+    written inside in whatever case, and stays inside only letter for letter."""
     whole = os.path.expanduser(os.path.expandvars(path))
     folder = whole.removesuffix("/*")
-    if not _written_inside(folder, tier):
+    if not _written_inside(folder, tier, holds):
         return False
-    if not _stays_in(resolved(folder), resolved(tier)):
+    end = resolved(tier)
+    if not holds_as_written(end, resolved(folder)):
         return True
     if folder == whole:
         return False
     try:
         with os.scandir(folder) as entries:
             return any(entry.is_symlink() and entry.is_dir() and not entry.name.startswith(".")
-                       and not _stays_in(resolved(entry.path), resolved(tier)) for entry in entries)
+                       and not holds_as_written(end, resolved(entry.path)) for entry in entries)
     except (FileNotFoundError, NotADirectoryError):
         return False
 
 
-def _written_inside(path: str, tier: Path) -> bool:
-    """Whether a path read letter by letter, no link followed, stays under the tier's folder, spelled
-    as it was found or as its links end."""
-    written = os.path.normpath(path)
-    return any(_stays_in(Path(written), Path(spelled)) for spelled in (tier, resolved(tier)))
-
-
-def _stays_in(folder: Path, tier: Path) -> bool:
-    return folder == tier or tier in folder.parents
+def _written_inside(path: str, tier: Path, under: Callable[[Path, Path], bool]) -> bool:
+    """Whether a path as it is written, no link followed, is `under` the tier's folder, spelled as it
+    was found or as its links end."""
+    written = Path(os.path.normpath(path))
+    return any(under(spelled, written) for spelled in (tier, resolved(tier)))
 
 
 def has_comment(line: str) -> bool:
@@ -173,7 +172,7 @@ def declared(files: list[tuple[Path, list[str]]], base: list[str], *, areas_of: 
                     if leads_out(full, file.parent):
                         skip(file, line, f"{written} is written inside the tier and a link leads out of it: write "
                                          f"the folder outside by its own path")
-                    elif outer is not None and not any(root in expand(full.removesuffix("/*")).parents
+                    elif outer is not None and not any(holds_below(root, expand(full.removesuffix("/*")))
                                                        for root in areas[outer]):
                         skip(file, line, f"{written} is not a folder inside {outer}")
                     else:
