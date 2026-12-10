@@ -849,10 +849,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   path as in a relative one (`~/{a,b}/plan.md`, `{a,{b,c}}`, `file{1..3}`).
   A file `tar` packs is read from the folder `-C` / `--directory` has moved it
   to by then, each move starting where the one before left it
-  (`tar -C ~ -czf x.tgz a`, `tar -c -C a x -C b y`). A variable in that folder
-  that the same line or script sets to a literal has that value
-  (`T=/tmp; tar -C "$T" -czf x.tgz .`); where the value is only known as the
-  command runs (`T=$(mktemp -d)`), `tar` is read where it stood.
+  (`tar -C ~ -czf x.tgz a`, `tar -c -C a x -C b y`). A variable in a folder
+  `cd`, `pushd` or `-C` goes to has the value the same line or script sets it
+  to, when it sets it to a literal by a command of its own at the top of the
+  line, before using it (`T=/tmp; cd "$T"`,
+  `T=/tmp; tar -C "$T" -czf x.tgz .`). Where the value is only known as the
+  command runs (`T=$(mktemp -d)`), or may not hold there (set in a subshell,
+  in a pipe, after `&&` or `||`), the command is read where it stood.
 
   A path inside a sentence is text, and names nothing: a commit message, a
   line of a note being written, a replacement string (`"the format is kept in
