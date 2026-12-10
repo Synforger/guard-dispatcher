@@ -41,6 +41,12 @@ REPOSITORY_STORE = ".git"
 Stamp = Callable[[os.stat_result], int]
 
 
+class Tally:
+    """How many files a walk has looked at."""
+
+    files = 0
+
+
 def content_ns(stat: os.stat_result) -> int:
     """When a file's content last changed, in ns: its modification time."""
     return stat.st_mtime_ns
@@ -62,13 +68,13 @@ def changed_files(folders: list[Path], since: float, *, hidden: bool = False,
 
 
 def changed_files_within(places: list[tuple[Path, bool]], since: float, *, hidden: bool = False,
-                         deadline: float | None, skipping: tuple[Path, ...] = (), stamp: Stamp = content_ns
-                         ) -> tuple[list[tuple[Path, int]], bool]:
+                         deadline: float | None, skipping: tuple[Path, ...] = (), stamp: Stamp = content_ns,
+                         tally: Tally | None = None) -> tuple[list[tuple[Path, int]], bool]:
     """(the changed files as changed_files gives them, whether every place was looked at in full).
     A place is (folder, deep): the files under the folder, or with `deep` False only those in it.
     A place another holds is looked at once. Nothing more is looked at once `time.monotonic()`
     passes `deadline`; None looks at everything. A folder of `skipping`, and what is under it, is
-    not entered."""
+    not entered. The files looked at are counted into `tally`."""
     found = []
     barred = {str(folder) for folder in skipping}
     for folder, deep in _outermost(places):
@@ -82,6 +88,8 @@ def changed_files_within(places: list[tuple[Path, bool]], since: float, *, hidde
                     return found, False
                 if name.startswith(".") and not hidden:
                     continue
+                if tally is not None:
+                    tally.files += 1
                 path = Path(here) / name
                 try:
                     stat = path.stat()

@@ -1162,12 +1162,19 @@ step earlier, before each tool call, from the same `areas.txt`:
   shell variable, a module that is not of the standard library or a write through a file
   descriptor), the session's work folder (`GUARD_WORK_FOLDER`) in full, when that lies in such a
   folder. Code that uses the standard library alone and names where it writes is looked at there
-  only. A folder of an area the session may not read, inside an area it reads, is never looked at,
+  only. In picking these places, unlike in what is judged before the call, a variable set to
+  `$(mktemp …)` is a new temporary place (`2> "$errors"` is not a file of the folder the command
+  stands in), unless the command names `TMPDIR` or fills that variable another way (`read`, a
+  `for` loop, `+=`), and a path inside a sentence Python code only prints is not a place it writes.
+  A folder of an area the session may not read, inside an area it reads, is never looked at,
   and none of its files is named. A call with no such code and no such path leaves no mark and costs
   nothing after it: no folder is walked. The whole look, the walk of the places and the scan of what
   it found, takes at most four seconds (the walk two of them); a call that wrote more files than the
-  scan holds in that time is told how many of the files that changed were held to the list and that
-  the rest were not looked at, rather than that it was clean. The scan takes the files in this order:
+  scan holds in that time is told how many files were looked at, how many of the files that changed
+  were held to the list, where the rest is, and that the rest were not looked at, rather than that it
+  was clean. Where nothing found in what was looked at holds a word of the list, this is a note
+  beside the call's result (`additionalContext`), not an error; a word found is an error, cut off or
+  not. The scan takes the files in this order:
   those the command names as written, then the rest of the files the call changed, the newest first,
   then those an earlier look of the session did not reach. A walk that was cut off is told once to a
   session for the same places; a scan that was cut off before the call's own files were all held is
