@@ -73,12 +73,12 @@ def reasons(event: dict, session: str, began: Callable[[], float]) -> list[str]:
     since = began()
     check_deadline = time.monotonic() + CHECK_LIMIT_S
     agents = guard_places.agents_folder()
-    notes = (agents,) if agents is not None else ()
+    unwalked = (agents,) if agents is not None else ()
     paragraphs = []
     for at, mark in enumerate(marks):
         walk_started = time.monotonic()
         changed, walked = call_changes.changed_files_within(
-            mark.walks, since, hidden=True, deadline=walk_started + WALK_LIMIT_S, skipping=mark.skips + notes,
+            mark.walks, since, hidden=True, deadline=walk_started + WALK_LIMIT_S, skipping=mark.skips + unwalked,
             stamp=call_changes.change_ns)
         if at:
             check_deadline += time.monotonic() - walk_started

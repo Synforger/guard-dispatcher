@@ -128,7 +128,7 @@ scope = {"walk": call_changes.changed_files_within, "area_after": area_after, "t
 exec(sys.argv[3], scope)
 call_changes.changed_files_within = scope["wrapped"]
 since = time.time() - 60
-print("\n".join(area_after.reasons({"tool_use_id": "toolu_1"}, "s1", lambda: since)))
+print(area_after.reasons({"tool_use_id": "toolu_1"}, "s1", lambda: since))
 PY
 }
 
