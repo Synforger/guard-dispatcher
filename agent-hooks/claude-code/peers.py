@@ -26,13 +26,10 @@ receiver's terminal, or hands them over some other way) names it by the session'
 
 A relaying client runs this before it delivers, so every way into it is judged at one place.
 
-What the operator typed in a session is judged apart from what an agent wrote. An agent's words
-are scanned: a paraphrase carries nothing of the documents. The operator's own words are not
-written with that care, and no scan knows what they say, so they are taken to carry every area
-the session they were typed in has read inside: they pass only to a session that has read inside
-each of those areas (and are scanned like any message besides). A word that only answers (an
-approving phrase or an order phrase of `orders.txt`, alone in the message) carries no area: it says
-nothing of the documents, so it passes whatever the receiver has read, and is scanned like any message.
+What the operator typed in a session is judged as what an agent wrote is: it passes unless it names
+an area the receiver has not read inside, or copies its documents, whatever the session it was typed
+in has read. A relaying client names that session with `--typed-in`; the judgement of a message does
+not read it.
 
     peers.py --to SESSION --text FILE --typed-in SESSION    FILE is what the operator typed there
 
@@ -84,7 +81,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import area_roles  # noqa: E402
 import guard_places  # noqa: E402
-import order  # noqa: E402
 from path_forms import resolved  # noqa: E402
 import ticket_places  # noqa: E402
 import work_reads  # noqa: E402
@@ -95,8 +91,6 @@ SEND_SCAN = Path(__file__).resolve().parents[2] / "scanners/destinations/send-sc
 # ` [3fa9c1]` after a name tells two sessions of one name apart; the files do not hold it.
 REF = re.compile(r"\s*\[[0-9A-Za-z]+\]\s*$")
 SESSION_ID = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
-# What may end a bare yes without making it a question.
-CLOSING_MARKS = "。、.!！"
 
 
 def config_dirs() -> list[Path]:
@@ -248,33 +242,6 @@ def marks_of(session: str) -> set[str]:
     return set().union(*[set(marks(s)) for s in receivers(session)] or [set()])
 
 
-def carried_refusal(name: str, carried: set[str], readers: list[set[str]]) -> tuple[int, str]:
-    """(exit status, the line why) for the operator's words that carry the areas `carried`, bound for
-    `name` that is read by readers who have read inside each set of `readers`: every one must have
-    read inside every area carried."""
-    for read in readers:
-        if missing := sorted(carried - read):
-            return 1, (f"not sent to {name}: what the operator typed in a session that has read inside "
-                       f"{', '.join(missing)} goes only to a session that has read there too")
-    return 0, ""
-
-
-def typed_in(to: str, sender: str) -> tuple[int, str]:
-    """(exit status, the line why) for the operator's own words, typed in `sender`, bound for
-    `to`: they go only where every area `sender` has read inside has been read too."""
-    return carried_refusal(f"session:{REF.sub('', to.strip())}", marks_of(sender),
-                           [set(marks(s) if s else []) for s in receivers(to) or [None]])
-
-
-def answers_only(text: str) -> bool:
-    """Whether `text` is one approving phrase or one order phrase of orders.txt and nothing else, as a
-    bare yes is: it holds no word of any document. A closing mark (not `?`, which asks) and the spaces
-    around it do not count. With no orders.txt nothing matches; an orders.txt with no `+` line approves
-    with the built-in phrases (order.APPROVALS), as a yes to a held change does."""
-    orders, _tails, _relays, _far, approvals = order.settings()
-    return text.strip().rstrip(CLOSING_MARKS).strip() in {*orders, *approvals} - {""}
-
-
 def place_boundaries(folder: Path) -> set[str]:
     """The areas a ticket folder lies in most closely, and those around them."""
     return ticket_places.boundaries(resolved(folder), area_pairs(corpus_module().load_areas()))
@@ -297,7 +264,7 @@ def place_for(session: str, typed: str | None, work_folder: Path | None = None) 
         return ticket_places.CANNOT_JUDGE, f"the areas could not be read: {error}"
 
 
-def judge_place(folder: Path, payload: Path, typed: str | None) -> tuple[int, str]:
+def judge_place(folder: Path, payload: Path) -> tuple[int, str]:
     """(exit status, the line why) for a message written into the ticket folder `folder`, which
     stands for a reader that has read inside the folder's boundaries."""
     name = f"place:{resolved(folder)}"
@@ -305,8 +272,7 @@ def judge_place(folder: Path, payload: Path, typed: str | None) -> tuple[int, st
         wanted = place_boundaries(folder)
     except (OSError, ValueError) as error:
         return ticket_places.CANNOT_JUDGE, f"not sent to {name}: the areas could not be read ({error})"
-    status, why = carried_refusal(name, marks_of(typed), [wanted]) if typed else (0, "")
-    return (status, why) if status else judge_for(name, payload, [sorted(wanted)])
+    return judge_for(name, payload, [sorted(wanted)])
 
 
 def reached(work_folder: Path, *, with_reads_file: bool = True) -> set[str]:
@@ -351,8 +317,9 @@ def main() -> int:
     parser.add_argument("--text", type=Path, help="a file holding the message")
     parser.add_argument("--covers", metavar="SESSION", help="exit 0 when the receiver knows every area this "
                         "sending session has read inside (its name may be shown to it), 1 when not")
-    parser.add_argument("--typed-in", metavar="SESSION", help="the text is what the operator typed in this "
-                        "session (its id, or its name): it carries every area that session has read inside")
+    parser.add_argument("--typed-in", metavar="SESSION", help="the session the operator typed in (its id, or "
+                        "its name). With --place-for the areas it has read inside count towards the folder; with "
+                        "--to and --to-place it is accepted and the text is judged like any message")
     parser.add_argument("--roles", action="store_true", help="print the roles a session working in --folder "
                         "may see, one `<role>\\t<folder>` per line")
     parser.add_argument("--folder", type=Path, help="with --roles: the folder the viewing session works in; "
@@ -389,7 +356,7 @@ def main() -> int:
     if args.to_place:
         if args.text is None:
             parser.error("--to-place needs --text")
-        status, why = judge_place(args.to_place, args.text, args.typed_in)
+        status, why = judge_place(args.to_place, args.text)
         if why:
             print(f"peers: {why}", file=sys.stderr)
         return status
@@ -399,10 +366,7 @@ def main() -> int:
         return 0 if covers(args.to, args.covers) else 1
     if args.text is None:
         parser.error("give --text, or --covers")
-    carries = args.typed_in and not answers_only(args.text.read_text(encoding="utf-8", errors="replace"))
-    status, why = typed_in(args.to, args.typed_in) if carries else (0, "")
-    if not status:
-        status, why = judge(args.to, args.text)
+    status, why = judge(args.to, args.text)
     if why:
         print(f"peers: {why}", file=sys.stderr)
     return status

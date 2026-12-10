@@ -288,37 +288,18 @@ denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "d
     [ "${status}" -eq 0 ]
 }
 
-@test "peers.py: what the operator typed goes only where the session it was typed in has read" {
+@test "peers.py: what the operator typed is judged by what it says, not by what the session it was typed in has read" {
     printf '%s\n' "fix the wrapped title, the client is waiting" > "${H}/said.txt"
     said() { run python3 "${PEERS}" --to "$2" --text "${H}/said.txt" --typed-in "$1"; }
-    # typed in a session that has read nothing: it may go anywhere
-    for to in "${ID_PLAIN}" "${ID_COMPANY}" "${ID_CLIENT}" "${ID_BOTH}"; do
-        said "${ID_PLAIN}" "${to}"
-        [ "${status}" -eq 0 ]
+    for from in "${ID_PLAIN}" "${ID_CLIENT}" "${ID_BOTH}"; do
+        for to in "${ID_PLAIN}" "${ID_COMPANY}" "${ID_CLIENT}" "${ID_BOTH}"; do
+            said "${from}" "${to}"
+            [ "${status}" -eq 0 ]
+        done
     done
-    # typed inside the client: only to a session that has read inside the client too
-    said "${ID_CLIENT}" "${ID_CLIENT}"
-    [ "${status}" -eq 0 ]
-    said "${ID_CLIENT}" "${ID_BOTH}"
-    [ "${status}" -eq 0 ]
-    said "${ID_CLIENT}" "${ID_PLAIN}"
-    [ "${status}" -eq 1 ]
-    [[ "${output}" == *"what the operator typed in a session that has read inside client"* ]]
-    said "${ID_CLIENT}" "${ID_COMPANY}"
-    [ "${status}" -eq 1 ]
-    # typed in a session that has read both: not to one that has read only one of them
-    said "${ID_BOTH}" "${ID_BOTH}"
-    [ "${status}" -eq 0 ]
-    said "${ID_BOTH}" "${ID_CLIENT}"
-    [ "${status}" -eq 1 ]
-    [[ "${output}" == *"read inside company goes only"* ]]
-    said "${ID_BOTH}" "${ID_COMPANY}"
-    [ "${status}" -eq 1 ]
     # sessions may be named, and the words are still scanned like any message
-    said company both
-    [ "${status}" -eq 0 ]
     said both plain
-    [ "${status}" -eq 1 ]
+    [ "${status}" -eq 0 ]
     printf '%s\n' "${CLIENT_TEXT}" > "${H}/said.txt"
     said "${ID_PLAIN}" "${ID_COMPANY}"
     [ "${status}" -eq 1 ]
@@ -333,10 +314,9 @@ bare() {
 
 @test "peers.py: a bare yes typed in a session that has read two boundaries goes to one that has read one" {
     printf '%s\n' 'はい' '+お願い' '送信して' > "${GUARD_CONFIG_DIR}/orders.txt"
-    # the same words with something after them are the operator's words, and keep their areas
+    # the same words with something after them name no boundary either, so they go too
     bare "はい、ついでに直して" "${ID_BOTH}" "${ID_CLIENT}"
-    [ "${status}" -eq 1 ]
-    [[ "${output}" == *"read inside company goes only"* ]]
+    [ "${status}" -eq 0 ]
     for word in "はい" "お願い" "送信して" "  はい  " "はい。" "はい、" "はい!" "はい！" "はい。。"; do
         bare "${word}" "${ID_BOTH}" "${ID_CLIENT}"
         [ "${status}" -eq 0 ]
@@ -346,17 +326,16 @@ bare() {
     [ "${status}" -eq 0 ]
 }
 
-@test "peers.py: a yes that asks, goes on, or is not in orders.txt still carries the areas it was typed in" {
+@test "peers.py: a yes that asks, goes on, or is not in orders.txt goes too: it says nothing of a boundary" {
     printf '%s\n' 'はい' > "${GUARD_CONFIG_DIR}/orders.txt"
     for word in "はい?" "はい？" "はい、X も" "いいえ" "ええ" "はい はい" ""; do
         bare "${word}" "${ID_BOTH}" "${ID_CLIENT}"
-        [ "${status}" -eq 1 ]
+        [ "${status}" -eq 0 ]
     done
-    # with no orders.txt nothing is a bare yes
+    # with no orders.txt the words are judged the same way
     rm "${GUARD_CONFIG_DIR}/orders.txt"
     bare "はい" "${ID_BOTH}" "${ID_CLIENT}"
-    [ "${status}" -eq 1 ]
-    [[ "${output}" == *"read inside company goes only"* ]]
+    [ "${status}" -eq 0 ]
 }
 
 @test "peers.py: an orders.txt with no + line takes the built-in approving phrases as a bare yes" {
@@ -369,7 +348,7 @@ bare() {
     bare "どうぞ。" "${ID_BOTH}" "${ID_CLIENT}"
     [ "${status}" -eq 0 ]
     bare "どうぞ、X も" "${ID_BOTH}" "${ID_CLIENT}"
-    [ "${status}" -eq 1 ]
+    [ "${status}" -eq 0 ]
 }
 
 @test "peers.py: a bare yes is still scanned like any message" {
@@ -379,6 +358,33 @@ bare() {
     [ "${status}" -eq 1 ]
     [[ "${output}" == *"it carries text from a private area"* ]]
     bare "${CLIENT_TEXT}" "${ID_CLIENT}" "${ID_CLIENT}"
+    [ "${status}" -eq 0 ]
+}
+
+@test "peers.py: the operator's words with no name or copy of a boundary go from a session that has read two to one that has read one" {
+    printf '%s\n' "${OWN_TEXT}" > "${H}/said.txt"
+    for to in "${ID_CLIENT}" "${ID_COMPANY}" "${ID_PLAIN}"; do
+        run python3 "${PEERS}" --to "${to}" --text "${H}/said.txt" --typed-in "${ID_BOTH}"
+        [ "${status}" -eq 0 ]
+        [ -z "${output}" ]
+    done
+}
+
+@test "peers.py: the operator's words that name a boundary the receiver has not read are refused" {
+    printf '%s\n' "ask the acme tab to fix the wrapped title" > "${H}/said.txt"
+    run python3 "${PEERS}" --to "${ID_COMPANY}" --text "${H}/said.txt" --typed-in "${ID_BOTH}"
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"names 1 area that session has not read inside"* ]]
+    run python3 "${PEERS}" --to "${ID_CLIENT}" --text "${H}/said.txt" --typed-in "${ID_BOTH}"
+    [ "${status}" -eq 0 ]
+}
+
+@test "peers.py: the operator's words that copy a document of a boundary the receiver has not read are refused" {
+    printf '%s\n' "${COMPANY_TEXT}" > "${H}/said.txt"
+    run python3 "${PEERS}" --to "${ID_CLIENT}" --text "${H}/said.txt" --typed-in "${ID_BOTH}"
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"it carries text from a private area"* ]]
+    run python3 "${PEERS}" --to "${ID_COMPANY}" --text "${H}/said.txt" --typed-in "${ID_BOTH}"
     [ "${status}" -eq 0 ]
 }
 
@@ -972,20 +978,34 @@ tickets_setup() {
     [[ "${output}" == *"names 1 area that session has not read inside"* ]]
 }
 
-@test "peers.py --to-place: what the operator typed goes only to a place whose boundaries were all read where it was typed" {
+@test "peers.py --to-place: what the operator typed is held back from a place by what it says, not by where it was typed" {
     tickets_setup
+    said() { run python3 "${PEERS}" --to-place "$1" --text "${H}/said.txt" --typed-in "${ID_CLIENT}"; }
     printf '%s\n' "fix the wrapped title, the client is waiting" > "${H}/said.txt"
-    run python3 "${PEERS}" --to-place "${OUTSIDE_PLACE}" --text "${H}/said.txt" --typed-in "${ID_PLAIN}"
-    [ "${status}" -eq 0 ]
-    run python3 "${PEERS}" --to-place "${OUTSIDE_PLACE}" --text "${H}/said.txt" --typed-in "${ID_CLIENT}"
+    for place in "${OUTSIDE_PLACE}" "${COMPANY_PLACE}" "${CLIENT_PLACE}"; do
+        said "${place}"
+        [ "${status}" -eq 0 ]
+    done
+    printf '%s\n' "${CLIENT_TEXT}" > "${H}/said.txt"
+    said "${OUTSIDE_PLACE}"
     [ "${status}" -eq 1 ]
-    [[ "${output}" == *"goes only to a session that has read there too"* ]]
-    run python3 "${PEERS}" --to-place "${COMPANY_PLACE}" --text "${H}/said.txt" --typed-in "${ID_CLIENT}"
+    [[ "${output}" == *"it carries text from a private area"* ]]
+    said "${CLIENT_PLACE}"
+    [ "${status}" -eq 0 ]
+    printf '%s\n' "ask the acme tab to fix the wrapped title" > "${H}/said.txt"
+    said "${OUTSIDE_PLACE}"
     [ "${status}" -eq 1 ]
-    run python3 "${PEERS}" --to-place "${CLIENT_PLACE}" --text "${H}/said.txt" --typed-in "${ID_CLIENT}"
-    [ "${status}" -eq 0 ]
-    run python3 "${PEERS}" --to-place "${CLIENT_PLACE}" --text "${H}/said.txt" --typed-in "${ID_BOTH}"
-    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"names 1 area that session has not read inside"* ]]
+}
+
+@test "peers.py --to-place: the operator's words with no name or copy of a boundary go to a place that has read less than where they were typed" {
+    tickets_setup
+    printf '%s\n' "${OWN_TEXT}" > "${H}/said.txt"
+    for place in "${OUTSIDE_PLACE}" "${COMPANY_PLACE}" "${CLIENT_PLACE}"; do
+        run python3 "${PEERS}" --to-place "${place}" --text "${H}/said.txt" --typed-in "${ID_BOTH}"
+        [ "${status}" -eq 0 ]
+        [ -z "${output}" ]
+    done
 }
 
 @test "peers.py --covers-place: a session reads a place's boundaries by its marks, or by where its work folder reaches" {
