@@ -3,7 +3,9 @@ together, and the agent's entry guard asks which file a call writes.
 
 A tier is a folder under an agent's own folder (`<root>/agents/<agent>/`), reached through its
 `projects/`, `subprojects/` or `tiers/` folders, at any depth. Nothing else is entered, so a
-`boundary.txt` among the records of a tier (`journal/`, `pages/`, `_archive/`) is not one.
+`boundary.txt` among the records of a tier (`journal/`, `pages/`, `_archive/`) is not one. A link is
+not followed: what it leads to (a repository, a folder of someone else's) is no tier, and read as one
+its `boundary.txt` would declare a boundary no key was asked for.
 
 The areas are put together before every tool call, so the tree is not walked each time: the list is
 kept beside the guard's marks, where no agent writes, with the time every folder it came from was
@@ -86,16 +88,16 @@ def walk() -> list[Path]:
         return []
     folders: dict[str, int | None] = {}
     found: list[Path] = []
-    seen: set[tuple[int, int]] = set()      # a link back up the tree is followed once
     started = time.time_ns()
 
     def listed(folder: Path) -> dict[str, bool]:
-        """name -> whether it is a folder, of what `folder` holds; the folder's time is noted first."""
+        """name -> whether it is a folder itself (a link to one is not), of what `folder` holds; the
+        folder's time is noted first."""
         at = _changed_at(str(folder))
         folders[str(folder)] = at if at is None or started - at > RECENT_NS else UNSETTLED
         try:
             with os.scandir(folder) as entries:
-                return {entry.name: entry.is_dir() for entry in entries}
+                return {entry.name: entry.is_dir(follow_symlinks=False) for entry in entries}
         except (FileNotFoundError, NotADirectoryError):
             return {}
 
@@ -105,13 +107,6 @@ def walk() -> list[Path]:
                 if is_folder and not name.startswith((".", "_"))]
 
     def visit(folder: Path, is_tier: bool) -> None:
-        try:
-            status = os.stat(folder)
-        except (FileNotFoundError, NotADirectoryError):
-            return
-        if (status.st_dev, status.st_ino) in seen:
-            return
-        seen.add((status.st_dev, status.st_ino))
         names = listed(folder)
         by_folded = {name.casefold(): name for name in names}
         if is_tier and NAME in by_folded:
@@ -131,22 +126,18 @@ def walk() -> list[Path]:
 
 def brought_by(folder: Path) -> list[Path]:
     """The `boundary.txt` files a folder would bring along as a tier: its own, and those of the tiers
-    inside it."""
+    inside it. A link brings none: it would not be followed."""
     found: list[Path] = []
-    pending, seen = [folder], set()
+    pending = [] if os.path.islink(folder) else [folder]
     while pending:
         tier = pending.pop()
         try:
-            status = os.stat(tier)
-            if (status.st_dev, status.st_ino) in seen:
-                continue
-            seen.add((status.st_dev, status.st_ino))
             if os.path.isfile(tier / NAME):
                 found.append(tier / NAME)
             for name in TIER_FOLDERS:
-                if os.path.isdir(tier / name):
+                if os.path.isdir(tier / name) and not os.path.islink(tier / name):
                     with os.scandir(tier / name) as entries:
-                        pending += [Path(entry.path) for entry in entries if entry.is_dir()]
+                        pending += [Path(entry.path) for entry in entries if entry.is_dir(follow_symlinks=False)]
         except OSError:
             continue
     return found
