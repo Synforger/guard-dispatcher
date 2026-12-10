@@ -15,14 +15,17 @@ own list (`<area>.txt`, the words that area's readers must not meet), and the ag
 files hold such words and in which list. The words themselves are not printed. The files stay where they are:
 the guard only observes, and the agent rewrites or removes them.
 
-Looking takes at most CHECK_LIMIT_S, the walk of the folders at most WALK_LIMIT_S of it. A folder too
-large to look at in that time is not called clean: the agent is told that not all of it was looked at
-(of the files that changed, how many were). That a look was cut off is told once to a session for the
+Looking takes at most CHECK_LIMIT_S, the walk of the folders at most WALK_LIMIT_S of it. A call with
+marks for more than one area has the places of each walked for WALK_LIMIT_S of their own, so that one
+large folder does not leave the next unwalked, and the time of each walk after the first is added to
+CHECK_LIMIT_S. A folder too large to look at in that time is not called clean: the agent is told that
+not all of it was looked at (of the files that changed, how many were). That a look was cut off is told once to a session for the
 same places (area_marks.cut_off_told): the next call there would only say it again. What a command
 left running writes after its call has ended is seen by the next call that looks at the same place.
 
 A file in an agent's own folder (`<platform root>/agents/`) is the agent's notes and is not held to
-the list, as before a write. Each change of a file is judged once per area (area_marks).
+the list, as before a write: those folders are not walked. Each change of a file is judged once per
+area (area_marks).
 """
 
 from __future__ import annotations
@@ -49,11 +52,12 @@ SCAN_BATCH_CHARS = 100_000
 # runs out of time wastes at most that much of work in the batch it stops in.
 SCAN_BATCH_FILES = 100
 SHOWN_FILES = 8
-# How long the places of a call's marks may be walked, and how long the whole look (the walk and the
-# scan of what it found) may take. The agent waits for the look after every call that left a mark, so
-# it is kept short: 2 s for the walk (30,000 files take 0.3 s, so only a far larger folder reaches
-# it) and 2 s more for the scan, which holds some 400 files. A call returns within about 0.3 s of
-# the whole limit (the hook's start and the last scan's stop). The variables shorten them for the tests.
+# How long the places of one mark may be walked, and how long the whole look (the walk and the scan
+# of what it found) may take, not counting the walks of a call's further marks. The agent waits for the
+# look after every call that left a mark, so it is kept short: 2 s for the walk (46,000 files take
+# 0.2 s, so only a far larger folder reaches it) and 2 s more for the scan, which holds some 400
+# files. A call returns within about 0.3 s of the whole limit (the hook's start and the last scan's
+# stop). The variables shorten them for the tests.
 WALK_LIMIT_S = float(os.environ.get("GUARD_AREA_WALK_LIMIT_S", "2"))
 CHECK_LIMIT_S = float(os.environ.get("GUARD_AREA_CHECK_LIMIT_S", "4"))
 
@@ -67,12 +71,17 @@ def reasons(event: dict, session: str, began: Callable[[], float]) -> list[str]:
     if not marks or not ANON_SCAN.is_file():
         return []
     since = began()
-    started = time.monotonic()
-    walk_deadline, check_deadline = started + WALK_LIMIT_S, started + CHECK_LIMIT_S
+    check_deadline = time.monotonic() + CHECK_LIMIT_S
+    agents = guard_places.agents_folder()
+    unwalked = (agents,) if agents is not None else ()
     paragraphs = []
-    for mark in marks:
+    for at, mark in enumerate(marks):
+        walk_started = time.monotonic()
         changed, walked = call_changes.changed_files_within(
-            mark.walks, since, hidden=True, deadline=walk_deadline, skipping=mark.skips, stamp=call_changes.change_ns)
+            mark.walks, since, hidden=True, deadline=walk_started + WALK_LIMIT_S, skipping=mark.skips + unwalked,
+            stamp=call_changes.change_ns)
+        if at:
+            check_deadline += time.monotonic() - walk_started
         if paragraph := _judged(session, mark, changed, walked, check_deadline):
             paragraphs.append(paragraph)
     return paragraphs
@@ -89,8 +98,7 @@ def _judged(session: str, mark: AreaMark, changed: list[tuple[Path, int]], walke
     # enough to this call's start to fall in its window; one that has changed since is this call's when
     # its walk found it, and stays carried when it did not.
     mine = {path: changed_ns for path, changed_ns in changed
-            if _in_places(path, mark) and not (agents is not None and agents in path.parents)
-            and path not in unchanged and not judged_before(mark.area, path, changed_ns)}
+            if _in_places(path, mark) and path not in unchanged and not judged_before(mark.area, path, changed_ns)}
     counts, unread, left = _scan(mark, _in_order(mark, mine, carried), deadline) if mine or carried else ({}, set(), set())
     every = {**carried, **mine}
     for path, changed_ns in every.items():

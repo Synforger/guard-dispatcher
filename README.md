@@ -1194,8 +1194,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   only. A folder of an area the session may not read, inside an area it reads, is never looked at,
   and none of its files is named. A call with no such code and no such path leaves no mark and costs
   nothing after it: no folder is walked. The whole look, the walk of the places and the scan of what
-  it found, takes at most four seconds (the walk two of them); a call that wrote more files than the
-  scan holds in that time is told how many of the files that changed were held to the list and that
+  it found, takes at most four seconds (the walk two of them). A call that may write into more than
+  one area's folders has the places of each walked for up to two seconds of their own, so that one
+  large folder does not leave the next unwalked, and each walk after the first adds the time it takes
+  to the four seconds (a call into three areas: eight seconds at most). The agents' own folders are
+  not walked. A call that wrote more files than the scan holds in that time is told how many of the files that changed were held to the list and that
   the rest were not looked at, rather than that it was clean. The scan takes the files in this order:
   those the command names as written, then the rest of the files the call changed, the newest first,
   then those an earlier look of the session did not reach. A walk that was cut off is told once to a
