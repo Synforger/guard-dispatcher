@@ -13,6 +13,13 @@ Anything else -- a value only the run knows (`sys.argv`, `__file__`, what a call
 to nothing, and so does a name given one such value among others. So does a path that leaves a new
 temporary folder by a `..`: the folder is not there when the code is read, so where it leads is not.
 
+Composed widely, three more do: strings put one after another (`a + b`, an f-string without a
+conversion or a format), the elements of a list a comprehension makes, and a name a comprehension
+binds as that comprehension's own, as in Python, whatever the code gives the same spelling elsewhere.
+code_walks asks for this where the narrow composition gives nothing, and reads what it finds besides
+every folder the code names, never in their place: a walk composed this way may not be all the code
+reaches (`glob.glob(a + "/*")` gives the folders of `a`, which the code may then read under).
+
 What it all stands on -- the folder the code runs in, the home, the folder of temporary folders and the
 environment -- is read as the code finds it. Code that rewrites one of them (`os.chdir`, `tempfile.tempdir =`,
 `os.environ[...] =`, a function put in the place of `Path.home`) stands on another: a composition that uses
@@ -46,6 +53,10 @@ FRESH_FOLDER_RANDOM_PART = "XXXXXXXX"
 DEFAULT_TEMPORARY_FOLDER = "/tmp"
 #: Calls that give back the elements of the list they are handed.
 SAME_ELEMENTS = frozenset({"sorted", "reversed", "list", "tuple", "set"})
+#: Comprehensions that give a list of what one expression makes for each value of their names.
+COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.GeneratorExp)
+#: What an f-string's value carries when no conversion (`!r`) is asked for.
+NO_CONVERSION = -1
 #: Methods that put more into a list than the code writes out.
 GROWING_METHODS = frozenset({"append", "extend", "insert", "add", "update"})
 
@@ -78,18 +89,27 @@ class Element(NamedTuple):
     of: ast.expr
 
 
+#: What the code gives one name. None: a value that cannot be told.
+Given = list[ast.expr | Element | None]
+
+
 class PathValues:
     """The paths the expressions of one tree of code stand for (see the module's docstring)."""
 
-    def __init__(self, tree: ast.Module, imported: dict[str, str]) -> None:
-        """`imported` gives the dotted name each name an import binds stands for."""
+    def __init__(self, tree: ast.Module, imported: dict[str, str], *, widely: bool = False) -> None:
+        """`imported` gives the dotted name each name an import binds stands for. `widely` composes the
+        three forms more the module's docstring names."""
         self._imported = imported
+        self._widely = widely
         self._rewrites = _Rewrites(tree, self.dotted)
-        self._values: dict[str, list[ast.expr | Element | None]] = {}      # None: a value that cannot be told
+        self._values: dict[str, Given] = {}
+        self._own: dict[int, Given] = {}      # by the id of a name read inside the comprehension that binds it
         self._grown: set[str] = set()
         self._steps = 0
         self._unsolved_by_rewrites = 0      # how many times a base the code rewrites made a composition give up
         self._read_assignments(tree)
+        if widely:
+            self._read_comprehensions(tree)
         self._read_parameters(tree)
 
     def of(self, node: ast.expr) -> Paths:
@@ -110,17 +130,27 @@ class PathValues:
             return f"{base}.{node.attr}"
         return None
 
-    def _of(self, node: ast.expr, following: frozenset[str]) -> Paths:
-        """`of`, `following` the names being followed, so a name given a path made of itself ends there."""
+    def _of(self, node: ast.expr, following: frozenset[int]) -> Paths:
+        """`of`, `following` the names being followed (by the id of what each is given), so a name given
+        a path made of itself ends there."""
         self._steps += 1
         if self._steps > MAX_STEPS:
             return None
         if isinstance(node, ast.Constant):
             return frozenset({node.value}) if isinstance(node.value, str) else None
         if isinstance(node, ast.Name):
-            return self._of_name(node.id, following)
+            return self._of_name(node, following)
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
             return self._joined([node.left, node.right], following)
+        if self._widely and isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return self._strung([node.left, node.right], following)
+        if self._widely and isinstance(node, ast.JoinedStr):
+            return self._strung(node.values, following)
+        if self._widely and isinstance(node, ast.FormattedValue):
+            # A conversion or a format writes the value another way than it stands.
+            if node.conversion != NO_CONVERSION or node.format_spec is not None:
+                return None
+            return self._of(node.value, following)
         if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
             # The last one is the default; what stands before it counts as far as it can be told.
             given_up = self._unsolved_by_rewrites
@@ -137,40 +167,53 @@ class PathValues:
             return self._of_directory_name(node.value, following)
         return None
 
-    def _of_name(self, name: str, following: frozenset[str]) -> Paths:
-        values = self._values.get(name)
-        if name in following or not values:
+    def _given(self, name: ast.Name) -> Given:
+        """What the code gives the name where it is read: a comprehension's own values inside it, else
+        every value the code gives the spelling."""
+        return self._own.get(id(name), self._values.get(name.id, []))
+
+    def _of_name(self, name: ast.Name, following: frozenset[int]) -> Paths:
+        values = self._given(name)
+        if not values or id(values) in following:
             return None
+        following = following | {id(values)}
         found: set[str] = set()
         for value in values:
             if isinstance(value, Element):
-                elements = self._elements(value.of, following | {name})
-                parts = None if elements is None else [self._of(each, following | {name}) for each in elements]
+                elements = self._elements(value.of, following)
+                parts = None if elements is None else [self._of(each, following) for each in elements]
             else:
-                parts = None if value is None else [self._of(value, following | {name})]
+                parts = None if value is None else [self._of(value, following)]
             if parts is None or any(part is None for part in parts):
                 return None
             found.update(*parts)
         return frozenset(found) if len(found) <= MAX_PATHS else None
 
-    def _elements(self, node: ast.expr, following: frozenset[str]) -> list[ast.expr] | None:
-        """The elements of a list the code writes out, or None."""
+    def _elements(self, node: ast.expr, following: frozenset[int]) -> list[ast.expr] | None:
+        """The expressions that make the elements of a list the code writes out (widely: or makes by a
+        comprehension), or None."""
         self._steps += 1
         if self._steps > MAX_STEPS:
             return None
         if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
             return None if any(isinstance(each, ast.Starred) for each in node.elts) else list(node.elts)
+        if self._widely and isinstance(node, COMPREHENSIONS):
+            # Its one expression stands for every element: the comprehension's names are given each of their values.
+            return [node.elt]
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in SAME_ELEMENTS \
                 and len(node.args) == 1:
             return self._elements(node.args[0], following)
-        if isinstance(node, ast.Name) and node.id not in following and node.id not in self._grown:
-            lists = [self._elements(value, following | {node.id}) if isinstance(value, ast.expr) else None
-                     for value in self._values.get(node.id, [])]
+        if isinstance(node, ast.Name) and node.id not in self._grown:
+            values = self._given(node)
+            if id(values) in following:
+                return None
+            lists = [self._elements(value, following | {id(values)}) if isinstance(value, ast.expr) else None
+                     for value in values]
             if lists and all(each is not None for each in lists):
                 return list(itertools.chain(*lists))
         return None
 
-    def _of_call(self, call: ast.Call, following: frozenset[str]) -> Paths:
+    def _of_call(self, call: ast.Call, following: frozenset[int]) -> Paths:
         if any(isinstance(arg, ast.Starred) for arg in call.args):
             return None
         name = self.dotted(call.func)
@@ -211,10 +254,10 @@ class PathValues:
                 return self._of(receiver, following)
         return None
 
-    def _of_directory_name(self, receiver: ast.expr, following: frozenset[str]) -> Paths:
+    def _of_directory_name(self, receiver: ast.expr, following: frozenset[int]) -> Paths:
         """The `.name` of a `tempfile.TemporaryDirectory(...)`, written out or given to a name."""
         if isinstance(receiver, ast.Name):
-            values = self._values.get(receiver.id, [])
+            values = self._given(receiver)
             if not values or not all(isinstance(value, ast.Call) for value in values):
                 return None
             names = [self._of_directory_name(value, following) for value in values]
@@ -226,7 +269,7 @@ class PathValues:
             return self._of_fresh_folder(receiver, following)
         return None
 
-    def _of_fresh_folder(self, call: ast.Call, following: frozenset[str]) -> Paths:
+    def _of_fresh_folder(self, call: ast.Call, following: frozenset[int]) -> Paths:
         """The new folder a call of `tempfile.mkdtemp` / `tempfile.TemporaryDirectory` makes: in `dir`,
         and when none is given, in the temporary folder."""
         if self._rewrites.tempdir():
@@ -247,7 +290,7 @@ class PathValues:
                           in itertools.islice(itertools.product(parents, prefixes, suffixes), MAX_PATHS + 1))
         return found if len(found) <= MAX_PATHS else None
 
-    def _given_or(self, node: ast.expr | None, default: str, following: frozenset[str]) -> Paths:
+    def _given_or(self, node: ast.expr | None, default: str, following: frozenset[int]) -> Paths:
         """The strings `node` stands for, or `default` when no value or `None` is given."""
         return frozenset({default}) if self._is_none(node) else self._of(node, following)
 
@@ -263,11 +306,21 @@ class PathValues:
     def _temporary_folder(self) -> frozenset[str]:
         return frozenset({os.path.normpath(os.environ.get("TMPDIR") or DEFAULT_TEMPORARY_FOLDER)})
 
-    def _joined(self, parts: list[ast.expr], following: frozenset[str]) -> Paths:
+    def _joined(self, parts: list[ast.expr], following: frozenset[int]) -> Paths:
+        """The paths made of the parts, each under the one before, as `os.path.join` puts them."""
+        return self._combined(parts, following, lambda pieces: os.path.join(*pieces))
+
+    def _strung(self, parts: list[ast.expr], following: frozenset[int]) -> Paths:
+        """The strings made of the parts, each after the one before."""
+        return self._combined(parts, following, "".join)
+
+    def _combined(self, parts: list[ast.expr], following: frozenset[int],
+                  combine: Callable[[tuple[str, ...]], str]) -> Paths:
+        """What `combine` makes of every choice of one value for each part, or None."""
         choices = [self._of(part, following) for part in parts]
         if any(choice is None for choice in choices):
             return None
-        found = frozenset(os.path.join(*pieces) for pieces in
+        found = frozenset(combine(pieces) for pieces in
                           itertools.islice(itertools.product(*choices), MAX_PATHS + 1))
         return found if len(found) <= MAX_PATHS else None
 
@@ -292,6 +345,9 @@ class PathValues:
                 pairs = [(target, node.value) for target in node.targets]
             elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
                 pairs = [(node.target, node.value)]
+            elif self._widely and isinstance(node, ast.comprehension):
+                # Its names are its own: _read_comprehensions gives them.
+                told.update(id(each) for each in ast.walk(node.target) if isinstance(each, ast.Name))
             elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
                 pairs = [(node.target, Element(node.iter))]
             elif isinstance(node, (ast.With, ast.AsyncWith)):
@@ -322,6 +378,26 @@ class PathValues:
                 self._grown.add(node.value.id)
             for name in untold:
                 self._values.setdefault(name, []).append(None)
+
+    def _read_comprehensions(self, tree: ast.Module) -> None:
+        """Give the names each comprehension binds their values, where the comprehension reads them."""
+        # `ast.walk` comes to a comprehension before the ones inside it, so an inner one's names win.
+        for node in ast.walk(tree):
+            if not isinstance(node, (*COMPREHENSIONS, ast.DictComp)):
+                continue
+            own: dict[str, Given] = {}
+            for generator in node.generators:
+                if isinstance(generator.target, ast.Name):
+                    own.setdefault(generator.target.id, []).append(Element(generator.iter))
+                    continue
+                for each in ast.walk(generator.target):
+                    if isinstance(each, ast.Name) and isinstance(each.ctx, ast.Store):
+                        own.setdefault(each.id, []).append(None)
+            # What the first loop goes over is read outside the comprehension.
+            outside = {id(each) for each in ast.walk(node.generators[0].iter)}
+            for each in ast.walk(node):
+                if isinstance(each, ast.Name) and each.id in own and id(each) not in outside:
+                    self._own[id(each)] = own[each.id]
 
     def _read_parameters(self, tree: ast.Module) -> None:
         """Give each parameter what the calls of its function hand it. A function the code also hands

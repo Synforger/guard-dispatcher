@@ -899,7 +899,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   folder walked cannot be put together (`sys.argv`, `__file__`, what a call
   returns), every folder the code names standing by itself counts too (not in a
   comment or a docstring), and so does every folder a glob of the code matches
-  (`for d in Path.home().glob(".claude*/projects/-a"): d.glob("*.jsonl")`). Not
+  (`for d in Path.home().glob(".claude*/projects/-a"): d.glob("*.jsonl")`). What
+  the code still tells in one of three other ways is read besides those: strings
+  added with `+` or written into an f-string, a list a comprehension makes, and the
+  names a comprehension binds, which are its own there
+  (`[os.path.join(home, n) for n in ("a", "b")]`, whatever else the code calls `n`). Not
   read: what a module the code imports walks, and code of another language.
 
   A glob names the first 64 files it matches; one that matches more, in a command or

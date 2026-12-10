@@ -2880,8 +2880,9 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
 
 
 # A path written from the home folder with a name after it, as code may spell it for `expanduser` or
-# `expandvars`: `~/a`, `$HOME/a`. The home folder alone (`"~"`, put in place of it for show) is none.
-UNDER_HOME = re.compile(r"(?:~|\$HOME|\$\{HOME\})/+(?=[^/.\s])")
+# `expandvars`: `~/a`, `~/.a`, `$HOME/a`. The home folder alone (`"~"`, put in place of it for show,
+# or spelled `~/.`) is none, nor is the folder over it (`~/..`).
+UNDER_HOME = re.compile(r"(?:~|\$HOME|\$\{HOME\})/+(?!\.\.?(?:/|\s|$))(?=[^/\s])")
 
 
 class WalkedReads(NamedTuple):
