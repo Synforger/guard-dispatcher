@@ -1327,7 +1327,7 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
     (standing). A command line written as one string inside other code (`os.system("cat <path>")`)
     is such a sentence too, and is not read."""
     line, fed = split_heredocs(spell_home(command))
-    standing = Standing(cwd)
+    standing = Standing(cwd, line=line)
 
     def handed(tool: str, text: str, here: str) -> Iterator[Said]:
         """What a program is handed to run, or to read."""
@@ -1686,6 +1686,35 @@ class Branches:
         return words
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 UNKNOWN = re.compile(r"[$`]")
+
+
+def with_values_held(text: str, line: str) -> str:
+    """`text`, a folder a command moves to, with each variable written out whose value `line`, the command
+    line or script it stands in, leaves in no doubt (destination_words.known_values) and surely holds by
+    then (set_before_use)."""
+    values = destination_words.known_values(line)
+
+    def written_out(m: re.Match) -> str:
+        name = m.group(1) or m.group(2)
+        return values[name] if name in values and set_before_use(name, line) else m.group(0)
+
+    return VARIABLE.sub(written_out, text)
+
+
+def set_before_use(name: str, line: str) -> bool:
+    """Whether what `line` sets `name` to holds where it is used: it is set by a command of its own at the
+    top of the line, before the first use. One set in a subshell, in a pipe, after `&&` or `||`, or after
+    its use may leave the variable empty there. True when the line does not set it (HOME, PWD)."""
+    made = next((m for m in destination_words.LITERAL_ASSIGNMENT.finditer(line) if m.group(1) == name), None)
+    if made is None:
+        return True
+    use = re.search(rf"\$\{{?{name}(?!\w)", line)
+    before, after = line[:made.start()].rstrip(" \t"), line[made.end():].lstrip(" \t")
+    return (use is None or made.end() <= use.start()) and _nesting(before) == 0 \
+        and (not before or before.endswith((";", "\n"))) \
+        and (not after or after.startswith((";", "\n", "&&", "||")))
+
+
 #: A read of TMPDIR: `$TMPDIR`, `${TMPDIR}`, `${TMPDIR:-<default>}` (group 1: the default).
 TMPDIR_READ = re.compile(r"\$\{TMPDIR(?::-([^}$`]*))?\}|\$TMPDIR\b")
 # A string of inline code that may be a relative path: one word, with no quote inside.
@@ -1737,12 +1766,15 @@ class Standing:
     `( ... )` subshell gives the place back when it closes.
 
     The writes (named), the sends (sends_of) and the recursive reads (recursive_reads) all follow it,
-    so a relative name is judged from the same folder by all three."""
+    so a relative name is judged from the same folder by all three. A reader that writes out no variable
+    of its own gives the command line or script it steps through (`line`), and a `cd` to a variable goes
+    where the value that line surely holds there says (with_values_held)."""
 
-    def __init__(self, cwd: str, *, unknown_stays: bool = True) -> None:
+    def __init__(self, cwd: str, *, line: str = "", unknown_stays: bool = True) -> None:
         self.here = self.previous = str(real(cwd))
         self.dirs: list[str] = []
         self._subshells: list[tuple[str, str, list[str], object]] = []
+        self._line = line
         self._unknown_stays = unknown_stays
 
     def move(self, tool: str, args: list[str]) -> bool:
@@ -1752,6 +1784,8 @@ class Standing:
         without it the word is taken as written."""
         if tool in ("cd", "pushd"):
             target = next((a for a in args if not a.startswith("-") or a == "-"), None)
+            if self._line and target is not None and UNKNOWN.search(target):
+                target = with_values_held(target, self._line)
             if self._unknown_stays and target is not None and UNKNOWN.search(target):
                 return True
             if tool == "pushd":
@@ -1982,10 +2016,10 @@ def packed_from(tool: str, args: list[str], here: str, line: str) -> list[tuple[
     """The files a call that packs an archive in a mode of its own (tar: `-c`, `-r`, `-u`, `--create`, ...)
     is handed, each as (its place among `args`, the folder it is read from): the command's folder `here`,
     moved by every `-C` / `--directory` before the word, each from where the one before left it. A variable
-    in such a folder is the value `line`, the command line or script that holds the call, leaves in no
-    doubt (destination_words.known_values, as for the closed files). Where it leaves one, a folder spelled
-    from a variable that goes up by `..` is the one it comes down to (standing), and any other leaves the
-    command where it was, as for a `cd`. Nothing for any other call."""
+    in such a folder is the value `line`, the command line or script that holds the call, surely holds
+    there (with_values_held, as for a `cd`). Where one is left, a folder spelled from a variable that
+    goes up by `..` is the one it comes down to (standing), and any other leaves the command where it was.
+    Nothing for any other call."""
     def listed(key: str) -> frozenset[str]:
         return registry.words_of(tool, "archive", key)
 
@@ -1998,8 +2032,7 @@ def packed_from(tool: str, args: list[str], here: str, line: str) -> list[tuple[
             found.append((place, folder))
         elif option in folder_options and value:
             if UNKNOWN.search(value):
-                values = destination_words.known_values(line)
-                value = VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), value)
+                value = with_values_held(value, line)
             if not UNKNOWN.search(value):
                 folder = str(real(value, folder))
             elif value.startswith("$") and (down := standing(value)):
@@ -2313,7 +2346,7 @@ def ran_scripts_with_arguments(command: str, cwd: str, depth: int = 0, *,
     line, _ = split_heredocs(written)
     steps = read_steps(line, written=written)
     found: list[Ran] = []
-    standing = Standing(cwd)
+    standing = Standing(cwd, line=line)
     for index, (words, redirects, _, ended_by) in enumerate(steps):
         rest, lines, nested = program_words(words)
         for code in [*lines, *map(shlex.join, nested)] if depth < NESTED else []:
@@ -2348,7 +2381,7 @@ def read_or_run_paths(command: str, cwd: str, depth: int = 0) -> tuple[str, ...]
     line, _ = split_heredocs(written)
     steps = read_steps(line, written=written)
     found: list[str] = []
-    standing = Standing(cwd)
+    standing = Standing(cwd, line=line)
     for index, (words, redirects, _, ended_by) in enumerate(steps):
         rest, lines, nested = program_words(words)
         for code in [*lines, *map(shlex.join, nested)] if depth < NESTED else []:
@@ -2764,7 +2797,7 @@ def operator_file_handed(command: str, cwd: str, depth: int = 0) -> Path | None:
     written = spell_home(in_run_order(command))
     line, fed = split_heredocs(written)
     steps = read_steps(line, written=written)
-    standing = Standing(cwd)
+    standing = Standing(cwd, line=line)
     inner: list[tuple[str, str]] = [(body, standing.here) for program, body in fed if SHELL_CODE.fullmatch(program)]
     for words, _, _, ended_by in steps:
         head, lines, nested = program_words(words)
@@ -2886,7 +2919,7 @@ def recursive_reads(command: str, cwd: str, depth: int = 0) -> list[tuple[Path, 
     line, _ = split_heredocs(written)
     steps = read_steps(line, written=written)
     found: list[tuple[Path, list[str]]] = []
-    standing = Standing(cwd)
+    standing = Standing(cwd, line=line)
     for index, (words, _, _, ended_by) in enumerate(steps):
         found += _walked(words, steps, index, standing, depth, line)
         if ended_by == "(":
@@ -3050,7 +3083,7 @@ def python_runs(command: str, cwd: str, depth: int = 0,
     line, fed = split_heredocs(written)
     bodies = iter([body for _, body in fed])
     steps = read_steps(line, written=written)
-    standing = Standing(cwd)
+    standing = Standing(cwd, line=line)
     for index, (words, redirects, here_string, ended_by) in enumerate(steps):
         # Each `<<` of the line opens the next heredoc's body.
         given = [next(bodies, "") for operator, _ in redirects if operator == "<<"]
@@ -3182,7 +3215,7 @@ def taken_whole(command: str, cwd: str, depth: int = 0) -> tuple[list[Path], lis
     the files a copy or a move lands in a folder it is given, by their own names)."""
     written = spell_home(command)
     line, _ = split_heredocs(written)
-    standing = Standing(cwd)
+    standing = Standing(cwd, line=line)
     folders: list[Path] = []
     files: list[Path] = []
     for words, _, _, ended_by in read_steps(line, written=written):
@@ -3992,7 +4025,7 @@ def writing_parts(command: str, cwd: str, holds, *, mask: Callable[[str], str] |
         steps = list(stepped_commands(line))
     except ValueError:
         return whole
-    standing = Standing(cwd)
+    standing = Standing(cwd, line=line)
     bodies = list(fed)
     errors_redirected = bool(ERRORS_REDIRECTED.search(line))
     puts: list[list[str]] = []
@@ -4117,7 +4150,7 @@ def runs_unread_code(command: str, cwd: str, depth: int = 0) -> bool:
     code writes cannot be told."""
     written = spell_home(in_run_order(command))
     line, _ = split_heredocs(written)
-    standing = Standing(cwd)
+    standing = Standing(cwd, line=line)
     for words, _, _, ended_by in read_steps(line, written=written):
         rest, lines, nested = program_words(words)
         inside = [*lines, *map(shlex.join, nested)]
