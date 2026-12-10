@@ -1365,7 +1365,9 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
         yield from handed(program, body, str(real(cwd)))
 
 
-# How many of the files a glob matches are looked at (a pattern such as `/*/*/*` matches a disk).
+# How many of the files a glob matches are looked at: a few stars from the root match a whole disk.
+# No such pattern is spelled out in the guard's code: the comments of a file a command runs are read
+# too, so running the guard would then read everything under the root.
 GLOB_MATCHES = 64
 
 
