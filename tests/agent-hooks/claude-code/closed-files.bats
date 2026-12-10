@@ -105,6 +105,18 @@ all_pass() {
         "python3 -c \"from pathlib import Path; [p.read_text() for p in Path('${RUN}').rglob('*')]\""
 }
 
+@test "closed: a folder a glob names, handed to a program that takes it whole, is refused" {
+    all_closed "grep -r key ${H}/board/*" "cd ${H}/board && grep -r key *" "grep -r key ~/boar?/*" "rg key ${H}/board/r*" \
+        "cp -R ${H}/board/* ${H}/work/" "tar -czf ${H}/work/a.tgz ${H}/board/*" "tar -czf ${H}/work/a.tgz -C ${H} boar*" \
+        "zip -r ${H}/work/a.zip ${H}/board/r?n" "ln -s ${H}/board/* ${H}/work/"
+}
+
+@test "closed: a glob that names no folder holding a listed file, handed to such a program, is as before" {
+    mkdir -p "${H}/board/docs" "${H}/work/a" "${H}/other"
+    all_pass "grep -r key ${H}/board/do*" "cp -R ${H}/work/* ${H}/other/" "tar -czf ${H}/other/a.tgz ${H}/work/*" \
+        "ln -s ${H}/work/* ${H}/other/" "grep -r key ${H}/board/*.key"
+}
+
 @test "closed: a link to a listed file or to its folder, and moving or removing the folder, are refused" {
     all_closed "ln -s ${RUN} ${H}/work/link" "ln -s ${H}/board ${H}/work/link" "ln -s ${RUN}/config.yml ${H}/work/link" \
         "ln ${RUN}/config.yml ${H}/work/link" "mv ${RUN} ${H}/work/x" "rm -rf ${RUN}"

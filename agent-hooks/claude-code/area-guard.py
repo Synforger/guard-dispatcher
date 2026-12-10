@@ -2907,11 +2907,20 @@ def _excluded_dirs(words: list[str]) -> list[str]:
     return [n.strip("'\"").rstrip("/") for n in names if n]
 
 
+def taken_paths(word: str, folder: str) -> list[Path]:
+    """The paths a word hands a program that takes folders whole, from the folder it is read from:
+    the one it spells and, for a glob, those it matches (glob_paths), as the shell hands them on."""
+    spelled = os.path.expanduser(os.path.expandvars(word))
+    matched = glob_paths(os.path.join(glob.escape(str(folder)), spelled))
+    return list(dict.fromkeys([real(word, folder), *matched]))
+
+
 def recursive_reads(command: str, cwd: str, depth: int = 0) -> list[tuple[Path, list[str]]]:
     """The folders a Bash command reads every file under, each with the folder names its walk
     leaves out: what a recursive grep, rg, a `find` that runs a command on what it finds (or pipes it
     to a program that reads what is named so), or a recursive copy is given, and the command's folder
-    when it is given nothing (but for a program that may take its names from a pipe).
+    when it is given nothing (but for a program that may take its names from a pipe). A glob among
+    them gives the folders it matches (taken_paths).
     A shell's `-c` string, and a shell script the command runs from a file (calls.read), is
     followed the same way. A relative folder is the one the command stands
     in when it reaches it (= `cd /b && grep -r x .` reads /b; see Standing)."""
@@ -2994,10 +3003,8 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
         return found
     excluded = _excluded_dirs(args)
     for name in [each for word in given or ["."] for each in brace_expanded(word)]:
-        folder = real(name, cwd)
         # `os.path.isdir` takes a word too long to be a name for no folder, where `Path.is_dir` raises.
-        if os.path.isdir(folder):
-            found.append((folder, excluded))
+        found += [(folder, excluded) for folder in taken_paths(name, cwd) if os.path.isdir(folder)]
     return found
 
 
@@ -3232,10 +3239,10 @@ def taken_whole(command: str, cwd: str, depth: int = 0) -> tuple[list[Path], lis
             if SHELL_CODE.fullmatch(tool):
                 inner += [args[at + 1] for at, word in enumerate(args[:-1]) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
             if tool == "ln":
-                folders += [real(each, here) for word in (operands[:-1] if len(operands) > 1 else operands)
-                            for each in brace_expanded(word)]
-            folders += [real(each, folder) for place, folder in packed_from(tool, args, here, line)
-                        for each in brace_expanded(args[place])]
+                folders += [path for word in (operands[:-1] if len(operands) > 1 else operands)
+                            for each in brace_expanded(word) for path in taken_paths(each, here)]
+            folders += [path for place, folder in packed_from(tool, args, here, line)
+                        for each in brace_expanded(args[place]) for path in taken_paths(each, folder)]
             if tool in registry.names_with("writes", operand="last", remote=None) and len(operands) > 1:
                 landing = real(operands[-1], here)
                 if os.path.isdir(landing):

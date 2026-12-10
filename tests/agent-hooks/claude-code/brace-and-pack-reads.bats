@@ -271,3 +271,17 @@ PY
     awk -v took="${took}" 'BEGIN { exit !(took < 1) }'
     outsider_is_refused 'cat ~/org/agents/helper/projects/acme/plan{1..1000000000}.txt'
 }
+
+@test "pack reads: a folder a glob names, handed to a program that takes it whole, is read with what lies inside" {
+    local commands=(
+        "grep -r value ${AGENT}/*"
+        "cd ${AGENT} && grep -r value proj*"
+        "rg value ${AGENT}/proj?cts"
+        "cp -R ${AGENT}/proj* /dev/null"
+        "tar -czf /dev/null ${AGENT}/proj*"
+        "tar -C ${AGENT} -czf /dev/null proj*"
+    )
+    outsider_is_refused "${commands[@]}"
+    reader_passes "${commands[@]}"
+    outsider_passes "grep -r template ${OUT}/*" "cp -R ${OUT}/s* /dev/null"
+}
