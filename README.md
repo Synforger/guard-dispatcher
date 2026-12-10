@@ -348,7 +348,7 @@ inside the area only:
 | `ignore.txt` | a folder inside it that holds none of its documents; with a wildcard in a name, when the names before it lead to the area or a folder inside it | a folder outside it |
 | `roles.txt` | `<role> <folder> [outside]`: the name the session working in a folder inside the area goes by (below) | a folder outside it, a line that is not two words and `outside`, an `outside` name that names an area or holds a listed word |
 | `reads.txt` | a service whose reading calls read inside the area or an area within it; an `exclude` line, how a search is narrowed to leave them out (below) | an area outside it, a pattern that catches every destination, a line that is not `<destination> <area> [<argument>=<shape>]...` or `<destination> exclude <argument>=<term>` |
-| `lists/<list>.drive` | a list of Drive files that a `reads.txt` line of the same area names with `<argument>=@<list>` (below) | — (a list that is missing or broken refuses the calls it would have judged) |
+| `lists/<list>.drive` | a list of Drive files that a `reads.txt` line of the same area names with `<argument>=@<list>` (below); with a `guests` line, `domains.txt` and `people.txt` beside it say who the company's people are | — (a list that is missing or broken refuses the calls it would have judged) |
 
 `reads.txt` places what a service holds inside an area, so a session that may not
 read there is refused a reading call to the service before it runs, as it is a
@@ -509,6 +509,87 @@ in its cache.
   name (with or without the extension an export adds) is the name of a file on the
   list. `backend query` and a bare listing give no value. A copy toward a remote is
   a send, judged as before.
+
+**Telling the company's own meetings apart (`guests`).** A list can take a part
+of what its searches find, by who was invited to the meetings: the notes of a
+meeting only the company's people were at can then be placed wider than the notes
+of a meeting with someone from outside. Two lists with the same `remote` and
+`query` lines, one `guests inside` and one `guests outside`, divide the files
+between them, and `reads.txt` places each:
+
+```
+# areas/company/reads.txt
+mcp__*Google_Drive__*   hub       fileId=@meetings-outside
+mcp__*Google_Drive__*   company   fileId=@meetings-inside
+rclone:<remote>         hub       id=@meetings-outside
+rclone:<remote>         company   id=@meetings-inside
+rclone:<remote>         hub       path=@meetings-outside
+rclone:<remote>         company   path=@meetings-inside
+# areas/company/lists/meetings-inside.drive     (meetings-outside.drive: the same, with `guests outside`)
+remote <remote>
+query name contains 'Notes by Gemini'
+guests inside
+# areas/company/domains.txt                     the company's mail domains, aliases too
+example.com
+# areas/company/people.txt                      the addresses of its people
+someone@example.com
+```
+
+- **`guests inside`** takes a file that is attached to one event of the calendar or
+  more, when every one of those events was the company's own. **`guests outside`**
+  takes every other file the queries find, one attached to no event included. Keep
+  the `outside` line: it is what holds everything that cannot be told.
+- **An event is the company's own** when everyone invited is named in `people.txt`
+  at a domain of `domains.txt` (one entry a line, `#` opens a comment). A room or
+  a piece of equipment is not counted. An organizer who is not the token's owner
+  counts as invited, listed or not.
+- **Someone from outside is taken to be there** when the guest list is missing, cut
+  short or has nobody on it, when guests are hidden from the others and the token's
+  owner did not organize the event, when a guest brings others without naming them,
+  and for any address `people.txt` does not name (a group's address looks like a
+  person's, and may hold outsiders).
+- **The calendar read is the primary calendar** of the account the token belongs
+  to. An event that is only on another calendar is not seen: notes attached to no
+  event the account has are outside.
+- **The calendar's table** is kept in the guard's cache and read again when it is
+  older than the Drive's table (a file found since has its events read) or than ten
+  minutes (a guest invited since is seen; until then the earlier guest list
+  counts). When it cannot be read again (no token, Google refuses or does not
+  answer within 20 seconds), or `domains.txt` or `people.txt` is missing, the
+  inside list is empty: every file the queries find is on the outside list, and a
+  refusal says why.
+- A file named by a path is on the inside list only when every file of that name is.
+
+**The calendar token.** The calendar is read with a token that allows nothing but
+reading calendars (`https://www.googleapis.com/auth/calendar.readonly`), kept in
+`~/agent-platform/secrets/guard-dispatcher/google-calendar.json` (under the
+platform's root) with the keys `client_id`, `client_secret` and `refresh_token`.
+The guard only reads it. A person makes it, once, on the machine:
+
+```sh
+python3 scripts/google_calendar_token.py            # sign in once in the browser, keep the token
+python3 scripts/google_calendar_token.py --check    # read the calendar with it, and say how long it took
+```
+
+The script takes the OAuth client of rclone's Drive remote (`client_id` and
+`client_secret` in rclone's config; `--remote <name>` when several differ) and
+receives the sign-in on `127.0.0.1`. It prints:
+
+```
+Sign in with the Google account whose calendar the guard should read:
+  https://accounts.google.com/o/oauth2/v2/auth?client_id=...
+Waiting for the sign-in (300 s)...
+Kept the token: <home>/agent-platform/secrets/guard-dispatcher/google-calendar.json (keys: client_id, client_secret, refresh_token)
+Read the calendar: 120 events with an attached file (180 files), 2.4 s (the guard gives up after 20 s)
+```
+
+The Google Calendar API has to be enabled in the Google Cloud project of that
+client. While it is not, the token is kept and the last lines are:
+
+```
+The calendar could not be read: the Calendar API is not enabled in the Google Cloud project of the OAuth client (accessNotConfigured): <Google's message, with the address where it is enabled>
+Once that is mended, try again with: python3 scripts/google_calendar_token.py --check
+```
 
 The machine's own files come first and win, and the areas' destination lines
 come ahead of the built-in defaults (a connector the defaults put outside every
