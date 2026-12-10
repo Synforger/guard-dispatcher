@@ -134,6 +134,7 @@ import word_table  # noqa: E402
 import force_push  # noqa: E402
 import guard_places  # noqa: E402
 import monitor_calls  # noqa: E402
+import narrowed_after  # noqa: E402
 import path_checks  # noqa: E402
 from calls import Call  # noqa: E402
 from programs import registry  # noqa: E402
@@ -4996,6 +4997,11 @@ def main() -> int:
         new -= beyond
         searches = [{"call": event.get("tool_use_id"), "tool": tool, "argument": narrowed.argument,
                      "added": narrowed.added}]
+        # Left for the check after the call: whether the result stayed out of those channels.
+        corpus = corpus_module()
+        listed = corpus.load_areas(AREAS)
+        narrowed_after.leave(session, event.get("tool_use_id"), corpus.kept_excludes(listed),
+                             corpus.kept_reads(listed), narrowed.added, reachable)
     if new - marks or narrowed:
         session_state.add(STATE, session, areas=read_marks | new, narrowed=searches)
     if narrowed:

@@ -416,7 +416,10 @@ hands Claude Code the new input (`updatedInput`, with no permission decision of
 its own). The call then counts as reading what is left, the session is marked
 with that alone, and the session's file among the marks keeps what was added
 (`narrowed`). The channels of areas the session may read stay in, and a call it
-may make as it stands is not touched.
+may make as it stands is not touched. Once the call has run, its result is read:
+if it names a channel that was left out, the session is marked with that channel's
+area, and if it cannot be checked (the call failed, or the result names no channel
+by id), with every area that was left out.
 
 The call is refused as before, with nothing added, whenever it cannot be known to
 stay out:
