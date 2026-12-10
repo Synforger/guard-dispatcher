@@ -845,6 +845,15 @@ step earlier, before each tool call, from the same `areas.txt`:
   another language than the shell's, or a relative name in the shell code of a
   script of an agent's own tools as committed (below).
 
+  The braces of a word are expanded as the shell expands them, in an absolute
+  path as in a relative one (`~/{a,b}/plan.md`, `{a,{b,c}}`, `file{1..3}`).
+  A file `tar` packs is read from the folder `-C` / `--directory` has moved it
+  to by then, each move starting where the one before left it
+  (`tar -C ~ -czf x.tgz a`, `tar -c -C a x -C b y`). A variable in that folder
+  that the same line or script sets to a literal has that value
+  (`T=/tmp; tar -C "$T" -czf x.tgz .`); where the value is only known as the
+  command runs (`T=$(mktemp -d)`), `tar` is read where it stood.
+
   A path inside a sentence is text, and names nothing: a commit message, a
   line of a note being written, a replacement string (`"the format is kept in
   <path> now"`). Nothing opens it, so writing about an area is not reading it.
@@ -852,8 +861,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   A read that walks a folder reads inside the areas the folder lies in and
   every area whose root lies under it: a recursive `grep` (`-r`, `-R`,
   `--recursive`), `rg` / `ag` / `ack`, a
-  `find` that runs a command on what it finds (`-exec`, `-ok`, or `| xargs`),
-  a recursive copy (`cp -R`, `rsync`, `tar`, `zip -r`), and a `Grep` call,
+  `find` that runs a command on what it finds (`-exec`, `-ok`) or pipes the
+  names to a program that reads them (`| xargs`, `| cpio`, `| pax`, `| tar -T -`),
+  a recursive copy or a packing (`cp -R`, `rsync`, `ditto`, `zip -r`, `pax -w`,
+  and `tar` / `bsdtar` / `gtar` in a mode that packs), and a `Grep` call,
   each on the folders it is given or on its working directory. A relative
   folder is the one the command stands in when it reaches it, as for a write
   or a send: `cd`, `pushd` / `popd` move it and a `( … )` subshell gives the
