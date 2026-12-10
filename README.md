@@ -135,7 +135,7 @@ for a place: `python3 _common/guard_places.py marks`).
 |---|---|
 | `~/.config/guard/areas.txt`, `areas/`, `ignore.txt`, `patterns/` | `<root>/config/guard/boundaries/` (same names) |
 | `~/.config/guard/background.txt` | `<root>/config/guard/boundaries/public.txt` |
-| `~/.config/guard/agent-writes.txt`, `agent-off`, `handoff.txt`, `work-folders.txt` | `<root>/config/guard/entry/` |
+| `~/.config/guard/agent-writes.txt`, `agent-off`, `handoff.txt`, `work-folders.txt`, `closed.txt` | `<root>/config/guard/entry/` |
 | `~/.config/guard/allow.txt`, `destinations.txt`, `orders.txt` | `<root>/config/guard/exit/` |
 | `~/.config/anon-words/` (the word lists) | `<root>/config/guard/exit/words/` |
 | `~/.config/guard-dispatcher/weekly-audit.conf`, `known/` | `<root>/config/guard/audit/` |
@@ -1491,6 +1491,42 @@ A refusal is one line naming the area and the destination. `doctor.sh` reports
 whether the hook is installed and, per Claude Code config dir, registered; an
 unregistered config dir is a finding on a machine that defines areas.
 
+#### Files closed to every session
+
+Some files no session should ever hold: a service's signing key, its database,
+the passwords of the people who use it. Areas cannot say that, since a session
+of the area reads them. `closed.txt`, among the guard's entry settings, lists
+them, one path or glob a line, from `/` or `~/`:
+
+```
+# closed.txt
+~/services/board/config.yml
+~/services/board/board.db*        # a `*` stands for the letters of one name
+~/services/board/files            # a folder: everything under it
+```
+
+A call that reaches a listed file is refused whatever the session has read,
+with no approval that lets it through (`agent-hooks/claude-code/closed_files.py`):
+the file tools, a command or a script that names it however it is spelled (a
+glob, braces, a variable set on the same line, a link that leads there), writes
+it, removes it or hands it to a program. So is a call that takes a whole folder
+holding one without naming it: a recursive search or copy, an archive, code
+that walks the folder, `ln`, `mv`, `rm -r`, and a `Grep` of the folder. The
+other files beside a listed one are used as before, and listing the folder's
+names passes (`ls`, `Glob`). The refusal names the table and nothing of the
+file. A line that cannot be read refuses every call but one on the table.
+
+Starting the service needs none of this: `launchctl kickstart` and
+`launchctl bootstrap <plist>` name no listed file.
+
+Keep what is listed in a folder of its own, away from the folders sessions
+search: a recursive search of any folder above it is refused.
+
+Not seen: a path put together only while the command runs; a program the guard
+does not know to read a whole folder (`aws s3 sync <folder>`, a backup tool, a
+container's mount); a recursive copy or an unpacking *into* the folder; and
+what the service itself prints or serves.
+
 #### What an agent sends out
 
 git and `gh` are not the only ways out: a tool can upload to a service (an MCP
@@ -1843,12 +1879,13 @@ read past the guard. Those are named, and a line that names the kind reaches
 them:
 
 ```
-# pattern                       area | outside | block
+# pattern                       area | outside | block | unmarked
 local:8766/pty/*                block      # the client's own way of typing into a session
 local:8766/ws/pty/*             block      # the socket its terminal view types through
 local:8766/tickets              block      # the operator's list of requests
 local:8766/tickets/*            block      # a request, read or added to by naming a tab
 local:8766/stream/unified*      block      # the stream the operator's screen reads them from
+local:3456/api/v1/login         block      # a task board's way of signing in as a person
 tmux:agents-*                   block      # typing into the sessions the client runs
 ```
 
@@ -1875,12 +1912,47 @@ client's documentation should list them.
   `http://` or `ws://` address in it), or a WebFetch when a `local:` line
   names its address, bound for the loopback host. A script file's own calls,
   and a raw socket (`nc`, `/dev/tcp`), which names no path, are not seen.
+  Neither is a browser tool's page, nor an MCP server on the port: those are
+  named by the page's host and by the tool.
 - `tmux:<session>` is `tmux send-keys` / `send-prefix` / `paste-buffer` /
   `pipe-pane`. The session is the one tmux itself resolves the target to (a
   pane id, a prefix, the pane the command runs in); a target tmux cannot
   resolve is named as spelled, and a typing command wrapped in another
   (`run-shell`, `if-shell`) is `tmux:?`, which `tmux:*` reaches, or
   `tmux:[?]` alone (a bare `?` in a pattern is any one character).
+
+##### An endpoint given to someone
+
+A service on this machine may hold what only some sessions should reach: two
+copies of a task board on two ports, one for the company's work and one for
+the operator's own. A `local:` line can say whose an endpoint is instead of
+closing it (`agent-hooks/claude-code/local_doors.py`):
+
+```
+local:3456/api/v*/login         block      # first: the first line that matches decides
+local:3456/*                    unmarked   # read by every session, written by those with no marks
+local:3457/*                    company    # the company's: reaching it is reading inside the company
+```
+
+- **An area's endpoint** (`local:<port><path> <area>`) is treated as a file in
+  the area's folder. A call that reaches it, a read or a send, is refused
+  before it runs for a session that may not read inside the area, and marks a
+  session that may. What a call sends there is scanned as any send into the
+  area is. The line may also sit in the area's own `destinations.txt`.
+- **`unmarked`** is for what every session reads and nothing private may be
+  written into. A session that has read inside any area, counting what the
+  call itself reads, may fetch it (a `GET` or `HEAD` with no body, a
+  WebFetch) and is not marked by that; a call with a body, an upload, or a
+  `POST` / `PUT` / `PATCH` / `DELETE` is refused. So is code that names the
+  address, and an address holding a variable, since neither says whether it
+  only reads. A session with no marks reads and writes it, and nothing it
+  sends there is scanned. The word stands only on a `local:` line of the
+  machine's own file.
+
+Both hold by every name the endpoint answers to, as a block does. A narrower
+`block` goes above them. Block the endpoints that make or change a credential
+(signing in, creating a token, setting a password): a session that can make
+itself a person's token is no longer held by which token it was given.
 
 #### A send the operator orders
 
@@ -2302,7 +2374,9 @@ agent-hooks/        entry points an AI agent calls before each tool:
                     refuses what changes anything when it cannot judge
                     (read_only.py says what only reads);
                     claude-code/area-guard.py (with outgoing.py, the send guard,
-                    order.py, the operator's order for a send, push_options.py,
+                    closed_files.py, the files closed to every session,
+                    local_doors.py, the endpoints of this machine given to
+                    someone, order.py, the operator's order for a send, push_options.py,
                     how a `git push` is read for a force, peers.py,
                     another session as a destination, and children/, the
                     register of a session's children and what each may do);

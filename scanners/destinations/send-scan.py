@@ -5,12 +5,19 @@ A service or a host has no folder to tell which area it sits in, so where each d
 is declared per machine in `$GUARD_CONFIG_DIR/destinations.txt`, one line per destination, the
 first match winning:
 
-    <pattern>   <area> | outside | block   [order]
+    <pattern>   <area> | outside | block | unmarked   [order]
 
 The pattern is a glob over the destination's name: a tool name (`mcp__*drive*`, `Artifact`) or
 `host:<host name>` for a network send (`host:*.example.com`). `block` refuses every send to it,
 whatever it carries; a call that only reads through it still passes, except at an endpoint of this
 machine (`local:`), where a block refuses reads too. A line naming an unknown area stops every send until it is fixed.
+
+An endpoint of this machine may be given to someone instead. `local:<port><path> <area>` is the area's:
+besides the scan of what a call sends there, the entry guard counts every call that reaches it, a read
+or a send, as reading inside the area, as it counts a file read in the area's folder.
+`local:<port><path> unmarked` is written only by a session that has read inside no area, counting the
+call itself: what it holds is read by everyone and marks nobody. `unmarked` stands only on a `local:`
+line, and nothing sent there is scanned. The entry guard judges both (agent-hooks' local_doors.py).
 
 A third word `order` holds the destination's sends until the operator orders each one: the entry
 point that sees the call decides whether it was ordered (agent-hooks' order.py). Reading through it
@@ -96,6 +103,7 @@ ANON = HERE.parent / "words/anon-scan.sh"
 WORD_LISTS = guard_places.words_folder()
 OUTSIDE = "outside"
 BLOCK = "block"
+UNMARKED = "unmarked"
 UNDECLARED = "undeclared"
 ORDER = "order"
 #: The line a word-list refusal shows under its hits: the command that prints which words may go where.
@@ -130,11 +138,9 @@ def file_name(path: Path) -> str:
     return f"{FILE}~/{path.relative_to(home)}" if home in path.parents else f"{FILE}{path}"
 
 
-def file_patterns() -> list[str]:
-    """The `file:` patterns of the machine's destinations.txt and of every area's own, read as
-    written and without judging the lines: a cheap look for whether any file is a destination at
-    all, made before every call's writes are looked at. Where a matching file sits is decided by
-    find()."""
+def lines_as_written() -> list[list[str]]:
+    """The words of each line of the machine's destinations.txt and of every area's own, without
+    judging them: a cheap look, made on every call, for whether the call has to be read at all."""
     files = [DESTINATIONS]
     areas = guard_places.setting("areas")
     if areas.is_dir():
@@ -145,8 +151,20 @@ def file_patterns() -> list[str]:
             lines = path.read_text(encoding="utf-8").splitlines()
         except OSError:
             continue
-        found += [w[0] for line in lines if (w := line.split("#", 1)[0].split()) and w[0].lower().startswith(FILE)]
+        found += [words for line in lines if (words := line.split("#", 1)[0].split())]
     return found
+
+
+def file_patterns() -> list[str]:
+    """The `file:` patterns of the lines, as written: whether any file is a destination at all, asked
+    before every call's writes are looked at. Where a matching file sits is decided by find()."""
+    return [words[0] for words in lines_as_written() if words[0].lower().startswith(FILE)]
+
+
+def gives_local_endpoints() -> bool:
+    """Whether any line gives an endpoint of this machine to an area or to `unmarked`."""
+    return any(len(words) > 1 and words[0].lower().startswith(LOCAL) and words[1] not in (BLOCK, OUTSIDE)
+               for words in lines_as_written())
 
 
 def file_matches(name: str, patterns: list[str]) -> bool:
@@ -188,9 +206,11 @@ def rules() -> list[tuple[str, str, bool]]:
         words = line.split("#", 1)[0].split()
         if not words:
             continue
-        if len(words) not in (2, 3) or (words[1] not in (OUTSIDE, BLOCK) and words[1] not in known):
-            raise Broken(f"{DESTINATIONS}:{n} is not `<pattern> <area|outside|block> [order]` with a known area")
+        if len(words) not in (2, 3) or (words[1] not in (OUTSIDE, BLOCK, UNMARKED) and words[1] not in known):
+            raise Broken(f"{DESTINATIONS}:{n} is not `<pattern> <area|outside|block|unmarked> [order]` with a known area")
         ordered = len(words) == 3
+        if words[1] == UNMARKED and (ordered or not words[0].lower().startswith(LOCAL)):
+            raise Broken(f"{DESTINATIONS}:{n}: `unmarked` stands only on a `local:` line, with no third word")
         if ordered and words[2] != ORDER:
             raise Broken(f"{DESTINATIONS}:{n} ends with `{words[2]}`: the only third word is `order`")
         if ordered and words[1] == BLOCK:
@@ -289,8 +309,8 @@ def judge(name: str, payload: Path, reading: bool = False, handles: Path | None 
         destination, held = find(name)
     except Broken as broken:
         return 2, f"{broken}; nothing is sent until it is fixed"
-    if destination == UNDECLARED:
-        return 0, ""
+    if destination in (UNDECLARED, UNMARKED):
+        return 0, ""      # who may write an `unmarked` one is the entry guard's to judge: it knows the session
     if destination == BLOCK and name.lower().startswith(LOCAL):
         # An endpoint of this machine answers whatever it holds: a list it serves, a screen it
         # streams. Reading it is an action there, so a blocked one is closed to reads too.
