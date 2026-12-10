@@ -144,6 +144,7 @@ from path_forms import resolved  # noqa: E402
 import orders_edit  # noqa: E402
 import service_reads  # noqa: E402
 from service_reads import search_exclude  # noqa: E402
+import session_state  # noqa: E402
 import syntax_checks  # noqa: E402
 import ticket_places  # noqa: E402
 import work_reads  # noqa: E402
@@ -154,8 +155,6 @@ CONFIG = guard_places.settings_folder()
 AREAS = guard_places.setting("areas.txt")
 HANDOFF = guard_places.setting("handoff.txt")
 STATE = guard_places.marks_folder()
-#: How many of the searches it narrowed a session's file keeps, the newest ones.
-NARROWED_KEPT = 100
 # The operator's approvals of forced pushes (git-hooks' force_push.py): what lets a push that rewrites
 # history through the pre-push hook. Kept like the marks: an agent that wrote it would approve its own push.
 GRANTS = force_push.grants_folder()
@@ -430,26 +429,34 @@ def service_areas(tool: str, args: dict, cwd: str, tabs: dict) -> tuple[set[str]
     (service_reads): a reading MCP call, any call to a browser tab at the site, a curl with no body,
     an rclone that takes files from a remote. A call that sends or drafts reads nothing there; its
     send is judged apart. A call that a list of Drive files (`fileId=@meetings`) cannot be checked
-    against reads inside the line's area; the second value says why, one line each, for the refusal."""
+    against reads inside the line's area; the second value says why, one line each, for the refusal.
+    When the lines cannot be loaded, a call that reads a service raises: it cannot be told what it
+    reads inside, so it is refused."""
     corpus = corpus_module()
     try:
         areas = corpus.load_areas(AREAS)
         lines = service_reads.list_files.located(corpus.kept_reads(areas), corpus.kept_lines("reads.txt", areas))
-    except Exception:  # noqa: BLE001 — a broken checkout must not stop the agent, as in load_areas
+    except Exception:
+        if service_calls(tool, args, cwd, tabs):
+            raise
         return set(), []
     if not lines:
         return set(), []
-    out = outgoing_module()
     lists = service_reads.drive_lists.DriveLists()
-    found: set[str] = set()
-    if tool == "Bash":
-        found = {area for send in out.sends(tool, args, cwd, SEND_SCAN, tabs) if send.reading
-                 for area in service_reads.rules.areas_read(lines, send.dest, send.arguments, lists)}
-    else:
-        destination = out.destination_of(tool, args, tabs)
-        if destination.startswith("browser:") or (tool.startswith("mcp__") and out.reads_only(tool, args)):
-            found = service_reads.rules.areas_read(lines, destination, args, lists)
+    found = {area for destination, arguments in service_calls(tool, args, cwd, tabs)
+             for area in service_reads.rules.areas_read(lines, destination, arguments, lists)}
     return found, lists.unverified
+
+
+def service_calls(tool: str, args: dict, cwd: str, tabs: dict) -> list[tuple[str, dict]]:
+    """(destination, arguments) of each thing a call reads from a service."""
+    out = outgoing_module()
+    if tool == "Bash":
+        return [(send.dest, send.arguments) for send in out.sends(tool, args, cwd, SEND_SCAN, tabs) if send.reading]
+    destination = out.destination_of(tool, args, tabs)
+    if destination.startswith("browser:") or (tool.startswith("mcp__") and out.reads_only(tool, args)):
+        return [(destination, args)]
+    return []
 
 
 def narrowed_search(tool: str, args: dict, readable: set[str], beyond: set[str]) -> search_exclude.Narrowed | None:
@@ -2990,12 +2997,64 @@ def roots_under(folders: list[tuple[Path, list[str]]], areas) -> list[Path]:
     return found
 
 
+def read_places(tool: str, args: dict, cwd: str, areas) -> list[Path]:
+    """The places a reading tool's call reads: the file or folder it names, and for a Grep every area
+    inside the folder it walks."""
+    places = [real(args[key], cwd) for key in ("file_path", "path", "notebook_path") if args.get(key)]
+    if tool == "Grep":
+        # Grep walks the folder it is given (its own folder when none).
+        folder = real(args.get("path") or cwd, cwd)
+        if os.path.isdir(folder):
+            places += roots_under([(folder, [])], areas)
+    return places
+
+
+def mark_passed_reads(session: str, areas) -> None:
+    """Mark the session with what it read while the guard could not judge: fail_closed.py keeps each
+    read it passed then, one file each. One that cannot be counted now counts as a read inside every
+    area."""
+    # The folder is fail_closed.passed_reads, spelled again: the fail_closed.py that runs is a copy
+    # outside the clone, which may be older than this file.
+    records = sorted((STATE / "unjudged" / re.sub(r"[^\w-]", "_", session)).glob("*.json"))
+    found: set[str] = set()
+    for record in records:
+        try:
+            found |= areas_of_read(json.loads(record.read_text()), areas)
+        except FileNotFoundError:
+            continue        # a call running at the same time counted it, and saved its mark first
+        except Exception:  # noqa: BLE001 — what cannot be counted may be anywhere
+            found |= {name for name, _ in areas} - {EXEMPT, NO_AREA}
+    if found:
+        session_state.add(STATE, session, areas=found)
+    for record in records:
+        record.unlink(missing_ok=True)
+
+
+def areas_of_read(event: dict, areas) -> set[str]:
+    """The areas a call that only reads (read_only) reads inside, as the marks count them."""
+    tool, args, cwd = event["tool_name"], event.get("tool_input") or {}, event.get("cwd") or os.getcwd()
+    places: list[Path] = []
+    remote: set[str] = set()
+    if tool in READS:
+        places = read_places(tool, args, cwd, areas)
+    elif tool == "Bash":
+        command = args.get("command", "")
+        calls.judging(command, cwd)
+        places = bash_marks(command, cwd, areas)
+        remote = remote_marks(command, cwd)
+    found = {area_of(p, areas) for p in places} | remote | record_areas(tool, args, cwd)
+    return found - {None, EXEMPT, NO_AREA}
+
+
 def remote_marks(command: str, cwd: str) -> set[str]:
     """The areas of the folders on other machines a command names (scp / rsync / ssh): naming one
-    marks the session as naming a folder here does."""
+    marks the session as naming a folder here does. When those folders cannot be loaded, a command
+    that names one raises: which area it reads cannot be told, so it is refused."""
     try:
         roots = corpus_module().load_remote_areas(AREAS)
-    except Exception:  # noqa: BLE001 — a broken line refuses every send in send-scan; here it marks nothing
+    except Exception:
+        if outgoing_module().remote_paths(command, cwd, SEND_SCAN):
+            raise
         return set()
     if not roots:
         return set()
@@ -3459,33 +3518,14 @@ def destination(target: Path, dest_args: list[str]) -> tuple[Path | None, str | 
 
 
 def load_state(session: str) -> dict:
-    """A session's marks and the pages its browser tabs were opened at:
-    {"areas": [...], "tabs": {tabId: host}}, and once the guard has narrowed a search of the session,
-    "narrowed": [{"call", "tool", "argument", "added"}]. A bare list is the older file (marks only)."""
-    try:
-        data = json.loads((STATE / f"{session}.json").read_text())
-    except (OSError, ValueError):
-        data = []
-    if isinstance(data, list):
-        return {"areas": sorted(data), "tabs": {}}
-    state = {"areas": sorted(data.get("areas") or []), "tabs": dict(data.get("tabs") or {})}
-    if data.get("narrowed"):
-        state["narrowed"] = list(data["narrowed"])
-    return state
+    """A session's marks and the pages its browser tabs were opened at (session_state)."""
+    return session_state.load(STATE, session)
 
 
 def add_marks(session: str, names: set[str]) -> None:
     """Add areas to a session's own marks (a conversation carried over from a session that read there)."""
-    if not names:
-        return
-    state = load_state(session)
-    state["areas"] = sorted(set(state["areas"]) | names)
-    save_state(session, state)
-
-
-def save_state(session: str, state: dict) -> None:
-    STATE.mkdir(parents=True, exist_ok=True)
-    (STATE / f"{session}.json").write_text(json.dumps(state))
+    if names:
+        session_state.add(STATE, session, areas=names)
 
 
 outer = area_roles.outer
@@ -4719,6 +4759,8 @@ def main() -> int:
         if not mends_areas(tool, args, cwd):
             raise
         areas, mending = [], True   # judged as a change of the settings, with the session's marks
+    if areas:
+        mark_passed_reads(session, areas)
     tool, args = monitor_calls.as_shell(tool, args)
     if tool == "Bash":
         calls.judging(args.get("command", ""), cwd)
@@ -4865,22 +4907,16 @@ def main() -> int:
         return 0
     # A browser call that opens a tab at a page names that page for the tab's later calls.
     if areas and (host := outgoing_module().opened_host(tool, args)):
-        tabs.update({tab: host for tab in outgoing_module().tab_ids(args)})
-        save_state(session, state)
+        opened = {tab: host for tab in outgoing_module().tab_ids(args)}
+        tabs.update(opened)
+        session_state.add(STATE, session, tabs=opened)
     if not areas:
         return passed()
     touched: list[Path] = []
     remote: set[str] = set()
 
     if tool in READS:
-        for key in ("file_path", "path", "notebook_path"):
-            if args.get(key):
-                touched.append(real(args[key], cwd))
-        if tool == "Grep":
-            # Grep walks the folder it is given (its own folder when none): every area inside it is read.
-            folder = real(args.get("path") or cwd, cwd)
-            if os.path.isdir(folder):
-                touched += roots_under([(folder, [])], areas)
+        touched += read_places(tool, args, cwd, areas)
     elif tool == "Bash":
         command = args.get("command", "")
         touched += bash_marks(command, cwd, areas)
@@ -4944,7 +4980,7 @@ def main() -> int:
     remote |= read
     recorded = record_areas(tool, args, cwd) - {EXEMPT, NO_AREA}
     new = {a for a in (area_of(p, areas) for p in touched) if a and a != EXEMPT} | remote | recorded
-    narrowed = None
+    narrowed, searches = None, []
     if (reachable := reach(areas)) is not None and (beyond := new - reachable):
         # A search that reads beyond only for naming no channel runs with those channels left out,
         # and counts as reading what is left.
@@ -4958,12 +4994,10 @@ def main() -> int:
                  f"{ask_whom(beyond, areas, marks)}")
             return 0
         new -= beyond
-        added = {"call": event.get("tool_use_id"), "tool": tool, "argument": narrowed.argument,
-                 "added": narrowed.added}
-        state["narrowed"] = [*state.get("narrowed", []), added][-NARROWED_KEPT:]
+        searches = [{"call": event.get("tool_use_id"), "tool": tool, "argument": narrowed.argument,
+                     "added": narrowed.added}]
     if new - marks or narrowed:
-        state["areas"] = sorted(read_marks | new)
-        save_state(session, state)
+        session_state.add(STATE, session, areas=read_marks | new, narrowed=searches)
     if narrowed:
         replace_input(narrowed.arguments)
     return passed()

@@ -908,7 +908,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   argument literal (no second command, pipe, redirect, substitution, glob or
   variable other than `$HOME`). Anything else is taken to read what it names.
   Marks are kept per session under `~/.cache/area-guard/`, so they outlive the
-  agent compacting its context.
+  agent compacting its context; they are only ever added, also by calls that run
+  at the same time, and a read that passed while the guard could not judge
+  (*A guard that cannot judge*) is counted before the session's next call.
 - A marked session may write a file inside a git repository, commit there,
   push or send through `gh`, when the place is one it may carry its marks to
   (a folder no repository holds is judged by a wider line, below):
