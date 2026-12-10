@@ -453,6 +453,117 @@ pty.spawn(["git", "push", "--no-verify"])'; do
     bash_in "${PERSONAL}" "git commit -m x"; passed
 }
 
+# Areas are compared without case on every file system, so these run where ORG and org are two folders
+# too (Linux, which CI runs on). What only a file system that takes either case can show is asked
+# there alone: a relative name counts, and a repository is found, only where the spelling opens one.
+folds_case() { [ -d "${H}/ORG" ]; }
+
+@test "area-guard: a read of an area written in another case is a read inside that area" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    agent Read file_path "${H}/Org/repos/internal/notes.md"; denied
+    [[ "${output}" == *"this call reads inside company"* ]]
+    agent Grep path "${H}/ORG/Repos"; denied
+    bash_in "${H}" "cat ${H}/Org/repos/internal/notes.md"; denied
+    bash_in "${H}/ORG" "ls"; denied
+    # the client's own folders in another case: the client, not only the company around it
+    agent Read file_path "${H}/org/Clients/ACME/received/memo.md"; denied
+    [[ "${output}" == *"this call reads inside client"* ]]
+    if folds_case; then
+        bash_in "${H}" "cat Org/Repos/Internal/NOTES.md"; denied
+    fi
+}
+
+@test "area-guard: a decomposed spelling of an area's folder, in either case, is read as inside it" {
+    mkdir -p "${H}/org/clients/ガイド"
+    printf 'guide value 7.25\n' > "${H}/org/clients/ガイド/memo.md"
+    printf 'guide ~/org/clients/ガイド\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    local typed
+    typed="$(python3 -c 'import sys, unicodedata; print(unicodedata.normalize("NFD", sys.argv[1]))' "ガイド/memo.md")"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    local path
+    for path in "${H}/org/clients/${typed}" "${H}/ORG/Clients/${typed}"; do
+        agent Read file_path "${path}"; denied
+        [[ "${output}" == *"guide"* ]]
+        bash_in "${H}" "cat ${path}"; denied
+        [[ "${output}" == *"guide"* ]]
+    done
+}
+
+@test "area-guard: a marked session's write written in another case is judged where it lands" {
+    mkdir -p "${H}/org/clients/beta"
+    printf 'beta ~/org/clients/beta\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    read_case
+    write_to "${H}/ORG/Clients/Beta/note.md"; denied
+    bash_in "${H}" "echo x > ${H}/Org/clients/BETA/note.md"; denied
+    # and its own area in another case is still its own
+    write_to "${H}/Org/Clients/Acme/received/note.md"; passed
+    if folds_case; then
+        write_to "${H}/ORG/Repos/internal/a.py"; denied
+    fi
+}
+
+@test "area-guard: the private-document scan finds a place's areas in another case too" {
+    printf 'a line to send\n' > "${BATS_TEST_TMPDIR}/sent.txt"
+    local scan="${GUARD_ROOT}/scanners/corpus/corpus-scan.py"
+    run python3 "${scan}" --checked --text "${BATS_TEST_TMPDIR}/sent.txt" --repo "${CASE}"
+    [ "${status}" -eq 0 ]
+    local inside="${output}"
+    run python3 "${scan}" --checked --text "${BATS_TEST_TMPDIR}/sent.txt" --repo "${PERSONAL}"
+    [ "${status}" -eq 0 ]
+    [ "${output}" != "${inside}" ]
+    run python3 "${scan}" --checked --text "${BATS_TEST_TMPDIR}/sent.txt" --repo "${H}/ORG/Clients/ACME"
+    [ "${status}" -eq 0 ]
+    [ "${output}" = "${inside}" ] || { echo "checked against '${output}', not '${inside}'"; return 1; }
+}
+
+@test "area-guard: a line that takes places out of the areas takes out only what is spelled as it is" {
+    printf '_exempt ~/org/scratch\n_outside ~/org/own\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    agent Read file_path "${H}/org/scratch/a.md"; passed
+    agent Read file_path "${H}/org/own/a.md"; passed
+    local path
+    for path in "${H}/org/Scratch/a.md" "${H}/org/OWN/a.md"; do
+        agent Read file_path "${path}"
+        denied || { echo "taken out: ${path}"; return 1; }
+        [[ "${output}" == *"this call reads inside company"* ]]
+    done
+}
+
+@test "area-guard: a public repository in a folder spelled in another case than the area's line is asked about" {
+    mkdir -p "${H}/ORG/tool"
+    git init -q "${H}/ORG/tool"
+    origin "${H}/ORG/tool" me/public-tool
+    agent Read file_path "${COMPANY_REPO}/notes.md"; passed
+    write_to "${H}/ORG/tool/a.py"; denied
+}
+
+@test "area-guard: the walk of an area's documents leaves a nested area out in another case too" {
+    run python3 - "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" "${H}/org" <<'PY'
+import importlib.util, sys
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("corpus_scan", sys.argv[1])
+corpus = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(corpus)
+org = Path(sys.argv[2])
+areas = {"company": [org], "client": [org / "Clients" / "ACME"]}
+walked = {}
+list(corpus.documents([org], corpus.inner_roots(areas, "company"), [], corpus.Repos(), walked))
+print(*sorted(str(Path(folder).relative_to(org)) for folder in walked), sep="\n")
+PY
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"clients"* ]]
+    [[ "${output}" != *"clients/acme"* ]]
+}
+
+@test "area-guard: a hard-linked file is judged by the name it is read by" {
+    ln "${COMPANY_REPO}/notes.md" "${PERSONAL}/other-name.md"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    agent Read file_path "${PERSONAL}/other-name.md"; passed
+    agent Read file_path "${COMPANY_REPO}/notes.md"; denied
+    [[ "${output}" == *"this call reads inside company"* ]]
+}
+
 @test "area-guard: a folder whose name is stored decomposed is inside the area its line names composed" {
     # Finder and downloads store `ガ` as `カ` and a combining mark (NFD); a line is typed composed (NFC).
     local stored
@@ -1863,6 +1974,14 @@ write_text() {
     agent Read file_path "${H}/org/clients/beta/memo.md"; denied
     [[ "${output}" == *"reads inside beta"* ]]
     bash_in "${H}" "cat ${H}/org/clients/beta/memo.md"; denied
+}
+
+@test "area-guard: a work folder spelled in another case than the area's line does not read inside the area" {
+    export GUARD_WORK_FOLDER="${H}/ORG/Clients/ACME"
+    agent Read file_path "${CASE}/received/memo.md"; denied
+    [[ "${output}" == *"this call reads inside client"* ]]
+    export GUARD_WORK_FOLDER="${CASE}"
+    agent Read file_path "${CASE}/received/memo.md" "${H}" s2; passed
 }
 
 @test "area-guard: a session working outside every area reads inside none, and a refused read leaves no mark" {

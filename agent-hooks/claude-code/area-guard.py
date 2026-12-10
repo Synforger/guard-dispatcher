@@ -148,7 +148,7 @@ from programs import registry  # noqa: E402
 import push_options  # noqa: E402
 import records  # noqa: E402
 import search_call  # noqa: E402
-from path_forms import resolved  # noqa: E402
+from path_forms import holds, holds_as_written, holds_below, line_holds, resolved  # noqa: E402
 import boundary_keys  # noqa: E402
 import tier_lines  # noqa: E402  (found where boundary_keys put it on the path)
 import orders_edit  # noqa: E402
@@ -545,14 +545,20 @@ def load_carries() -> dict[str, list[str]]:
 
 def area_of(path: Path, areas) -> str | None:
     for name, root in areas:
-        if path == root or root in path.parents:
+        if line_holds(name, root, path):
             return None if name == NO_AREA else name
     return None
 
 
+def area_as_written(path: Path, areas) -> str | None:
+    """area_of by the letters alone, for what lets a repository go unasked whether it publishes
+    outside every area: a folder spelled in another case than the line is asked."""
+    return area_of(path, [(name, root) for name, root in areas if holds_as_written(root, path)])
+
+
 def inside(path: Path, name: str, areas) -> bool:
     """A root of name holds path, and no `_outside` folder inside that root holds it too."""
-    held = [(n, r) for n, r in areas if path == r or r in path.parents]
+    held = [(n, r) for n, r in areas if line_holds(n, r, path)]
     cut = max((len(r.parts) for n, r in held if n == NO_AREA), default=0)
     return any(n == name and len(r.parts) > cut for n, r in held)
 
@@ -1641,7 +1647,8 @@ def moves_within_areas(command: str, cwd: str, areas: area_roles.Areas) -> bool:
         before, after = resolved(source), resolved(landing)
         if not (spelled_as_stored(before) and spelled_as_stored(after)):
             return False
-        under = {root.relative_to(end) for _, root in areas for end in (before, after) if end in root.parents}
+        under = {Path(*root.parts[len(end.parts):])
+                 for _, root in areas for end in (before, after) if holds_below(end, root)}
         if any(areas_holding(before / part, areas) != areas_holding(after / part, areas) for part in under):
             return False
         held |= {areas_holding(before, areas), areas_holding(after, areas)}
@@ -3331,9 +3338,9 @@ def roots_under(folders: list[tuple[Path, list[str]]], areas) -> list[Path]:
     found = []
     for folder, excluded in folders:
         for name, root in areas:
-            if name in (EXEMPT, NO_AREA) or folder not in root.parents:
+            if name in (EXEMPT, NO_AREA) or not holds_below(folder, root):
                 continue
-            between = root.relative_to(folder).parts
+            between = root.parts[len(folder.parts):]
             if not any(fnmatch.fnmatchcase(part, pattern) for part in between for pattern in excluded):
                 found.append(root)
     return found
@@ -4173,7 +4180,7 @@ def area_word_lists(targets: list[Path], areas) -> dict[str, tuple[Path, Path]]:
         if agents is not None and (target == agents or agents in target.parents):
             continue
         for name, folder in areas:
-            if name not in found and (target == folder or folder in target.parents) \
+            if name not in found and holds(folder, target) \
                     and (words := lists / f"{name}.txt").is_file():
                 found[name] = (words, target)
     return found
@@ -4533,13 +4540,13 @@ def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]
         if not (words := lists / f"{name}.txt").is_file():
             continue
         walks = [(target, True) if path_checks.is_dir(target, untold=True) else (target.parent, runs_code)
-                 for target in targets if target == folder or folder in target.parents]
-        if home is not None and (home == folder or folder in home.parents):
+                 for target in targets if holds(folder, target)]
+        if home is not None and holds(folder, home):
             walks.append((home, True))
         if walks:
-            skips = tuple(inner for other, inner in areas if inner != folder and folder in inner.parents
+            skips = tuple(inner for other, inner in areas if holds_below(folder, inner)
                           and reachable is not None and other not in reachable and other not in (EXEMPT, NO_AREA))
-            named = tuple(target for target in targets if (target == folder or folder in target.parents)
+            named = tuple(target for target in targets if holds(folder, target)
                           and not path_checks.is_dir(target, untold=True))
             marks.append(area_marks.AreaMark(name, str(folder), str(words), walks, skips, named))
     return marks
@@ -4629,7 +4636,7 @@ def publishes_outside(place: Path, areas) -> bool:
     """Whether the repository at this place, in no area, publishes outside every area: a public
     repository, or one `destinations.txt` declares outside."""
     root = repo_root(place)
-    if root is None or area_of(place, areas) is not None:
+    if root is None or area_as_written(place, areas) is not None:
         return False
     url = push_url(root, None)
     return bool(url) and destination(root, ["--dest", url])[0] is None
@@ -4652,7 +4659,7 @@ def may_write(target: Path, marks: set[str], areas) -> bool:
         held_here = carried(target, areas)
         if not held_here or has_remote(root) or not allowed(target, marks, areas, held_here):
             return False
-    return area_of(target, areas) is not None or not publishes_outside(target, areas)   # in an area, or the exempt notes
+    return area_as_written(target, areas) is not None or not publishes_outside(target, areas)   # in an area, or the exempt notes
 
 
 def may_remove(target: Path, marks: set[str], areas) -> bool:
@@ -4665,7 +4672,7 @@ def may_remove(target: Path, marks: set[str], areas) -> bool:
     if area_of(target, areas) == EXEMPT:
         return True
     root = repo_root(target)
-    if root is not None and area_of(target, areas) is None and publishes_outside(target, areas):
+    if root is not None and area_as_written(target, areas) is None and publishes_outside(target, areas):
         return False
     held = {n for n, _ in areas if n not in (EXEMPT, NO_AREA) and inside(target, n, areas)}
     innermost_marks = {m for m in marks if not any(outer(m, other, areas) for other in marks)}
@@ -5190,7 +5197,7 @@ def words_table() -> str:
     names = sorted(set(named) - corpus.UNSCANNED)
     roots = {name: [real(root) for root in named[name]] for name in names}
     enclosing = {inner: {outer for outer in names if outer != inner and all(
-        any(o == r or o in r.parents for o in roots[outer]) for r in roots[inner])} for inner in names}
+        any(holds(o, r) for o in roots[outer]) for r in roots[inner])} for inner in names}
     return word_table.table(lists, destinations, names, visible, enclosing)
 
 
