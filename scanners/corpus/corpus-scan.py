@@ -688,16 +688,51 @@ def kept_patterns(name: str, areas: dict[str, list[Path]]) -> list[tuple[Path, s
 DESTINATION_KINDS = ("repo:", "host:", "local:", "tmux:", "browser:", "file:")
 
 
-def kept_destinations(areas: dict[str, list[Path]]) -> list[tuple[str, str, bool]]:
-    """(pattern, where it sits, whether its sends need the operator's order) of the destination
-    lines each area keeps, in order: a destination placed in the area or an area within it, or
-    blocked. Putting one outside every area, a line catching every destination, or a line that
-    does not read as one is skipped and named."""
+#: Opens a word of a destination line naming an area inside the line's own whose text the
+#: destination takes too: `<pattern> <area> [+<area>]... [order]`.
+TAKES = "+"
+#: What a destination line may say in an area's place that takes no `+<area>` word.
+TAKES_NOTHING = ("outside", "block", "unmarked")
+
+
+def destination_takes(words: list[str], areas: dict[str, list[Path]]) -> tuple[list[str], tuple[str, ...], list[str]]:
+    """(the words of a destination line without its `+<area>` ones, the areas those name, why each
+    `+<area>` word that cannot stand is refused). One stands after the line's area, ahead of
+    `order`, and names an area within it. A `repo:` line takes none: a push is judged by the
+    place the line names alone."""
+    plain, taken, refused = words[:2], [], []
+    for at, word in enumerate(words[2:], start=2):
+        if not word.startswith(TAKES):
+            plain.append(word)
+            continue
+        pattern, target, name = words[0].lower(), words[1], word.removeprefix(TAKES)
+        if not all(w.startswith(TAKES) for w in words[2:at]):
+            why = "stands right after the area, ahead of `order`"
+        elif target in TAKES_NOTHING:
+            why = f"`{target}` takes no `{TAKES}` word"
+        elif pattern.startswith("repo:"):
+            why = f"a `repo:` line takes no `{TAKES}` word"
+        elif name not in areas or name in UNSCANNED or not within(name, target, areas):
+            why = f"{name!r} is no area within {target}"
+        else:
+            taken.append(name)
+            continue
+        refused.append(f"`{word}`: {why}")
+    return plain, tuple(taken), refused
+
+
+def kept_destinations(areas: dict[str, list[Path]]) -> list[tuple[str, str, bool, tuple[str, ...]]]:
+    """(pattern, where it sits, whether its sends need the operator's order, the areas within it
+    whose text it takes too) of the destination lines each area keeps, in order: a destination
+    placed in the area or an area within it, or blocked. Putting one outside every area, a line
+    catching every destination, or a line that does not read as one is skipped and named. A
+    `+<area>` word that cannot stand is named and left out of its line, which is read without it:
+    skipping the whole line would leave its destination undeclared, and unscanned."""
     out = []
     for owner, path, line in kept_lines("destinations.txt", areas):
-        words = line.split("#", 1)[0].split()
+        words, taken, refused = destination_takes(line.split("#", 1)[0].split(), areas)
         if len(words) not in (2, 3) or (len(words) == 3 and words[2] != ORDER):
-            skip(path, line, "is not `<pattern> <area|block> [order]`")
+            skip(path, line, "is not `<pattern> <area|block> [+<area>]... [order]`")
             continue
         pattern, target, ordered = words[0], words[1], len(words) == 3
         literal = pattern.lower()
@@ -713,7 +748,9 @@ def kept_destinations(areas: dict[str, list[Path]]) -> list[tuple[str, str, bool
         elif ordered and target == "block":
             skip(path, line, "takes `order` only for a send that can be ordered")
         else:
-            out.append((pattern, target, ordered))
+            for why in refused:
+                skip(path, line, f"{why}; that word is not read, the rest of the line is")
+            out.append((pattern, target, ordered, taken))
     return out
 
 
@@ -2462,16 +2499,17 @@ def repo_rules() -> list[tuple[str, str, bool]]:
     operator's approval) of the `repo:` lines of destinations.txt: where a GitHub repository sits
     whatever its visibility and wherever it is cloned (`repo:my-account/* outside`: a personal account
     is outside every area even for a private repository, which its owner may publish tomorrow). A
-    third word other than `order` keeps the place the line declares here: send-scan.py refuses the
-    line as written, and a push is not let through meanwhile."""
+    line send-scan.py refuses as written (an unknown third word, a `+<area>`) keeps the place it
+    declares here, and an `order` anywhere after that place still holds a forced push: a push is
+    not let through meanwhile."""
     path = guard_places.setting("destinations.txt")
     out = []
     for line in read_lines(path):
         words = line.split("#", 1)[0].split()
         if len(words) >= 2 and words[0].lower().startswith("repo:"):
-            out.append((words[0][5:].lower(), words[1], words[2:3] == [ORDER]))
+            out.append((words[0][5:].lower(), words[1], ORDER in words[2:]))
     if area_folders():
-        out += [(pattern[5:].lower(), target, ordered) for pattern, target, ordered in kept_destinations(load_areas())
+        out += [(pattern[5:].lower(), target, ordered) for pattern, target, ordered, _ in kept_destinations(load_areas())
                 if pattern.lower().startswith("repo:")]
     return out
 
@@ -2728,6 +2766,8 @@ def main(argv: list[str] | None = None) -> int:
                         "(a service a tool sends to, declared in destinations.txt); several areas "
                         "joined by commas are a session that has read in all: a place inside each when "
                         "they nest into one, and the text of each when they do not")
+    parser.add_argument("--takes", help="areas within --dest-area whose text the place takes too, joined by "
+                        "commas (the `+<area>` words of a destination line, send-scan.py)")
     parser.add_argument("--where", action="store_true", help=f"print where the destination lives, or {OUTSIDE}")
     parser.add_argument("--force-order", action="store_true",
                         help=f"print `{ORDER}` when a push that rewrites history to --dest needs the "
@@ -2895,6 +2935,13 @@ def main(argv: list[str] | None = None) -> int:
         # each: it can write inside none of them, so no client takes what it is told, and the text
         # of every area it has read (the company's too) is its own.
         own |= set(names)
+    # Added after the above: what a destination also takes does not make the area around it
+    # any less its own, as naming both in --dest-area would.
+    taken = [n for n in (args.takes or "").split(",") if n]
+    if missing := next((n for n in taken if n not in areas), None):
+        say(f"REFUSED — no area named {missing!r} (areas.txt)")
+        return 2
+    own |= set(taken)
     checked = [n for n in areas if n not in UNSCANNED and n not in own]
     if args.checked:
         print(",".join(sorted(checked)))

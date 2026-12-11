@@ -405,7 +405,7 @@ inside the area only:
 | file | read | not read |
 |---|---|---|
 | `areas.txt` | a sub-area whose folders lie inside the area's; a `_carries` line between areas within it | `_exempt` / `_outside` / `_shows`, an area of the machine's own file outside it, a folder outside it |
-| `destinations.txt` | a destination placed in the area or an area within it, or `block`ed; `order` as in the machine's file (on a `repo:` line it holds a forced push) | `outside`, a pattern that catches every destination (`*`), an area outside it |
+| `destinations.txt` | a destination placed in the area or an area within it, or `block`ed; `+<area>` and `order` as in the machine's file (on a `repo:` line `order` holds a forced push) | `outside`, a pattern that catches every destination (`*`), an area outside it; a `+<area>` word that cannot stand is left out alone and the rest of its line is read |
 | `allow.txt` | a phrase fine to send of the text of the areas within it | — |
 | `patterns/<name>.txt` | a shape of the identifiers of an area within it | a shape that does not compile |
 | `ignore.txt` | a folder inside it that holds none of its documents; with a wildcard in a name, when the names before it lead to the area or a folder inside it | a folder outside it |
@@ -1861,8 +1861,9 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   `$GUARD_CONFIG_DIR/destinations.txt`, first match winning:
 
   ```
-  # pattern                 area | outside | block   [order]
+  # pattern                 area [+area]... | outside | block   [order]
   mcp__*drive*              company     # company text may go there, a client's may not
+  local:9999/*              company +lab    # the company's, and the lab's text may go there too
   host:*.corp.example.com   company
   browser:*.corp.example.com company    # a browser tool typing into a page there
   *slack*                   block       # sending refused outright; reading still works
@@ -1888,8 +1889,27 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   naming a `tabId`) whose tab this session opened at a page there; a tab it did
   not open stays named by the tool, and one opened at a page keeps that host
   after a click takes it elsewhere. A line naming an unknown area stops every
-  send until it is fixed, and so does a third word other than `order`, or
-  `block order`.
+  send until it is fixed, and so does any other word after it than `+<area>`
+  and `order`, or `block order`.
+
+  **`+<area>`** after the line's area lets the destination take the text of an
+  area within it too (a team's tracker that one group inside the company writes
+  its tasks into): that area's documents and identifier shapes pass there as
+  they would at a destination inside it, and those of every other area within
+  still do not. It widens what may be sent and nothing else: who reads inside by
+  reaching the destination, and which word list it gets, stay the line's area's.
+  So every session that reads the destination as the line's area sees that
+  text without being marked for the area it came from: write a `+<area>` only
+  when all of them may read it, say why in a comment above the line, and give a
+  client's text a destination of its own rather than a `+<client>` on one
+  that other clients read.
+  A `+<area>` that is not within the line's area, that stands after `order`, or
+  that sits on an `outside`, `block`, `unmarked` or `repo:` line stops every
+  send until it is fixed (in an area's own file it is left out and named by
+  `corpus-scan.py --settings`). Install a guard that reads `+<area>` before
+  writing one: an older one stops every send on such a line in the machine's
+  file, and skips such a line in an area's own file, which leaves its
+  destination undeclared and unscanned.
 
   On a `repo:` line the third word `order` holds a push that **rewrites that
   repository's history** to the operator's approval (*A change the operator
