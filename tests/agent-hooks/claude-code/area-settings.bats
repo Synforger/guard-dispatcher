@@ -180,3 +180,79 @@ print(' '.join(sorted(m.load_areas(Path('${BATS_TEST_TMPDIR}/config-link/areas.t
     corpus --settings
     [[ "$output" == *"repo:acme/tool"*"only for a send that can be ordered"* ]]
 }
+
+# A company holding two areas of its own, `hub` and the client, and one area outside it.
+HUB_TEXT="the harbour roster lists nine lanterns tonight"
+
+setup_inner_areas() {
+    mkdir -p "${WORK}/hub" "${GUARD_CONFIG_DIR}/patterns"
+    printf '%s\n' "${HUB_TEXT}" > "${WORK}/hub/roster.md"
+    printf 'hub      %s\noutsider %s\n' "${WORK}/hub" "${BATS_TEST_TMPDIR}/elsewhere" >> "${GUARD_CONFIG_DIR}/areas.txt"
+    printf 'HB\\d{4}\n' > "${GUARD_CONFIG_DIR}/patterns/hub.txt"
+}
+
+# sends <status> <text> — a send of the text to an endpoint of this machine ends with that status.
+sends() {
+    printf '%s\n' "$2" > "${BATS_TEST_TMPDIR}/payload.txt"
+    send --dest local:9999/tasks --text "${BATS_TEST_TMPDIR}/payload.txt"
+    [ "$status" -eq "$1" ] || { echo "status ${status}, wanted $1: $2"; echo "$output"; return 1; }
+}
+
+@test "area settings: a +<area> word lets a destination take that inner area's text and shapes, and no other's" {
+    setup_inner_areas
+    printf 'local:9999/* company\n' > "${GUARD_CONFIG_DIR}/destinations.txt"
+    sends 1 "${HUB_TEXT}"
+    sends 1 "ticket HB4711 is due"
+    printf 'local:9999/* company +hub\n' > "${GUARD_CONFIG_DIR}/destinations.txt"
+    sends 0 "${HUB_TEXT}"
+    sends 0 "ticket HB4711 is due"
+    sends 0 "${COMPANY_TEXT}"
+    sends 1 "${CLIENT_TEXT}"
+    # who reads inside by reaching it is still the line's area
+    send --where local:9999/tasks
+    [ "$output" = "company" ]
+    # the same line kept by the company, and with `order` after it
+    rm "${GUARD_CONFIG_DIR}/destinations.txt"
+    printf 'local:9999/* company +hub order\n' > "${OWN}/destinations.txt"
+    send --where local:9999/tasks
+    [ "$output" = "company order" ]
+    printf 'local:9999/* company +hub\n' > "${OWN}/destinations.txt"
+    sends 0 "${HUB_TEXT}"
+    sends 1 "${CLIENT_TEXT}"
+}
+
+@test "area settings: a + word naming no inner area stops every send from the machine's file" {
+    setup_inner_areas
+    local line
+    for line in 'company +nobody' 'company +outsider' 'company +' 'hub +company' 'block +hub' \
+        'outside +hub' 'unmarked +hub' 'company order +hub'; do
+        printf 'local:9999/* %s\n' "${line}" > "${GUARD_CONFIG_DIR}/destinations.txt"
+        send --where local:9999/tasks
+        [ "$status" -eq 2 ] || { echo "read: ${line}: ${output}"; return 1; }
+    done
+    sends 2 "${COMPANY_TEXT}"
+    # a push is not judged by a + word, so a repo: line takes none; its order still holds a forced push
+    printf 'repo:acme/tool company +hub order\n' > "${GUARD_CONFIG_DIR}/destinations.txt"
+    send --where local:9999/tasks
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"a \`repo:\` line takes no"* ]]
+    corpus --force-order --dest git@github.com:acme/tool.git
+    [ "$output" = "order" ]
+}
+
+@test "area settings: a + word an area's line cannot take is left out and named, and the line still holds" {
+    setup_inner_areas
+    printf 'local:9999/* company +outsider +hub\n' > "${OWN}/destinations.txt"
+    sends 0 "${HUB_TEXT}"
+    corpus --settings
+    [[ "$output" == *"+outsider"*"is no area within company"* ]]
+    printf 'local:9999/* company +nobody\n' > "${OWN}/destinations.txt"
+    send --where local:9999/tasks
+    [ "$output" = "company" ]
+    sends 1 "${HUB_TEXT}"
+    printf 'repo:acme/tool company +hub order\n' > "${OWN}/destinations.txt"
+    corpus --force-order --dest git@github.com:acme/tool.git
+    [ "$output" = "order" ]
+    corpus --settings
+    [[ "$output" == *"repo:acme/tool"*"line takes no"* ]]
+}

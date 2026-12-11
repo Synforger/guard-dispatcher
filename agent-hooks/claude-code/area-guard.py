@@ -5205,7 +5205,7 @@ def words_table() -> str:
     kept_all = corpus.kept_destinations(named) if corpus.area_folders() else []
     machine = every[:len(every) - len(kept_all)]
     kept = corpus.kept_destinations(shown) if corpus.area_folders() else []
-    destinations = [(pattern, where) for pattern, where, _ in [*machine, *kept]
+    destinations = [(pattern, where) for pattern, where, *_ in [*machine, *kept]
                     if where in (word_table.OUTSIDE, word_table.BLOCK) or where in shown]
     folder = guard_places.words_folder()
     lists = {}
