@@ -1898,6 +1898,11 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   they would at a destination inside it, and those of every other area within
   still do not. It widens what may be sent and nothing else: who reads inside by
   reaching the destination, and which word list it gets, stay the line's area's.
+  So every session that reads the destination as the line's area sees that
+  text without being marked for the area it came from: write a `+<area>` only
+  when all of them may read it, say why in a comment above the line, and give a
+  client's text a destination of its own rather than a `+<client>` on one
+  that other clients read.
   A `+<area>` that is not within the line's area, that stands after `order`, or
   that sits on an `outside`, `block`, `unmarked` or `repo:` line stops every
   send until it is fixed (in an area's own file it is left out and named by
