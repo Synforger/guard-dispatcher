@@ -60,10 +60,10 @@ counting the call itself, writes those.
 No yes of the operator's opens them. What only the operator's own hand may do is refused to every
 session: the hooks' own settings (`core.hooksPath`, `guard.scope`, `guard.exemptPrefix`), a skip
 variable, `--no-verify`, a git skip in code, a commit or push from a repository the hooks do not
-reach, the machine's and the operator's own sign-in, a forced push to a repository whose `repo:` line
-ends with `order`, and the marks. The rest (the guard's settings and lines, the switch, the installed
-hooks, the trust in a repository's own hooks, a service's sign-in) is the guard's tab's to change, and
-a session asks that tab by a ticket (`owner_refusal`).
+reach, the machine's and the operator's own sign-in, a forced push to a default branch of a repository
+whose `repo:` line ends with `order`, and the marks. The rest (the guard's settings and lines, the
+switch, the installed hooks, the trust in a repository's own hooks, a service's sign-in) is the guard's
+tab's to change, and a session asks that tab by a ticket (`owner_refusal`).
 
 A message relayed from a session on another machine holds the session it came into, on every
 machine (`order.py`, the `>>` lines of `orders.txt`): until the operator types a message of their
@@ -140,6 +140,7 @@ import destination_words  # noqa: E402
 import commit_options  # noqa: E402
 import commit_scope  # noqa: E402
 import word_table  # noqa: E402
+import force_push  # noqa: E402
 import guard_places  # noqa: E402
 import local_doors  # noqa: E402
 import monitor_calls  # noqa: E402
@@ -3726,7 +3727,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     found: list[tuple[Path, list[str]]] = []
     unread: list[str] = []
     skipping: list[str] = []
-    forcing: list[tuple[Path, str, str]] = []
+    forcing: list[tuple[Path, str, str, list[str] | None]] = []
     git_calls: list[tuple[tuple[Path, ...], str, tuple[str, ...], bool]] = []
     # Folders a variable was set to by `$(mktemp -d)`: a commit there is judged where the folder lies;
     # a push from one goes where only the commands before it say (new_repositories).
@@ -3947,7 +3948,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                 url = push_url(repo, push_options.remote(rest))
                 found.append((repo, ["--dest", url]))
                 if form := push_options.forces(rest):
-                    forcing.append((repo, url, form))
+                    forcing.append((repo, url, form, push_options.forced_branches(rest)))
         elif name == "gh":
             rest = [a for a in args if not a.startswith("-")]
             if rest[:1] == ["api"]:   # GET by default; it sends only with a body or a method
@@ -5130,13 +5131,17 @@ def forced_push_needs_order(url: str) -> bool:
 
 def forced_push_refusal(args: dict, cwd: str) -> str | None:
     """Why a command's forced push does not pass, or None. A push that forces its refs (push_options) to a
-    repository marked `order` is the operator's own to make by hand: no tab, the guard's tab included,
-    rewrites its history. The hook of git (pre-push, force_push.py) holds the rest."""
-    held = [(url, form) for _, url, form in send_places(args.get("command", ""), cwd)[3] if forced_push_needs_order(url)]
+    repository marked `order` is the operator's own to make by hand when it may rewrite a default branch
+    of that repository (force_push.touches_default): no tab, the guard's tab included, rewrites one. A
+    forced push of any other branch passes. The hook of git (pre-push, force_push.py) holds what the
+    command line did not show."""
+    held = [(url, form) for repo, url, form, branches in send_places(args.get("command", ""), cwd)[3]
+            if forced_push_needs_order(url) and force_push.touches_default(branches, repo)]
     if not held:
         return None
     named = ", ".join(f"{form} to {url}" for url, form in held)
-    return (f"area-guard: an agent does not push with {named}: the destination's history is held "
+    return (f"area-guard: an agent does not push with {named}: it may rewrite a default branch (`main`, `master`, "
+            f"`develop`, the branch the remote's HEAD names) of a repository whose history is held "
             f"(`order` on its repo: line in destinations.txt): {OPERATORS_OWN}")
 
 

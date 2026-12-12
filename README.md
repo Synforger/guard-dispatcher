@@ -1390,7 +1390,7 @@ step earlier, before each tool call, from the same `areas.txt`:
     `core.hooksPath`, `guard.scope` or `guard.exemptPrefix`; `--no-verify`, `git commit -n`,
     `git -c core.hooksPath=` and the skip variables; a git skip in code; a commit or push from a
     repository the git hooks do not reach; clearing the marks; the machine's and the operator's own
-    sign-in; and a push that forces its ref to a repository whose `repo:` line ends with `order`.
+    sign-in; and a push that forces a default branch of a repository whose `repo:` line ends with `order`.
   - *The guard's tab's*: the guard's settings (the whole of `$GUARD_CONFIG_DIR`, the operator's own
     files `orders.txt`, `agent-writes.txt` and the off switch among them) and a `boundary.txt` outside
     the grant, the installed hooks, the trust in a repository's own hooks (`guard.localHooks`,
@@ -1406,20 +1406,26 @@ step earlier, before each tool call, from the same `areas.txt`:
   by hand, and `agent-writes.txt` never hands it over.
 
   A refusal shows no block to answer and names no words that count as a yes.
-- **A forced push is the operator's own to make, to a repository whose `repo:`
-  line ends with `order`.** Two checks keep it, one for what the command line
-  shows and one for what it hides:
+- **A forced push of a default branch is the operator's own to make, to a
+  repository whose `repo:` line ends with `order`.** A default branch is `main`,
+  `master`, `develop` and the branch each remote's HEAD names
+  (`refs/remotes/<remote>/HEAD`). A forced push of any other branch goes as before. Two
+  checks keep it, one for what the command line shows and one for what it hides:
 
   1. *Before the command runs* (area-guard.py): the pushes of a command are read
      as git reads them (`push_options.py`), wherever they stand (after `cd` or
      `git -C`, in a shell's `-c` string, in a script the command runs from a
-     file). One that forces its ref is refused: `-f`, `--force`,
+     file). One that forces its ref and may write a default branch is refused: `-f`, `--force`,
      `--force-with-lease` (with or without `=<value>`), `--force-if-includes`,
      `--mirror`, a short option bundled with others (`-uf`), a refspec that
      starts with `+` (`+main`, `+HEAD:refs/heads/x`), and a shortened long option
      (`--force-w`). The value of an option (`-o -f`, `--push-option=-f`,
-     `--repo <name>`) and what follows `--` are not read as options. A refusal
-     names the form that forces and the destination.
+     `--repo <name>`) and what follows `--` are not read as options. The
+     branch it writes is the destination of each refspec (`+main`,
+     `HEAD:refs/heads/main`); with none named it is the branch checked out; one that
+     writes every branch (`--all`, `--branches`, `--mirror`, a refspec with `*`) or
+     whose branch cannot be told (a detached HEAD) counts as writing a default
+     branch. A refusal names the form that forces and the destination.
   2. *As git pushes* (`git-hooks/pre-push`): every push to such a repository,
      whoever makes it, is read by what it does to each ref (a shell can drop any
      variable that would tell an agent's push from a person's).
@@ -1427,7 +1433,8 @@ step earlier, before each tool call, from the same `areas.txt`:
      one the remote holds (or a remote commit this repository does not hold) is a
      rewrite; a new branch, a fast-forward and a deletion are not. A force set in
      a config, an alias or code never shows on the command line, so only this
-     check sees it. A rewrite stops.
+     check sees it. A rewrite of a default branch stops; a rewrite of another
+     branch or of a tag passes.
      A person pushing by hand who means the rewrite pushes with `--no-verify`.
 - **A watch the Monitor tool starts** is judged as the Bash call of its
   command: what it reads, writes, sends and is kept from an agent for. A socket it
@@ -1910,11 +1917,11 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   destination undeclared and unscanned.
 
   On a `repo:` line the third word `order` holds a push that **rewrites that
-  repository's history** to the operator's own hand (*A change an agent does not make*,
+  repository's default branch** to the operator's own hand (*A change an agent does not make*,
   below); every other push goes as before:
 
   ```
-  repo:my-company/*         company order   # a forced push there is the operator's own to make
+  repo:my-company/*         company order   # a forced push of main there is the operator's own to make
   ```
 
   The first `repo:` line that fits the repository decides, the machine's lines
@@ -2560,7 +2567,7 @@ What the guard is for is in *What it watches*; these lie outside it.
 ```
 git-hooks/          entry points git calls: pre-commit / commit-msg / pre-push
   _internal/        the dispatcher library they share (dispatcher-common.sh) and
-                    force_push.py, the check of a forced push
+                    force_push.py, the check of a push that rewrites a default branch
 gh-shim/            entry point PATH resolves as `gh`: gh-guard.sh
 agent-hooks/        entry points an AI agent calls before each tool:
                     claude-code/fail_closed.py, which runs area-guard.py and

@@ -13,7 +13,7 @@
 #      scanner = hard fail. A push of several refs is first checked once
 #      over all they send together; only a red sends it ref by ref.
 #   0. Before all of that: a push that rewrites a ref of a repository whose destinations.txt line
-#      ends with `order` is stopped (_internal/force_push.py), whoever pushes.
+#      ends with `order` is stopped when it rewrites a default branch (_internal/force_push.py), whoever pushes.
 #   3. Protected-branch and author-identity enforcement stay scoped to
 #      synforger / enforced / no-remote — `other` repos are scanned but keep
 #      their own push flow and committer identities.
@@ -43,7 +43,7 @@ else
     dispatcher::run_local_hook "pre-push" "$@" </dev/null || local_status=$?
 fi
 
-# A push to a repository whose `repo:` line in destinations.txt says `order` must not rewrite history.
+# A push to a repository whose `repo:` line in destinations.txt says `order` must not rewrite a default branch.
 # area-guard.py holds the forces written on the command line; this
 # holds the rest (a force set in a config, an alias or a script's code) by what the push does to each
 # ref (_internal/force_push.py). It holds every push: a shell can drop any variable that would tell an

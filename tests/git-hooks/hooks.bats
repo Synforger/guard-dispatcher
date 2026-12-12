@@ -690,7 +690,7 @@ rewrite() {
     mk_repo synforger
     rewrite
     for value in "" 0 1; do
-        CLAUDECODE="${value}" run_pre_push "refs/heads/feature/x ${new} refs/heads/feature/x ${old}"
+        CLAUDECODE="${value}" run_pre_push "refs/heads/main ${new} refs/heads/main ${old}"
         [ "$status" -eq 1 ] || { echo "passed with CLAUDECODE='${value}'"; return 1; }
         [[ "$output" == *"--no-verify"* ]]
     done
@@ -721,13 +721,13 @@ rewrite() {
     [ "$status" -eq 0 ]
 }
 
-@test "force-push hook: a rewrite stops, names the ref and the destination, and says whose hand makes it" {
+@test "force-push hook: a rewrite of a default branch stops, names the ref and the destination, and says whose hand makes it" {
     held_repo
     mk_repo synforger
     rewrite
-    run_pre_push "refs/heads/feature/x ${new} refs/heads/feature/x ${old}"
+    run_pre_push "refs/heads/main ${new} refs/heads/main ${old}"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"rewrites refs/heads/feature/x on ${SYNFORGER_URL}"* ]]
+    [[ "$output" == *"rewrites refs/heads/main on ${SYNFORGER_URL}"* ]]
     [[ "$output" == *"--no-verify"* ]]
     [[ "$output" != *'```guard'* ]]
 }
@@ -736,6 +736,31 @@ rewrite() {
     held_repo
     mk_repo synforger
     echo "more" > more.txt && git add more.txt && commit_bypassing_hooks "feat: clean"
-    run_pre_push "refs/heads/feature/x $(git rev-parse HEAD) refs/heads/feature/x 1111111111111111111111111111111111111111"
+    run_pre_push "refs/heads/develop $(git rev-parse HEAD) refs/heads/develop 1111111111111111111111111111111111111111"
     [ "$status" -eq 1 ]
+}
+
+@test "force-push hook: a rewrite of any other branch passes, and of every default branch stops" {
+    held_repo
+    mk_repo synforger
+    rewrite
+    run_pre_push "refs/heads/feature/x ${new} refs/heads/feature/x ${old}" "refs/tags/v1 ${new} refs/tags/v1 ${old}"
+    [ "$status" -eq 0 ]
+    for branch in main master develop; do
+        run_pre_push "refs/heads/feature/x ${new} refs/heads/feature/x ${old}" "refs/heads/${branch} ${new} refs/heads/${branch} ${old}"
+        [ "$status" -eq 1 ] || { echo "passed: ${branch}"; return 1; }
+    done
+}
+
+@test "force-push hook: the branch the remote's HEAD names is a default branch too" {
+    held_repo
+    mk_repo synforger
+    rewrite
+    run_pre_push "refs/heads/trunk ${new} refs/heads/trunk ${old}"
+    [ "$status" -eq 0 ]
+    git update-ref refs/remotes/origin/trunk "${old}"
+    git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+    run_pre_push "refs/heads/trunk ${new} refs/heads/trunk ${old}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"rewrites refs/heads/trunk"* ]]
 }
