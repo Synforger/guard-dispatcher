@@ -431,6 +431,46 @@ print(subprocess.run(command, capture_output=True, text=True).returncode)' \
     done
 }
 
+# fall_behind — merge a change of the hook into origin/develop and fetch it, as the startup check's fetch does, while the
+# clone is not yet deployed (guard-update.sh has not moved it): origin/develop is ahead of the clone's develop.
+fall_behind() {
+    git clone -q -b develop "${H}/pub/guard.git" "${H}/pusher"
+    printf '# merged later\n' >> "${H}/pusher/agent-hooks/claude-code/area-guard.py"
+    git -C "${H}/pusher" -c user.name=t -c user.email=t@example.invalid commit -q -am merged
+    git -C "${H}/pusher" push -q origin develop
+    git -C "${G}" fetch -q origin
+}
+
+@test "guard clone: a tool that asks may-read still passes while the clone is behind origin/develop, and a write still stops" {
+    ask_setup
+    deploy scripts/doctor.sh "echo '{}' > ${G}/agent-hooks/cache.json"
+    asks 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "may-read", *sys.argv[1:]], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)'
+    fall_behind
+    local c
+    for c in "python3 ${H}/tool/ask.py a b" "cd ${H}/tool && python3 ask.py a" \
+             'python3 "$HOME/.git-hooks/agent-hooks/claude-code/area-guard.py" may-read a b' "bash ${G}/scripts/doctor.sh"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused while behind: ${c}: ${output}"; return 1; }
+    done
+    for c in "echo x > ${G}/a.txt" "cp /etc/hosts ${H}/${HOOK_LINK}" "bash ${G}/scripts/doctor.sh > ${G}/a.txt"; do
+        bash_in "${H}" "${c}"
+        refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: a hook changed by hand, or committed in the clone, is still any other code while origin/develop is ahead" {
+    ask_setup
+    asks 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "may-read", *sys.argv[1:]])'
+    fall_behind
+    bash_in "${H}" "python3 ${H}/tool/ask.py a"; passed
+    printf '# changed by hand\n' >> "${G}/agent-hooks/claude-code/area-guard.py"
+    bash_in "${H}" "python3 ${H}/tool/ask.py a"; refused_as_clone
+    git -C "${G}" -c user.name=t -c user.email=t@example.invalid commit -q -am local
+    bash_in "${H}" "python3 ${H}/tool/ask.py a"; refused_as_clone
+}
+
 @test "guard clone: the program of a Python list that asks may-read is the interpreter in use, one the PATH finds, or one of the machine's" {
     ask_setup
     export AGENT_PLATFORM_ROOT="${H}/platform"
