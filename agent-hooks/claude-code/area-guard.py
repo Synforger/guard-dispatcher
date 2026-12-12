@@ -2657,6 +2657,20 @@ def deployed_program(source: calls.Source) -> bool:
     return source.file is not None and not source.written_by_command and deployed_file(source.file)
 
 
+def is_deployed_hook(source: str) -> bool:
+    """Whether the code that makes a word of a command line (`source`) names the guard's hook as the deployment
+    placed it: every path it names, through the home folder and the links, is `area-guard.py` of a deployed
+    clone that holds what origin/develop holds (deployed_file), and it names one. Python code that runs the hook
+    with `may-read` (code_writes.python) does not write the hook or the paths it asks about; code that runs
+    another file or a hook changed by hand does."""
+    home = str(Path.home())
+    paths = [real(p, home) for p in code_paths(source, home)]
+    return bool(paths) and all(p.name == children.rules.GUARD_ENTRY and deployed_file(p) for p in paths)
+
+
+code_writes.python.is_the_guard_hook = is_deployed_hook
+
+
 def kept(path: Path, transcript: str | None, marks: set[str] | None = None) -> tuple[str, str] | None:
     """(what a path is, why the agent may not write it), or None. `marks` = the areas the session
     has read inside, this call included (None: not known, and no grant applies)."""
