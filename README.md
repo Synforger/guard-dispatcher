@@ -1103,7 +1103,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   that write it, the destination of a rename) or a call the guard does not
   know (`shutil.copy`, a library's `save`), following a name
   back to the values it was given: a path handed to `os.path.relpath`, a
-  string's methods, `print` or an `open` that reads is text. A call that runs a
+  string's or a set's methods (`isdigit`, `isdisjoint`, `union`), `print` or an `open` that reads is text. A call that runs a
   command (`subprocess.run`, `os.system`) counts what it is handed, as a program
   the guard does not know may write any path it is given, but for the program
   itself (the first word of a list) and the variables it sets (`env=`); its
@@ -1119,7 +1119,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   library's pure functions, not by its module: `uuid`, `typing` and `operator`
   also hold functions that run a command, evaluate a string or take an
   attribute by its name.
-  Python that does not parse, that hands on other than by calling it a
+  Data is what a value holds, not what it runs, so handing it on writes nothing: a part of a
+  path, a match or a date (`.name`, `.year`), a field of a stat result (any `st_…`,
+  `os.stat(p).st_uid`), a module's value and what it holds (`sys.version_info.major`), and the
+  name of a type or a function (`type(x).__name__`). Python that does not parse, that hands on other than by calling it a
   function the guard does not know, or a method of a value that is neither
   pure nor data (`key=shutil.copy`, `starmap(shutil.copy, …)`,
   `key=p.write_text`), and every other interpreter's code (`node -e`, `ruby -e`), counts
@@ -1855,7 +1858,8 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   only such modules, names no `eval`, `exec`, `getattr` or dunder, hands on no
   function it does not know, and every call in it is one the file-write reader
   knows, read as above, or one that makes, copies, moves or removes the local
-  files and folders it is handed, such as `os.makedirs` or `shutil.copy`) sends nothing: a URL in it is text it holds, such as one
+  files and folders it is handed, such as `os.makedirs` or `shutil.copy`, or tells the home or the
+  working folder, `Path.home()` and `Path.cwd()`) sends nothing: a URL in it is text it holds, such as one
   it writes into a local file. When code is counted as sending, the refusal
   says why on a line of its own: the first call, import or name that may reach
   past this machine, or that the interpreter is not Python. A
