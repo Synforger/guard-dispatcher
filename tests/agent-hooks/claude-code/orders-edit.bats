@@ -2,8 +2,8 @@
 # agent-hooks/claude-code/area-guard.py + orders_edit.py — orders.txt is the operator's, but for
 # an Edit or a Write that only adds openings of relayed messages (`>` and `>>` lines), from a
 # session that has read inside no area: such a line only takes words out of what counts as the
-# operator's. Every other change of the file, and any change through the shell, still needs the
-# operator's yes.
+# operator's. Every other change of the file, and any change through the shell, is the guard's
+# tab's to make.
 
 load ../../_internal/helpers
 
@@ -51,7 +51,7 @@ LAST='>Message from another session, relayed by the client'
     passed
 }
 
-@test "orders edit: adding an order, an approving phrase or a tail, or changing a line, needs the operator's yes" {
+@test "orders edit: adding an order, a + line or a tail, or changing a line, is the guard's tab's" {
     for added in '送って' '+はい' '!も' '> # only a comment' '>'; do
         edit "${LAST}" "${LAST}
 ${added}"
@@ -67,7 +67,7 @@ ${added}"
     denied
 }
 
-@test "orders edit: through the shell, or from a session that has read inside an area, it needs the yes" {
+@test "orders edit: through the shell, or from a session that has read inside an area, it is the guard's tab's" {
     call Bash "$(jq -n --arg c "printf '>Tab opened\n' >> ${ORDERS}" '{command: $c}')"
     denied
     printf '{"areas": ["company"], "tabs": {}}' > "${AREA_GUARD_STATE}/s2.json"

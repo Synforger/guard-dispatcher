@@ -6,7 +6,7 @@ The hooks and the scanners import it; a shell script asks for one place with
 With `AGENT_PLATFORM_ROOT` set, everything sits under that root, in a folder per job:
 
     <root>/config/guard/boundaries/   areas.txt, areas/, public.txt, ignore.txt, patterns/
-    <root>/config/guard/entry/        agent-writes.txt, agent-off, handoff.txt, work-folders.txt, closed.txt
+    <root>/config/guard/entry/        agent-writes.txt, agent-off, guard-owners.txt, handoff.txt, work-folders.txt, closed.txt
     <root>/config/guard/exit/         allow.txt, destinations.txt, orders.txt, openings.txt, words/
     <root>/config/guard/audit/        weekly-audit.conf, known/
     <root>/state/guard/marks/         what each session has read
@@ -38,6 +38,7 @@ SETTINGS = {
     "patterns": "boundaries/patterns",
     "agent-writes.txt": "entry/agent-writes.txt",
     "agent-off": "entry/agent-off",
+    "guard-owners.txt": "entry/guard-owners.txt",
     "handoff.txt": "entry/handoff.txt",
     "work-folders.txt": "entry/work-folders.txt",
     "closed.txt": "entry/closed.txt",

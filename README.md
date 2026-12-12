@@ -135,7 +135,7 @@ for a place: `python3 _common/guard_places.py marks`).
 |---|---|
 | `~/.config/guard/areas.txt`, `areas/`, `ignore.txt`, `patterns/` | `<root>/config/guard/boundaries/` (same names) |
 | `~/.config/guard/background.txt` | `<root>/config/guard/boundaries/public.txt` |
-| `~/.config/guard/agent-writes.txt`, `agent-off`, `handoff.txt`, `work-folders.txt`, `closed.txt` | `<root>/config/guard/entry/` |
+| `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt` | `<root>/config/guard/entry/` |
 | `~/.config/guard/allow.txt`, `destinations.txt`, `orders.txt` | `<root>/config/guard/exit/` |
 | `~/.config/anon-words/` (the word lists) | `<root>/config/guard/exit/words/` |
 | `~/.config/guard-dispatcher/weekly-audit.conf`, `known/` | `<root>/config/guard/audit/` |
@@ -383,7 +383,8 @@ each folder of tiers was last changed, and is made again when one of those has, 
 made, moved or removed counts from the next call.
 
 An agent writes a `boundary.txt` only where the operator's grant (`agent-writes.txt`, see *Agent
-entry guard*) hands it the settings file that would hold the same lines, or on the operator's yes:
+entry guard*) hands it the settings file that would hold the same lines; otherwise it is the guard's tab's
+to write (*A change an agent does not make*):
 
 | the call | the grant it takes |
 |---|---|
@@ -1135,9 +1136,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   `git -c core.hooksPath=…`, setting `core.hooksPath` / `guard.scope` /
   `guard.exemptPrefix`, widening the trust in a repository's own hooks
   (`guard.localHooks` / `guard.hookOwners`, set or given to one call with `git -c`), clearing the marks, creating the off switch, removing
-  the installed hooks, or sending from a repository the git hooks do not reach. Each passes on
-  the operator's yes (see *A change the operator approves* below), but clearing the marks.
-  One of these passes without it: a git config of the command's own (`GIT_CONFIG_GLOBAL`,
+  the installed hooks, or sending from a repository the git hooks do not reach. No yes of the
+  operator's opens one (see *A change an agent does not make* below). Setting `core.hooksPath` /
+  `guard.scope` / `guard.exemptPrefix`, a skip, a git skip in code, sending from a repository the
+  hooks do not reach and clearing the marks are the operator's own to do by hand; creating the off
+  switch, removing the installed hooks and widening the trust in a repository's own hooks are the
+  guard's tab's. One of these passes: a git config of the command's own (`GIT_CONFIG_GLOBAL`,
   `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_NOSYSTEM`; the other `GIT_CONFIG_…` variables stay refused),
   as a test sets one to keep the machine's hooks out of its throwaway repository, where every git
   of the command, or of the shell script it runs, stays in what it makes in a new folder
@@ -1178,7 +1182,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   commands it runs: code that names git together with `--no-verify`, `core.hooksPath`, `GIT_CONFIG_…`
   or `HUSKY` is held as it stands.
   Writing `guard.scope corpus` into the own config of a repository inside an agent's own folder
-  needs no yes: it is what the hooks read there anyway (`git config guard.scope corpus` in that
+  passes: it is what the hooks read there anyway (`git config guard.scope corpus` in that
   folder, or `git -C <folder> config ...`; a command that moves with `cd` is judged as any other).
   The skips are read on the words of each git call as the shell splits them, not on the text of the
   line: quoted, followed by `;`, `&&` or `|`, inside a shell's `-c` string or `eval`. `--no-verify` is
@@ -1197,9 +1201,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   Taking a repository's own `core.hooksPath` away (`--unset` in the repository's config) is not
   refused at all: it puts the repository back under the machine's hooks. The same unset in the
   global or system config, or in a file named with `--file`, is refused like any other change.
-- On every machine, an agent's call that changes how the operator signs in is held for the
-  operator's yes to that very call (*A change the operator approves*), as switching the guards
-  is: a password, a PIN, a key, a token or a login (`credentials.py`). That is the machine's
+- On every machine, an agent's call that changes how the operator signs in is refused, and no yes of
+  the operator's opens it (*A change an agent does not make*), as with switching the guards: a
+  password, a PIN, a key, a token or a login (`credentials.py`). That is the machine's
   password and keychain (`passwd`, `dscl -passwd`, `sysadminctl -resetPasswordFor`, `security`
   but its `find-*` and other looks, `fdesetup`, a disk's passphrase, Touch ID, the login window),
   Kerberos, ssh keys and the hosts trusted (`ssh-keygen` but `-l`/`-y`/`-F` and the other looks,
@@ -1213,7 +1217,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   store's changes, and the same words of the other tools of that kind, also run through `npx` and
   the like), and writing a file that keeps one (`~/.ssh/id_*`, `authorized_keys`, `~/.gnupg/`,
   `~/Library/Keychains/`, `gh`'s `hosts.yml`, `~/.netrc`, `~/.git-credentials`, a tool's
-  credentials file, the platform's `secrets/`). A command that only looks (`gh auth status`,
+  credentials file, the platform's `secrets/`). The machine's and the operator's own sign-in is the
+  operator's to change by hand: the machine's password, keychain, FileVault, disk passphrase, Touch ID
+  and login window, Kerberos, ssh and gpg keys (`~/.ssh/`, `~/.gnupg/`, `authorized_keys`), the
+  operator's password manager (`op`, `~/.password-store/`), `~/Library/Keychains/` and
+  `/etc/kcpassword`. A service's login, token, key or secret (the rest above, and the platform's
+  `secrets/`) is the guard's tab's. A command that only looks (`gh auth status`,
   `gh auth token`, `security find-generic-password`, `ssh-keygen -l`) passes. The command is read
   past what runs it (`sudo`, `env`, `xargs`), inside `bash -c`, `eval`, a command substitution
   and a heredoc fed to a shell, and in a shell script it runs from a file and the command lines
@@ -1221,7 +1230,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   (the other machine runs it), `tmux send-keys`, `expect`'s `spawn` and osascript's `do shell script`;
   and the programs that run what follows their own words (`direnv exec`, `arch`, `script`, `op run --`,
   `launchctl asuser`). Taking away, moving away or opening up (`rm`, `trash`, `mv`, `chmod`) a file that
-  keeps one, or a folder that holds one, is held too. Not read: a shell function defined in the same
+  keeps one, or a folder that holds one, is refused too. Not read: a shell function defined in the same
   command and called by another name. What the operator types is not judged: the hook sees an agent's
   calls only.
 - On every machine, a `git` commit or push and a sending `gh` call are judged where they run:
@@ -1322,7 +1331,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   `tar -x`, `unzip -d`), or that deletes in them (`find -delete`, `find -exec rm`,
   `rsync --remove-source-files`), whether the path is written directly or reached
   through a link. A project's `memory` folder stays writable. Reading them and copying them
-  out pass; a change of the settings passes on the operator's yes, a change of a transcript never.
+  out pass; a change of the settings is the guard's tab's, a change of a transcript nobody's.
   A setting only the operator writes (`orders.txt`, `agent-writes.txt`, `agent-off`) is also
   refused where a command hands it as a word to a program that may write it: any but one that
   only reads or names the files it is handed (`cat`, `grep`, `wc`, `diff`, `stat`, `ls`, …) or a
@@ -1381,45 +1390,49 @@ step earlier, before each tool call, from the same `areas.txt`:
   read inside no area, and a listing of names (`Glob`, `ls`), mark nothing.
   Config folders may share one `projects` through a link: a recursive read of any of
   them counts the records behind the link, whether or not the program would follow it.
-- **A change the operator approves**: the agent shows the very call in a
-  `guard` block and asks; the operator answers in the chat, and types no command.
+- **A change an agent does not make** (`owner_refusal`): a call the guard keeps from an agent
+  takes no yes of the operator's, in whatever words and from whichever tab. A refusal says whose it is
+  to change:
+  - *The operator's own to do by hand*, which no tab does, the guard's tab included: setting
+    `core.hooksPath`, `guard.scope` or `guard.exemptPrefix`; `--no-verify`, `git commit -n`,
+    `git -c core.hooksPath=` and the skip variables; a git skip in code; a commit or push from a
+    repository the git hooks do not reach; clearing the marks; the machine's and the operator's own
+    sign-in; and a push that forces a default branch of a repository whose `repo:` line ends with `order`.
+  - *The guard's tab's*: the guard's settings (the whole of `$GUARD_CONFIG_DIR`, the operator's own
+    files `orders.txt`, `agent-writes.txt` and the off switch among them) and a `boundary.txt` outside
+    the grant, the installed hooks, the trust in a repository's own hooks (`guard.localHooks`,
+    `guard.hookOwners`), and a service's sign-in. A refusal tells the session to ask that tab by a
+    ticket: open it with `tabs ticket new` and hand it over with `tabs ticket pass <id> 番人`.
 
-  ````
-  ```guard
-  tool: Bash
-  command:
-  git config core.hooksPath .githooks
-  ```
-  ````
+  **The guard's tab** is a session whose work folder (`GUARD_WORK_FOLDER`) is a line of
+  `guard-owners.txt` (one folder per line, `~` and `#` comments allowed) and that is no child tab
+  (`AGENT_CHILD=1`). Its calls of the second kind pass: it writes the guard's settings and lines as their
+  owner. A child of the guard's tab is no owner and asks its parent's tab by a ticket like any other
+  session. The one place that decides is `owner_refusal` in area-guard.py. The first kind is refused
+  to an owner as to anyone. Only an owner writes `guard-owners.txt`: the operator writes the first line
+  by hand, and `agent-writes.txt` never hands it over.
 
-  The call passes once when the operator's next message opens with a yes (`はい`,
-  `お願い`, `OK`, ...; the `+` lines of `orders.txt` replace that list) as a word
-  that ends there: `はい、お願いします` and `OKです` are yes, `look`, `はいらない` and
-  a yes further into the message are not. Its first sentence
-  does not ask and does not go on with one of the file's cancelling tails, and
-  when the session may read where the call acts: a repository or a folder inside
-  an area, or a setting of `areas/<area>/`, only from a session that reads inside
-  that area. It is judged as an order for a send is (one block, one call; a call
-  that differs by one letter does not pass; a turn a relayed message opened takes
-  no yes but one the operator gave in the sending tab, see *A message relayed with
-  the operator's answer*), and a block shown for a send is no block for a change. With no
-  `orders.txt`, nothing is approved.
-- **A forced push is the operator's to approve, to a repository whose `repo:`
-  line ends with `order`.** Two checks keep it, one for what the command line
-  shows and one for what it hides:
+  A refusal shows no block to answer and names no words that count as a yes.
+- **A forced push of a default branch is the operator's own to make, to a
+  repository whose `repo:` line ends with `order`.** A default branch is `main`,
+  `master`, `develop` and the branch each remote's HEAD names
+  (`refs/remotes/<remote>/HEAD`). A forced push of any other branch goes as before. Two
+  checks keep it, one for what the command line shows and one for what it hides:
 
   1. *Before the command runs* (area-guard.py): the pushes of a command are read
      as git reads them (`push_options.py`), wherever they stand (after `cd` or
      `git -C`, in a shell's `-c` string, in a script the command runs from a
-     file). One that forces its ref is held: `-f`, `--force`,
+     file). One that forces its ref and may write a default branch is refused: `-f`, `--force`,
      `--force-with-lease` (with or without `=<value>`), `--force-if-includes`,
      `--mirror`, a short option bundled with others (`-uf`), a refspec that
      starts with `+` (`+main`, `+HEAD:refs/heads/x`), and a shortened long option
      (`--force-w`). The value of an option (`-o -f`, `--push-option=-f`,
-     `--repo <name>`) and what follows `--` are not read as options. It passes on the
-     operator's yes to that very call, shown in a `guard` block, as above, and
-     the one yes covers every forced push of the call. A refusal names the form
-     that forces and the destination.
+     `--repo <name>`) and what follows `--` are not read as options. The
+     branch it writes is the destination of each refspec (`+main`,
+     `HEAD:refs/heads/main`); with none named it is the branch checked out; one that
+     writes every branch (`--all`, `--branches`, `--mirror`, a refspec with `*`) or
+     whose branch cannot be told (a detached HEAD) counts as writing a default
+     branch. A refusal names the form that forces and the destination.
   2. *As git pushes* (`git-hooks/pre-push`): every push to such a repository,
      whoever makes it, is read by what it does to each ref (a shell can drop any
      variable that would tell an agent's push from a person's).
@@ -1427,22 +1440,14 @@ step earlier, before each tool call, from the same `areas.txt`:
      one the remote holds (or a remote commit this repository does not hold) is a
      rewrite; a new branch, a fast-forward and a deletion are not. A force set in
      a config, an alias or code never shows on the command line, so only this
-     check sees it. A rewrite passes only while the grant of the yes in 1 stands.
+     check sees it. A rewrite of a default branch stops; a rewrite of another
+     branch or of a tag passes.
      A person pushing by hand who means the rewrite pushes with `--no-verify`.
-
-  The yes in 1 leaves a grant for the repository, in `force-grants/` beside the
-  folder of the marks (`<state folder>/force-grants/<hash of the repository's top
-  folder>.json`): the URLs it covers and the time it ends, ten minutes after the
-  yes, written only once every other check has passed the call (a call refused later
-  leaves none). The first push that rewrites a ref to a covered URL uses it up. A push that
-  rewrites nothing leaves it. The agent writes that folder through neither Edit /
-  Write nor the shell, as it writes none of the marks. When the hook stops a push, it
-  says to write `--force-with-lease` on the command line and show it.
 - **A watch the Monitor tool starts** is judged as the Bash call of its
-  command: what it reads, writes, sends and needs the operator for. A socket it
+  command: what it reads, writes, sends and is kept from an agent for. A socket it
   listens to is judged as a client listening at that address, and subprotocols
-  as a message sent there. A block shown with `tool: Bash` and that command
-  passes the watch that runs it.
+  as a message sent there. A watch that runs a command the guard keeps from an
+  agent is refused as that command is.
 - **The operator may hand the upkeep of some settings to the agent**, when the
   settings grow with every area and every false alarm: `agent-writes.txt` names
   them, one per line (`destinations.txt`, `patterns/`, `*` for all). A session
@@ -1450,13 +1455,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   call itself (`cat <area file> >> allow.txt` is refused: the mark is kept after
   the call). Drawing an area around a send needs reading inside the area first,
   and a session that has done so writes none of them. The grant itself,
-  `orders.txt` and `agent-off` are never granted: an agent that wrote those on
+  `orders.txt`, `guard-owners.txt` and `agent-off` are never granted: an agent that wrote those on
   its own would grant itself, order its own sends, or switch the guard off. They
-  change on the operator's yes alone, with one exception: an Edit or a Write of
+  are the guard's tab's to change, with one exception: an Edit or a Write of
   `orders.txt` that only adds openings of relayed messages (`>` and `>>` lines,
   comments and blank lines), from a session that has read inside no area. Such
   a line only takes words out of what counts as the operator's; a line added
-  through the shell is not known before the command runs, and still needs the yes. `may-write` answers for the settings as an Edit of them is judged.
+  through the shell is not known before the command runs, and is still the guard's tab's. `may-write` answers for the settings as an Edit of them is judged.
   A line may name areas after the setting (`areas/company/ company hub`): then a
   session whose every mark is one of those areas, or lies within one of them,
   writes it too. The session that gathers the company keeps the company's own
@@ -1497,7 +1502,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   (`areas/<area>/areas.txt`), or a tier's `boundary.txt`, is such a failure:
   where the boundaries are is not known, so only reading calls pass. An `Edit`
   or a `Write` of one of those files is still judged, as any change of the
-  guard's settings is (the operator's grant, or the operator's yes; a
+  guard's settings is (the operator's grant, or the guard's tab; a
   `boundary.txt` that does not read takes the grant for `areas.txt`), so it can
   be mended. A machine with no `areas.txt` and no `boundary.txt` has no areas.
 - **The operator's switch** is one file: while `$GUARD_CONFIG_DIR/agent-off`
@@ -1922,11 +1927,11 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   destination undeclared and unscanned.
 
   On a `repo:` line the third word `order` holds a push that **rewrites that
-  repository's history** to the operator's approval (*A change the operator
-  approves*, below); every other push goes as before:
+  repository's default branch** to the operator's own hand (*A change an agent does not make*,
+  below); every other push goes as before:
 
   ```
-  repo:my-company/*         company order   # a forced push there needs the operator's yes
+  repo:my-company/*         company order   # a forced push of main there is the operator's own to make
   ```
 
   The first `repo:` line that fits the repository decides, the machine's lines
@@ -2189,8 +2194,7 @@ exchange (`agent-hooks/claude-code/order.py`):
 A refusal tells the agent how to ask: it lists the phrases that count as an
 order (and that no other words do), and it holds the block that shows this
 very call, written so that the guard reads it back as the call. The agent can
-show that block as it is. A change the operator approves (below) is refused
-the same way, with the phrases that count as a yes.
+show that block as it is.
 
 What orders is the operator's own list, `$GUARD_CONFIG_DIR/orders.txt`: one
 phrase per line, and a line starting with `!` is a cancelling tail, the words
@@ -2228,16 +2232,16 @@ the operator: block it (see *What stays on this machine*).
 The `>` and `>>` lines may also sit in `openings.txt`, beside `orders.txt`. A
 line added there only takes words out of what counts as the operator's, so an
 agent adds to that file under the operator's grant (`agent-writes.txt`) with
-no yes, with an Edit or a Write. Taking a line away, or writing the file
-through the shell, needs the yes, as does the same on a file an `include` line
+an Edit or a Write. Taking a line away, or writing the file
+through the shell, is the guard's tab's, as is the same on a file an `include` line
 names (which takes added openings with no grant) and taking away a folder that
 holds one. Anything but a `>`, `>>` or `include` line there is not read, so it
-never orders or approves. `include <file>` there reads the `>` and `>>` lines of another file,
+never orders. `include <file>` there reads the `>` and `>>` lines of another file,
 one level deep: a client keeps the openings of everything it types in its own
 repository and adds one with no hand on the machine. An include is read only
 when it names a regular file that reads as text, and a `>` or `>>` line only
 when its opening holds at least 12 characters; adding a line that would not be
-read needs the yes.
+read is the guard's tab's to add.
 
 ```
 # openings.txt
@@ -2250,7 +2254,7 @@ for whatever else has to tell a relayed message apart.
 #### A message relayed with the operator's answer
 
 The operator may answer in another tab than the one that asks: a tab that is
-stuck waiting for a yes is often not the one the operator is looking at. A
+stuck waiting for an order is often not the one the operator is looking at. A
 client may then relay the operator's last message in the sending tab at the
 head of what it carries, a block only the client writes:
 
@@ -2258,31 +2262,31 @@ head of what it carries, a block only the client writes:
 Message from another session, relayed by the client (the operator did not type this):
 <agent-message from="<sending tab>" session="<sending tab's id>">
 <operator-said>
-はい
+送信して
 </operator-said>
 ...
 </agent-message>
 ```
 
-A turn that such a message opened takes that answer as the operator's, for a
-send and for a change alike, when all of these hold in the sending tab's
+A turn that such a message opened takes that answer as the operator's order for a
+send when all of these hold in the sending tab's
 conversation, found through the client's table of which conversation each tab
 runs (`<root>/state/claude-pwa-client/data/jsonl_bindings.json`, an entry the
 client confirmed; `GUARD_TAB_BINDINGS` names another file):
 
 - the words are the last message the operator typed there,
-- they order the send or approve the change, as above,
-- the agent there showed this very call in a `send` or `guard` block just
+- they order the send, as above,
+- the agent there showed this very call in a `send` block just
   before them.
 
 The operator has still seen the call they answer, in the tab where they
 answered it, and the block is spent once, there or here. A message without
 the block, from a tab with no confirmed conversation, or from another machine
-takes no order and no yes.
+takes no order.
 
 This works between tabs that have read different boundaries: asked with
 `--typed-in`, the operator's words are held back only for what they say, so a
-bare yes, which names nothing, is relayed with them.
+bare order phrase, which names nothing, is relayed with them.
 
 #### A message from another machine
 
@@ -2565,7 +2569,7 @@ What the guard is for is in *What it watches*; these lie outside it.
   `GUARD_CORPUS_WALK_WAIT` (seconds a scan waits for a full walk or a build it started, default 60),
   `GUARD_VISIBILITY_TTL` (seconds a repository's visibility is remembered).
 - An AI agent is held to none of these: the agent entry guard refuses any
-  command that carries them, but on the operator's yes to that very command.
+  command that carries them: it is the operator's own to do by hand.
 - Full uninstall:
   `git config --global --unset core.hooksPath && rm -rf ~/.git-hooks`,
   `rm ~/.local/bin/gh`, and the `area-guard.py` entry in each Claude Code
@@ -2576,7 +2580,7 @@ What the guard is for is in *What it watches*; these lie outside it.
 ```
 git-hooks/          entry points git calls: pre-commit / commit-msg / pre-push
   _internal/        the dispatcher library they share (dispatcher-common.sh) and
-                    force_push.py, the grant of a forced push
+                    force_push.py, the check of a push that rewrites a default branch
 gh-shim/            entry point PATH resolves as `gh`: gh-guard.sh
 agent-hooks/        entry points an AI agent calls before each tool:
                     claude-code/fail_closed.py, which runs area-guard.py and
@@ -2632,7 +2636,7 @@ list of names in the code that reads a command. `agent-hooks/claude-code/program
 per program (`tar.toml`, with the other names it goes by in `names`) and, for a language's calls, one per
 call (`agent-hooks/claude-code/programs/python/os.walk.toml`). `agent-hooks/claude-code/programs/registry.py`
 is the only reader of the files; the guard's modules ask it (`names_with`, `words_of`, `entries`) and keep
-the verdict (what to refuse, what to hold for the operator's yes) to themselves.
+the verdict (what to refuse, and whose it is to change) to themselves.
 
 A file holds tables of the fifteen kinds of work a program does (`runs_rest`, `code`, `code_file`,
 `stdin_code`, `no_exec`, `writes`, `removes`, `moves`, `links`, `unpacks_into`, `reads`, `walks`, `sends`,

@@ -338,8 +338,8 @@ bare() {
     [ "${status}" -eq 0 ]
 }
 
-@test "peers.py: an orders.txt with no + line takes the built-in approving phrases as a bare yes" {
-    # an empty file, or one of order phrases only, still approves with order.APPROVALS
+@test "peers.py: a bare yes passes whatever orders.txt holds: it says nothing of a boundary" {
+    # an empty file, or one of order phrases only, judges the words the same way
     : > "${GUARD_CONFIG_DIR}/orders.txt"
     bare "どうぞ" "${ID_BOTH}" "${ID_CLIENT}"
     [ "${status}" -eq 0 ]
