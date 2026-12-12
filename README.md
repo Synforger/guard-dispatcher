@@ -2404,6 +2404,14 @@ contract:
   match the word list (`pre-commit`, `commit-msg`). The scan reads the
   staged blobs, not the working tree — cleaning a file after staging it
   does not unblock the leak. Pinned in `tests/git-hooks/hooks.bats`.
+- **A file is read by what is in it**, and passed by its name only where no
+  text of the agent's can be in it: an image (`.png`, `.jpg`, `.jpeg`, `.gif`),
+  a compressed stream (`.gz`), a file a build made (`.so`, `.dylib`, `.dll`,
+  `.exe`) and a `.pdf` (its body is a compressed stream; a document is read
+  with `pdftotext` by the corpus scan). A `.zip`, a `.tar`, a `.npy` and a `.bin`
+  keep the text put in them as it is, so they are read: a zip member by member,
+  a file with a NUL in its first 8,000 bytes by the runs of text in it. Pinned
+  in `tests/scanners/words/scanners.bats`.
 - **No push publishes** matching content: every outgoing commit is
   deep-scanned — all blobs (full diffs), the message, and the
   author/committer name+email — and the pushed branch or tag name is
