@@ -2733,13 +2733,32 @@ def boundaries_touched(tool: str, args: dict, cwd: str, written: str, transcript
     by_argument, _ = script_argument_orders(command, cwd, transcript,
                                             refuses=lambda path: bool(boundary_keys.touched([path], [path])))
     wrote, removed = [*wrote, *by_argument], list(removed)
+    by_git, gone_by_git = git_changed(command, cwd)
+    wrote, removed = [*wrote, *by_git], [*removed, *gone_by_git]
+    copies = [file for copy in copies_of(command, cwd) for file in boundary_keys.copied(*copy)]
+    return list(dict.fromkeys([*boundary_keys.touched(wrote, removed), *copies]))
+
+
+def git_changed(command: str, cwd: str) -> tuple[list[Path], list[Path]]:
+    """(the paths the git commands of a line write, the paths they remove) for the subcommands that
+    name the files they change (boundary_keys.git_changes), each from the folder it runs in."""
+    wrote: list[Path] = []
+    removed: list[Path] = []
     for places, sub, rest, _ in send_places(command, cwd)[4]:
         by_git, gone_by_git = boundary_keys.git_changes(sub, rest)
         for place in places:
             wrote += [real(word, str(place)) for word in by_git]
             removed += [real(word, str(place)) for word in gone_by_git]
-    copies = [file for copy in copies_of(command, cwd) for file in boundary_keys.copied(*copy)]
-    return list(dict.fromkeys([*boundary_keys.touched(wrote, removed), *copies]))
+    return wrote, removed
+
+
+def reads_file_puts(command: str, cwd: str) -> list[Path]:
+    """The reads files a command puts in place without a write naming the path: a copy, move or link of
+    a file of that name into a folder, and a git mv to that name."""
+    wrote, _ = git_changed(command, cwd)
+    copies = [file for destination, _, sources in copies_of(command, cwd)
+              for file in boundary_keys.copied_named(destination, sources, READS_FILE)]
+    return [*wrote, *copies]
 
 
 #: The programs whose last operand is where they put the others.
@@ -5454,8 +5473,9 @@ def main() -> int:
         return 0
     if (home := work_folder()) is not None:
         own = home / READS_FILE
+        command = args.get("command", "") if tool == "Bash" else ""
         targets = [Path(written)] if tool in WRITES else \
-            write_targets(args.get("command", ""), cwd) if tool == "Bash" else []
+            [*write_targets(command, cwd), *reads_file_puts(command, cwd)] if tool == "Bash" else []
         if any(same_file(t, own) or t == own for t in targets):
             deny(f"area-guard: a session does not widen what it may read: {own} is the operator's, "
                  f"or another session's to write")

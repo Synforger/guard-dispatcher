@@ -890,8 +890,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   that reads inside any other area — found the same way marks are, below — is
   refused before it runs, so the session never holds that area's text, and
   nothing is marked. A folder in no area reads inside none. The session does
-  not write the `guard-reads.txt` of its own folder: what it may read is kept
-  by the operator, or by another session. The refusal names whom to ask: each
+  not write the `guard-reads.txt` of its own folder, by any way a command
+  puts one there: a redirection, a copy, move or link of a file of that name
+  into the folder (in any case), a `git mv` to that name. What it may read is
+  kept by the operator, or by another session. The refusal names whom to ask: each
   role (`roles.txt`, below) the session may see whose folder reaches every area
   the call wanted, with the command that asks it (`tabs send <role> <file>`),
   or a session that works there when no role does.
