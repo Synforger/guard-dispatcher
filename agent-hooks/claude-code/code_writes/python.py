@@ -126,6 +126,11 @@ PURE_FUNCTIONS = frozenset({
     "os.getcwd", "os.listdir", "os.scandir", "os.walk", "os.stat", "os.lstat", "os.readlink", "os.getenv", "os.fspath",
     "os.fsdecode", "os.fsencode", "os.environ.get", "os.access", "os.cpu_count", "os.getpid", "sys.exit",
 })
+#: Calls that only tell where a relative or home-relative name lands (`Path.home()`, `Path.cwd()`): they send nothing
+#: and write nothing, so code that makes them stays on this machine (`reaches_out`). They are not PURE_FUNCTIONS:
+#: a value made of one is a path under the home or the working folder, so its strings are pieces, not names
+#: (`_known_strings`).
+BASE_FOLDERS = frozenset({"pathlib.Path.home", "pathlib.Path.cwd"})
 #: Values of `os` and `sys` the code may use: data (also the interpreter's path, `sys.executable`) and the standard
 #: streams, whose pure methods are pure (`sys.stdout.write`, `sys.path.insert`). The rest of `sys` is the
 #: interpreter's machinery.
@@ -579,7 +584,8 @@ class _Reader:
             elif isinstance(node, ast.Attribute):
                 if node.attr.startswith("__"):
                     return f"it names `{node.attr}`"
-            elif isinstance(node, ast.Call) and not self._known(node):
+            elif (isinstance(node, ast.Call) and not self._known(node)
+                  and self._dotted(node.func) not in BASE_FOLDERS):
                 return f"it calls `{self._source(node.func)}`, a call the guard does not know"
         return None
 

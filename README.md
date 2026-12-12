@@ -1849,7 +1849,8 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   only such modules, names no `eval`, `exec`, `getattr` or dunder, hands on no
   function it does not know, and every call in it is one the file-write reader
   knows, read as above, or one that makes, copies, moves or removes the local
-  files and folders it is handed, such as `os.makedirs` or `shutil.copy`) sends nothing: a URL in it is text it holds, such as one
+  files and folders it is handed, such as `os.makedirs` or `shutil.copy`, or tells the home or the
+  working folder, `Path.home()` and `Path.cwd()`) sends nothing: a URL in it is text it holds, such as one
   it writes into a local file. When code is counted as sending, the refusal
   says why on a line of its own: the first call, import or name that may reach
   past this machine, or that the interpreter is not Python. A
