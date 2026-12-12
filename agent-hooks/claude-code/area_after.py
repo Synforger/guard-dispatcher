@@ -31,17 +31,19 @@ the list, as before a write: those folders are not walked. Each change of a file
 area (area_marks).
 
 A binary file of BIG_FILE_BYTES or more whose first bytes name a form that keeps no text in it as it
-is (UNREADABLE_FORMS: a video, a sound, an image, an array, a compressed stream) is left out before
-anything is counted or scanned: reading it took the whole look, and the files of text the same call
-wrote were left unlooked at. A big binary file of any other form (a tar archive, a database, a zip, a
-PDF: each keeps text in it) is held to the list, but after the files of text and the small files of the
-call, and alone in its scan, so that those are looked at first; a file it leaves unlooked at is counted
-in the notice that the look was cut off. A file of text is held to the list at any size.
+is (UNREADABLE_FORMS: a video, a sound, an image, a compressed stream; also a NumPy array whose dtype is
+a number) is left out before anything is counted or scanned: reading it took the whole look, and the
+files of text the same call wrote were left unlooked at. A big binary file of any other form (a tar
+archive, a database, a zip, a PDF, an HDF5 file, a NumPy array of strings or objects: each keeps text
+in it) is held to the list, but after the files of text and the small files of the call, and alone in
+its scan, so that those are looked at first; a file it leaves unlooked at is counted in the notice that
+the look was cut off. A file of text is held to the list at any size.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import time
@@ -83,8 +85,15 @@ BIG_FILE_BYTES = 8 << 20
 BINARY_PROBE_BYTES = 8000
 # The forms of a big file that keep no text in it as it is, from its first bytes: each is (the
 # bytes at an offset it holds, ...) and the name of the form. A word of the list is not in them as
-# the agent wrote it, so a big file of one is not read. A tar archive, a SQLite database, a zip, a PDF
-# and a pickle are not here: the text put in one stays in it as it is, and the scan reads it.
+# the agent wrote it, so a big file of one is not read. A tar archive, a SQLite database, a zip, a PDF,
+# a pickle and an HDF5 file are not here: the text put in one stays in it as it is, and the scan reads
+# it. A NumPy array is told by its dtype (NUMPY_MAGIC, NUMERIC_DTYPE), not by its first bytes.
+NUMPY_MAGIC = b"\x93NUMPY"
+# A NumPy array keeps no text in it as it is when its dtype is a number: `descr` in the ASCII header at
+# its start is a byte order (`<`, `>`, `|`, or none) and a kind of number (`f` float, `i` and `u`
+# integer, `b` bool, `c` complex) and a width (`<f8`). A dtype `S` or `U` keeps its text, and `O`
+# is a pickle; a dtype made of fields (`descr` is a list) or any other kind is read.
+NUMERIC_DTYPE = re.compile(rb"'descr':\s*'[<>|=]?[fiubc]\d+'")
 UNREADABLE_FORMS: tuple[tuple[tuple[tuple[int, bytes], ...], str], ...] = (
     (((4, b"ftyp"),), "ISO base media: MP4, MOV, M4A, HEIC"),
     (((0, b"\x1a\x45\xdf\xa3"),), "Matroska, WebM"),
@@ -99,8 +108,6 @@ UNREADABLE_FORMS: tuple[tuple[tuple[tuple[int, bytes], ...], str], ...] = (
     (((0, b"GIF89a"),), "GIF"),
     (((0, b"II*\0"),), "TIFF, little endian"),
     (((0, b"MM\0*"),), "TIFF, big endian"),
-    (((0, b"\x93NUMPY"),), "NumPy array"),
-    (((0, b"\x89HDF\r\n\x1a\n"),), "HDF5"),
     (((0, b"\x1f\x8b"),), "gzip"),
     (((0, b"\xfd7zXZ\0"),), "xz"),
     (((0, b"\x28\xb5\x2f\xfd"),), "Zstandard"),
@@ -210,10 +217,23 @@ def _weight(path: Path) -> str:
         return _LIGHT
     if b"\0" not in head:
         return _LIGHT
+    if head.startswith(NUMPY_MAGIC):
+        return _UNREADABLE if _numeric_array(head) else _HEAVY
     # a text file that merely starts with the letters of a header (`ID3`, `BZh`) is not of its form
     if any(all(head[at:at + len(magic)] == magic for at, magic in form) for form, _ in UNREADABLE_FORMS):
         return _UNREADABLE
     return _HEAVY
+
+
+def _numeric_array(head: bytes) -> bool:
+    """Whether the header of the NumPy array that starts `head` names a dtype of numbers. The header is
+    ASCII and ends with a newline, its length two bytes after the version for version 1 and four for the
+    others; one that `head` does not hold whole is not told."""
+    if len(head) < 12:
+        return False
+    length_size = 2 if head[6] == 1 else 4
+    end = 8 + length_size + int.from_bytes(head[8:8 + length_size], "little")
+    return end <= len(head) and NUMERIC_DTYPE.search(head[8 + length_size:end]) is not None
 
 
 def _carried(session: str, mark: AreaMark, agents: Path | None) -> tuple[dict[Path, int], set[Path]]:

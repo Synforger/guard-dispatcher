@@ -1316,18 +1316,19 @@ step earlier, before each tool call, from the same `areas.txt`:
   one area's folders has the places of each walked for up to two seconds of their own, so that one
   large folder does not leave the next unwalked, and each walk after the first adds the time it takes
   to the four seconds (a call into three areas: eight seconds at most). The agents' own folders are
-  not walked. A binary file of 8 MiB or more whose first bytes name a form that keeps no text in it as it
-  is (a video: MP4 and the like, Matroska and WebM, AVI; a sound: WAVE, MP3 with a tag, FLAC; an
-  image: PNG, JPEG, GIF, WebP, TIFF; an array: NumPy, HDF5; a compressed stream: gzip, xz, Zstandard,
-  bzip2; the table is `UNREADABLE_FORMS` in `area_after.py`) is left out before anything is counted:
-  the scan reads a binary file at some 13 MB/s, so a few hundred megabytes used the whole look and
-  left the files of text the same call wrote unlooked at. A big binary file of any other form (a tar
-  archive, a SQLite database, a zip, a PDF, a pickle: the text put in one stays in it) is held to the
-  list, but after the files of text and the small files of the call, and alone in its scan, so that
-  those are looked at first; if time runs out before it, it is counted in the notice that the look
-  was cut off. A text file is held to the list at any size (one that starts with the letters of a header is
-  not of its form), and a binary file below 8 MiB is read by
-  the runs of text inside it, as before.
+  not walked. A binary file of 8 MiB or more whose first bytes name a form that keeps no text in it as
+  it is (a video: MP4 and the like, Matroska and WebM, AVI; a sound: WAVE, MP3 with a tag, FLAC; an
+  image: PNG, JPEG, GIF, WebP, TIFF; a compressed stream: gzip, xz, Zstandard, bzip2; also a NumPy
+  array whose dtype, read from the header at its start, is a number (`f`, `i`, `u`, `b`, `c`); the
+  table is `UNREADABLE_FORMS` in `area_after.py`) is left out before anything is counted: the scan
+  reads a binary file at some 13 MB/s, so a few hundred megabytes used the whole look and left the
+  files of text the same call wrote unlooked at. A big binary file of any other form (a tar archive, a
+  SQLite database, a zip, a PDF, a pickle, an HDF5 file, a NumPy array of strings or objects: the text
+  put in one stays in it) is held to the list, but after the files of text and the small files of the
+  call, and alone in its scan, so that those are looked at first; if time runs out before it, it is
+  counted in the notice that the look was cut off. A text file is held to the list at any size (one
+  that starts with the letters of a header is not of its form), and a binary file below 8 MiB is read
+  by the runs of text inside it, as before.
   A call that wrote more files than the scan holds in that time is told how many files
   were looked at, how many of the files that changed were held to the list, where the rest is, and
   that the rest were not looked at, rather than that it was clean. Where nothing found in what was
