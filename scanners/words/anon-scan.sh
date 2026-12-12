@@ -226,11 +226,17 @@ fi
 found=0
 plain=()
 for path in "${scan_paths[@]}"; do
-    # Skip binary formats quickly. Text-bearing data formats stay IN scope:
-    # .csv holds free-text columns and .ipynb embeds outputs (usernames,
-    # local paths) — both have real leak surface, so they are scanned.
+    # Skip, by the name, the formats whose text cannot be read in them: an image
+    # (.png .jpg .jpeg .gif), a compressed stream (.gz), a file a build made
+    # (.so .dylib .dll .exe) and a .pdf (its body is a compressed stream; the
+    # corpus scan reads a document with pdftotext). Text-bearing formats stay
+    # IN scope: .csv holds free-text columns and .ipynb embeds outputs
+    # (usernames, local paths), and a .zip, a .tar, a .npy of strings and a
+    # .bin keep the text put in them as it is, so scan_files.pl reads them by
+    # what is in them (a zip member by member, a binary file by its runs of
+    # text) — both have real leak surface, so they are scanned.
     case "$path" in
-        *.png|*.jpg|*.jpeg|*.gif|*.pdf|*.zip|*.gz|*.tar|*.so|*.dylib|*.dll|*.exe|*.bin|*.npy)
+        *.png|*.jpg|*.jpeg|*.gif|*.pdf|*.gz|*.so|*.dylib|*.dll|*.exe)
             continue
             ;;
         # Office documents are zips whose text is in the XML inside them.
