@@ -431,6 +431,30 @@ print(subprocess.run(command, capture_output=True, text=True).returncode)' \
     done
 }
 
+@test "guard clone: the program of a Python list that asks may-read is the interpreter in use, one the PATH finds, or one of the machine's" {
+    ask_setup
+    export AGENT_PLATFORM_ROOT="${H}/platform"
+    local program
+    for program in '"python3"' '"python3.12"' '"python"' '"/usr/bin/python3"' '"/opt/homebrew/bin/python3.12"' \
+                   '"/usr/local/bin/python3"' '"/Library/Frameworks/Python.framework/Versions/3.12/bin/python3"' \
+                   "\"${AGENT_PLATFORM_ROOT}/envs/claude-pwa-client/bin/python\""; do
+        asks "hook = Path.home() / \".git-hooks/agent-hooks/claude-code/area-guard.py\"
+subprocess.run([${program}, str(hook), \"may-read\", \"a\"])"
+        bash_in "${H}" "python3 ${H}/tool/ask.py"
+        passed || { echo "refused: ${program}: ${output}"; return 1; }
+    done
+    for program in '"./python"' '"python3/"' '"bin/python3"' '"../tool/python3"' '"/tmp/python3"' "\"${H}/tool/python\"" \
+                   '"/usr/bin/../../tmp/python3"' '"/usr/bin/python3/x"' '"/opt/homebrew/bin/evil"' \
+                   "\"${AGENT_PLATFORM_ROOT}/envs/claude-pwa-client/python\"" \
+                   "\"${AGENT_PLATFORM_ROOT}/envs/claude-pwa-client/bin/python/../../x\"" \
+                   "\"${AGENT_PLATFORM_ROOT}/state/bin/python\"" '"~/envs/x/bin/python"'; do
+        asks "hook = Path.home() / \".git-hooks/agent-hooks/claude-code/area-guard.py\"
+subprocess.run([${program}, str(hook), \"may-read\", \"a\"])"
+        bash_in "${H}" "python3 ${H}/tool/ask.py"
+        refused_as_clone || { echo "not refused as the clone's: ${program}: ${output}"; return 1; }
+    done
+}
+
 @test "guard clone: the README's shell tool that asks may-read passes, run as a script or written into the command" {
     ask_setup
     printf '%s\n' '#!/usr/bin/env bash' 'python3 "$HOME/.git-hooks/agent-hooks/claude-code/area-guard.py" may-read "$@"' > "${H}/tool/ask.sh"
