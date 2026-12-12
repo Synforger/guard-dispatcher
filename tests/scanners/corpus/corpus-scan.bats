@@ -2076,6 +2076,16 @@ _exempt_fixture() {
     [[ "$output" == *"company text"* ]]
 }
 
+@test "corpus: an identifier shape inside a path of an _exempt folder is still the area's" {
+    _exempt_fixture
+    mkdir -p "${GUARD_CONFIG_DIR}/patterns" "${TMP}/private/research/AC4711-review"
+    printf 'AC\\d{4}\n' > "${GUARD_CONFIG_DIR}/patterns/client.txt"
+    echo "notes" > "${TMP}/private/research/AC4711-review/notes.md"
+    run python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --text <(printf 'see `%s/private/research/AC4711-review/notes.md`\n' "${TMP}") --dest-area OUTSIDE
+    [ "$status" -eq 1 ]                                   # the path is taken out of the text compared, not of the shapes
+    [[ "$output" == *"client shape"* ]]
+}
+
 @test "corpus: a scan says how long it took, clean or not" {
     mk_repo other
     commit_line "nothing private"

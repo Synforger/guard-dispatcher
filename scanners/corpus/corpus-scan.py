@@ -2982,7 +2982,9 @@ def main(argv: list[str] | None = None) -> int:
     allowed = shared_places(areas) + [normalize(p) for p in read_lines(guard_places.setting("allow.txt"))]
     public = background_prints()
     own_roots = [root for n in own if n not in UNSCANNED for root in areas.get(n, [])]
-    # A place of an `_exempt` folder that no area holds is nobody's text, whoever the line goes to.
+    shaped = [without_own_paths(line, written_from(group, sender), own_roots) for group, _, line in lines]
+    # A place of an `_exempt` folder that no area holds is nobody's text, whoever the line goes to: its
+    # path is no copy of an area's documents. An identifier shape in it is still an area's identifier.
     left_out = areas.get(EXEMPT, [])
     area_roots = [root for n, rs in areas.items() if n not in UNSCANNED for root in rs]
     compared = [without_own_paths(line, written_from(group, sender), own_roots, left_out, area_roots)
@@ -2993,8 +2995,8 @@ def main(argv: list[str] | None = None) -> int:
         tables = [t for t in prints.get(name, []) if len(t)]
         fine = allowed + [normalize(p) for p in kept_allowed(name, areas)]
         results = []
-        for (group, where, line), text in zip(lines, compared):
-            match = next((m.group(0) for p in shapes if (m := p.search(text))), None)
+        for (group, where, line), text, shape_text in zip(lines, compared, shaped):
+            match = next((m.group(0) for p in shapes if (m := p.search(shape_text))), None)
             found_here = ("shape", match) if match else (hit(text, tables, fine, public) if tables else None)
             results.append((group, where, line, found_here))
         for _, where, line, what in keep_blocks(results, CODE_LINES):
