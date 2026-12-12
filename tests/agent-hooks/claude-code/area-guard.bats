@@ -2422,10 +2422,17 @@ area_words() {
     denied
 }
 
-@test "area-guard: a path into an agent's folder that a command only reads or runs does not write the agent's name" {
+# A call of the hook costs about 0.6 s at load 22 and 1.0 s at load 26 (8 cores) here, because the hook reads each
+# script the command runs as code. The test limit is 17 s, so one test makes at most 5 calls (5 x 1.0 s = 5 s,
+# a factor of 3 under the limit); the six tests below were one test of 25 calls, 14.2 s at load 22, which ran
+# past the limit when the machine was busier.
+
+# The scripts a command runs from the scratch folder of an agent, and the folder where its tab's scratchpad is.
+# Sets S (the scratch folder) and SCRATCHPAD for the six tests below.
+agent_folder_fixture() {
     area_words
     export AGENT_PLATFORM_ROOT="${H}/platform"
-    local S="${H}/platform/agents/handlename/_scratch"
+    S="${H}/platform/agents/handlename/_scratch"
     mkdir -p "${S}"
     printf "print('ok')\n" > "${S}/gen.py"
     printf 'echo ok\n' > "${S}/run.sh"
@@ -2433,41 +2440,75 @@ area_words() {
     chmod +x "${S}/tool.sh"
     printf 'plain\n' > "${S}/a.txt"
     printf 'import os\nprint(os.getcwd())\n' > "${S}/where.py"
-    local scratch c
-    scratch="/tmp/claude-$(id -u)/$(printf '%s' "${H}/platform/agents/handlename" | sed 's/[^A-Za-z0-9]/-/g')-projects-x/s1/scratchpad"
-    for c in "python3 ${S}/gen.py > ${COMPANY_REPO}/out.txt" \
-             "python3 ${S}/gen.py ${S}/a.txt > ${COMPANY_REPO}/out.txt" \
-             "cd ${COMPANY_REPO} && bash ${S}/run.sh > out.txt" \
-             "cat ${S}/a.txt > ${COMPANY_REPO}/a.txt" \
-             "cp ${S}/a.txt ${COMPANY_REPO}/a.txt" \
-             "${S}/tool.sh > ${COMPANY_REPO}/o.txt" \
-             "sort < ${S}/a.txt > ${COMPANY_REPO}/o.txt" \
-             "python3 ~/platform/agents/handlename/_scratch/gen.py > ${COMPANY_REPO}/o.txt" \
-             "sort < ${scratch}/a.txt > ${COMPANY_REPO}/o.txt"; do
+    SCRATCHPAD="/tmp/claude-$(id -u)/$(printf '%s' "${H}/platform/agents/handlename" | sed 's/[^A-Za-z0-9]/-/g')-projects-x/s1/scratchpad"
+}
+
+# every call of the list passes with no word said (passed) or is refused (denied)
+all_pass() {
+    local c
+    for c in "$@"; do
         bash_in "${H}" "${c}"
         passed || { echo "refused: ${c}: ${output}"; return 1; }
     done
-    # the folder's name where the command may write it: printed, beside a path read, in a heredoc, as a word,
-    # copied as the folder itself, or as the folder a command stands in (it can print where it stands)
-    for c in "echo ${S}/a.txt > ${COMPANY_REPO}/o.txt" \
-             "python3 ${S}/gen.py > ${COMPANY_REPO}/o.txt; echo ${S} >> ${COMPANY_REPO}/o.txt" \
-             "wc -l ${S}/a.txt > ${COMPANY_REPO}/o.txt" \
-             "grep -H plain ${S}/a.txt > ${COMPANY_REPO}/o.txt" \
-             $'cat > '"${COMPANY_REPO}"$'/o.txt <<\'EOF\'\n'"${S}"$'/a.txt\nEOF' \
-             "python3 ${S}/gen.py handlename > ${COMPANY_REPO}/o.txt" \
-             "printf handlename > ${COMPANY_REPO}/o.txt" \
-             "cp -r ${H}/platform/agents/handlename ${COMPANY_REPO}/" \
-             "cp -r ${H}/platform/agents/handlename/ ${COMPANY_REPO}/x" \
-             "cd ${H}/platform/agents/handlename && pwd > ${COMPANY_REPO}/f" \
-             "cd ${S} && echo \$PWD > ${COMPANY_REPO}/f" \
-             "cd ${S} && python3 where.py > ${COMPANY_REPO}/f" \
-             "cd ${S} && git rev-parse --show-toplevel > ${COMPANY_REPO}/f" \
-             "cd ${S} && python3 gen.py > ${COMPANY_REPO}/o.txt" \
-             "cd ${S} && env > ${COMPANY_REPO}/f" \
-             "cd ${S} && ls ../../.. > ${COMPANY_REPO}/f"; do
+}
+all_denied() {
+    local c
+    for c in "$@"; do
         bash_in "${H}" "${c}"
         denied || { echo "not refused: ${c}"; return 1; }
     done
+}
+
+@test "area-guard: a script an agent's folder holds, run by a command, does not write the agent's name" {
+    agent_folder_fixture
+    all_pass "python3 ${S}/gen.py > ${COMPANY_REPO}/out.txt" \
+             "python3 ${S}/gen.py ${S}/a.txt > ${COMPANY_REPO}/out.txt" \
+             "cd ${COMPANY_REPO} && bash ${S}/run.sh > out.txt" \
+             "${S}/tool.sh > ${COMPANY_REPO}/o.txt" \
+             "python3 ~/platform/agents/handlename/_scratch/gen.py > ${COMPANY_REPO}/o.txt"
+}
+
+@test "area-guard: a file an agent's folder holds, read or copied by a command, does not write the agent's name" {
+    agent_folder_fixture
+    all_pass "cat ${S}/a.txt > ${COMPANY_REPO}/a.txt" \
+             "cp ${S}/a.txt ${COMPANY_REPO}/a.txt" \
+             "sort < ${S}/a.txt > ${COMPANY_REPO}/o.txt" \
+             "sort < ${SCRATCHPAD}/a.txt > ${COMPANY_REPO}/o.txt"
+}
+
+# the folder's name where the command may write it: printed, beside a path read, or in a heredoc
+@test "area-guard: the name of an agent's folder that a command prints is refused" {
+    agent_folder_fixture
+    all_denied "echo ${S}/a.txt > ${COMPANY_REPO}/o.txt" \
+               "python3 ${S}/gen.py > ${COMPANY_REPO}/o.txt; echo ${S} >> ${COMPANY_REPO}/o.txt" \
+               "wc -l ${S}/a.txt > ${COMPANY_REPO}/o.txt" \
+               "grep -H plain ${S}/a.txt > ${COMPANY_REPO}/o.txt" \
+               $'cat > '"${COMPANY_REPO}"$'/o.txt <<\'EOF\'\n'"${S}"$'/a.txt\nEOF'
+}
+
+# the folder's name as a word, or copied as the folder itself
+@test "area-guard: the name of an agent's folder that a command writes as a word or copies is refused" {
+    agent_folder_fixture
+    all_denied "python3 ${S}/gen.py handlename > ${COMPANY_REPO}/o.txt" \
+               "printf handlename > ${COMPANY_REPO}/o.txt" \
+               "cp -r ${H}/platform/agents/handlename ${COMPANY_REPO}/" \
+               "cp -r ${H}/platform/agents/handlename/ ${COMPANY_REPO}/x"
+}
+
+# the folder a command stands in (it can print where it stands)
+@test "area-guard: the name of an agent's folder that a command prints from the folder it stands in is refused" {
+    agent_folder_fixture
+    all_denied "cd ${H}/platform/agents/handlename && pwd > ${COMPANY_REPO}/f" \
+               "cd ${S} && echo \$PWD > ${COMPANY_REPO}/f" \
+               "cd ${S} && env > ${COMPANY_REPO}/f" \
+               "cd ${S} && ls ../../.. > ${COMPANY_REPO}/f"
+}
+
+@test "area-guard: the name of an agent's folder that a script run from the folder it stands in prints is refused" {
+    agent_folder_fixture
+    all_denied "cd ${S} && python3 where.py > ${COMPANY_REPO}/f" \
+               "cd ${S} && git rev-parse --show-toplevel > ${COMPANY_REPO}/f" \
+               "cd ${S} && python3 gen.py > ${COMPANY_REPO}/o.txt"
 }
 
 # --- a line shlex cannot split ----------------------------------------------
