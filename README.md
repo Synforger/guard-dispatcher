@@ -338,7 +338,8 @@ A path that names an existing place of an `_exempt` folder, and of no area insid
 declared by a `boundary.txt`, a folder an `areas.txt` line opens), is fine to send anywhere,
 whatever the destination: the notes of an area that copied a text naming that file hold the
 path too, and the file is nobody's document. It is written absolute, from `~` or relative;
-what follows it in a line is still compared.
+what follows it in a line is still compared, and an identifier shape inside the path is still
+the area's.
 
 #### A boundary declared in a tier
 
