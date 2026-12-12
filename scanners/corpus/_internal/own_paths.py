@@ -6,8 +6,11 @@ A place inside an area is named in that area's own records, and in the records o
 speaks of it (the summary of a company names its clients' folders). Writing that name into the
 area itself carries nothing it does not hold already. A place of a folder the scan leaves out
 (`_exempt`) and of no area is named in every area's records that copied a text naming it, and it
-is nobody's text: it is taken out wherever the line goes. A path naming any other place, or one that
-does not exist, stays in the line and is compared as any other text.
+is nobody's text: it is taken out wherever the line goes. So is a place of a public clone (a folder
+the table of public text is built from) that no area holds: the public text holds the path in its
+relative form, the notes of an area hold the copies of a text that named it. Such a place is named
+absolute, from `~`, or from the root of the folder it lies in. A path naming any other place, or one
+that does not exist, stays in the line and is compared as any other text.
 """
 
 from __future__ import annotations
@@ -29,8 +32,9 @@ def without_own_paths(line: str, base: Path, roots: list[Path],
     """The line with every path that names an existing place inside one of `roots`, or inside one
     of `shared` and inside none of `apart`, replaced by a space. A relative path is read from
     `base` (the folder of the file the line is in) and from each folder above it (a tier's records
-    name its pages from the tier's folder or the agent's, `pages/<tab>/index.html`), and from HOME
-    (how paths are written in notes); a link's percent-escapes are decoded."""
+    name its pages from the tier's folder or the agent's, `pages/<tab>/index.html`), from HOME
+    (how paths are written in notes) and from each root of `shared` (a clone's file is named from
+    the clone's root); a link's percent-escapes are decoded."""
     if not (roots or shared) or "/" not in line:
         return line
     places = _Places([r.resolve() for r in roots], [r.resolve() for r in shared], [r.resolve() for r in apart])
@@ -58,7 +62,7 @@ def _names_own_place(word: str, base: Path, places: _Places) -> bool:
             continue
         expanded = Path(os.path.expandvars(os.path.expanduser(spelling)))
         candidates = [expanded] if expanded.is_absolute() \
-            else [folder / expanded for folder in (base, *base.parents)] + [Path.home() / expanded]
+            else [folder / expanded for folder in (base, *base.parents, Path.home(), *places.shared)]
         for place in candidates:
             try:
                 if place.exists() and places.hold(place.resolve()):

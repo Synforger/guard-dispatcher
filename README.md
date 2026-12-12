@@ -334,12 +334,14 @@ the company's notes name the same path. A relative path is read from the folder 
 file it is written in, and from your home folder. A path naming a place outside those
 areas, or one that does not exist, is compared as any other text.
 
-A path that names an existing place of an `_exempt` folder, and of no area inside it (a tier
-declared by a `boundary.txt`, a folder an `areas.txt` line opens), is fine to send anywhere,
-whatever the destination: the notes of an area that copied a text naming that file hold the
-path too, and the file is nobody's document. It is written absolute, from `~` or relative;
-what follows it in a line is still compared, and an identifier shape inside the path is still
-the area's.
+A path that names an existing place that no area holds, in an `_exempt` folder or in a clone
+whose files make up the public text (a folder listed in `background.txt`, or a repository under a
+`published` one), is fine to send anywhere, whatever the destination: the notes of an area that
+copied a text naming that file hold the path too, and the file is nobody's document. It is written
+absolute, from `~`, or from the root of the folder it lies in (a clone's file, named from the
+clone's root); a place that an area holds inside such a folder (a tier declared by a
+`boundary.txt`, a folder an `areas.txt` line opens) is still compared. What follows the path in a line is still
+compared, and an identifier shape inside the path is still the area's.
 
 #### A boundary declared in a tier
 
