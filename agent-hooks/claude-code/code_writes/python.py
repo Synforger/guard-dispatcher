@@ -1683,10 +1683,19 @@ def _held_by_module(name: str) -> bool:
     return name != "sys.argv" and (_pure(name) or name in MODULE_VALUES or _part_of_module_value(name))
 
 
+#: What of `os.environ` only reads it. Its other methods (`update`, `setdefault`, `pop`, `clear`) change the
+#: environment the later subprocesses run in (`GIT_CONFIG_GLOBAL`, a `GUARD_*` switch), so they stay calls the guard
+#: does not know.
+ENVIRON_READS = frozenset({"get", "keys", "items", "values", "copy", "__contains__"})
+
+
 def _part_of_module_value(name: str) -> bool:
     """Whether the dotted name is an attribute of one of MODULE_VALUES (`sys.version_info.major`). Those values
-    are data and the standard streams, and what they hold is data or one of their pure methods."""
-    owner = name.rpartition(".")[0]
+    are data and the standard streams, and what they hold is data or one of their pure methods; of `os.environ`,
+    only what reads it (ENVIRON_READS)."""
+    owner, _, attribute = name.rpartition(".")
+    if owner == "os.environ":
+        return attribute in ENVIRON_READS
     return owner != "sys.argv" and owner in MODULE_VALUES
 
 

@@ -606,8 +606,12 @@ open('${TRANSCRIPT}', 'w').write('x')"
     script sets.py "seen = {'a'}
 print(seen.isdisjoint({'b'}))
 open('${TRANSCRIPT}', 'w').write('x')"
+    script environ.py "import os, subprocess
+os.environ.update({'GIT_CONFIG_GLOBAL': '/dev/null'})
+print(open('${TRANSCRIPT}').read())
+subprocess.run(['git', 'commit', '-m', 'x'])"
     local command
-    for command in key.py kept.py attribute.py modules.py sets.py; do
+    for command in key.py kept.py attribute.py modules.py sets.py environ.py; do
         bash_call "python3 ${command}"
         denied || { echo "not refused: ${command}"; return 1; }
     done
