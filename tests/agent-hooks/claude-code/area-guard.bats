@@ -1638,7 +1638,10 @@ session_files() {
              "${fake}bash -c '${inner}'" \
              "${fake}n=HOME builtin read \"\$n\" < saved; ${w}" \
              "${fake}if true; then printf -v \"\$n\" %s ${H}; fi; ${w}" \
-             "${fake}{ declare \"\${n}=${H}\"; }; ${w}"; do
+             "${fake}{ declare \"\${n}=${H}\"; }; ${w}" \
+             "${fake}n=HOME; command -p read \"\$n\" <<< ${H}; ${w}" \
+             "${fake}a=HO; time -p export \"\${a}ME=${H}\"; ${w}" \
+             "${fake}n=HOME; builtin -- read \"\$n\" <<< ${H}; ${w}"; do
         bash_in "${H}" "${c}"
         denied || { echo "passed: ${c}"; return 1; }
     done
