@@ -88,6 +88,20 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
     says "$(reason_of "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}python3 fix.py")" "${TICKET_REASON}"
 }
 
+@test "written files: a file written under one spelling and run under another in case or in Unicode form is the same file" {
+    judged denied \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}python3 FIX.PY" \
+        "cat > Fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}python3 fix.py" \
+        "cat > scripts/fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}python3 Scripts/fix.py" \
+        "cat > run.sh <<'EOF'${NL}echo x >> ${PLACE}/a.jsonl${NL}EOF${NL}bash RUN.SH" \
+        "cat > run.sh <<'EOF'${NL}echo x >> ${PLACE}/a.jsonl${NL}EOF${NL}chmod +x run.sh${NL}./Run.sh" \
+        "cat > ぶ.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}python3 ぶ.py" \
+        "cat > ぶ.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}python3 ぶ.py" \
+        "cp /dev/null Copy.py; cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}cp fix.py Copy.py && python3 COPY.PY"
+    # another name is another file, in whatever case
+    judged passed "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}python3 FIXED.PY"
+}
+
 @test "written files: a written file run by its path or by a shell is read, by its own #! line when it has one" {
     judged denied \
         "cat > run.sh <<'EOF'${NL}echo x >> ${PLACE}/a.jsonl${NL}EOF${NL}bash run.sh" \

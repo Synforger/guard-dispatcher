@@ -890,8 +890,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   that reads inside any other area — found the same way marks are, below — is
   refused before it runs, so the session never holds that area's text, and
   nothing is marked. A folder in no area reads inside none. The session does
-  not write the `guard-reads.txt` of its own folder: what it may read is kept
-  by the operator, or by another session. The refusal names whom to ask: each
+  not write the `guard-reads.txt` of its own folder, by any way a command
+  puts one there: a redirection, a copy, move or link of a file of that name
+  into the folder (in any case), a `git mv` to that name. What it may read is
+  kept by the operator, or by another session. The refusal names whom to ask: each
   role (`roles.txt`, below) the session may see whose folder reaches every area
   the call wanted, with the command that asks it (`tabs send <role> <file>`),
   or a session that works there when no role does.
@@ -1593,7 +1595,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   from text the line holds (a heredoc or here-string given to `cat` or `tee`,
   the text `echo` and `printf` print, written by `>` or `>>`), or puts there
   with `cp`, `mv` or `install` from a source the line can name (a file on the
-  disk, or one the command writes). The file is read as the disk holds it and,
+  disk, or one the command writes). A file written under one spelling is the file
+  run under another, in whatever case or Unicode form (`Fix.py` and `fix.py`). The file is read as the disk holds it and,
   as a second reading, with what the command writes there added, since a write
   may fail and the old file then runs; nothing a command adds takes away what
   the disk's reading is refused for. Code the command line holds or writes is

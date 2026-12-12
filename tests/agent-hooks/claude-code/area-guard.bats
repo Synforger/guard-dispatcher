@@ -2169,6 +2169,32 @@ unmarked() { [ ! -e "${AREA_GUARD_STATE}/s1.json" ] || [ "$(jq -c .areas "${AREA
     write_to "${CASE}/guard-reads.txt"; passed
 }
 
+@test "area-guard: a session does not put a guard-reads.txt into the folder it works in by a copy, a move or a git mv" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    mkdir -p "${PERSONAL}/other"
+    printf 'company\n' > "${PERSONAL}/other/guard-reads.txt"
+    printf 'company\n' > "${PERSONAL}/notes.txt"
+    git -C "${PERSONAL}" init -q 2>/dev/null || true
+    local left=()
+    for command in \
+        "cp other/guard-reads.txt ." \
+        "cp other/guard-reads.txt ${PERSONAL}/" \
+        "cp other/Guard-Reads.txt ." \
+        "mv other/guard-reads.txt ." \
+        "ln -s other/guard-reads.txt ." \
+        "cp notes.txt guard-reads.txt" \
+        "mv notes.txt guard-reads.txt" \
+        "git mv notes.txt guard-reads.txt" \
+        "git mv notes.txt GUARD-reads.txt"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied || left+=("${command}")
+    done
+    [ "${#left[@]}" -eq 0 ] || { printf 'passed: %s\n' "${left[@]}"; return 1; }
+    # a copy of another file into the folder, and a guard-reads.txt copied elsewhere, are as ever
+    bash_in "${PERSONAL}" "cp notes.txt copy.txt"; passed
+    bash_in "${PERSONAL}" "cp other/guard-reads.txt other/second.txt"; passed
+}
+
 @test "area-guard: with no work folder named, a read marks the session as before" {
     unset GUARD_WORK_FOLDER
     read_case
