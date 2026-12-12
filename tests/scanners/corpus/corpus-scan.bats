@@ -2026,6 +2026,56 @@ sys.exit(0 if want and want == have else 1)
     [[ "$output" == *"company text"* ]]
 }
 
+# _exempt_fixture — the folders of the two tests below, with the areas written as they are read (links
+# resolved): the company, a client in it, an _exempt folder holding a file named by a long folder, and a
+# tier of the company inside the _exempt folder. $TMP is the resolved temporary folder.
+_exempt_fixture() {
+    TMP="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)"
+    RULES="the-code-writing-rules-every-tab-reads-before-it-starts"
+    TIER_FILE="the-quarterly-bench-plan-of-the-company-tier-folder"
+    mkdir -p "${TMP}/private/skills/${RULES}" "${TMP}/private/tiers/bench/plans"
+    echo "the rules" > "${TMP}/private/skills/${RULES}/SKILL.md"
+    echo "a plan" > "${TMP}/private/tiers/bench/plans/${TIER_FILE}.md"
+    printf 'company %s/work %s/private/tiers/bench\nclient  %s/work/clients/acme\n_exempt %s/private\n' \
+        "${TMP}" "${TMP}" "${TMP}" "${TMP}" > "${GUARD_CONFIG_DIR}/areas.txt"
+    # The company's notes hold copies of a text that named both places.
+    printf 'the body said: the rules are in `%s/private/skills/%s/SKILL.md` of version three\n' \
+        "${TMP}" "${RULES}" >> "${WORK}/meetings/plan.md"
+    printf 'the body said: the plan is in `%s/private/tiers/bench/plans/%s.md` of version three\n' \
+        "${TMP}" "${TIER_FILE}" >> "${WORK}/meetings/plan.md"
+}
+
+@test "corpus: a path to a file of an _exempt folder, written absolute or from home, is no area's text" {
+    _exempt_fixture
+    mk_repo other
+    commit_line "the body said: the rules are in \`${TMP}/private/skills/${RULES}/SKILL.md\` of version three"
+    scan_last
+    [ "$status" -eq 0 ]                                   # the company's notes hold the same path: the file is not theirs
+    commit_line "the body said: the rules are in \`~/private/skills/${RULES}/SKILL.md\` of version three"
+    run env HOME="${TMP}" python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --range HEAD~1..HEAD
+    [ "$status" -eq 0 ]                                   # written from home
+    commit_line "the body said: the rules are in \`${TMP}/private/skills/${RULES}/SKILL.md\` ${COMPANY_TEXT}"
+    scan_last
+    [ "$status" -eq 1 ]                                   # what follows the path is still compared
+    [[ "$output" == *"company text"* ]]
+    git reset -q --hard HEAD~1
+    commit_line "the body said: the rules are in \`${TMP}/private/skills/${RULES}-gone/SKILL.md\` of version three"
+    scan_last
+    [ "$status" -eq 1 ]                                   # no such file: the path is compared as text
+    [[ "$output" == *"company text"* ]]
+    run python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --text <(printf 'the body said: the rules are in `%s/private/skills/%s/SKILL.md` of version three\n' "${TMP}" "${RULES}") --dest-area OUTSIDE
+    [ "$status" -eq 0 ]                                   # a service outside every area
+}
+
+@test "corpus: a path to a place of an area inside an _exempt folder is still compared" {
+    _exempt_fixture
+    mk_repo other
+    commit_line "the body said: the plan is in \`${TMP}/private/tiers/bench/plans/${TIER_FILE}.md\` of version three"
+    scan_last
+    [ "$status" -eq 1 ]                                   # the tier is the company's, inside the _exempt folder
+    [[ "$output" == *"company text"* ]]
+}
+
 @test "corpus: a scan says how long it took, clean or not" {
     mk_repo other
     commit_line "nothing private"

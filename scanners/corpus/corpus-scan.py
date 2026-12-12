@@ -2982,7 +2982,11 @@ def main(argv: list[str] | None = None) -> int:
     allowed = shared_places(areas) + [normalize(p) for p in read_lines(guard_places.setting("allow.txt"))]
     public = background_prints()
     own_roots = [root for n in own if n not in UNSCANNED for root in areas.get(n, [])]
-    compared = [without_own_paths(line, written_from(group, sender), own_roots) for group, _, line in lines]
+    # A place of an `_exempt` folder that no area holds is nobody's text, whoever the line goes to.
+    left_out = areas.get(EXEMPT, [])
+    area_roots = [root for n, rs in areas.items() if n not in UNSCANNED for root in rs]
+    compared = [without_own_paths(line, written_from(group, sender), own_roots, left_out, area_roots)
+                for group, _, line in lines]
     found = []
     for name in checked:
         shapes = patterns(name, areas)
