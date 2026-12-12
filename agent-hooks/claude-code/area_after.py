@@ -233,7 +233,10 @@ def _numeric_array(head: bytes) -> bool:
         return False
     length_size = 2 if head[6] == 1 else 4
     end = 8 + length_size + int.from_bytes(head[8:8 + length_size], "little")
-    return end <= len(head) and NUMERIC_DTYPE.search(head[8 + length_size:end]) is not None
+    header = head[8 + length_size:end]
+    # NumPy reads the header as a dict literal, where a key written twice takes its last value: a
+    # header that names `descr` more than once is not told by its first.
+    return end <= len(head) and header.count(b"'descr'") == 1 and NUMERIC_DTYPE.search(header) is not None
 
 
 def _carried(session: str, mark: AreaMark, agents: Path | None) -> tuple[dict[Path, int], set[Path]]:
