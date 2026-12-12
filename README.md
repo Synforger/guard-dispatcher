@@ -722,9 +722,9 @@ what it holds nowhere. An agent's session that read those areas may write the
 repository's files and commit there, for the same reason (*Agent entry guard*).
 The line also holds for what is written into the ticket folder of `hub`
 (`peers.py --to-place`), but only for the areas that folder's reader has read
-inside already — the company around `hub`, not a client: a ticket's lines are
-judged again for each reader who opens one, so the text goes no further than
-that reader. Its files are still documents of `hub`, and whatever leaves it — a
+inside already — the company around `hub`, not a client: only a session that
+has read inside every boundary of that folder is let into it (`--covers-place`),
+so the text reaches no one who has not read it. Its files are still documents of `hub`, and whatever leaves it — a
 push, a `gh` call, a tool's send, a message to another session — is judged as
 before. The scan says when it is at work (`it may hold the text of 2 areas
 more`). The line is the operator's to write: the agent writes nothing in the
