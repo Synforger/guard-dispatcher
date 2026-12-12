@@ -1,11 +1,11 @@
-"""The check of a push that rewrites a default branch, for a repository whose destination line says `order`.
+"""The check of a push that rewrites or deletes a default branch, for a repository whose line says `order`.
 
 git-hooks/pre-push runs `force_push.py check <url>` for every push to such a repository (a shell
 can drop any variable that would tell an agent's push from a person's). It sees what the agent's
 command line did not show (a force set in a config, an alias or a script's code): a push that
-rewrites a default branch (`main`, `master`, `develop`, and the branch the remote's HEAD names) stops.
-A rewrite of any other branch passes. A person who means the rewrite of a default branch pushes with
---no-verify. area-guard.py asks `touches_default` of the forced push a command line shows.
+rewrites or deletes a default branch (`main`, `master`, `develop`, and the branch the remote's HEAD names)
+stops. A rewrite or a deletion of any other branch passes. A person who means it pushes with --no-verify.
+area-guard.py asks `touches_default` of the forced push or the deletion a command line shows.
 
     force_push.py check <url>     ref lines of the pre-push hook on stdin; exit 0 lets the push on,
                                   1 stops it with the reason on stderr
@@ -26,9 +26,9 @@ REMOTE_PREFIX = "refs/remotes/"
 # A ref that does not exist on one side is named by a sha of zeros, 40 of them or 64 in a SHA-256 repository.
 ZERO_SHA = re.compile(r"0+")
 REFUSAL = (
-    "[pre-push] this push rewrites {refs} on {url}, a default branch of a repository whose history "
+    "[pre-push] this push {changes} on {url}, a default branch of a repository whose history "
     "destinations.txt holds to the operator's own hand (`order`): no tab, the guard's tab included, "
-    "rewrites it. A person pushing by hand who means the rewrite pushes with --no-verify"
+    "makes the change. A person pushing by hand who means it pushes with --no-verify"
 )
 
 
@@ -75,11 +75,7 @@ def rewrites(ref_lines: str) -> list[str]:
     be an ancestor."""
     import subprocess   # loaded where it is used: the hook runs this for every push to such a repository
     found = []
-    for line in ref_lines.splitlines():
-        fields = line.split()
-        if len(fields) != 4:
-            continue
-        _, local_sha, remote_ref, remote_sha = fields
+    for _, local_sha, remote_ref, remote_sha in ref_fields(ref_lines):
         if ZERO_SHA.fullmatch(local_sha) or ZERO_SHA.fullmatch(remote_sha):
             continue
         ancestor = subprocess.run(["git", "merge-base", "--is-ancestor", remote_sha, local_sha],
@@ -89,12 +85,28 @@ def rewrites(ref_lines: str) -> list[str]:
     return found
 
 
+def deletions(ref_lines: str) -> list[str]:
+    """The remote refs a push's ref lines delete (a local sha of zeros: `(delete) 000... <remote ref> <sha>`)."""
+    return [remote_ref for _, local_sha, remote_ref, _ in ref_fields(ref_lines) if ZERO_SHA.fullmatch(local_sha)]
+
+
+def ref_fields(ref_lines: str) -> list[list[str]]:
+    """The four fields of each ref line of a push (`<local ref> <local sha> <remote ref> <remote sha>`)."""
+    return [fields for fields in (line.split() for line in ref_lines.splitlines()) if len(fields) == 4]
+
+
+def default_refs(refs: list[str], defaults: set[str]) -> list[str]:
+    """The refs among `refs` that are a default branch."""
+    return [ref for ref in refs if ref.startswith(BRANCH_PREFIX) and ref[len(BRANCH_PREFIX):] in defaults]
+
+
 def check(url: str, ref_lines: str) -> str | None:
-    """None when the push may go on, else why it stops: it rewrites a default branch of the repository
-    the hook runs in."""
+    """None when the push may go on, else why it stops: it rewrites or deletes a default branch of the
+    repository the hook runs in."""
     defaults = default_branches()
-    refs = [ref for ref in rewrites(ref_lines) if ref.startswith(BRANCH_PREFIX) and ref[len(BRANCH_PREFIX):] in defaults]
-    return REFUSAL.format(refs=", ".join(refs), url=url) if refs else None
+    changes = [f"{verb} {ref}" for verb, found in (("rewrites", rewrites(ref_lines)), ("deletes", deletions(ref_lines)))
+               for ref in default_refs(found, defaults)]
+    return REFUSAL.format(changes=" and ".join(changes), url=url) if changes else None
 
 
 def main(argv: list[str]) -> int:

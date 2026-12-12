@@ -29,11 +29,21 @@ seen by the next call that looks at the same place.
 A file in an agent's own folder (`<platform root>/agents/`) is the agent's notes and is not held to
 the list, as before a write: those folders are not walked. Each change of a file is judged once per
 area (area_marks).
+
+A binary file of BIG_FILE_BYTES or more whose first bytes name a form that keeps no text in it as it
+is (UNREADABLE_FORMS: a video, a sound, an image, a compressed stream; also a NumPy array whose dtype is
+a number) is left out before anything is counted or scanned: reading it took the whole look, and the
+files of text the same call wrote were left unlooked at. A big binary file of any other form (a tar
+archive, a database, a zip, a PDF, an HDF5 file, a NumPy array of strings or objects: each keeps text
+in it) is held to the list, but after the files of text and the small files of the call, and alone in
+its scan, so that those are looked at first; a file it leaves unlooked at is counted in the notice that
+the look was cut off. A file of text is held to the list at any size.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import time
@@ -64,6 +74,45 @@ SHOWN_FILES = 8
 # stop). The variables shorten them for the tests.
 WALK_LIMIT_S = float(os.environ.get("GUARD_AREA_WALK_LIMIT_S", "2"))
 CHECK_LIMIT_S = float(os.environ.get("GUARD_AREA_CHECK_LIMIT_S", "4"))
+# A file this large or larger is a big one. The scan reads a binary file at some 13 MB/s (64 MB of random
+# bytes took 4.9 s on a machine at a load of 25 on 8 cores), so a call that writes a few hundred
+# megabytes used the whole look on one file and left the files of text after it unlooked at. 8 MiB is
+# 0.6 s of that, under a sixth of the look: a binary file below it is read as before (a path or a name
+# a build wrote into it is a run of text in it); a text file is read at any size.
+BIG_FILE_BYTES = 8 << 20
+# Whether a big file is binary is git's own test (and the one scanners/words/_internal/scan_files.pl
+# makes): a NUL in its first BINARY_PROBE_BYTES.
+BINARY_PROBE_BYTES = 8000
+# The forms of a big file that keep no text in it as it is, from its first bytes: each is (the
+# bytes at an offset it holds, ...) and the name of the form. A word of the list is not in them as
+# the agent wrote it, so a big file of one is not read. A tar archive, a SQLite database, a zip, a PDF,
+# a pickle and an HDF5 file are not here: the text put in one stays in it as it is, and the scan reads
+# it. A NumPy array is told by its dtype (NUMPY_MAGIC, NUMERIC_DTYPE), not by its first bytes.
+NUMPY_MAGIC = b"\x93NUMPY"
+# A NumPy array keeps no text in it as it is when its dtype is a number: `descr` in the ASCII header at
+# its start is a byte order (`<`, `>`, `|`, or none) and a kind of number (`f` float, `i` and `u`
+# integer, `b` bool, `c` complex) and a width (`<f8`). A dtype `S` or `U` keeps its text, and `O`
+# is a pickle; a dtype made of fields (`descr` is a list) or any other kind is read.
+NUMERIC_DTYPE = re.compile(rb"'descr':\s*'[<>|=]?[fiubc]\d+'")
+UNREADABLE_FORMS: tuple[tuple[tuple[tuple[int, bytes], ...], str], ...] = (
+    (((4, b"ftyp"),), "ISO base media: MP4, MOV, M4A, HEIC"),
+    (((0, b"\x1a\x45\xdf\xa3"),), "Matroska, WebM"),
+    (((0, b"RIFF"), (8, b"AVI ")), "AVI"),
+    (((0, b"RIFF"), (8, b"WAVE")), "WAVE"),
+    (((0, b"RIFF"), (8, b"WEBP")), "WebP"),
+    (((0, b"ID3"),), "MP3 with a tag"),
+    (((0, b"fLaC"),), "FLAC"),
+    (((0, b"\x89PNG\r\n\x1a\n"),), "PNG"),
+    (((0, b"\xff\xd8\xff"),), "JPEG"),
+    (((0, b"GIF87a"),), "GIF"),
+    (((0, b"GIF89a"),), "GIF"),
+    (((0, b"II*\0"),), "TIFF, little endian"),
+    (((0, b"MM\0*"),), "TIFF, big endian"),
+    (((0, b"\x1f\x8b"),), "gzip"),
+    (((0, b"\xfd7zXZ\0"),), "xz"),
+    (((0, b"\x28\xb5\x2f\xfd"),), "Zstandard"),
+    (((0, b"BZh"),), "bzip2"),
+)
 
 
 def reasons(event: dict, session: str, began: Callable[[], float]) -> tuple[list[str], list[str]]:
@@ -109,7 +158,20 @@ def _judged(session: str, mark: AreaMark, changed: list[tuple[Path, int]], walke
     # its walk found it, and stays carried when it did not.
     mine = {path: changed_ns for path, changed_ns in changed
             if _in_places(path, mark) and path not in unchanged and not judged_before(mark.area, path, changed_ns)}
-    counts, unread, left = _scan(mark, _in_order(mark, mine, carried), deadline) if mine or carried else ({}, set(), set())
+    # A big file of a form that keeps no text in it as it is is not held to the list: it counts as judged
+    # (each change once) and is in none of the numbers of a cut-off notice. A big binary file of another
+    # form is held to it last.
+    heavy: set[Path] = set()
+    for path, changed_ns in {**carried, **mine}.items():
+        weight = _weight(path)
+        if weight == _UNREADABLE:
+            remember(mark.area, path, changed_ns)
+            mine.pop(path, None)
+            carried.pop(path, None)
+        elif weight == _HEAVY:
+            heavy.add(path)
+    counts, unread, left = (_scan(mark, _in_order(mark, mine, carried, heavy), deadline, heavy)
+                            if mine or carried else ({}, set(), set()))
     every = {**carried, **mine}
     for path, changed_ns in every.items():
         if path not in unread and path not in left:
@@ -139,6 +201,44 @@ def _judged(session: str, mark: AreaMark, changed: list[tuple[Path, int]], walke
     return found, cut
 
 
+_UNREADABLE, _HEAVY, _LIGHT = "unreadable", "heavy", "light"
+
+
+def _weight(path: Path) -> str:
+    """`_UNREADABLE` for a binary file of BIG_FILE_BYTES or more whose first bytes name a form of
+    UNREADABLE_FORMS, `_HEAVY` for another big binary file, `_LIGHT` for every other file (a text file of
+    any size, a file below BIG_FILE_BYTES, one that cannot be read: the scan says so of it)."""
+    try:
+        if path.stat().st_size < BIG_FILE_BYTES:
+            return _LIGHT
+        with path.open("rb") as opened:
+            head = opened.read(BINARY_PROBE_BYTES)
+    except OSError:
+        return _LIGHT
+    if b"\0" not in head:
+        return _LIGHT
+    if head.startswith(NUMPY_MAGIC):
+        return _UNREADABLE if _numeric_array(head) else _HEAVY
+    # a text file that merely starts with the letters of a header (`ID3`, `BZh`) is not of its form
+    if any(all(head[at:at + len(magic)] == magic for at, magic in form) for form, _ in UNREADABLE_FORMS):
+        return _UNREADABLE
+    return _HEAVY
+
+
+def _numeric_array(head: bytes) -> bool:
+    """Whether the header of the NumPy array that starts `head` names a dtype of numbers. The header is
+    ASCII and ends with a newline, its length two bytes after the version for version 1 and four for the
+    others; one that `head` does not hold whole is not told."""
+    if len(head) < 12:
+        return False
+    length_size = 2 if head[6] == 1 else 4
+    end = 8 + length_size + int.from_bytes(head[8:8 + length_size], "little")
+    header = head[8 + length_size:end]
+    # NumPy reads the header as a dict literal, where a key written twice takes its last value: a
+    # header that names `descr` more than once is not told by its first.
+    return end <= len(head) and header.count(b"'descr'") == 1 and NUMERIC_DTYPE.search(header) is not None
+
+
 def _carried(session: str, mark: AreaMark, agents: Path | None) -> tuple[dict[Path, int], set[Path]]:
     """The files an earlier look of the session in this area did not reach that are still there, still in
     a folder the session may read and not judged since, with their change time now; and which of them
@@ -157,12 +257,14 @@ def _carried(session: str, mark: AreaMark, agents: Path | None) -> tuple[dict[Pa
     return carried, unchanged
 
 
-def _in_order(mark: AreaMark, mine: dict[Path, int], carried: dict[Path, int]) -> list[Path]:
+def _in_order(mark: AreaMark, mine: dict[Path, int], carried: dict[Path, int], heavy: set[Path]) -> list[Path]:
     """The files to hold to the list, in the order a scan cut off by time should reach them: those the
-    command names as written, then the rest of this call's, newest first, then those an earlier look left."""
+    command names as written, then the rest of this call's, newest first, then those an earlier look left;
+    the big binary files of `heavy`, which take the time of many files, after all of the others."""
     named = [path for path in mark.named if path in mine]
     rest = sorted((path for path in mine if path not in named), key=mine.__getitem__, reverse=True)
-    return list(dict.fromkeys([*named, *rest, *(path for path in carried if path not in mine)]))
+    ordered = list(dict.fromkeys([*named, *rest, *(path for path in carried if path not in mine)]))
+    return [*(path for path in ordered if path not in heavy), *(path for path in ordered if path in heavy)]
 
 
 def _cut_off_notice(mark: AreaMark, name: str, *, walked: bool, seen_count: int, found_count: int,
@@ -196,12 +298,12 @@ def _in_places(path: Path, mark: AreaMark) -> bool:
         and not any(holds_below(skipped, path) for skipped in mark.skips)
 
 
-def _scan(mark: AreaMark, files: list[Path], deadline: float) -> tuple[dict[Path, int], set[Path], set[Path]]:
+def _scan(mark: AreaMark, files: list[Path], deadline: float, heavy: set[Path]) -> tuple[dict[Path, int], set[Path], set[Path]]:
     """(how many places of each file hold a word of the list, the files that could not be read, the
     files not looked at because `time.monotonic()` passed `deadline`)."""
     hits: dict[Path, int] = {}
     unread: set[Path] = set()
-    batches = _batches(files)
+    batches = _batches(files, heavy)
     for at, batch in enumerate(batches):
         scanned = _scan_batch(mark, batch, deadline - time.monotonic())
         if scanned is None:
@@ -212,12 +314,15 @@ def _scan(mark: AreaMark, files: list[Path], deadline: float) -> tuple[dict[Path
     return hits, unread, set()
 
 
-def _batches(files: list[Path]) -> list[list[Path]]:
-    """The files in groups of SCAN_BATCH_FILES at most, whose names fit one scan's environment variable."""
+def _batches(files: list[Path], heavy: set[Path]) -> list[list[Path]]:
+    """The files in groups of SCAN_BATCH_FILES at most, whose names fit one scan's environment variable;
+    each file of `heavy` alone in one, since a scan that runs out of time loses all it holds, and the
+    files that come before it must not be lost with it."""
     batches: list[list[Path]] = [[]]
     size = 0
     for path in files:
-        if batches[-1] and (len(batches[-1]) >= SCAN_BATCH_FILES or size + len(str(path)) > SCAN_BATCH_CHARS):
+        if batches[-1] and (len(batches[-1]) >= SCAN_BATCH_FILES or size + len(str(path)) > SCAN_BATCH_CHARS
+                            or path in heavy or batches[-1][-1] in heavy):
             batches.append([])
             size = 0
         batches[-1].append(path)

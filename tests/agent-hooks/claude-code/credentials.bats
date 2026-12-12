@@ -362,6 +362,46 @@ PY
     done
 }
 
+# py_heredoc <code> — a Bash call that feeds <code> to python3 on a quoted heredoc.
+py_heredoc() { bash_call "$(printf "python3 - <<'EOF'\n%s\nEOF" "$1")"; }
+
+@test "credentials: Python that only reads a file that keeps a key or a token passes, one that writes it is held" {
+    mkdir -p "${H}/agent-platform/secrets/google"
+    printf '{"installed": {"client_id": "x"}, "scopes": ["a"]}\n' > "${H}/agent-platform/secrets/google/calendar-company.json"
+    local kept='"~/agent-platform/secrets/google/calendar-company.json"' body refused=""
+    for body in \
+"import json, os
+d = json.load(open(os.path.expanduser(${kept})))
+print(sorted(d.keys()))" \
+"import json, os
+d = json.load(open(os.path.expanduser(${kept})))
+for key, value in d.items():
+    print(key, type(value).__name__)" \
+"import json, os
+with open(os.path.expanduser(${kept})) as f:
+    d = json.load(f)
+print([k for k in d], d.get('scopes'))" \
+"import json
+from pathlib import Path
+d = json.loads((Path.home() / 'agent-platform/secrets/google/calendar-company.json').read_text())
+print(list(d))" \
+"import json, os
+p = os.path.expanduser(${kept})
+print(list(json.load(open(p))))"; do
+        py_heredoc "${body}"
+        passed || refused="${refused}"$'\n'"${body}"
+    done
+    [ -z "${refused}" ] || { echo "held:${refused}"; return 1; }
+    py_heredoc "import os
+open(os.path.expanduser(${kept}), 'w').write('x')"
+    held
+    py_heredoc "import json, os
+p = os.path.expanduser(${kept})
+d = json.load(open(p))
+json.dump(d, open(p, 'w'))"
+    held
+}
+
 @test "credentials: the machine's and the operator's own sign-in is the operator's by hand, whatever the operator says" {
     said "change my password"
     for c in "passwd" "dscl . -passwd someone newpass" "sysadminctl -resetPasswordFor me -newPassword x" \
