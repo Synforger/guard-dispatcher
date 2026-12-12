@@ -1308,7 +1308,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   it holds reads (`cat`, `sed`, `sort`, `head` or `tail` of one file, …) not at all. The commands after, which
   put nothing there, are not read for the list; a line with a command in that stretch that acts later
   (sent to the background, a trap, a function, an `exec` that opens a file) is read whole. A word of
-  the list is refused before it is written, with the words it met. A file in an agent's own folder
+  the list is refused before it is written, with the words it met. An Edit, a MultiEdit or a
+  NotebookEdit is held to it as the whole file it leaves as well, not the text it writes alone: the
+  file as it is and as it will be are both read, and the call is refused when a word of the list
+  stands in more places in the second than in the first (a word the file holds already, and keeps, is
+  not a reason: the call writes nothing of it), so that taking out the text between two pieces of a
+  word is refused though what the call writes holds none; a file the scan leaves out by its name
+  (`*.lock`, `config.json`) is held to it in the same way. A file in an agent's own folder
   (`<platform root>/agents/…`) is the agent's notes and is not held to it. What a program reads
   from elsewhere and writes is not seen before the call, so a command that runs code (a script from
   a file, `python3 -c`, a heredoc fed to an interpreter, a module run by its name, a file `xargs` or
