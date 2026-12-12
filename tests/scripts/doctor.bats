@@ -97,9 +97,10 @@ SH
     chmod +x "${H}/bin/tailscale"
     export PATH="${H}/bin:${PATH}"
 
-    # no file: this machine declares nothing, and nothing is said
+    # no file while names are served: each served name reaches a blocked endpoint unblocked
     run bash "${DOCTOR}" "${H}/notes"
-    [[ "$output" != *"local-names.txt"* ]]
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"local-names.txt: 4 name(s) served with no line (443 -> 8766)"* ]]
 
     local names="${GUARD_CONFIG_DIR}/local-names.txt"
     printf '%s 443 8766\n' box.example.ts.net box 3221225991 2001:db8:0::7 > "${names}"
@@ -120,4 +121,22 @@ SH
     run bash "${DOCTOR}" "${H}/notes"
     [ "$status" -eq 1 ]
     [[ "$output" == *"local-names.txt:1 is not"* ]]
+}
+
+@test "doctor: a machine with no local-names.txt that serves nothing, or has no tailscale, is told nothing" {
+    mkdir -p "${H}/bin"
+    cat > "${H}/bin/tailscale" <<'SH'
+#!/bin/sh
+case "$1" in
+    serve) echo '{}' ;;
+    *) echo '{"Self":{"DNSName":"box.example.ts.net.","TailscaleIPs":["192.0.2.7"]}}' ;;
+esac
+SH
+    chmod +x "${H}/bin/tailscale"
+    run env PATH="${H}/bin:${PATH}" bash "${DOCTOR}" "${H}/notes"
+    [[ "$output" != *"local-names.txt"* ]]
+
+    printf '#!/bin/sh\nexit 1\n' > "${H}/bin/tailscale"
+    run env PATH="${H}/bin:${PATH}" bash "${DOCTOR}" "${H}/notes"
+    [[ "$output" != *"local-names.txt"* ]]
 }

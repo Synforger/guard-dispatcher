@@ -11,8 +11,10 @@ fetch = true
 [[walks]]
 operand = "all_but_last"
 recursive_when = "copy"
+every_copy = true
+# `-C` and `-x` take no word of their own here.
 options_with_value = [
-  "--exclude", "--files-from", "--include", "--rsh", "-C", "-T", "-e", "-f", "-x",
+  "--exclude", "--files-from", "--include", "--rsh", "-B", "-M", "-T", "-e", "-f",
 ]
 
 [[sends]]

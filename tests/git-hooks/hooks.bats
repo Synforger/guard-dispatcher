@@ -670,9 +670,8 @@ mk_lines() {
 
 # --- pre-push: a push that rewrites history, from the agent's shell, to a repository held to `order` ---
 
-# held_repo — the fixture remote's `repo:` line ends with `order`; the grants sit beside the marks.
+# held_repo — the fixture remote's `repo:` line ends with `order`.
 held_repo() {
-    export AREA_GUARD_STATE="${BATS_TEST_TMPDIR}/state"
     mkdir -p "${GUARD_CONFIG_DIR}"
     printf 'repo:synforger/fixture-repo company order\n' > "${GUARD_CONFIG_DIR}/destinations.txt"
 }
@@ -685,23 +684,13 @@ rewrite() {
     new="$(git commit-tree "$(git write-tree)" -m "feat: another root")"
 }
 
-# give_grant <url> [now] — the operator's approval of a forced push of this repository to <url>.
-give_grant() {
-    python3 -I -c 'import sys; from pathlib import Path
-sys.path.insert(0, sys.argv[1]); import force_push
-force_push.give(Path(sys.argv[2]), sys.argv[3], float(sys.argv[4]) if len(sys.argv) > 4 else None)' \
-        "${GUARD_ROOT}/git-hooks/_internal" "$(git rev-parse --show-toplevel)" "$1" ${2:+"$2"}
-}
-
-grants_left() { find "${BATS_TEST_TMPDIR}/force-grants" -name '*.json' 2>/dev/null | wc -l | tr -d ' '; }
-
 @test "force-push hook: a rewrite is held whoever pushes, with or without the agent's shell variable" {
     local value
     held_repo
     mk_repo synforger
     rewrite
     for value in "" 0 1; do
-        CLAUDECODE="${value}" run_pre_push "refs/heads/feature/x ${new} refs/heads/feature/x ${old}"
+        CLAUDECODE="${value}" run_pre_push "refs/heads/main ${new} refs/heads/main ${old}"
         [ "$status" -eq 1 ] || { echo "passed with CLAUDECODE='${value}'"; return 1; }
         [[ "$output" == *"--no-verify"* ]]
     done
@@ -732,72 +721,46 @@ grants_left() { find "${BATS_TEST_TMPDIR}/force-grants" -name '*.json' 2>/dev/nu
     [ "$status" -eq 0 ]
 }
 
-@test "force-push hook: a rewrite stops without a grant and says how to ask" {
+@test "force-push hook: a rewrite of a default branch stops, names the ref and the destination, and says whose hand makes it" {
     held_repo
     mk_repo synforger
     rewrite
-    run_pre_push "refs/heads/feature/x ${new} refs/heads/feature/x ${old}"
+    run_pre_push "refs/heads/main ${new} refs/heads/main ${old}"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"rewrites refs/heads/feature/x on ${SYNFORGER_URL}"* ]]
-    [[ "$output" == *"--force-with-lease"* ]]
-    [[ "$output" == *'```guard'* ]]
+    [[ "$output" == *"rewrites refs/heads/main on ${SYNFORGER_URL}"* ]]
+    [[ "$output" == *"--no-verify"* ]]
+    [[ "$output" != *'```guard'* ]]
 }
 
 @test "force-push hook: a remote commit this repository does not hold counts as a rewrite" {
     held_repo
     mk_repo synforger
     echo "more" > more.txt && git add more.txt && commit_bypassing_hooks "feat: clean"
-    run_pre_push "refs/heads/feature/x $(git rev-parse HEAD) refs/heads/feature/x 1111111111111111111111111111111111111111"
+    run_pre_push "refs/heads/develop $(git rev-parse HEAD) refs/heads/develop 1111111111111111111111111111111111111111"
     [ "$status" -eq 1 ]
 }
 
-@test "force-push hook: a grant lets one rewrite through and is used up" {
+@test "force-push hook: a rewrite of any other branch passes, and of every default branch stops" {
     held_repo
     mk_repo synforger
     rewrite
-    give_grant "${SYNFORGER_URL}"
-    [ "$(grants_left)" -eq 1 ]
-    run_pre_push "refs/heads/feature/x ${new} refs/heads/feature/x ${old}"
+    run_pre_push "refs/heads/feature/x ${new} refs/heads/feature/x ${old}" "refs/tags/v1 ${new} refs/tags/v1 ${old}"
     [ "$status" -eq 0 ]
-    [ "$(grants_left)" -eq 0 ]
-    run_pre_push "refs/heads/feature/x ${new} refs/heads/feature/x ${old}"
-    [ "$status" -eq 1 ]
+    for branch in main master develop; do
+        run_pre_push "refs/heads/feature/x ${new} refs/heads/feature/x ${old}" "refs/heads/${branch} ${new} refs/heads/${branch} ${old}"
+        [ "$status" -eq 1 ] || { echo "passed: ${branch}"; return 1; }
+    done
 }
 
-@test "force-push hook: one grant covers every rewritten ref of one push" {
+@test "force-push hook: the branch the remote's HEAD names is a default branch too" {
     held_repo
     mk_repo synforger
     rewrite
-    give_grant "${SYNFORGER_URL}"
-    run_pre_push "refs/heads/feature/x ${new} refs/heads/feature/x ${old}" "refs/heads/feature/y ${new} refs/heads/feature/y ${old}"
+    run_pre_push "refs/heads/trunk ${new} refs/heads/trunk ${old}"
     [ "$status" -eq 0 ]
-    [ "$(grants_left)" -eq 0 ]
-}
-
-@test "force-push hook: a grant that ended, or one for another URL or repository, lets nothing through" {
-    held_repo
-    mk_repo synforger
-    rewrite
-    give_grant "${SYNFORGER_URL}" 1000
-    run_pre_push "refs/heads/feature/x ${new} refs/heads/feature/x ${old}"
+    git update-ref refs/remotes/origin/trunk "${old}"
+    git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+    run_pre_push "refs/heads/trunk ${new} refs/heads/trunk ${old}"
     [ "$status" -eq 1 ]
-    give_grant "git@github.com:Synforger/other-repo.git"
-    run_pre_push "refs/heads/feature/x ${new} refs/heads/feature/x ${old}"
-    [ "$status" -eq 1 ]
-    other="${BATS_TEST_TMPDIR}/another-clone"
-    git clone -q . "${other}"
-    ( cd "${other}" && give_grant "${SYNFORGER_URL}" )
-    run_pre_push "refs/heads/feature/x ${new} refs/heads/feature/x ${old}"
-    [ "$status" -eq 1 ]
-}
-
-@test "force-push hook: a push that rewrites nothing leaves the grant for the push it was given for" {
-    held_repo
-    mk_repo synforger
-    base="$(git rev-parse HEAD)"
-    echo "more" > more.txt && git add more.txt && commit_bypassing_hooks "feat: clean"
-    give_grant "${SYNFORGER_URL}"
-    run_pre_push "refs/heads/feature/x $(git rev-parse HEAD) refs/heads/feature/x ${base}"
-    [ "$status" -eq 0 ]
-    [ "$(grants_left)" -eq 1 ]
+    [[ "$output" == *"rewrites refs/heads/trunk"* ]]
 }

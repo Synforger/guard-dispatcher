@@ -2,7 +2,7 @@
 # agent-hooks/claude-code/order.py — the openings of relayed messages (`>` and `>>` lines) may sit in
 # openings.txt beside orders.txt, and in a file an `include` line there names (a client's own list
 # of what it types). Such a line only takes words out of what counts as the operator's, so an agent
-# keeps the file under the operator's grant; nothing in it orders or approves.
+# keeps the file under the operator's grant; nothing in it orders.
 
 bats_require_minimum_version 1.5.0
 
@@ -44,12 +44,12 @@ relayed() { run python3 -c "import sys; sys.path.insert(0, '${ORDER_DIR}'); impo
     [[ "${output}" == *">Message from another session, relayed by the client"* ]]
 }
 
-@test "openings: an order, a tail or an approving phrase there is not read, nor an include in an included file" {
+@test "openings: an order, a tail or a + line there is not read, nor an include in an included file" {
     printf '%s\n' '送って' '+はい' '!も' 'include ~/tool/contracts/openings.txt' > "${GUARD_CONFIG_DIR}/openings.txt"
     printf '%s\n' '送って' '+どうぞ' 'include ~/tool/contracts/more.txt' > "${H}/tool/contracts/openings.txt"
     printf '%s\n' '>Deeper' > "${H}/tool/contracts/more.txt"
-    run python3 -c "import sys; sys.path.insert(0, '${ORDER_DIR}'); import order; o, t, r, f, a = order.settings(); print(o, t, r, a)"
-    [ "${output}" = "['送信して'] ['ない'] ['Message from another session, relayed by the client'] ['はい', 'お願い', 'どうぞ', 'いいよ', 'いいです', 'やって', '変えて', '外して', 'OK', 'ok', 'yes', 'Yes']" ]
+    run python3 -c "import sys; sys.path.insert(0, '${ORDER_DIR}'); import order; o, t, r, f = order.settings(); print(o, t, r)"
+    [ "${output}" = "['送信して'] ['ない'] ['Message from another session, relayed by the client']" ]
 }
 
 @test "openings: an agent keeps openings.txt under the operator's grant, and orders.txt stays the operator's" {
@@ -209,7 +209,7 @@ adds() {
     run python3 "${HOOK}" <<< "${event}"
 }
 
-@test "openings: a line that would not be read is not added under the grant: it waits for the operator's yes" {
+@test "openings: a line that would not be read is not added under the grant: it is the guard's tab's to add" {
     kept_openings
     ORDERS_FILE="${GUARD_CONFIG_DIR}/orders.txt"
     local line wrong=""

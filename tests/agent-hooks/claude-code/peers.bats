@@ -338,8 +338,8 @@ bare() {
     [ "${status}" -eq 0 ]
 }
 
-@test "peers.py: an orders.txt with no + line takes the built-in approving phrases as a bare yes" {
-    # an empty file, or one of order phrases only, still approves with order.APPROVALS
+@test "peers.py: a bare yes passes whatever orders.txt holds: it says nothing of a boundary" {
+    # an empty file, or one of order phrases only, judges the words the same way
     : > "${GUARD_CONFIG_DIR}/orders.txt"
     bare "どうぞ" "${ID_BOTH}" "${ID_CLIENT}"
     [ "${status}" -eq 0 ]
@@ -882,18 +882,17 @@ tickets_setup() {
     [ "${status}" -eq 0 ]
 }
 
-@test "peers.py --place-for: areas that do not lie one inside the next fit in no place, and exit 1 says so" {
+@test "peers.py --place-for: areas that do not lie one inside the next, with no area around them all, sit outside" {
     tickets_setup
     printf '%s\n' 'other ~/other' >> "${GUARD_CONFIG_DIR}/areas.txt"
     mkdir -p "${H}/other"
     session .claude-work apart "55555555-5555-4555-8555-555555555555" client other
     run python3 "${PEERS}" --place-for "55555555-5555-4555-8555-555555555555"
-    [ "${status}" -eq 1 ]
-    [[ "${output}" == *"do not fit in one place"* ]]
-    # the second session's marks join the first's: a company session and an unrelated area
+    [ "${status}" -eq 0 ]; [ "${output}" = "${OUTSIDE_PLACE}" ]
+    # the second session's marks join the first's: a client session and an unrelated area
     session .claude-work stray "66666666-6666-4666-8666-666666666666" other
     run python3 "${PEERS}" --place-for "${ID_CLIENT}" --typed-in "66666666-6666-4666-8666-666666666666"
-    [ "${status}" -eq 1 ]
+    [ "${status}" -eq 0 ]; [ "${output}" = "${OUTSIDE_PLACE}" ]
 }
 
 @test "peers.py --place-for: an area of several roots, or a root inside a git work tree, names its folder in tickets.txt" {

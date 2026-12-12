@@ -39,6 +39,7 @@ place() {
     place areas.txt;         [ "${output}" = "${ROOT}/config/guard/boundaries/areas.txt" ]
     place background.txt;    [ "${output}" = "${ROOT}/config/guard/boundaries/public.txt" ]
     place agent-writes.txt;  [ "${output}" = "${ROOT}/config/guard/entry/agent-writes.txt" ]
+    place guard-owners.txt;  [ "${output}" = "${ROOT}/config/guard/entry/guard-owners.txt" ]
     place destinations.txt;  [ "${output}" = "${ROOT}/config/guard/exit/destinations.txt" ]
     place master-words;      [ "${output}" = "${ROOT}/config/guard/exit/words/master.txt" ]
     place weekly-audit.conf; [ "${output}" = "${ROOT}/config/guard/audit/weekly-audit.conf" ]

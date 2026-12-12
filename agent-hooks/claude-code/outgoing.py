@@ -66,7 +66,9 @@ What stays on this machine is named apart: `local:<port><path>` for a call to th
 line of destinations.txt names the kind (see send-scan.py): the operator blocks the endpoints that
 type into a terminal as the operator would, and those that serve what an agent must not read
 without the guard (a list of every area's requests). A blocked `local:` name is closed to reads
-too: a fetch, a client that only listens, a WebFetch of the address.
+too: a fetch, a client that only listens, a WebFetch of the address. A `local:` line may instead give
+the endpoint to an area, or to the sessions that have read inside none (local_doors.py judges who may
+use it; see send-scan.py).
 
 A file tool's write (Write, Edit, MultiEdit, NotebookEdit) into a file left for the operator to
 hand to people is named `file:<path>` when a line names such files (`file:~/handout/*`); its
@@ -222,35 +224,52 @@ def addresses_of(word: str, *, globbing: bool) -> list[str]:
 
 
 def names_of(url: str, send_scan: Path) -> list[str]:
-    """The destination names of one address, one for each way its host reads."""
-    if name := blocked_here(url, send_scan):
-        return [name]
-    if (readings := destination_words.read(url)) is None:
-        return [UNREAD]
+    """The destination names of one address, one for each way its host reads. Where a line closes or
+    gives away an endpoint of this machine that the address answers to, that name stands for it."""
+    here = lines_here(url, send_scan)
+    readings = destination_words.read(url)
+    if here and destinations_read_once(send_scan).BLOCK in here.values():
+        return list(here)
+    if readings is None:
+        return [*here, UNREAD]
+    if here:
+        # A reading that may be another machine's is still judged as a send to it: a host written
+        # outside ASCII may be any name, so it counts as both.
+        return [*here, *(f"host:{reading.host}" for reading in readings if reading.host not in LOOPBACK
+                         and not (reading.host.isascii() and local_names.names(reading.plain)))]
     return [f"host:{reading.host}" if reading.host not in LOOPBACK else
             f"local:{reading.port or (443 if reading.scheme in ('https', 'wss') else 80)}{reading.path or '/'}"
             for reading in readings]
 
 
 @functools.cache
-def blocked_here(url: str, send_scan: Path) -> str | None:
-    """The name a line blocks, of those the address answers to on this machine, else None. Each address,
-    and the destination lines, are read once a call of the hook."""
+def lines_here(url: str, send_scan: Path) -> dict[str, str]:
+    """The names, of those the address answers to on this machine, that a line decides, each with what
+    its line says: the blocked one alone, else one for each area the endpoint is given to, and one for
+    `unmarked`. A line that only declares an endpoint outside decides nothing here. Each address, and
+    the destination lines, are read once a call of the hook."""
     readings = destination_words.read(url) or []
     if not (candidates := tuple(dict.fromkeys(
             [*local_names.names(url), *(name for reading in readings for name in local_names.names(reading.plain))]))):
-        return None
+        return {}
     judged = destinations_read_once(send_scan)
     try:
-        return next((name for name in candidates if judged.where(name) == judged.BLOCK), None)
+        placed = [(name, judged.where(name)) for name in candidates]
     except judged.Broken:
-        return candidates[0]        # the check then refuses it for the file that cannot be read
+        return {candidates[0]: judged.BLOCK}        # the check then refuses it for the file that cannot be read
+    if blocked := next((name for name, where in placed if where == judged.BLOCK), None):
+        return {blocked: judged.BLOCK}
+    given: dict[str, str] = {}
+    for name, where in placed:
+        if where not in (judged.UNDECLARED, judged.OUTSIDE) and where not in given.values():
+            given[name] = where
+    return given
 
 
-def blocked_connections(tool: str, words: list[str], command: str, urls: list[str], send_scan: Path) -> list[str]:
-    """The names a line blocks, of where a call is told to connect other than its addresses (connected)."""
+def connections_here(tool: str, words: list[str], command: str, urls: list[str], send_scan: Path) -> list[str]:
+    """The names a line decides, of where a call is told to connect other than its addresses (connected)."""
     return list(dict.fromkeys(name for address in connected.addresses(tool, words, command, urls)
-                              if (name := blocked_here(address, send_scan))))
+                              for name in lines_here(address, send_scan)))
 
 
 @functools.cache
@@ -612,7 +631,8 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list[
         if tool not in ("curl", "wget"):
             continue
         body_flags = registry.words_of(tool, "sends", "body_options")
-        takes_value = body_flags | curl_options.valued() if tool == "curl" else body_flags
+        method_flags = ("-X", "--request") if tool == "curl" else ("--method",)
+        takes_value = body_flags | (curl_options.valued() if tool == "curl" else frozenset(method_flags))
         j, body, unreadable, urls, method, unknown = 1, [], [], [], None, None
         patterns_off = next_transfer = False
         if tool == "curl":
@@ -648,7 +668,7 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list[
                     body.append(text)
                     unreadable += files
                     unknown = unknown or why
-            elif flag in ("-X", "--request") and value:
+            elif flag in method_flags and value:
                 method = value.upper()
             elif tool == "curl" and flag in registry.words_of("curl", "sends", "config_options") and value is not None:
                 # A config holds options as a command line does, and may name more files to send.
@@ -688,7 +708,7 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list[
         # The paths a call told to connect elsewhere asks for are those of its addresses as curl expands them.
         expanded = [address for u in urls for globbing in readings
                     for address in addresses_of(u, globbing=globbing)]
-        places += [name for name in blocked_connections(tool, words, command, expanded, send_scan)
+        places += [name for name in connections_here(tool, words, command, expanded, send_scan)
                    if name not in places]
         # A POST whose path reads (a search, a query) to a service out of this machine: its body
         # and its URL still reach the service and are scanned, but it changes nothing there. An
@@ -1000,7 +1020,7 @@ def http_sends(words: list[str], stdin, folder: CommandFolder, send_scan: Path, 
     url, items = positional[0], positional[1:]
     url_read = f"http://localhost{url}" if url.startswith(":") else url
     places = places_of(url_read, send_scan)
-    places += [name for name in blocked_connections("http", words, command, [url_read], send_scan)
+    places += [name for name in connections_here("http", words, command, [url_read], send_scan)
                if name not in places]
     texts, unreadable, unknown_file = [], [], None
     for item in items:
@@ -1303,8 +1323,8 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
         else:
             because = f"{tool}'s code counts as sending to each URL it names: only Python is read"
         found = [place_of(u, send_scan) for u in URL.findall(code)]
-        # An address URL cuts short or does not match counts only where a line blocks what it reaches.
-        found += [blocked_here(u, send_scan) for u in local_names.in_code(code)]
+        # An address URL cuts short or does not match counts only where a line decides what it reaches.
+        found += [name for u in local_names.in_code(code) for name in lines_here(u, send_scan)]
         for place in dict.fromkeys(p for p in found if p):
             out.append(Send(place, code, [], because=because))
     return out
@@ -1472,8 +1492,8 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
             where, needs_order = judged.find(name)
         except judged.Broken as broken:
             return f"outgoing: not sent to {name}: {broken}; nothing is sent until it is fixed"
-        if where == judged.UNDECLARED:
-            return None
+        if where in (judged.UNDECLARED, judged.UNMARKED):
+            return None      # who may write an `unmarked` endpoint is judged with what the call reads (local_doors)
         ordered = None
         if needs_order and not reading and not order_module().is_draft(tool):
             if tool == "Bash" and (unreadable or not written_in(payload, typed.get("command") or "")):

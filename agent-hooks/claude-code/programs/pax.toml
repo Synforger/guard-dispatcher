@@ -1,0 +1,10 @@
+# pax: packs and unpacks archives; with -rw it copies a tree
+names = ["pax"]
+
+# It reads what it is handed when it writes (`-w`, `-rw`), down every folder.
+[[walks]]
+operand = "all"
+recursive_when = "copy"
+recursive_options = ["w"]
+options_with_value = ["-B", "-E", "-G", "-T", "-U", "-b", "-f", "-o", "-p", "-s", "-x"]
+reads_piped_names = true     # `find dir | pax -w`

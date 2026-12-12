@@ -1,17 +1,11 @@
-"""The operator's approval of a forced push, kept as a one-time grant, and the check of a push that rewrites history.
+"""The check of a push that rewrites a default branch, for a repository whose destination line says `order`.
 
-Two sides use it:
-
-- agent-hooks' area-guard.py gives the grant (`give`) when the operator approved a call whose forced
-  push goes to a repository that destinations.txt marks `order`;
-- git-hooks/pre-push runs `force_push.py check <url>` for every push to such a repository (a shell
-  can drop any variable that would tell an agent's push from a person's). It sees what the agent's command line did not show (a force set in a config, an alias
-  or a script's code): a push that rewrites a ref passes only while a grant of that repository,
-  for that URL, stands, and the push uses the grant up.
-
-A grant is the file `<state folder of the guard>/force-grants/<first 16 hex of the sha256 of the
-repository's top folder>.json`, holding the URLs it covers and the time it ends. The agent cannot
-write that folder (area-guard.py keeps it like the marks).
+git-hooks/pre-push runs `force_push.py check <url>` for every push to such a repository (a shell
+can drop any variable that would tell an agent's push from a person's). It sees what the agent's
+command line did not show (a force set in a config, an alias or a script's code): a push that
+rewrites a default branch (`main`, `master`, `develop`, and the branch the remote's HEAD names) stops.
+A rewrite of any other branch passes. A person who means the rewrite of a default branch pushes with
+--no-verify. area-guard.py asks `touches_default` of the forced push a command line shows.
 
     force_push.py check <url>     ref lines of the pre-push hook on stdin; exit 0 lets the push on,
                                   1 stops it with the reason on stderr
@@ -19,73 +13,59 @@ write that folder (area-guard.py keeps it like the marks).
 
 from __future__ import annotations
 
-import json
 import re
 import sys
-import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
-import guard_places  # noqa: E402
-from path_forms import resolved  # noqa: E402
-
-#: How long the operator's approval of a forced push stands, in seconds.
-GRANT_SECONDS = 10 * 60
-GRANTS_FOLDER = "force-grants"
-KEY_LENGTH = 16
+#: The branches that are default whatever the remote says.
+DEFAULT_BRANCHES = ("main", "master", "develop")
+BRANCH_PREFIX = "refs/heads/"
+#: How a refspec names the branch checked out (`+HEAD`, `HEAD:main`).
+CURRENT_BRANCH = "HEAD"
+REMOTE_PREFIX = "refs/remotes/"
 # A ref that does not exist on one side is named by a sha of zeros, 40 of them or 64 in a SHA-256 repository.
 ZERO_SHA = re.compile(r"0+")
 REFUSAL = (
-    "[pre-push] this push rewrites {refs} on {url}, which destinations.txt holds to the operator's "
-    "approval (`order`), and no approval stands for it. A force set in a config, an alias or code is "
-    "not seen before it runs: write `--force-with-lease` on the command line and show the call to "
-    "the operator in a ```guard block. A person pushing by hand who means the rewrite pushes with --no-verify"
+    "[pre-push] this push rewrites {refs} on {url}, a default branch of a repository whose history "
+    "destinations.txt holds to the operator's own hand (`order`): no tab, the guard's tab included, "
+    "rewrites it. A person pushing by hand who means the rewrite pushes with --no-verify"
 )
 
 
-def grants_folder() -> Path:
-    """Where the grants are kept: next to the folder of the session marks."""
-    return guard_places.marks_folder().parent / GRANTS_FOLDER
+def git_output(arguments: list[str], repo: Path | None) -> str | None:
+    """What `git <arguments>` prints in `repo` (the current folder when None), or None when it fails."""
+    import subprocess   # loaded where it is used: the entry guard imports this file for every call
+    command = ["git", *(["-C", str(repo)] if repo else []), *arguments]
+    answer = subprocess.run(command, capture_output=True, text=True)
+    return answer.stdout.strip() if answer.returncode == 0 else None
 
 
-def grant_path(root: Path) -> Path:
-    """The file that holds the grant of the repository whose top folder is `root`."""
-    import hashlib   # loaded where it is used: the entry guard imports this file for every call
-    key = hashlib.sha256(str(resolved(root)).encode()).hexdigest()[:KEY_LENGTH]
-    return grants_folder() / f"{key}.json"
+def default_branches(repo: Path | None = None) -> set[str]:
+    """The names of the default branches of the repository at `repo` (the current folder when None):
+    DEFAULT_BRANCHES, and the branch each remote's HEAD names (`refs/remotes/<remote>/HEAD`)."""
+    found = set(DEFAULT_BRANCHES)
+    listed = git_output(["for-each-ref", "--format=%(refname) %(symref)", "refs/remotes/*/HEAD"], repo)
+    for line in (listed or "").splitlines():
+        refname, _, target = line.partition(" ")
+        remote = refname.removeprefix(REMOTE_PREFIX).partition("/")[0]
+        if target.startswith(f"{REMOTE_PREFIX}{remote}/"):
+            found.add(target[len(f"{REMOTE_PREFIX}{remote}/"):])
+    return found
 
 
-def give(root: Path, url: str, now: float | None = None) -> None:
-    """Record that the operator approved a forced push of the repository at `root` to `url`: one
-    push that rewrites a ref may use it, until GRANT_SECONDS have passed. The URLs of a grant
-    still standing stay in it."""
-    now = time.time() if now is None else now
-    path = grant_path(root)
-    urls = [url]
-    try:
-        held = json.loads(path.read_text())
-        if held.get("expires", 0) > now:
-            urls = sorted({*held.get("urls", []), url})
-    except (OSError, ValueError, AttributeError):
-        pass
-    path.parent.mkdir(parents=True, exist_ok=True)
-    pending = path.with_suffix(".new")
-    pending.write_text(json.dumps({"urls": urls, "expires": now + GRANT_SECONDS}))
-    pending.replace(path)
-
-
-def take(root: Path, url: str, now: float | None = None) -> bool:
-    """True when a grant of the repository at `root` covers `url` and has not ended: it is used up."""
-    now = time.time() if now is None else now
-    path = grant_path(root)
-    try:
-        held = json.loads(path.read_text())
-        covered = url in held.get("urls", []) and held.get("expires", 0) > now
-    except (OSError, ValueError, AttributeError):
-        return False
-    if covered:
-        path.unlink(missing_ok=True)
-    return covered
+def touches_default(branches: list[str] | None, repo: Path | None = None) -> bool:
+    """Whether a forced push that writes `branches` (push_options.forced_branches: None for every branch,
+    empty or `HEAD` for the current one) may rewrite a default branch of the repository at `repo`. A
+    current branch that cannot be told counts as one."""
+    if branches is None:
+        return True
+    names = [name for name in branches if name != CURRENT_BRANCH]
+    if len(names) < len(branches) or not branches:
+        current = git_output(["symbolic-ref", "-q", "--short", CURRENT_BRANCH], repo)
+        if current is None:
+            return True
+        names.append(current)
+    return bool(set(names) & default_branches(repo))
 
 
 def rewrites(ref_lines: str) -> list[str]:
@@ -93,7 +73,7 @@ def rewrites(ref_lines: str) -> list[str]:
     overwrite with a commit that is not their descendant. A new ref and a deletion rewrite nothing;
     a remote commit this repository does not hold counts as rewritten, since it cannot be shown to
     be an ancestor."""
-    import subprocess   # loaded where it is used, as in grant_path
+    import subprocess   # loaded where it is used: the hook runs this for every push to such a repository
     found = []
     for line in ref_lines.splitlines():
         fields = line.split()
@@ -109,22 +89,12 @@ def rewrites(ref_lines: str) -> list[str]:
     return found
 
 
-def top_folder() -> Path | None:
-    """The top folder of the repository the hook runs in, or None for one with no working tree."""
-    import subprocess
-    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
-    return Path(top.stdout.strip()) if top.returncode == 0 and top.stdout.strip() else None
-
-
 def check(url: str, ref_lines: str) -> str | None:
-    """None when the push may go on, else why it stops: it rewrites a ref and no grant covers it."""
-    refs = rewrites(ref_lines)
-    if not refs:
-        return None
-    root = top_folder()
-    if root is not None and take(root, url):
-        return None
-    return REFUSAL.format(refs=", ".join(refs), url=url)
+    """None when the push may go on, else why it stops: it rewrites a default branch of the repository
+    the hook runs in."""
+    defaults = default_branches()
+    refs = [ref for ref in rewrites(ref_lines) if ref.startswith(BRANCH_PREFIX) and ref[len(BRANCH_PREFIX):] in defaults]
+    return REFUSAL.format(refs=", ".join(refs), url=url) if refs else None
 
 
 def main(argv: list[str]) -> int:

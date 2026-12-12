@@ -155,11 +155,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_internal"))
 import guard_places  # noqa: E402
-from path_forms import composed, resolved  # noqa: E402
+from path_forms import composed, holds, holds_below, line_holds, named_by, resolved  # noqa: E402
 from own_paths import without_own_paths  # noqa: E402
 from link_heads import link_heads  # noqa: E402
 from read_estimate import LOUD_SECONDS, estimate, updated  # noqa: E402
 from style_lines import is_style_line  # noqa: E402
+import tier_files  # noqa: E402
+import tier_lines  # noqa: E402
 
 
 class later:
@@ -444,7 +446,7 @@ def skip(path: Path, line: str, why: str) -> None:
 
 def inside(path: Path, roots: list[Path]) -> bool:
     """Strictly inside one of the roots: a folder of the area, not the area itself."""
-    return any(root in path.parents for root in roots)
+    return any(holds_below(root, path) for root in roots)
 
 
 def within(name: str, owner: str, areas: dict[str, list[Path]]) -> bool:
@@ -506,22 +508,72 @@ def _areas_of(lines: list[str]) -> dict[str, list[Path]]:
                 child = expand(str(child))
                 if child not in named:
                     areas.setdefault(template.replace("*", child.name), []).append(child)
-    return areas
+    # A folder written twice (in the machine's file and in a tier's) is one folder of the area.
+    return {name: list(dict.fromkeys(roots)) for name, roots in areas.items()}
 
 
-def area_lines(source: Path | None = None) -> list[str]:
-    """The lines of areas.txt, then each area's own lines that stay inside it: a sub-area whose
-    folders here lie inside the area's (and its roots on other machines), or a `_carries` line
-    between areas within it. A line that sets a folder apart from every area (`_exempt`,
-    `_outside`), reaches an area defined elsewhere, or names a folder outside is skipped."""
+#: What the tiers declare, by what was read: one call of the guard puts the areas together several times.
+DECLARED: dict[tuple, tier_lines.Declared] = {}
+
+
+def tier_declared(base: list[str], instead: tuple[Path, list[str]] | None = None) -> tier_lines.Declared:
+    """What the tiers' boundary.txt files add to `base`, the lines of the machine's areas.txt.
+    `instead` (a boundary.txt, lines) reads that file as holding those lines, there or not yet.
+    ValueError for one that cannot be read: where the boundaries are is not known."""
+    files = []
+    try:
+        found = tier_files.files()
+    except OSError as error:
+        raise ValueError(f"the tiers' {tier_files.NAME} files cannot be listed ({error})") from error
+    if instead is not None:
+        tier = resolved(instead[0].parent)
+        found = [file for file in found
+                 if not (len(resolved(file.parent).parts) == len(tier.parts) and holds(tier, resolved(file.parent)))]
+        files.append(instead)
+    for file in found:
+        try:
+            if not file.is_file():
+                raise OSError("it is not a file")
+            files.append((file, read_lines(file)))
+        except (OSError, UnicodeDecodeError) as error:
+            raise ValueError(f"{file} cannot be read ({error})") from error
+    read = (tuple(base), tuple((file, tuple(lines)) for file, lines in files))
+    if read not in DECLARED:
+        DECLARED[read] = tier_lines.declared(files, base, areas_of=_areas_of, expand=expand, within=within, skip=skip)
+    return DECLARED[read]
+
+
+def tier_boundaries() -> list[tier_lines.Boundary]:
+    """The boundary each tier's boundary.txt opens, and the one its tier lies inside."""
+    return tier_declared(read_lines(guard_places.setting("areas.txt"))).boundaries
+
+
+def unread_in(file: Path, lines: list[str]) -> list[str]:
+    """Why each of `lines` would not be read, were the boundary.txt `file` to hold them: one note per
+    line that is skipped, `<file>: <line> -- <why>`."""
+    SKIPPED.clear()
+    DECLARED.clear()        # a judgement kept from before would name none of the lines it skipped
+    area_lines(instead=(file, [line.strip() for line in lines
+                               if line.strip() and not line.lstrip().startswith("#")]))
+    return [note for note in SKIPPED if note.startswith(f"{file}: ")]
+
+
+def area_lines(source: Path | None = None, instead: tuple[Path, list[str]] | None = None) -> list[str]:
+    """The lines of areas.txt, those the tiers' boundary.txt files stand for (tier_lines), then each
+    area's own lines that stay inside it: a sub-area whose folders here lie inside the area's (and
+    its roots on other machines), or a `_carries` line between areas within it. A line that sets a
+    folder apart from every area (`_exempt`, `_outside`), reaches an area defined elsewhere, or
+    names a folder outside is skipped."""
     path = source or guard_places.setting("areas.txt")
     lines = read_lines(path)
     # The machine's own file, however its path is spelled (a symlink, a relative config folder):
     # an area's own lines missed here would drop the sub-areas they draw, a boundary gone silent.
-    if path.resolve() != (guard_places.setting("areas.txt")).resolve() or not area_folders():
+    if path.resolve() != (guard_places.setting("areas.txt")).resolve():
         return lines
-    top = _areas_of(lines)
-    carries: list[tuple[str, Path, list[str], str]] = []
+    tiers = tier_declared(lines, instead)
+    lines += tiers.lines
+    carries = list(tiers.carries)
+    top = _areas_of(lines) if area_folders() else {}
     for owner, own, line in kept_lines("areas.txt", top):
         try:
             parts = shlex.split(line, comments=True)
@@ -636,16 +688,51 @@ def kept_patterns(name: str, areas: dict[str, list[Path]]) -> list[tuple[Path, s
 DESTINATION_KINDS = ("repo:", "host:", "local:", "tmux:", "browser:", "file:")
 
 
-def kept_destinations(areas: dict[str, list[Path]]) -> list[tuple[str, str, bool]]:
-    """(pattern, where it sits, whether its sends need the operator's order) of the destination
-    lines each area keeps, in order: a destination placed in the area or an area within it, or
-    blocked. Putting one outside every area, a line catching every destination, or a line that
-    does not read as one is skipped and named."""
+#: Opens a word of a destination line naming an area inside the line's own whose text the
+#: destination takes too: `<pattern> <area> [+<area>]... [order]`.
+TAKES = "+"
+#: What a destination line may say in an area's place that takes no `+<area>` word.
+TAKES_NOTHING = ("outside", "block", "unmarked")
+
+
+def destination_takes(words: list[str], areas: dict[str, list[Path]]) -> tuple[list[str], tuple[str, ...], list[str]]:
+    """(the words of a destination line without its `+<area>` ones, the areas those name, why each
+    `+<area>` word that cannot stand is refused). One stands after the line's area, ahead of
+    `order`, and names an area within it. A `repo:` line takes none: a push is judged by the
+    place the line names alone."""
+    plain, taken, refused = words[:2], [], []
+    for at, word in enumerate(words[2:], start=2):
+        if not word.startswith(TAKES):
+            plain.append(word)
+            continue
+        pattern, target, name = words[0].lower(), words[1], word.removeprefix(TAKES)
+        if not all(w.startswith(TAKES) for w in words[2:at]):
+            why = "stands right after the area, ahead of `order`"
+        elif target in TAKES_NOTHING:
+            why = f"`{target}` takes no `{TAKES}` word"
+        elif pattern.startswith("repo:"):
+            why = f"a `repo:` line takes no `{TAKES}` word"
+        elif name not in areas or name in UNSCANNED or not within(name, target, areas):
+            why = f"{name!r} is no area within {target}"
+        else:
+            taken.append(name)
+            continue
+        refused.append(f"`{word}`: {why}")
+    return plain, tuple(taken), refused
+
+
+def kept_destinations(areas: dict[str, list[Path]]) -> list[tuple[str, str, bool, tuple[str, ...]]]:
+    """(pattern, where it sits, whether its sends need the operator's order, the areas within it
+    whose text it takes too) of the destination lines each area keeps, in order: a destination
+    placed in the area or an area within it, or blocked. Putting one outside every area, a line
+    catching every destination, or a line that does not read as one is skipped and named. A
+    `+<area>` word that cannot stand is named and left out of its line, which is read without it:
+    skipping the whole line would leave its destination undeclared, and unscanned."""
     out = []
     for owner, path, line in kept_lines("destinations.txt", areas):
-        words = line.split("#", 1)[0].split()
+        words, taken, refused = destination_takes(line.split("#", 1)[0].split(), areas)
         if len(words) not in (2, 3) or (len(words) == 3 and words[2] != ORDER):
-            skip(path, line, "is not `<pattern> <area|block> [order]`")
+            skip(path, line, "is not `<pattern> <area|block> [+<area>]... [order]`")
             continue
         pattern, target, ordered = words[0], words[1], len(words) == 3
         literal = pattern.lower()
@@ -661,7 +748,9 @@ def kept_destinations(areas: dict[str, list[Path]]) -> list[tuple[str, str, bool
         elif ordered and target == "block":
             skip(path, line, "takes `order` only for a send that can be ordered")
         else:
-            out.append((pattern, target, ordered))
+            for why in refused:
+                skip(path, line, f"{why}; that word is not read, the rest of the line is")
+            out.append((pattern, target, ordered, taken))
     return out
 
 
@@ -1036,10 +1125,6 @@ def built_summary() -> dict | None:
         return None
 
 
-def contains(roots: list[Path], path: Path) -> bool:
-    return any(path == r or r in path.parents for r in roots)
-
-
 def normalize(text: str) -> str:
     """Fold width, case and spacing so a copy is caught however it was re-typed."""
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text)).strip().casefold()
@@ -1236,7 +1321,7 @@ class Repos:
         not the area's documents: only its Office files, PDFs and databases are read."""
         if repo is False:
             repo = self.of(path.parent)
-        if repo is not None and root is not None and not (repo == root or root in repo.parents):
+        if repo is not None and root is not None and not holds(root, repo):
             return unit_reader(path, tracked=False) if path.suffix.lower() in ANYWHERE else None
         if repo is not None and path.suffix.lower() not in ANYWHERE:
             relative = str(path.relative_to(repo))
@@ -1292,10 +1377,12 @@ def content_stat(path: Path, st: os.stat_result) -> tuple[int, int]:
     return max(st.st_mtime_ns, extra.st_mtime_ns), st.st_size + extra.st_size
 
 
-def documents(roots: list[Path], inner: list[Path], ignored: list[Path], repos: Repos,
+def documents(roots: list[Path], inner: list[tuple[str, Path]], ignored: list[Path], repos: Repos,
               folders: dict | None = None):
-    """(path, stamp, read) for every document under roots, skipping nested areas and ignored folders.
-    Every folder walked goes into `folders` with its modification time (for catch_up())."""
+    """(path, stamp, read) for every document under roots, skipping nested areas (`inner`, as
+    inner_roots gives them) and ignored folders. Every folder walked goes into `folders` with its
+    modification time (for catch_up())."""
+    nested = named_by(inner)
     for root in roots:
         repo_of = {root: repos.of(root)}     # a folder's repository is its own, or its parent's
         for folder, dirs, files in os.walk(root):
@@ -1304,7 +1391,7 @@ def documents(roots: list[Path], inner: list[Path], ignored: list[Path], repos: 
                 repo_of[here] = here if (here / ".git").exists() else repo_of[here.parent]
             # A listing gives names as stored: compared in the spelling the roots are in.
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")
-                       and composed(here / d) not in inner and not is_ignored(composed(here / d), ignored)]
+                       and not nested(composed(here / d)) and not is_ignored(composed(here / d), ignored)]
             if folders is not None:
                 with contextlib.suppress(OSError):
                     folders[folder] = here.stat().st_mtime_ns
@@ -1486,7 +1573,8 @@ def public_is_behind(source: Path) -> bool:
 def public_is_edited(cached: Path, source: Path) -> bool:
     """background.txt, or a file of areas that decides which published files are an area's, was
     written after the table was built: what is public changed."""
-    lines = [guard_places.setting("areas.txt"), *(folder / "areas.txt" for _, folder in area_folders())]
+    lines = [guard_places.setting("areas.txt"), *(folder / "areas.txt" for _, folder in area_folders()),
+             *tier_files.files()]
     built = cached.stat().st_mtime
     return source.stat().st_mtime >= built or any(f.is_file() and f.stat().st_mtime >= built for f in lines)
 
@@ -1639,15 +1727,16 @@ def read_table(path: Path) -> array:
     return table
 
 
-def inner_roots(areas: dict[str, list[Path]], name: str) -> list[Path]:
-    return [r for other, rs in areas.items() if other != name for r in rs
-            if any(r != root and root in r.parents for root in areas[name])]
+def inner_roots(areas: dict[str, list[Path]], name: str) -> list[tuple[str, Path]]:
+    """(name, root) of every other line of the areas whose folder lies inside one of `name`'s."""
+    return [(other, r) for other, rs in areas.items() if other != name for r in rs
+            if any(holds_below(root, r) for root in areas[name])]
 
 
 def area_root(areas: dict[str, list[Path]], path: Path) -> tuple[str, Path] | None:
     """(area, root) of the innermost area holding path (= the one whose root is longest), the root
     itself included; None inside `_outside`."""
-    best = max(((len(r.parts), n, r) for n, rs in areas.items() for r in rs if path == r or r in path.parents),
+    best = max(((len(r.parts), n, r) for n, rs in areas.items() for r in rs if line_holds(n, r, path)),
                default=None)
     return (best[1], best[2]) if best and best[1] != NO_AREA else None
 
@@ -1748,6 +1837,7 @@ def _build_locked(areas: dict[str, list[Path]], full: bool) -> dict:
     here, or by catch_up() before: `stale` in the summary), or the table made under other settings
     (tables_mark)."""
     started = time.time()
+    tier_files.walk()       # the list of the tiers' boundary.txt files is made anew with the tables
     public = background_prints()
     allowed: set[int] = set()
     for phrase in read_lines(guard_places.setting("allow.txt")):
@@ -2087,11 +2177,11 @@ def catch_up(areas: dict[str, list[Path]], summary: dict) -> dict | None:
             if found is None or found[0] == EXEMPT or is_ignored(path, ignored):
                 continue
             area, root = found
-            if path == root:
+            if len(path.parts) == len(root.parts):
                 # An area's root folder: Spotlight lists folders whose content moved, and asked
                 # under an outer area it lists a nested area's root among them. It is no document.
                 continue
-            if any(p in SKIP_DIRS or p.startswith(".") for p in path.relative_to(root).parts[:-1]):
+            if any(p in SKIP_DIRS or p.startswith(".") for p in path.parts[len(root.parts):-1]):
                 continue
             # Its prints are in the area's table when the last walk read it (no delta mark).
             before = index.get(str(path))
@@ -2375,7 +2465,7 @@ def clones(areas: dict[str, list[Path]]) -> dict[str, list[str]]:
 
 def outer(name: str, inner: str, areas: dict[str, list[Path]]) -> bool:
     """A root of `name` holds a root of `inner` (the company around one of its clients)."""
-    return any(r != i and r in i.parents for r in areas.get(name, []) for i in areas.get(inner, []))
+    return any(holds_below(r, i) for r in areas.get(name, []) for i in areas.get(inner, []))
 
 
 def innermost(place: Path, areas: dict[str, list[Path]]) -> set[str]:
@@ -2383,7 +2473,7 @@ def innermost(place: Path, areas: dict[str, list[Path]]) -> set[str]:
     the company is the client's. Only the roots that hold this place count, so two areas that each
     hold a root of the other elsewhere (mutually_around) still leave the place its owner."""
     held = holding(place, areas)
-    depth = {n: max(len(r.parts) for r in areas[n] if contains([r], place)) for n in held}
+    depth = {n: max(len(r.parts) for r in areas[n] if line_holds(n, r, place)) for n in held}
     deepest = max(depth.values(), default=0)
     return {n for n, d in depth.items() if d == deepest}
 
@@ -2399,9 +2489,9 @@ def mutually_around(areas: dict[str, list[Path]]) -> list[tuple[str, str]]:
 def holding(place: Path, areas: dict[str, list[Path]]) -> frozenset[str]:
     """Every area place is inside (a client inside the company is inside both), less those an
     `_outside` folder cuts it off from: an area whose root holds that folder."""
-    cut = max((len(r.parts) for r in areas.get(NO_AREA, []) if contains([r], place)), default=0)
+    cut = max((len(r.parts) for r in areas.get(NO_AREA, []) if line_holds(NO_AREA, r, place)), default=0)
     return frozenset(n for n, roots in areas.items() if n != NO_AREA
-                     and any(len(r.parts) > cut and contains([r], place) for r in roots))
+                     and any(len(r.parts) > cut and line_holds(n, r, place) for r in roots))
 
 
 def repo_rules() -> list[tuple[str, str, bool]]:
@@ -2409,16 +2499,17 @@ def repo_rules() -> list[tuple[str, str, bool]]:
     operator's approval) of the `repo:` lines of destinations.txt: where a GitHub repository sits
     whatever its visibility and wherever it is cloned (`repo:my-account/* outside`: a personal account
     is outside every area even for a private repository, which its owner may publish tomorrow). A
-    third word other than `order` keeps the place the line declares here: send-scan.py refuses the
-    line as written, and a push is not let through meanwhile."""
+    line send-scan.py refuses as written (an unknown third word, a `+<area>`) keeps the place it
+    declares here, and an `order` anywhere after that place still holds a forced push: a push is
+    not let through meanwhile."""
     path = guard_places.setting("destinations.txt")
     out = []
     for line in read_lines(path):
         words = line.split("#", 1)[0].split()
         if len(words) >= 2 and words[0].lower().startswith("repo:"):
-            out.append((words[0][5:].lower(), words[1], words[2:3] == [ORDER]))
+            out.append((words[0][5:].lower(), words[1], ORDER in words[2:]))
     if area_folders():
-        out += [(pattern[5:].lower(), target, ordered) for pattern, target, ordered in kept_destinations(load_areas())
+        out += [(pattern[5:].lower(), target, ordered) for pattern, target, ordered, _ in kept_destinations(load_areas())
                 if pattern.lower().startswith("repo:")]
     return out
 
@@ -2675,6 +2766,8 @@ def main(argv: list[str] | None = None) -> int:
                         "(a service a tool sends to, declared in destinations.txt); several areas "
                         "joined by commas are a session that has read in all: a place inside each when "
                         "they nest into one, and the text of each when they do not")
+    parser.add_argument("--takes", help="areas within --dest-area whose text the place takes too, joined by "
+                        "commas (the `+<area>` words of a destination line, send-scan.py)")
     parser.add_argument("--where", action="store_true", help=f"print where the destination lives, or {OUTSIDE}")
     parser.add_argument("--force-order", action="store_true",
                         help=f"print `{ORDER}` when a push that rewrites history to --dest needs the "
@@ -2842,6 +2935,13 @@ def main(argv: list[str] | None = None) -> int:
         # each: it can write inside none of them, so no client takes what it is told, and the text
         # of every area it has read (the company's too) is its own.
         own |= set(names)
+    # Added after the above: what a destination also takes does not make the area around it
+    # any less its own, as naming both in --dest-area would.
+    taken = [n for n in (args.takes or "").split(",") if n]
+    if missing := next((n for n in taken if n not in areas), None):
+        say(f"REFUSED — no area named {missing!r} (areas.txt)")
+        return 2
+    own |= set(taken)
     checked = [n for n in areas if n not in UNSCANNED and n not in own]
     if args.checked:
         print(",".join(sorted(checked)))
@@ -2882,15 +2982,21 @@ def main(argv: list[str] | None = None) -> int:
     allowed = shared_places(areas) + [normalize(p) for p in read_lines(guard_places.setting("allow.txt"))]
     public = background_prints()
     own_roots = [root for n in own if n not in UNSCANNED for root in areas.get(n, [])]
-    compared = [without_own_paths(line, written_from(group, sender), own_roots) for group, _, line in lines]
+    shaped = [without_own_paths(line, written_from(group, sender), own_roots) for group, _, line in lines]
+    # A place of an `_exempt` folder that no area holds is nobody's text, whoever the line goes to: its
+    # path is no copy of an area's documents. An identifier shape in it is still an area's identifier.
+    left_out = areas.get(EXEMPT, [])
+    area_roots = [root for n, rs in areas.items() if n not in UNSCANNED for root in rs]
+    compared = [without_own_paths(line, written_from(group, sender), own_roots, left_out, area_roots)
+                for group, _, line in lines]
     found = []
     for name in checked:
         shapes = patterns(name, areas)
         tables = [t for t in prints.get(name, []) if len(t)]
         fine = allowed + [normalize(p) for p in kept_allowed(name, areas)]
         results = []
-        for (group, where, line), text in zip(lines, compared):
-            match = next((m.group(0) for p in shapes if (m := p.search(text))), None)
+        for (group, where, line), text, shape_text in zip(lines, compared, shaped):
+            match = next((m.group(0) for p in shapes if (m := p.search(shape_text))), None)
             found_here = ("shape", match) if match else (hit(text, tables, fine, public) if tables else None)
             results.append((group, where, line, found_here))
         for _, where, line, what in keep_blocks(results, CODE_LINES):

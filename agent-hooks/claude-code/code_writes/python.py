@@ -126,12 +126,13 @@ PURE_FUNCTIONS = frozenset({
     "os.getcwd", "os.listdir", "os.scandir", "os.walk", "os.stat", "os.lstat", "os.readlink", "os.getenv", "os.fspath",
     "os.fsdecode", "os.fsencode", "os.environ.get", "os.access", "os.cpu_count", "os.getpid", "sys.exit",
 })
-#: Values of `os` and `sys` the code may use: data and the standard streams, whose pure methods are pure
-#: (`sys.stdout.write`, `sys.path.insert`). The rest of `sys` is the interpreter's machinery.
+#: Values of `os` and `sys` the code may use: data (also the interpreter's path, `sys.executable`) and the standard
+#: streams, whose pure methods are pure (`sys.stdout.write`, `sys.path.insert`). The rest of `sys` is the
+#: interpreter's machinery.
 MODULE_VALUES = frozenset({
     "os.environ", "os.sep", "os.linesep", "os.pathsep", "os.curdir", "os.pardir", "os.name",
     "sys.argv", "sys.stdin", "sys.stdout", "sys.stderr", "sys.platform", "sys.version", "sys.version_info",
-    "sys.maxsize", "sys.byteorder", "sys.path",
+    "sys.maxsize", "sys.byteorder", "sys.path", "sys.executable",
     "math.pi", "math.e", "math.tau", "math.inf", "math.nan", "datetime.timezone.utc",
     *(f"string.{name}" for name in ("ascii_letters", "ascii_lowercase", "ascii_uppercase", "digits", "hexdigits",
                                     "octdigits", "punctuation", "whitespace", "printable")),
@@ -228,6 +229,23 @@ FOLDER_MOVES = frozenset({"os.chdir", "contextlib.chdir"})
 #: program the guard does not know may write any path it is given, but for the program itself (the
 #: first word of a list) and the variables they set (`env=`), which name no file it writes.
 RUNS_COMMAND = re.compile(r"subprocess\.\w+|os\.(?:system|popen|exec\w*|spawn\w*|posix_spawnp?)")
+#: A command that asks the guard's hook what it only answers: `[<python>, <the hook>, "may-read", <paths>...]` (the
+#: README's "A tool asks before it reads where the guard cannot see it walk"). The hook is a file the command runs
+#: and the paths are what it is asked about, so neither is a place the command writes. Whether a word is the hook as
+#: the deployment placed it is the guard's to tell (area-guard.py hands it in as `is_the_guard_hook`): a word that is
+#: any other file counts as before, since a program the guard does not know may write any path it is given.
+ASKS_THE_HOOK = "may-read"
+PYTHON_PROGRAM = re.compile(r"python[\d.]*")
+
+
+def _not_the_guard_hook(source: str) -> bool:
+    """The check the guard replaces: no word is the hook, so a command that names it counts its words."""
+    return False
+
+
+#: Whether the source of a word (the code that makes it, as `_sources` gives it) names the guard's hook as the
+#: deployment placed it. area-guard.py sets it once, as it is loaded.
+is_the_guard_hook = _not_the_guard_hook
 #: Attributes of the values known calls give (a path, a match, a date, a stat, an open file, a number,
 #: what a command that ran gave back)
 #: that hold data and run nothing: handed on as a value, they are not a method a known call may call.
@@ -242,13 +260,29 @@ VALUE_ATTRIBUTES = frozenset({
 #: value handed on, `sorted(xs, key=eval)`), they make the code one this module does not know.
 #: How much of a part of the code a refusal line shows.
 SHOWN_SOURCE_LENGTH = 60
-#: The name of an exception class (`json.JSONDecodeError`, `subprocess.TimeoutExpired` is not one):
-#: handed on (`except`, `isinstance`) it writes nothing, as a constant does not.
-EXCEPTION_CLASS = re.compile(r"[A-Z]\w*(?:Error|Exception|Warning|Exit)")
+#: The name of an exception class (`json.JSONDecodeError`, `subprocess.TimeoutExpired`): handed on (`except`,
+#: `isinstance`) it writes nothing, as a constant does not.
+EXCEPTION_CLASS = re.compile(r"[A-Z]\w*(?:Error|Exception|Warning|Exit|Expired)")
 DYNAMIC = frozenset({"eval", "exec", "compile", "getattr", "setattr", "delattr", "globals", "locals", "vars",
                      "breakpoint", "help"})
 
 
+def _writes_reader(code: str, tree: ast.Module) -> _Reader:
+    """The reader of what `code` writes. A command that asks the guard's hook with `may-read` names no file it
+    writes (see ASKS_THE_HOOK), so it is read as the command without the hook and the paths: its words are
+    dropped from the tree, and the code is read again as the tree is written out, so that no part of what the
+    result of the command is given to (`answer = subprocess.run(...)`) carries them back."""
+    reader = _Reader(code, tree)
+    asking = reader.asking_lists()
+    for line in asking:
+        line.elts = [line.elts[0], line.elts[2]]
+    if not asking:
+        return reader
+    written = ast.unparse(tree)
+    return _Reader(written, ast.parse(written))
+
+
+@functools.lru_cache(maxsize=None)
 def written_code(code: str, *, known_writes_only: bool = False) -> str:
     """The source of every part of `code` that can name a file it writes, one part a line, or the
     whole code when it does not parse. With `known_writes_only`, only the names a call known to
@@ -258,12 +292,14 @@ def written_code(code: str, *, known_writes_only: bool = False) -> str:
     to only turn values into others (`os.path.join("d", "a")`, `Path("d", "a")`, `d + "/" + n`), and
     a path made of strings joined by `/` as one name too (`Path("d") / "a"` is also `d/a`). A string
     handed to a call this module does not know is that call's to place (`setting("areas.txt")` may
-    join it to a folder of its own), even inside a target (`open(setting("state.json"), "w")`)."""
+    join it to a folder of its own), even inside a target (`open(setting("state.json"), "w")`).
+
+    A call of the hook reads each code once, though it asks of it more than once."""
     try:
-        tree = ast.parse(code)
+        reader = _writes_reader(code, ast.parse(code))
     except (SyntaxError, ValueError):
         return code
-    return _Reader(code, tree).written(known_writes_only=known_writes_only)
+    return reader.written(known_writes_only=known_writes_only)
 
 
 def with_arguments(code: str, words: list[str]) -> str:
@@ -284,7 +320,7 @@ def written_with_arguments(code: str, words: list[str]) -> str:
     try:
         tree = _Arguments(words).visit(ast.parse(code))
         filled = ast.unparse(tree)
-        reader = _Reader(filled, ast.parse(filled))
+        reader = _writes_reader(filled, ast.parse(filled))
     except (SyntaxError, ValueError, RecursionError):
         return quoted
     parts = reader.written_targets()
@@ -300,7 +336,7 @@ def writes_where_unknown(code: str, words: list[str] | None = None) -> bool:
     hands its writing to what was not read (`writes_beyond_the_code`)."""
     try:
         filled = code if words is None else with_arguments(code, words)
-        reader = _Reader(filled, ast.parse(filled))
+        reader = _writes_reader(filled, ast.parse(filled))
     except (SyntaxError, ValueError, RecursionError):
         return True
     return reader.writes_where_unknown() or reader.writes_where_read() or reader.writes_beyond_the_code()
@@ -317,6 +353,18 @@ def commands_run(code: str) -> list[str]:
     except (SyntaxError, ValueError):
         return []
     return _Reader(code, tree).commands_run()
+
+
+def without_printed_text(code: str) -> str:
+    """`code` with every string it only prints written as an empty one: what `print` (to a standard
+    stream), a write to one or `sys.exit` is handed as a plain string or an f-string that calls
+    nothing. A path in such a sentence is told to the reader, not opened. Code that does not parse is
+    given as it is."""
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError):
+        return code
+    return _Reader(code, tree).without_printed_text()
 
 
 def git_skip(code: str) -> str | None:
@@ -806,6 +854,30 @@ class _Reader:
         finally:
             self._resolving.difference_update(following)
 
+    def without_printed_text(self) -> str:
+        texts = [arg for node in ast.walk(self._tree) if isinstance(node, ast.Call) and self._prints(node)
+                 for arg in node.args if _plain_text(arg)]
+        source = self._code.encode("utf-8", "surrogatepass")
+        starts = [0]        # where each line starts, in bytes, as the tree counts its columns
+        for line in source.splitlines(keepends=True):
+            starts.append(starts[-1] + len(line))
+        for text in sorted(texts, key=lambda node: (node.lineno, node.col_offset), reverse=True):
+            start = starts[text.lineno - 1] + text.col_offset
+            end = starts[text.end_lineno - 1] + text.end_col_offset
+            source = source[:start] + b'""' + source[end:]
+        return source.decode("utf-8", "surrogatepass")
+
+    def _prints(self, call: ast.Call) -> bool:
+        """Whether what `call` is handed goes to a standard stream as text: `print` with no `file=` or
+        with a standard stream for it, a write to one, `sys.exit`. A `print` the code defines is not."""
+        name = self._dotted(call.func)
+        if name in ("sys.stdout.write", "sys.stderr.write", "sys.exit"):
+            return True
+        return name == "print" and "print" not in self._functions and all(
+            keyword.arg is not None
+            and (keyword.arg != "file" or self._dotted(keyword.value) in ("sys.stdout", "sys.stderr"))
+            for keyword in call.keywords)
+
     def _targets(self, call: ast.Call, *, known_writes_only: bool = False) -> list[ast.AST]:
         """What `call` writes (see the module's docstring); with `known_writes_only`, nothing for a
         call this module does not know as one that writes."""
@@ -837,6 +909,45 @@ class _Reader:
         if known_writes_only and name not in _local_writes() | FOLDER_MOVES:
             return []
         return args
+
+    def asking_lists(self) -> list[ast.List | ast.Tuple]:
+        """The lists of words that call the guard's hook with `may-read` (ASKS_THE_HOOK): one handed to a call that
+        runs a command, or one such a call is handed by name when nothing else uses the name (a list the code also
+        reads elsewhere, `open(command[1], "w")`, keeps its words)."""
+        found: list[ast.List | ast.Tuple] = []
+        for call in (node for node in ast.walk(self._tree) if isinstance(node, ast.Call)):
+            name = self._dotted(call.func)
+            if name is None or not (RUNS_COMMAND.fullmatch(name) or RUNS_COMMAND_TOO.fullmatch(name)):
+                continue
+            first = call.args[0] if call.args else None
+            if isinstance(first, ast.Name) and self._used_once(first.id):
+                first = self._value(first)
+            if isinstance(first, (ast.List, ast.Tuple)) and self._asks_the_hook(first) and first not in found:
+                found.append(first)
+        return found
+
+    def _used_once(self, name: str) -> bool:
+        """Whether `name` is bound once and read once in the code, so what it holds goes to one place."""
+        reads = sum(isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, ast.Load)
+                    for node in ast.walk(self._tree))
+        return reads == 1 and self._counts.get(name) == 1
+
+    def _asks_the_hook(self, line: ast.AST | None) -> bool:
+        """Whether a command line (a list of words) runs the guard's hook with `may-read`: Python, then a word that
+        is the hook as the deployment placed it (ASKS_THE_HOOK), then the word `may-read`. The words after that
+        are the paths asked about. A command line that does more than ask (`child add`, no command, a hook that
+        was changed by hand) is not one."""
+        if not isinstance(line, (ast.List, ast.Tuple)) or len(line.elts) < 3:
+            return False
+        program, hook, command = line.elts[:3]
+        if self._word(command) != ASKS_THE_HOOK or isinstance(hook, ast.Starred) or isinstance(program, ast.Starred):
+            return False
+        python_word = self._word(program).rsplit("/", 1)[-1]
+        if self._dotted(program) != "sys.executable" and not PYTHON_PROGRAM.fullmatch(python_word):
+            return False
+        parts: list[str] = []
+        self._sources(hook, set(), parts)
+        return is_the_guard_hook("\n".join(parts))
 
     def _as_written(self, node: ast.AST, seen: set[int], names: list[str]) -> None:
         """Add to `names` each string `node` stands for as it is: a string constant, a path made of one
@@ -1532,6 +1643,14 @@ def _canonical(name: str) -> str:
             value = getattr(value, part)
         canonical = [value.__name__] if isinstance(value, types.ModuleType) else [*canonical, part]
     return ".".join(canonical)
+
+
+def _plain_text(node: ast.AST) -> bool:
+    """Whether the expression is a string as written, or an f-string that calls and binds nothing."""
+    if isinstance(node, ast.Constant):
+        return isinstance(node.value, str)
+    return isinstance(node, ast.JoinedStr) \
+        and not any(isinstance(inner, (ast.Call, ast.NamedExpr)) for inner in ast.walk(node))
 
 
 def _pure(name: str) -> bool:
