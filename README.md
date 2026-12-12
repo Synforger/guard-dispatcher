@@ -1374,7 +1374,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   `origin/develop` holds at the same path (git hashes the file and reads the blob), or what the clone's HEAD holds
   while HEAD is in the history of `origin/develop`: a merge the startup check has fetched and `guard-update.sh` has
   not yet deployed leaves the clone behind, and the tools that run the hook (`may-read`) must go on meanwhile. A file
-  changed by hand there, or committed in the clone beyond `origin/develop`, is read as any other code). What the command line itself writes into the clone, a redirection of that
+  changed by hand there, or committed in the clone beyond `origin/develop`, is read as any other code). What the
+  command line itself writes into the clone, a redirection of that
   program's output included, is still refused. A name holding a variable set to `$(mktemp …)` is a new
   temporary file or folder, not a file of the clone (`2> "$tmp"` after `tmp=$(mktemp)`), and so is a name
   made under such a folder that does not leave it by `..`, unless the command names `TMPDIR` (one that
