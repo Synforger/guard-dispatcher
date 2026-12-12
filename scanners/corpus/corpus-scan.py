@@ -157,6 +157,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "_internal"))
 import guard_places  # noqa: E402
 from path_forms import composed, holds, holds_below, line_holds, named_by, resolved  # noqa: E402
 from own_paths import without_own_paths  # noqa: E402
+from ref_files import remote_head as head_in_files  # noqa: E402
+from sorted_prints import inserted, new_to, without  # noqa: E402
 from link_heads import link_heads  # noqa: E402
 from read_estimate import LOUD_SECONDS, estimate, updated  # noqa: E402
 from style_lines import is_style_line  # noqa: E402
@@ -226,6 +228,11 @@ MAX_AGE = int(os.environ.get("GUARD_CORPUS_MAX_AGE", str(6 * 3600)))
 BACKGROUND_MAX_AGE = int(os.environ.get("GUARD_CORPUS_PUBLIC_MAX_AGE", str(7 * 24 * 3600)))
 # How many prints of public text are held as one set while the table is put together.
 PUBLIC_RUN = 2_000_000
+# How many times one refresh of the table of public text looks again at the heads of the published
+# repositories: one that moved while it ran is caught up with by it, not by a process of its own.
+CATCH_UP_ROUNDS = 3
+# How long a refresh just started is given to take the lock of the table before another scan starts one.
+SPAWN_GRACE = 30
 BUILD_LOCK, PUBLIC_LOCK = "build.lock", "background.lock"
 CACHE = guard_places.corpus_folder()
 EXEMPT = "_exempt"
@@ -347,15 +354,18 @@ def say(message: str) -> None:
     print(f"[corpus] {message}", file=sys.stderr)
 
 
-def atomic_write(path: Path, data: bytes | str) -> None:
+def atomic_write(path: Path, data: bytes | str, *, keep_time: float | None = None) -> None:
     """Write the whole of `path` at once: a temporary file next to it, then one rename. A reader
     never opens a half-written file, and two writers racing (one lost the lock between the check
-    and the write) leave the last one's version whole, never a mix of both."""
+    and the write) leave the last one's version whole, never a mix of both. `keep_time` is the
+    modification time the new file carries (the old one's, when a write is not a new build)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data.encode() if isinstance(data, str) else data)
+        if keep_time is not None:
+            os.utime(tmp, (keep_time, keep_time))
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
@@ -1401,6 +1411,22 @@ def documents(roots: list[Path], inner: list[tuple[str, Path]], ignored: list[Pa
                     yield (here / name, *found)
 
 
+def published_repos(parent: Path) -> list[str]:
+    """The repositories one or two folders under `parent`."""
+    return [str(gitdir.parent) for gitdir in sorted(parent.glob("*/.git")) + sorted(parent.glob("*/*/.git"))]
+
+
+def remote_head(repo: str) -> tuple[str, str] | None:
+    """(`origin/main`, the commit it is at) of a repository's remote default branch, None when it
+    has none. The refs are read from their files; git is asked only for a repository kept another way."""
+    found = head_in_files(repo)
+    if found:
+        return found
+    name = git_in(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD", text=True).stdout.strip()
+    commit = git_in(repo, "rev-parse", name, text=True).stdout.strip() if name else ""
+    return (name, commit) if commit else None
+
+
 def published_files(parent: Path, areas: dict[str, list[Path]]):
     """(key, stamp, name, read) for every file of every repository under parent, as published on
     its remote: the stamp is the blob's id, and read() gives its text (None when it is not text).
@@ -1411,28 +1437,52 @@ def published_files(parent: Path, areas: dict[str, list[Path]]):
     folders of its own client work (an agent's notes, pushed to a remote of its own) would otherwise
     make the client's words public, and nothing copied from them would be caught.
     """
-    for gitdir in sorted(parent.glob("*/.git")) + sorted(parent.glob("*/*/.git")):
-        repo = str(gitdir.parent)
-        head = git_in(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD", text=True).stdout.strip()
-        if not head:
+    for repo in published_repos(parent):
+        if head := remote_head(repo):
+            yield from tree_files(repo, head[1], areas)
+
+
+def tree_files(repo: str, commit: str, areas: dict[str, list[Path]]):
+    """`published_files` of one repository, every file the commit holds."""
+    # -z: a name is given as it is, whatever characters it holds (quoted, `git show` would not find it).
+    listing = git_in(repo, "ls-tree", "-r", "-z", commit)
+    for row in listing.stdout.decode("utf-8", "replace").split("\0"):
+        meta, _, name = row.partition("\t")
+        words = meta.split()
+        if not name or len(words) != 3 or words[1] != "blob":
             continue
-        # -z: a name is given as it is, whatever characters it holds (quoted, `git show` would not find it).
-        listing = git_in(repo, "ls-tree", "-r", "-z", head)
-        for row in listing.stdout.decode("utf-8", "replace").split("\0"):
-            meta, _, name = row.partition("\t")
-            words = meta.split()
-            if not name or len(words) != 3 or words[1] != "blob":
-                continue
-            if in_an_area(Path(repo) / name, areas):
-                continue
+        if not in_an_area(Path(repo) / name, areas):
+            yield f"{repo}\0{name}", words[2], name, blob_reader(repo, commit, name)
 
-            def read(repo: str = repo, head: str = head, name: str = name) -> str | None:
-                blob = git_in(repo, "show", f"{head}:{name}")
-                if blob.returncode != 0 or len(blob.stdout) > MAX_FILE or b"\0" in blob.stdout[:8192]:
-                    return None
-                return blob.stdout.decode("utf-8", "replace")
 
-            yield f"{repo}\0{name}", words[2], name, read
+def changed_files(repo: str, was: str, commit: str, areas: dict[str, list[Path]]):
+    """`tree_files` less what the commit `was` holds as it is: the files that are new or changed.
+    None when `was` is not a commit of this repository that the commit grew from (the history was
+    rewritten, or the clone dropped it): what it held may not be public any more, so it is no
+    base to add to."""
+    if git_in(repo, "merge-base", "--is-ancestor", was, commit).returncode != 0:
+        return None
+    diff = git_in(repo, "diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=d", was, commit)
+    if diff.returncode != 0:
+        return None
+    fields = diff.stdout.decode("utf-8", "replace").split("\0")
+    files = []
+    # Each change is `:<mode> <mode> <id> <id> <status>`, then its name.
+    for meta, name in zip(fields[0::2], fields[1::2]):
+        words = meta.split()
+        if len(words) == 5 and words[1] != "160000" and not in_an_area(Path(repo) / name, areas):
+            files.append((f"{repo}\0{name}", words[3], name, blob_reader(repo, commit, name)))
+    return files
+
+
+def blob_reader(repo: str, commit: str, name: str):
+    """read() for a file of a commit: its text, None when it is not text."""
+    def read() -> str | None:
+        blob = git_in(repo, "show", f"{commit}:{name}")
+        if blob.returncode != 0 or len(blob.stdout) > MAX_FILE or b"\0" in blob.stdout[:8192]:
+            return None
+        return blob.stdout.decode("utf-8", "replace")
+    return read
 
 
 def walked_files(root: Path):
@@ -1526,11 +1576,14 @@ def read_public_id() -> str:
         return ""
 
 
-def publish_public(table: array, ident: str, heads: dict[str, str] | None = None) -> None:
+def publish_public(table: array, ident: str, heads: dict[str, str] | None = None, *,
+                   keep_time: float | None = None) -> None:
     """Put a built table in place, then its name beside it, then the heads it was read at. Stopped
     between the two, the old name stays beside the new table: the areas' tables are then not merged
-    again until the next rebuild, which only leaves flagged what the new table would have cleared."""
-    atomic_write(public_table(), table.tobytes())
+    again until the next rebuild, which only leaves flagged what the new table would have cleared.
+    A table that only had text added (`extend_public`) keeps the time of its last full build
+    (`keep_time`): its week, and the edits of the settings since, are counted from that build."""
+    atomic_write(public_table(), table.tobytes(), keep_time=keep_time)
     atomic_write(public_id_path(), ident)
     if heads is not None:
         atomic_write(public_heads_path(), json.dumps(heads, sort_keys=True))
@@ -1545,14 +1598,10 @@ def published_heads(source: Path) -> dict[str, str]:
     reads), by repository. A head that moved since the table was built is text made public since."""
     heads: dict[str, str] = {}
     for entry in read_lines(source):
-        if not entry.startswith("published "):
-            continue
-        parent = expand(entry.split(None, 1)[1])
-        for gitdir in sorted(parent.glob("*/.git")) + sorted(parent.glob("*/*/.git")):
-            repo = str(gitdir.parent)
-            head = git_in(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD", text=True).stdout.strip()
-            if head:
-                heads[repo] = git_in(repo, "rev-parse", head, text=True).stdout.strip()
+        if entry.startswith("published "):
+            for repo in published_repos(expand(entry.split(None, 1)[1])):
+                if head := remote_head(repo):
+                    heads[repo] = head[1]
     return heads
 
 
@@ -1579,10 +1628,14 @@ def public_is_edited(cached: Path, source: Path) -> bool:
     return source.stat().st_mtime >= built or any(f.is_file() and f.stat().st_mtime >= built for f in lines)
 
 
+def public_is_aged(cached: Path) -> bool:
+    """Past its week since the last full build."""
+    return time.time() - cached.stat().st_mtime >= BACKGROUND_MAX_AGE
+
+
 def public_is_old(cached: Path) -> bool:
     """Past its week, or behind what the published repositories carry now (= `public_is_behind`)."""
-    return (time.time() - cached.stat().st_mtime >= BACKGROUND_MAX_AGE
-            or public_is_behind(guard_places.setting("background.txt")))
+    return public_is_aged(cached) or public_is_behind(guard_places.setting("background.txt"))
 
 
 def build_public(source: Path) -> tuple[array, str]:
@@ -1648,13 +1701,141 @@ def build_public(source: Path) -> tuple[array, str]:
     return table, hashlib.blake2b(table.tobytes(), digest_size=8).hexdigest()
 
 
+def extend_public(source: Path, areas: dict[str, list[Path]]) -> tuple[array, str, dict[str, str], array] | None:
+    """The table of public text with what the published repositories made public since it was
+    built added to it: (table, its name, the heads it is read at, the prints it gained).
+
+    Only the files that changed between the head the table was read at and the head now are read
+    (a repository the table has not seen is read whole). What was public stays public: a sentence
+    once published lies in the history of the remote, so a file that was removed or rewritten takes
+    nothing out of the table until the next full build (`build_public`), and the table is the old
+    one with the new prints put in place, however many files the table was built from. None when
+    that is not so: no table or no head kept beside it, a head the history does not lead on from."""
+    before = read_public_id()
+    try:
+        kept = json.loads(public_heads_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    table = read_table(public_table())
+    if not before or not table or not isinstance(kept, dict):
+        return None
+    heads = published_heads(source)
+    printed: set[int] = set()
+    seen: set[tuple[str, str]] = set()      # a worktree of a published repository carries the same files
+    for repo, commit in heads.items():
+        if kept.get(repo) == commit:
+            continue
+        files = tree_files(repo, commit, areas) if repo not in kept else changed_files(repo, kept[repo], commit, areas)
+        if files is None:
+            return None
+        for _key, stamp, name, read in files:
+            if (stamp, name) in seen:
+                continue
+            seen.add((stamp, name))
+            text = read()
+            if text is not None:
+                printed |= public_prints(name, text)
+    added = new_to(table, printed)
+    if not added:
+        return table, before, heads, added
+    table = inserted(table, added)
+    return table, hashlib.blake2b(table.tobytes(), digest_size=8).hexdigest(), heads, added
+
+
+def publish_extended(step: tuple[array, str, dict[str, str], array], areas: dict[str, list[Path]],
+                     built_at: float) -> None:
+    """Put the table `extend_public` gave in place, and take what it gained out of the areas' tables.
+    They were merged against the table before it, so each is that table less the new prints: the
+    areas are not walked or merged anew. An area table that is not in step with the table before
+    (a walk that did not finish) is merged anew, as when the table was built anew."""
+    table, ident, heads, added = step
+    before = read_public_id()
+    if not added:
+        atomic_write(public_heads_path(), json.dumps(heads, sort_keys=True))
+        return
+    # The build lock is taken before the new table shows: a scan never finds it beside tables
+    # nobody is merging.
+    _PUBLIC[:] = [(table, ident)]
+    with lock_file(wait=True):
+        summary = built_summary()
+        if not areas or summary is None:
+            publish_public(table, ident, heads, keep_time=built_at)
+        elif summary.get("public", "") != before:
+            publish_public(table, ident, heads, keep_time=built_at)
+            _build_locked(areas, full=True)
+        else:
+            for name, counted in summary["areas"].items():
+                for path in (PRINTS / f"{name}.bin", PRINTS / f"{name}.delta.bin"):
+                    if path.is_file():
+                        kept = read_table(path)
+                        left = without(kept, added)
+                        if left is not kept:
+                            atomic_write(path, left.tobytes())
+                        if path.name == f"{name}.bin":
+                            counted["fingerprints"] = len(left)
+            publish_public(table, ident, heads, keep_time=built_at)
+            summary["public"] = ident
+            atomic_write(SUMMARY, json.dumps(summary, indent=1))
+
+
+def rebuild_public(source: Path, areas: dict[str, list[Path]]) -> None:
+    """Build the table of public text anew (`build_public`), and merge the areas' tables anew
+    against it when what is public changed."""
+    before = read_public_id()
+    heads = published_heads(source)
+    table, ident = build_public(source)
+    if ident == before or not areas or not SUMMARY.is_file():
+        publish_public(table, ident, heads)
+        return
+    # What is public changed, and the areas' tables were merged against the old table.
+    # They are merged anew here, so that no scan has to do it. The build lock is taken
+    # before the new table shows: a scan never finds it beside tables nobody is merging.
+    _PUBLIC[:] = [(table, ident)]
+    with lock_file(wait=True):
+        publish_public(table, ident, heads)
+        _build_locked(areas, full=True)
+
+
+def refresh_public(source: Path, cached: Path) -> None:
+    """Bring the table of public text up to date, holding the lock of the table (the caller takes
+    it). A table that is only behind a published repository is extended with what that repository
+    made public since (`extend_public`); one that is past its week, older than a setting that
+    decides what is public, or that cannot be extended is built anew (`rebuild_public`). The heads
+    are looked at again after each step, so a repository that moved while it ran is caught up with
+    here, by this process, and the scan that sees the table current starts none."""
+    try:
+        areas = load_areas()
+    except ValueError:
+        areas = {}
+    rebuilt = False
+    for _ in range(CATCH_UP_ROUNDS):
+        built = cached.is_file() and not public_is_edited(cached, source)
+        if built and not public_is_old(cached):
+            return
+        started = time.time()
+        step = extend_public(source, areas) if built and not public_is_aged(cached) else None
+        if step is None:
+            if rebuilt:
+                return      # built anew a moment ago and still not current: the next scan looks into it
+            rebuild_public(source, areas)
+            rebuilt = True
+            continue
+        publish_extended(step, areas, cached.stat().st_mtime)
+        say(f"table of public text extended by {len(step[3])} prints in {time.time() - started:.1f}s")
+
+
 def rebuild_public_apart() -> None:
-    """Start the rebuild of the public table as a process of its own, unless one is at it. The
-    process outlives the scan that started it: a commit that ends, or is given up on, does not
-    stop the rebuild half way."""
+    """Start the refresh of the public table as a process of its own, unless one is at it or has
+    just been started. The process outlives the scan that started it: a commit that ends, or is
+    given up on, does not stop the refresh half way."""
+    started = PRINTS / "background.started"
+    with contextlib.suppress(OSError):
+        if time.time() - started.stat().st_mtime < SPAWN_GRACE:
+            return      # a scan started one a moment ago, and it has not taken the lock yet
     with lock_file(wait=False, name=PUBLIC_LOCK) as free:
         if not free:
             return
+    started.touch()
     subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--refresh-public"],
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      start_new_session=True)
@@ -2788,29 +2969,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.refresh_public:
-        # Started by a scan that found the table past its week, or by hand. Whoever holds the lock
-        # is already at it: this one leaves.
+        # Started by a scan that found the table past its week or behind a published repository,
+        # or by hand. Whoever holds the lock is already at it: this one leaves.
         cached, source = public_table(), guard_places.setting("background.txt")
-        with lock_file(wait=False, name=PUBLIC_LOCK) as mine:
-            if mine and source.is_file() and not (cached.is_file() and not public_is_edited(cached, source)
-                                                   and not public_is_old(cached)):
-                before = read_public_id()
-                heads = published_heads(source)
-                table, ident = build_public(source)
-                try:
-                    areas = load_areas()
-                except ValueError:
-                    areas = {}
-                if ident == before or not areas or not SUMMARY.is_file():
-                    publish_public(table, ident, heads)
-                    return 0
-                # What is public changed, and the areas' tables were merged against the old table.
-                # They are merged anew here, so that no scan has to do it. The build lock is taken
-                # before the new table shows: a scan never finds it beside tables nobody is merging.
-                _PUBLIC[:] = [(table, ident)]
-                with lock_file(wait=True):
-                    publish_public(table, ident, heads)
-                    _build_locked(areas, full=True)
+        try:
+            with lock_file(wait=False, name=PUBLIC_LOCK) as mine:
+                if mine and source.is_file():
+                    refresh_public(source, cached)
+        finally:
+            (PRINTS / "background.started").unlink(missing_ok=True)
         return 0
     if args.force_order:
         # Only the `repo:` lines are read, so a machine with no area still holds its forced pushes.

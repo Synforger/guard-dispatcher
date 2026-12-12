@@ -93,6 +93,7 @@ git-hooks/_internal/hook_trust.py           | tests/git-hooks/local-hooks.bats  
 scanners/corpus/corpus-scan.py              | tests/scanners/corpus/_internal/sqlite-text.bats            | Text copied out of a table of an area's SQLite database does not leave the area, whatever the database file is called.
 scanners/corpus/corpus-scan.py              | tests/scanners/corpus/corpus-scan.bats                      | Text copied out of a private document does not leave the area the document lives in.
 scanners/corpus/corpus-scan.py              | tests/scanners/corpus/catch-up-stat.bats                    | When Spotlight cannot answer, a private document added, removed or rewritten since the last look, or moved with its folder, is still found.
+scanners/corpus/corpus-scan.py              | tests/scanners/corpus/public-delta.bats                     | When a published repository moves, only the text it made public since is added to the table of public text and taken out of the areas' tables, nothing an area holds is let out, and text that stops being published stays public until the next full build.
 scanners/words                              | tests/scanners/words/scanners.bats                          | The word-list scan and the deep audit find a flagged word however it is written, in files, history and GitHub's metadata.
 
 # --- the scripts ---
