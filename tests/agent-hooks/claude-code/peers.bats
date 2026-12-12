@@ -1037,6 +1037,60 @@ tickets_setup() {
     [ "${status}" -eq 1 ]
 }
 
+# carries_setup — the company holds a gathering area, `hub`, whose `_carries` line names the company and the client (a
+# glob over names). The place of `hub` is read by a session that has read inside the company and the hub; the client's
+# text is not something that reader has read.
+carries_setup() {
+    tickets_setup
+    HUB_PLACE="${H}/org/hub/tickets"
+    mkdir -p "${H}/org/hub"
+    printf '%s\n' 'hub ~/org/hub' '_carries hub company client*' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    session .claude-work hubcompany "55555555-5555-4555-8555-555555555555" hub company
+    session .claude-work hubonly "66666666-6666-4666-8666-666666666666" hub
+}
+
+@test "peers.py --to-place carries: the place of an area takes the text of an area around it that its _carries line names" {
+    carries_setup
+    printf '%s\n' "${COMPANY_TEXT}" > "${H}/message.txt"
+    run python3 "${PEERS}" --to-place "${HUB_PLACE}" --text "${H}/message.txt"
+    [ "${status}" -eq 0 ]; [ -z "${output}" ]
+}
+
+@test "peers.py --to-place carries: the text of an area the place's reader has not read stays out, though the line names it" {
+    carries_setup
+    printf '%s\n' "${CLIENT_TEXT}" > "${H}/message.txt"
+    run python3 "${PEERS}" --to-place "${HUB_PLACE}" --text "${H}/message.txt"
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"it carries text from a private area"* ]]
+}
+
+@test "peers.py --to-place carries: the place of an area with no _carries line keeps out the text of the area around it" {
+    carries_setup
+    printf '%s\n' "${COMPANY_TEXT}" > "${H}/message.txt"
+    run python3 "${PEERS}" --to-place "${CLIENT_PLACE}" --text "${H}/message.txt"
+    [ "${status}" -eq 1 ]
+}
+
+@test "peers.py --to carries: a session that has read the hub only is still refused the company's text" {
+    carries_setup
+    printf '%s\n' "${COMPANY_TEXT}" > "${H}/message.txt"
+    for session in "66666666-6666-4666-8666-666666666666" "${ID_PLAIN}" "an-id-no-session-here-carries"; do
+        run python3 "${PEERS}" --to "${session}" --text "${H}/message.txt"
+        [ "${status}" -eq 1 ]
+    done
+}
+
+@test "peers.py --covers-place carries: who reads the hub's place does not change with its _carries line" {
+    carries_setup
+    covers() { run python3 "${PEERS}" --to "$1" --covers-place "$2" "${@:3}"; }
+    covers "55555555-5555-4555-8555-555555555555" "${HUB_PLACE}"; [ "${status}" -eq 0 ]
+    covers "66666666-6666-4666-8666-666666666666" "${HUB_PLACE}"; [ "${status}" -eq 0 ]
+    covers "${ID_CLIENT}" "${HUB_PLACE}"; [ "${status}" -eq 1 ]
+    covers "${ID_BOTH}" "${HUB_PLACE}"; [ "${status}" -eq 1 ]
+    covers "${ID_COMPANY}" "${HUB_PLACE}"; [ "${status}" -eq 1 ]
+    covers "${ID_PLAIN}" "${HUB_PLACE}"; [ "${status}" -eq 1 ]
+}
+
 @test "peers.py --places: every place there is, and with --session only those the session may read" {
     tickets_setup
     run python3 "${PEERS}" --places
