@@ -652,8 +652,8 @@ IGNORE_WILDCARD = re.compile(r"[*?\[]")
 
 def is_ignored(path: Path, ignored: list[Path]) -> bool:
     """Whether the path is an ignored folder or lies inside one. A name of an ignore line may hold
-    a wildcard, matched against the name at that depth only (`subprojects/*/pages` reaches one
-    level of subprojects, never a folder deeper down)."""
+    a wildcard, matched against the name at that depth only (`tiers/*/pages` reaches one
+    level of tiers, never a folder deeper down)."""
     for folder in ignored:
         if not IGNORE_WILDCARD.search(str(folder)):
             if path == folder or folder in path.parents:

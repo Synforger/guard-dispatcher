@@ -2,10 +2,10 @@
 together, and the agent's entry guard asks which file a call writes.
 
 A tier is a folder under an agent's own folder (`<root>/agents/<agent>/`), reached through its
-`projects/`, `subprojects/` or `tiers/` folders, at any depth. Nothing else is entered, so a
-`boundary.txt` among the records of a tier (`journal/`, `pages/`, `_archive/`) is not one. A link is
-not followed: what it leads to (a repository, a folder of someone else's) is no tier, and read as one
-its `boundary.txt` would declare a boundary no key was asked for.
+`tiers/` folders, at any depth. Nothing else is entered, so a `boundary.txt` among the records of a
+tier (`journal/`, `pages/`, `_archive/`) is not one. A link is not followed: what it leads to (a
+repository, a folder of someone else's) is no tier, and read as one its `boundary.txt` would
+declare a boundary no key was asked for.
 
 The areas are put together before every tool call, so the tree is not walked each time: the list is
 kept beside the guard's marks, where no agent writes, with the time every folder it came from was
@@ -26,7 +26,7 @@ from path_forms import holds_below, resolved
 #: The name of the file a tier declares its boundary in.
 NAME = "boundary.txt"
 #: The folders of a tier that hold the tiers below it.
-TIER_FOLDERS = ("projects", "subprojects", "tiers")
+TIER_FOLDERS = ("tiers",)
 #: A folder changed this shortly before it was listed is listed again next time: a file system that
 #: keeps times coarsely may give a second change the same time.
 RECENT_NS = 1_000_000_000

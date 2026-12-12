@@ -243,16 +243,13 @@ every work folder, the files every tab shares, are not judged, and with no file
 or no work folder named nothing is. The check runs in an `exempt` repository
 too: exempt skips the scans, not the tabs' folders. A commit made in another
 worktree of the repository (a child's, beside the main checkout or inside a
-tier's folder of it, such as `projects/<p>/_wt/<name>`) judges each staged path
+tier's folder of it, such as `tiers/<p>/_wt/<name>`) judges each staged path
 where it stands in the checkout the session's folder is named in.
 
 ```
 # work-folders.txt
-~/agent-platform/agents/*/projects/*
-~/agent-platform/agents/*/projects/*/**/subprojects/*
-~/agent-platform/agents/*/orgs/*
-~/agent-platform/agents/*/orgs/*/projects/*
-~/agent-platform/agents/*/orgs/*/projects/*/**/subprojects/*
+~/agent-platform/agents/*/tiers/*
+~/agent-platform/agents/*/tiers/*/**/tiers/*
 ```
 
 Scanners always come from this checkout's `scanners/` — individual
@@ -350,8 +347,8 @@ declare it in its own folder, in a file named `boundary.txt`, so the declaration
 tier when the tree is rearranged. These files are read beside `areas.txt` and the areas' own
 settings; a boundary named in several of them has the folders of all of them.
 
-A tier is a folder under `<root>/agents/<agent>/` reached through its `projects/`, `subprojects/`
-or `tiers/` folders, at any depth:
+A tier is a folder under `<root>/agents/<agent>/` reached through its `tiers/`
+folders, at any depth:
 
 ```
 <root>/agents/<agent>/tiers/company/boundary.txt

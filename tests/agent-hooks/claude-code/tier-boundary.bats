@@ -16,7 +16,7 @@ setup() {
     AGENT="${H}/platform/agents/helper"
     CO="${AGENT}/tiers/co"
     LAB="${CO}/tiers/lab"
-    SHOP="${AGENT}/projects/shop"
+    SHOP="${AGENT}/tiers/shop"
     WORK="${H}/field/co"
     TOOL="${H}/checkouts/tool"
     PERSONAL="${H}/checkouts/public-tool"
@@ -259,10 +259,26 @@ same_as_expected() {
     writes s3 "${LAB}/boundary.txt" "lab"; passed
 }
 
+@test "tier-boundary: a boundary.txt under projects/, subprojects/ or orgs/ is no tier's, read or written" {
+    tiers_alone
+    local old
+    for old in "${AGENT}/projects/old" "${AGENT}/orgs/acme" "${AGENT}/orgs/acme/projects/old" "${SHOP}/subprojects/old" \
+               "${CO}/projects/old" "${LAB}/subprojects/old"; do
+        mkdir -p "${old}"
+        printf 'ghost ~/checkouts/public-tool\n' > "${old}/boundary.txt"
+    done
+    export GUARD_WORK_FOLDER="${TOOL}"
+    reads s1 "${PERSONAL}/readme.md"; passed
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    writes s2 "${AGENT}/projects/old/boundary.txt" "ghost"; passed
+    writes s2 "${SHOP}/subprojects/old/boundary.txt" "ghost"; passed
+    writes s2 "${SHOP}/boundary.txt" "shop"; denied     # the tiers' own are still kept
+}
+
 @test "tier-boundary: only folders of tiers are looked into" {
     printf '_exempt ~/notes\n' > "${GUARD_CONFIG_DIR}/areas.txt"
     local not_a_tier
-    for not_a_tier in "${AGENT}" "${AGENT}/projects/_archive" "${SHOP}/journal" "${SHOP}/pages/p1" "${AGENT}/.git" \
+    for not_a_tier in "${AGENT}" "${AGENT}/tiers/_archive" "${SHOP}/journal" "${SHOP}/pages/p1" "${AGENT}/.git" \
                       "${AGENT}/notes/tiers/x"; do
         mkdir -p "${not_a_tier}"
         printf 'ghost ~/checkouts/public-tool\n' > "${not_a_tier}/boundary.txt"
@@ -486,8 +502,8 @@ grants() { printf '%s\n' "$@" > "${GUARD_CONFIG_DIR}/agent-writes.txt"; }
     printf 'co ~/checkouts/public-tool\n' > "${H}/prepared/boundary.txt"
     local command
     for command in "git -C ${AGENT} rm tiers/co/boundary.txt" "git -C ${AGENT} mv tiers/co tiers/renamed" \
-                   "git -C ${AGENT} checkout HEAD -- projects/shop/boundary.txt" \
-                   "git -C ${AGENT} restore projects/shop/boundary.txt" "git -C ${AGENT} rm -r projects/shop" \
+                   "git -C ${AGENT} checkout HEAD -- tiers/shop/boundary.txt" \
+                   "git -C ${AGENT} restore tiers/shop/boundary.txt" "git -C ${AGENT} rm -r tiers/shop" \
                    "cp ${H}/loose/boundary.txt ${SHOP}/" "cp -r ${H}/prepared ${AGENT}/tiers/prepared" \
                    "rsync -a ${H}/prepared/ ${SHOP}/"; do
         runs s1 "${command}"
@@ -495,7 +511,7 @@ grants() { printf '%s\n' "$@" > "${GUARD_CONFIG_DIR}/agent-writes.txt"; }
     done
     export GUARD_WORK_FOLDER="${SHOP}"
     grants '*'
-    for command in "git -C ${AGENT} rm projects/shop/boundary.txt" "cp ${H}/loose/boundary.txt ${SHOP}/" \
+    for command in "git -C ${AGENT} rm tiers/shop/boundary.txt" "cp ${H}/loose/boundary.txt ${SHOP}/" \
                    "rsync -a ${H}/prepared/ ${SHOP}/"; do
         runs s2 "${command}"
         denied || { echo "from its own tier passed: ${command}"; false; }
