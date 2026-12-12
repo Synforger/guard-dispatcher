@@ -13,6 +13,16 @@ load ../../_internal/helpers
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 AFTER="${GUARD_ROOT}/agent-hooks/claude-code/handed.py"
 
+# The time a look is given when it has to hold the first batch of files (SCAN_BATCH_FILES, 100 files, in
+# area_after.py) and then run out of time. Measured at load 21 on 8 cores: a batch of 100 files took 1.0 s and the
+# hook's start and walk 0.8 s, 1.8 s together, longer than the 1 s these tests gave it, so the file a test wanted
+# held first was cut off with the rest (on a quiet machine the two take 0.65 s and 0.3 s). The limit is that 1.8 s
+# times 2.2, rounded to the 4 s that is the hook's own default.
+LOOK_LIMIT_S=4
+# The files a look has to be cut off before reaching: they take 4.5 ms each on a quiet machine, so these take
+# 6.8 s there, more than LOOK_LIMIT_S (and 15 s at load 21).
+UNREACHED_FILES=1500
+
 setup() {
     setup_words
     H="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)/home"
@@ -482,11 +492,12 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
     ran "${command}"
     local start end
     start="$(now_ms)"
-    GUARD_AREA_CHECK_LIMIT_S=1 after toolu_1 3000
+    GUARD_AREA_CHECK_LIMIT_S="${LOOK_LIMIT_S}" after toolu_1 3000
     end="$(now_ms)"
     noted
-    # without a limit the same look takes some nine seconds
-    [ "$((end - start))" -lt 4000 ]
+    # without a limit the same look takes some nine seconds on a quiet machine; the limit and the hook's start
+    # and last batch come to under twice the limit
+    [ "$((end - start))" -lt "$((LOOK_LIMIT_S * 2000))" ]
     [[ "${output}" =~ of\ the\ 2000\ files\ that\ changed\ there\ ([0-9]+)\ were\ held ]]
     [ "${BASH_REMATCH[1]}" -gt 0 ] && [ "${BASH_REMATCH[1]}" -lt 2000 ]
     [[ "${output}" == *"the rest were not looked at"* ]]
@@ -531,10 +542,10 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
 }
 
 @test "after-call: the file a command names is held to the list first, though the code wrote hundreds of clean files beside it" {
-    many_beside "${H}/org/team/gen/settings.txt" 600
+    many_beside "${H}/org/team/gen/settings.txt" "${UNREACHED_FILES}"
     before "${command}"
     ran "${command}"
-    GUARD_AREA_CHECK_LIMIT_S=1 after
+    GUARD_AREA_CHECK_LIMIT_S="${LOOK_LIMIT_S}" after
     # a word was found, so the call is held to it, cut off or not
     reported
     [[ "${output}" != *"additionalContext"* ]]
@@ -581,18 +592,19 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
 }
 
 @test "after-call: the files an earlier look left are held quietly, and time running out before them is not told" {
-    many_files "${H}/org/team/gen" 600
+    many_files "${H}/org/team/gen" "${UNREACHED_FILES}"
     before "${command}" toolu_1
     ran "${command}"
     GUARD_AREA_CHECK_LIMIT_S=1 after toolu_1
     noted
     [[ "${output}" == *"the rest were not looked at"* ]]
-    # a later call writes one clean file, held first; the time left does not reach all that was left
+    # a later call writes one clean file, held first in a batch with those left; the time left does not reach
+    # all that was left
     sleep 1
     command="python3 gen.py ${H}/org/team/gen 1"
     before "${command}" toolu_2
     ran "${command}"
-    GUARD_AREA_CHECK_LIMIT_S=1 after toolu_2 300
+    GUARD_AREA_CHECK_LIMIT_S="${LOOK_LIMIT_S}" after toolu_2 300
     passed
 }
 
