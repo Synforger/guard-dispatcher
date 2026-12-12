@@ -14,6 +14,7 @@ from pathlib import Path
 
 from calls import languages
 from calls.line import Line
+from path_forms import holds
 
 #: The largest file read: a script larger than this is not one an agent wrote for a call.
 MAX_BYTES = 512 * 1024
@@ -75,10 +76,18 @@ def written_at(path: str, depth: int, line: Line | None) -> list[str]:
     if line is None:
         return []
     writes = line.writes
-    texts = list(writes.texts.get(path, []))
-    for source in writes.copies.get(path, []) if depth else []:
+    texts = [each for key, held in writes.texts.items() if _same_place(key, path) for each in held]
+    sources = [source for key, held in writes.copies.items() if depth and _same_place(key, path) for source in held]
+    for source in sources:
         texts += [each for each in (disk_text(Path(source)), *written_at(source, depth - 1, line)) if each is not None]
     return texts
+
+
+def _same_place(written: str, run: str) -> bool:
+    """Whether two real paths name one file, in whatever case or Unicode form either is spelled: a file
+    written as `Fix.py` is the one run as `fix.py`, as the file system opens it."""
+    one, other = Path(written), Path(run)
+    return len(one.parts) == len(other.parts) and holds(one, other)
 
 
 def closes_heredoc(name: str, here: str, line: Line | None) -> bool:

@@ -93,6 +93,15 @@ def git_changes(sub: str, rest: tuple[str, ...]) -> tuple[list[str], list[str]]:
     return [], []
 
 
+def copied_named(destination: Path, sources: list[Path], name: str) -> list[Path]:
+    """The files called `name` that a copy makes or overwrites in the folder `destination` without
+    naming them: a source called `name` (in whatever case) put into the folder."""
+    if not destination.is_dir():
+        return []
+    return list(dict.fromkeys(destination / source.name for source in sources
+                              if source.name.casefold() == name.casefold()))
+
+
 def copied(destination: Path, whole: bool, sources: list[Path]) -> list[Path]:
     """The boundary.txt files a copy makes or overwrites without naming them: a source called
     boundary.txt put into a tier's folder, and the tiers a folder copied whole into the agents'
@@ -103,7 +112,7 @@ def copied(destination: Path, whole: bool, sources: list[Path]) -> list[Path]:
     inside = tier_files.tier_of(destination / tier_files.NAME)
     found: list[Path] = []
     for source in sources:
-        if source.name.casefold() == tier_files.NAME and inside is not None and destination.is_dir():
+        if copied_named(destination, [source], tier_files.NAME) and inside is not None:
             found.append(inside / tier_files.NAME)
         elif whole and source.is_dir() and (brought := tier_files.brought_by(source)):
             found += brought
