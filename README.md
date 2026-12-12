@@ -1624,7 +1624,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   with one line that says so and names no path, and the tool reads none of
   them. It does not answer for the files closed to every session, nor for what
   a conversation record holds. It only answers: it adds no mark and changes
-  nothing.
+  nothing, so a tool that runs it, as a shell command or as a list in Python
+  (`subprocess.run([sys.executable, hook, "may-read", *folders])`), does not
+  write the hook or the folders it asks about; any other command of the hook
+  (`child add`) and a hook changed by hand still count as writing the clone.
 
 - **A session may hand work to a child of its own.** The client that opens a child's
   tab registers it with the guard (`area-guard.py child add --child TAB --parent TAB
