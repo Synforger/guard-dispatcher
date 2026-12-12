@@ -779,12 +779,33 @@ The table of that public text keeps for a week, or until the remote default
 branch of a published repository moves (= words it published since are not in
 the table yet, and an area that took them up would otherwise stop the very
 repository that published them). Past that a scan uses the
-old table as it is, and a process of its own rebuilds it: a commit does not
-wait for text that almost never changes, and until the rebuild is done the
-only cost is that text made public since may still be flagged. A rebuild reads
-only what changed — a file whose size or modification time moved, a published
-file whose content did — and one process rebuilds at a time. An edit of
-`background.txt`, or of a file of areas, is read within the next scan.
+old table as it is, and a process of its own brings it up to date: a commit does not
+wait for text that almost never changes, and until the refresh is done the
+only cost is that text made public since may still be flagged. One process
+refreshes at a time, and a scan that finds the table behind starts none while
+one is starting or running (`background.started` marks the start).
+An edit of `background.txt`, or of a file of areas, is read within the next scan.
+
+A table that is only behind a published repository is extended, not built
+again: the commit each repository was read at is kept beside the table
+(`background.heads`), only the files that changed between it and the head now
+(`git diff`, a repository not seen before is read whole) are read, their prints are
+put into the sorted table, and the same prints are taken out of each area's
+table, which was merged against the table before it. Nothing is walked or
+merged anew, so a merge costs the files it changed, not the hundred thousand the
+table holds. What was published stays public: a sentence once on the remote
+lies in its history, so a file that was removed or rewritten takes nothing out
+of the table until the next full build. The full build, which reads every file
+of every published repository (the ones whose id held are copied from the kept
+prints) and merges the areas' tables anew, comes only when the table is a week
+past its last full build (an extension keeps that time), when `background.txt`
+or a file of areas was edited, and when a head cannot be led on from the one kept
+(a history rewritten, a commit the clone dropped, or no head kept): what the old
+history held may no longer be public. A refresh looks at the heads again when it
+is done, so a merge that came while it ran is caught up with by the same process.
+The heads of the published repositories are read from the refs files of each
+clone (git is asked only for a clone kept another way), so asking whether the
+table is behind costs no process.
 
 A file of a `published` repository whose place in the working tree lies inside
 an area is not public text: it is the area's, wherever the repository was
@@ -793,8 +814,9 @@ folder for each client it works for; were they public, a line of a client's
 document quoted there would leave the client's table, and a copy of that line
 would no longer be caught. An area's table is merged
 against one table of public text, and when that table changes the areas'
-tables are merged anew — by the process that rebuilt it, or within the scan
-that read an edited `background.txt` — so a folder added to the list clears
+tables follow it — less the new prints for an extension, merged anew by the
+process that built the table or within the scan that read an edited
+`background.txt` — so a folder added to the list clears
 what the areas already held of it. Every scan ends by saying how long it took.
 
 Prints are kept per document and reused while a document is unchanged.
