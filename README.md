@@ -334,6 +334,13 @@ the company's notes name the same path. A relative path is read from the folder 
 file it is written in, and from your home folder. A path naming a place outside those
 areas, or one that does not exist, is compared as any other text.
 
+A path that names an existing place of an `_exempt` folder, and of no area inside it (a tier
+declared by a `boundary.txt`, a folder an `areas.txt` line opens), is fine to send anywhere,
+whatever the destination: the notes of an area that copied a text naming that file hold the
+path too, and the file is nobody's document. It is written absolute, from `~` or relative;
+what follows it in a line is still compared, and an identifier shape inside the path is still
+the area's.
+
 #### A boundary declared in a tier
 
 Under a platform root, an agent's folder is a tree of tiers, and a tier that is a boundary can
