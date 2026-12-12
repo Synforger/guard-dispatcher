@@ -1623,6 +1623,27 @@ session_files() {
     done
 }
 
+@test "area-guard: a fresh HOME stays followed past words of a sentence that read like a builtin" {
+    local w='printf x > ~/.claude/projects/-w/s1.jsonl' fake
+    fake='T="$(mktemp -d)"; export HOME="${T}/home"; '
+    bash_in "${H}" "${fake}"'check "session re-read is the cache read" "x" session "${T}"; '"${w}"
+    passed || { echo "${output}"; return 1; }
+}
+
+@test "area-guard: a fresh HOME is not followed past a builtin that builds a name, however it is reached" {
+    local w='printf x > ~/.claude/projects/-w/s1.jsonl' fake c inner
+    fake='T="$(mktemp -d)"; export HOME="${T}/home"; '
+    inner='a=HO; export "${a}ME='"${H}"'"; '"${w}"
+    for c in "${fake}while read \"\$n\"; do :; done < list; ${w}" \
+             "${fake}bash -c '${inner}'" \
+             "${fake}n=HOME builtin read \"\$n\" < saved; ${w}" \
+             "${fake}if true; then printf -v \"\$n\" %s ${H}; fi; ${w}" \
+             "${fake}{ declare \"\${n}=${H}\"; }; ${w}"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+    done
+}
+
 @test "area-guard: the agent does not replace the folder of transcripts either, whole or in part" {
     session_files
     mkdir -p "${H}/fake/-home-tool" "${H}/linked" "${H}/scratch"
