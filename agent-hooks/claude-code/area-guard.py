@@ -142,6 +142,7 @@ import commit_scope  # noqa: E402
 import word_table  # noqa: E402
 import force_push  # noqa: E402
 import guard_places  # noqa: E402
+import ide_attachments  # noqa: E402
 import local_doors  # noqa: E402
 import monitor_calls  # noqa: E402
 import narrowed_after  # noqa: E402
@@ -3963,6 +3964,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                 found.append((repo, ["--dest", url]))
                 if form := push_options.forces(rest):
                     forcing.append((repo, url, form, push_options.forced_branches(rest)))
+                if deleted := push_options.deletes(rest):
+                    forcing.append((repo, url, *deleted))
         elif name == "gh":
             rest = [a for a in args if not a.startswith("-")]
             if rest[:1] == ["api"]:   # GET by default; it sends only with a body or a method
@@ -5144,18 +5147,18 @@ def forced_push_needs_order(url: str) -> bool:
 
 
 def forced_push_refusal(args: dict, cwd: str) -> str | None:
-    """Why a command's forced push does not pass, or None. A push that forces its refs (push_options) to a
-    repository marked `order` is the operator's own to make by hand when it may rewrite a default branch
-    of that repository (force_push.touches_default): no tab, the guard's tab included, rewrites one. A
-    forced push of any other branch passes. The hook of git (pre-push, force_push.py) holds what the
-    command line did not show."""
+    """Why a command's forced push or deletion does not pass, or None. A push that forces its refs or deletes
+    a branch (push_options) to a repository marked `order` is the operator's own to make by hand when it may
+    rewrite or delete a default branch of that repository (force_push.touches_default): no tab, the guard's
+    tab included, does. A forced push or a deletion of any other branch passes. The hook of git (pre-push,
+    force_push.py) holds what the command line did not show."""
     held = [(url, form) for repo, url, form, branches in send_places(args.get("command", ""), cwd)[3]
             if forced_push_needs_order(url) and force_push.touches_default(branches, repo)]
     if not held:
         return None
     named = ", ".join(f"{form} to {url}" for url, form in held)
-    return (f"area-guard: an agent does not push with {named}: it may rewrite a default branch (`main`, `master`, "
-            f"`develop`, the branch the remote's HEAD names) of a repository whose history is held "
+    return (f"area-guard: an agent does not push with {named}: it may rewrite or delete a default branch "
+            f"(`main`, `master`, `develop`, the branch the remote's HEAD names) of a repository whose history is held "
             f"(`order` on its repo: line in destinations.txt): {OPERATORS_OWN}")
 
 
@@ -5410,7 +5413,13 @@ def main() -> int:
         areas, mending = [], True   # judged as a change of the settings, with the session's marks
     if areas:
         mark_passed_reads(session, areas)
-    tool, args = monitor_calls.as_shell(tool, args)
+        ide_attachments.mark(event.get("transcript_path"), session, lambda file: areas_of_read(
+            {"tool_name": "Read", "tool_input": {"file_path": file}, "cwd": cwd}, areas),
+            {name for name, _ in areas} - {EXEMPT, NO_AREA})
+    if why := ide_attachments.refusal(tool, args):
+        deny(why)
+        return 0
+    tool, args = monitor_calls.as_shell(*ide_attachments.as_read(tool, args))
     if tool == "Bash":
         calls.judging(args.get("command", ""), cwd)
     tab = os.environ.get("PWA_SID")
