@@ -375,6 +375,37 @@ PY
     [[ "$output" == *"broken.aar"*"NOT scanned"* ]]
 }
 
+@test "anon-scan: a word inside a file named .zip, .tar, .npy or .bin is found, and a form that keeps no text is passed by its name" {
+    mk_repo other
+    python3 - "$(pwd)" "${SENTINEL}" <<'PY'
+import io, sys, tarfile, zipfile
+folder, word = sys.argv[1], sys.argv[2]
+text = f"config: {word}\n".encode()
+with zipfile.ZipFile(f"{folder}/notes.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+    archive.writestr("notes.txt", text)
+with tarfile.open(f"{folder}/notes.tar", "w") as archive:
+    member = tarfile.TarInfo("notes.txt")
+    member.size = len(text)
+    archive.addfile(member, io.BytesIO(text))
+for name in ("array.npy", "blob.bin"):
+    with open(f"{folder}/{name}", "wb") as out:
+        out.write(b"\x93NUMPY\x01\x00\0\0" + text + b"\0\0")
+# a form that keeps no text as it is, and a file a build made: the same letters in them are no word written
+for name in ("image.png", "photo.jpg", "photo.jpeg", "anim.gif", "stream.gz", "lib.so", "lib.dylib", "lib.dll", "tool.exe", "paper.pdf"):
+    with open(f"{folder}/{name}", "wb") as out:
+        out.write(b"\0\1\2" + text + b"\0\0")
+PY
+    for name in notes.zip notes.tar array.npy blob.bin; do
+        ANON_SCAN_PATHS="$(pwd)/${name}" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+        [ "$status" -ne 0 ] || { echo "not found in ${name}: ${output}"; return 1; }
+        [[ "$output" == *"${name}"* ]]
+    done
+    for name in image.png photo.jpg photo.jpeg anim.gif stream.gz lib.so lib.dylib lib.dll tool.exe paper.pdf; do
+        ANON_SCAN_PATHS="$(pwd)/${name}" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+        [ "$status" -eq 0 ] || { echo "not passed: ${name}: ${output}"; return 1; }
+    done
+}
+
 @test "anon-scan: every file of one run is read on its own, line by line" {
     mk_repo other
     printf 'one\ntwo\n' > a.txt

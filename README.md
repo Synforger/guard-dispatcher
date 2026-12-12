@@ -1316,7 +1316,20 @@ step earlier, before each tool call, from the same `areas.txt`:
   one area's folders has the places of each walked for up to two seconds of their own, so that one
   large folder does not leave the next unwalked, and each walk after the first adds the time it takes
   to the four seconds (a call into three areas: eight seconds at most). The agents' own folders are
-  not walked. A call that wrote more files than the scan holds in that time is told how many files
+  not walked. A binary file of 8 MiB or more whose first bytes name a form that keeps no text in it as
+  it is (a video: MP4 and the like, Matroska and WebM, AVI; a sound: WAVE, MP3 with a tag, FLAC; an
+  image: PNG, JPEG, GIF, WebP, TIFF; a compressed stream: gzip, xz, Zstandard, bzip2; also a NumPy
+  array whose dtype, read from the header at its start, is a number (`f`, `i`, `u`, `b`, `c`); the
+  table is `UNREADABLE_FORMS` in `area_after.py`) is left out before anything is counted: the scan
+  reads a binary file at some 13 MB/s, so a few hundred megabytes used the whole look and left the
+  files of text the same call wrote unlooked at. A big binary file of any other form (a tar archive, a
+  SQLite database, a zip, a PDF, a pickle, an HDF5 file, a NumPy array of strings or objects: the text
+  put in one stays in it) is held to the list, but after the files of text and the small files of the
+  call, and alone in its scan, so that those are looked at first; if time runs out before it, it is
+  counted in the notice that the look was cut off. A text file is held to the list at any size (one
+  that starts with the letters of a header is not of its form), and a binary file below 8 MiB is read
+  by the runs of text inside it, as before.
+  A call that wrote more files than the scan holds in that time is told how many files
   were looked at, how many of the files that changed were held to the list, where the rest is, and
   that the rest were not looked at, rather than that it was clean. Where nothing found in what was
   looked at holds a word of the list, this is a note beside the call's result (`additionalContext`),
@@ -2393,6 +2406,14 @@ contract:
   match the word list (`pre-commit`, `commit-msg`). The scan reads the
   staged blobs, not the working tree — cleaning a file after staging it
   does not unblock the leak. Pinned in `tests/git-hooks/hooks.bats`.
+- **A file is read by what is in it**, and passed by its name only where no
+  text of the agent's can be in it: an image (`.png`, `.jpg`, `.jpeg`, `.gif`),
+  a compressed stream (`.gz`), a file a build made (`.so`, `.dylib`, `.dll`,
+  `.exe`) and a `.pdf` (its body is a compressed stream; a document is read
+  with `pdftotext` by the corpus scan). A `.zip`, a `.tar`, a `.npy` and a `.bin`
+  keep the text put in them as it is, so they are read: a zip member by member,
+  a file with a NUL in its first 8,000 bytes by the runs of text in it. Pinned
+  in `tests/scanners/words/scanners.bats`.
 - **No push publishes** matching content: every outgoing commit is
   deep-scanned — all blobs (full diffs), the message, and the
   author/committer name+email — and the pushed branch or tag name is

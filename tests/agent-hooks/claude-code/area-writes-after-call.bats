@@ -751,3 +751,149 @@ SH
         [[ "${output}" == *"${H}/org/team/"* ]]
     done
 }
+
+# media_files <folder> <binary mebibytes> <text mebibytes> [form] [inside] — set `command` to code that writes
+# into the folder a text file with a word of the list (the notes, `notes.txt`, written first, and left out
+# when `inside` is 1), a text file of the given size that holds none (`log.txt`, left out when 0) and then a
+# binary file of the given size, in this form:
+#   `video`   an MP4 header, then random bytes: a form whose text cannot be read (`clip.mp4`)
+#   `raw`     random bytes with no known header (`clip.dat`)
+#   `tar`     a tar archive of one random file (`clip.tar.part`)
+#   `sqlite`  a database of one random blob (`clip.db`)
+#   `npy_num` a NumPy array of 8-byte floats, whose bytes are numbers (`clip.npy.part`)
+#   `npy_str` a NumPy array of one byte string, which keeps its text as it is (`clip.npy.part`)
+#   `hdf5`    the signature of an HDF5 file and random bytes (`clip.h5`)
+# The scan passes a file named `*.tar` or `*.npy` by its name without reading it, so those two are named
+# otherwise: it is the form that is tried here. With `inside` 1 the notes are put inside the archive, the
+# database, the array of strings or the HDF5 file, as a file, a row or the end of the bytes. Random bytes do
+# not shrink: the scan of them is as slow as it gets, and a file of zeros would be read in a fraction of the
+# time. The folder is under the test's own folder, which bats removes.
+media_files() {
+    cat > "${TOOL}/media.py" <<'PY'
+import io
+import os
+import sqlite3
+import struct
+import sys
+import tarfile
+from pathlib import Path
+
+
+def npy(path, descr, shape, data):
+    header = f"{{'descr': '{descr}', 'fortran_order': False, 'shape': {shape}, }}".encode()
+    header += b" " * (-(10 + len(header) + 1) % 64) + b"\n"
+    path.write_bytes(b"\x93NUMPY\x01\x00" + struct.pack("<H", len(header)) + header + data)
+
+
+root = Path(sys.argv[1])
+size, text_size, form, inside = int(sys.argv[2]) << 20, int(sys.argv[3]), sys.argv[4], sys.argv[5] == "1"
+root.mkdir(parents=True, exist_ok=True)
+notes = Path("notes-dirty.txt").read_text()
+if not inside:
+    (root / "notes.txt").write_text(notes)
+if text_size:
+    (root / "log.txt").write_text("a clean line of text\n" * (text_size * 52429))
+if form == "video":
+    (root / "clip.mp4").write_bytes(b"\0\0\0\x18ftypmp42" + os.urandom(size))
+elif form == "raw":
+    (root / "clip.dat").write_bytes(os.urandom(size))
+elif form == "tar":
+    with tarfile.open(root / "clip.tar.part", "w") as archive:
+        for name, data in (("clip.bin", os.urandom(size)), *((("notes.txt", notes.encode()),) if inside else ())):
+            member = tarfile.TarInfo(name)
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+elif form == "npy_num":
+    npy(root / "clip.npy.part", "<f8", f"({size // 8},)", os.urandom(size))
+elif form == "npy_str":
+    data = os.urandom(size) + (notes.encode() if inside else b"")
+    npy(root / "clip.npy.part", f"|S{len(data)}", "(1,)", data)
+elif form == "hdf5":
+    (root / "clip.h5").write_bytes(b"\x89HDF\r\n\x1a\n" + os.urandom(size) + (notes.encode() if inside else b""))
+elif form == "sqlite":
+    base = sqlite3.connect(root / "clip.db")
+    base.execute("create table t (v)")
+    base.execute("insert into t values (?)", (os.urandom(size),))
+    if inside:
+        base.execute("insert into t values (?)", (notes,))
+    base.commit()
+    base.close()
+PY
+    command="python3 media.py $1 $2 $3 ${4:-video} ${5:-0}"
+}
+
+@test "after-call: a binary file of a form whose text cannot be read, 8 MiB or more, is left out, so the text file the same call wrote is held to the list in time and the look is not cut off" {
+    local n=0 form
+    for form in video npy_num; do
+        n=$((n + 1))
+        media_files "${H}/org/team/${form}" 48 0 "${form}"
+        before "${command}" "toolu_${n}"
+        ran "${command}"
+        GUARD_AREA_CHECK_LIMIT_S=1 after "toolu_${n}"
+        reported || { echo "not reported: ${form}: ${output}"; return 1; }
+        [[ "${output}" == *"${H}/org/team/${form}/notes.txt"* ]]
+        [[ "${output}" != *"clip."* ]]
+        [[ "${output}" != *"cut off"* ]]
+        [[ "${output}" != *"${SENTINEL}"* ]]
+    done
+}
+
+@test "after-call: a call that writes such a file and nothing else holding a word passes without a note that the look was cut off" {
+    media_files "${H}/org/team/media" 48 0
+    command="${command} && printf 'notes: nothing to hide\n' > ${H}/org/team/media/notes.txt"
+    before "${command}"
+    ran "${command}"
+    GUARD_AREA_CHECK_LIMIT_S=1 after
+    passed
+}
+
+@test "after-call: a large file of text is still held to the list, and so is a small binary file with a run of text in it" {
+    media_files "${H}/org/team/media" 0 8
+    # a text file that starts with the letters of a header (`ID3`, `BZh`) is not of that form
+    command="${command} && rm ${H}/org/team/media/notes.txt && cat ${TOOL}/notes-dirty.txt >> ${H}/org/team/media/log.txt"
+    command="${command} && { printf 'ID3\\n'; cat ${H}/org/team/media/log.txt; } > ${H}/org/team/media/tagged.txt && rm ${H}/org/team/media/log.txt"
+    before "${command}"
+    ran "${command}"
+    # 8 MiB of text takes the scan some three seconds: the limit is set well above it
+    GUARD_AREA_CHECK_LIMIT_S=60 after
+    reported
+    [[ "${output}" == *"${H}/org/team/media/tagged.txt"* ]]
+    # a binary file below the limit is read by the runs of text in it, as before
+    media_files "${H}/org/team/small" 0 0
+    command="${command} && rm ${H}/org/team/small/notes.txt && { head -c 1048576 /dev/urandom; printf '\\0'; cat ${TOOL}/notes-dirty.txt; } > ${H}/org/team/small/clip.mp4"
+    before "${command}" toolu_2
+    ran "${command}"
+    after toolu_2
+    reported
+    [[ "${output}" == *"${H}/org/team/small/clip.mp4"* ]]
+}
+
+@test "after-call: a tar archive, a database, an array of strings and an HDF5 file of 8 MiB or more, which keep their text as it is, are held to the list" {
+    local n=0 form
+    for form in tar sqlite npy_str hdf5; do
+        n=$((n + 1))
+        media_files "${H}/org/team/${form}" 9 0 "${form}" 1
+        before "${command}" "toolu_${n}"
+        ran "${command}"
+        after "toolu_${n}"
+        reported || { echo "not reported: ${form}: ${output}"; return 1; }
+        [[ "${output}" == *"${H}/org/team/${form}/clip."* ]]
+        [[ "${output}" != *"${SENTINEL}"* ]]
+    done
+}
+
+@test "after-call: a large binary file of no known form is held to the list after the text files of the same call, which are looked at first" {
+    local n=0 form
+    for form in tar raw hdf5 npy_str; do
+        n=$((n + 1))
+        media_files "${H}/org/team/${form}" 48 0 "${form}" 0
+        before "${command}" "toolu_${n}"
+        ran "${command}"
+        GUARD_AREA_CHECK_LIMIT_S=1 after "toolu_${n}"
+        reported || { echo "not reported: ${form}: ${output}"; return 1; }
+        [[ "${output}" == *"${H}/org/team/${form}/notes.txt"* ]]
+        # the file written last, which a scan takes first, was not reached in the time: it is told as not looked at
+        [[ "${output}" == *"cut off"* ]]
+        [[ "${output}" =~ of\ the\ 2\ files\ that\ changed\ there\ 1\ were\ held ]]
+    done
+}
