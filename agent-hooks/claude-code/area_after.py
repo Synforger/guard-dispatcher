@@ -29,6 +29,11 @@ seen by the next call that looks at the same place.
 A file in an agent's own folder (`<platform root>/agents/`) is the agent's notes and is not held to
 the list, as before a write: those folders are not walked. Each change of a file is judged once per
 area (area_marks).
+
+A binary file of BIG_BINARY_BYTES or more (a video, an array, a model: a NUL in its first
+BINARY_PROBE_BYTES) is left out before anything is counted or scanned: reading it took the whole look,
+and the files of text the same call wrote were left unlooked at. A file of text is held to the list at
+any size, and a smaller binary file is read by the runs of text inside it.
 """
 
 from __future__ import annotations
@@ -64,6 +69,15 @@ SHOWN_FILES = 8
 # stop). The variables shorten them for the tests.
 WALK_LIMIT_S = float(os.environ.get("GUARD_AREA_WALK_LIMIT_S", "2"))
 CHECK_LIMIT_S = float(os.environ.get("GUARD_AREA_CHECK_LIMIT_S", "4"))
+# A file this large or larger whose first BINARY_PROBE_BYTES hold a NUL (git's own test of a binary file,
+# the one scanners/words/_internal/scan_files.pl makes) is a video, an array or a model: it is not held to
+# the list, and the files that stay are. The scan reads a binary file at some 13 MB/s (64 MB of random
+# bytes took 4.9 s on a machine at a load of 25 on 8 cores), so a call that writes a few hundred
+# megabytes used the whole look on one file and left the files of text after it unlooked at. 8 MiB is
+# 0.6 s of that, under a sixth of the look, so a binary file below it is read as before (a path or a name
+# a build wrote into it is a run of text in it); a text file is read at any size.
+BIG_BINARY_BYTES = 8 << 20
+BINARY_PROBE_BYTES = 8000
 
 
 def reasons(event: dict, session: str, began: Callable[[], float]) -> tuple[list[str], list[str]]:
@@ -109,6 +123,13 @@ def _judged(session: str, mark: AreaMark, changed: list[tuple[Path, int]], walke
     # its walk found it, and stays carried when it did not.
     mine = {path: changed_ns for path, changed_ns in changed
             if _in_places(path, mark) and path not in unchanged and not judged_before(mark.area, path, changed_ns)}
+    # A large binary file is not held to the list: it counts as judged (each change once) and is in
+    # none of the numbers of a cut-off notice.
+    for path, changed_ns in {**carried, **mine}.items():
+        if _is_big_binary(path):
+            remember(mark.area, path, changed_ns)
+            mine.pop(path, None)
+            carried.pop(path, None)
     counts, unread, left = _scan(mark, _in_order(mark, mine, carried), deadline) if mine or carried else ({}, set(), set())
     every = {**carried, **mine}
     for path, changed_ns in every.items():
@@ -137,6 +158,18 @@ def _judged(session: str, mark: AreaMark, changed: list[tuple[Path, int]], walke
         remember_cut_off(session, mark)
         cut = _cut_off_notice(mark, name, walked=walked, seen_count=seen_count, found_count=len(mine), left=[])
     return found, cut
+
+
+def _is_big_binary(path: Path) -> bool:
+    """Whether the file is BIG_BINARY_BYTES or more and holds a NUL in its first BINARY_PROBE_BYTES. A
+    file that cannot be read is not: the scan says so of it."""
+    try:
+        if path.stat().st_size < BIG_BINARY_BYTES:
+            return False
+        with path.open("rb") as opened:
+            return b"\0" in opened.read(BINARY_PROBE_BYTES)
+    except OSError:
+        return False
 
 
 def _carried(session: str, mark: AreaMark, agents: Path | None) -> tuple[dict[Path, int], set[Path]]:

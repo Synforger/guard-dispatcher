@@ -751,3 +751,67 @@ SH
         [[ "${output}" == *"${H}/org/team/"* ]]
     done
 }
+
+# media_files <folder> <binary mebibytes> <text mebibytes> — set `command` to code that writes into the folder
+# a text file with a word of the list (the notes, `notes.txt`, which is written first), a text file of the
+# given size that holds none (`log.txt`, left out when 0) and then a binary file of random bytes of the given
+# size (`clip.mp4`, left out when 0). Random bytes do not shrink: the scan of them is as slow as it gets, and
+# a file of zeros would be read in a fraction of the time. The folder is under the test's own folder, which
+# bats removes.
+media_files() {
+    cat > "${TOOL}/media.py" <<'PY'
+import os
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+root.mkdir(parents=True, exist_ok=True)
+(root / "notes.txt").write_text(Path("notes-dirty.txt").read_text())
+if int(sys.argv[3]):
+    (root / "log.txt").write_text("a clean line of text\n" * (int(sys.argv[3]) * 52429))
+if int(sys.argv[2]):
+    with open(root / "clip.mp4", "wb") as clip:
+        for _ in range(int(sys.argv[2])):
+            clip.write(os.urandom(1 << 20))
+PY
+    command="python3 media.py $1 $2 $3"
+}
+
+@test "after-call: a large binary file is left out, so the text file the same call wrote is held to the list in time and the look is not cut off" {
+    media_files "${H}/org/team/media" 48 0
+    before "${command}"
+    ran "${command}"
+    GUARD_AREA_CHECK_LIMIT_S=1 after
+    reported
+    [[ "${output}" == *"${H}/org/team/media/notes.txt"* ]]
+    [[ "${output}" != *"clip.mp4"* ]]
+    [[ "${output}" != *"cut off"* ]]
+    [[ "${output}" != *"${SENTINEL}"* ]]
+}
+
+@test "after-call: a call that writes a large binary file and nothing else holding a word passes without a note that the look was cut off" {
+    media_files "${H}/org/team/media" 48 0
+    command="python3 media.py ${H}/org/team/media 48 0 && printf 'notes: nothing to hide\n' > ${H}/org/team/media/notes.txt"
+    before "${command}"
+    ran "${command}"
+    GUARD_AREA_CHECK_LIMIT_S=1 after
+    passed
+}
+
+@test "after-call: a large file of text is still held to the list, and so is a small binary file with a run of text in it" {
+    media_files "${H}/org/team/media" 0 9
+    command="python3 media.py ${H}/org/team/media 0 9 && rm ${H}/org/team/media/notes.txt && cat ${TOOL}/notes-dirty.txt >> ${H}/org/team/media/log.txt"
+    before "${command}"
+    ran "${command}"
+    after
+    reported
+    [[ "${output}" == *"${H}/org/team/media/log.txt"* ]]
+    # a binary file below the limit is read by the runs of text in it, as before
+    media_files "${H}/org/team/small" 0 0
+    command="python3 media.py ${H}/org/team/small 0 0 && rm ${H}/org/team/small/notes.txt && { head -c 1048576 /dev/urandom; printf '\\0'; cat ${TOOL}/notes-dirty.txt; } > ${H}/org/team/small/clip.mp4"
+    before "${command}" toolu_2
+    ran "${command}"
+    after toolu_2
+    reported
+    [[ "${output}" == *"${H}/org/team/small/clip.mp4"* ]]
+}

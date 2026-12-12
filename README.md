@@ -1300,7 +1300,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   one area's folders has the places of each walked for up to two seconds of their own, so that one
   large folder does not leave the next unwalked, and each walk after the first adds the time it takes
   to the four seconds (a call into three areas: eight seconds at most). The agents' own folders are
-  not walked. A call that wrote more files than the scan holds in that time is told how many files
+  not walked. A binary file of 8 MiB or more (a NUL in its first 8,000 bytes, git's own test: a video,
+  an array, a model) is left out before anything is counted: the scan reads one at some 13 MB/s, so a
+  few hundred megabytes used the whole look and left the files of text the same call wrote unlooked at.
+  A text file is held to the list at any size, and a binary file below 8 MiB is read by the runs of text
+  inside it, as before. A call that wrote more files than the scan holds in that time is told how many files
   were looked at, how many of the files that changed were held to the list, where the rest is, and
   that the rest were not looked at, rather than that it was clean. Where nothing found in what was
   looked at holds a word of the list, this is a note beside the call's result (`additionalContext`),
