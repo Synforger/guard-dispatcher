@@ -8,9 +8,7 @@ remote = true
 [[walks]]
 operand = "all_but_last"
 recursive_when = "copy"
-options_with_value = [
-  "--exclude", "--files-from", "--include", "--rsh", "-C", "-T", "-e", "-f", "-x",
-]
+options_with_value = ["-D", "-F", "-J", "-P", "-S", "-X", "-c", "-i", "-l", "-o"]
 
 [[sends]]
 short_options_with_value = "FJPScilo"

@@ -453,6 +453,117 @@ pty.spawn(["git", "push", "--no-verify"])'; do
     bash_in "${PERSONAL}" "git commit -m x"; passed
 }
 
+# Areas are compared without case on every file system, so these run where ORG and org are two folders
+# too (Linux, which CI runs on). What only a file system that takes either case can show is asked
+# there alone: a relative name counts, and a repository is found, only where the spelling opens one.
+folds_case() { [ -d "${H}/ORG" ]; }
+
+@test "area-guard: a read of an area written in another case is a read inside that area" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    agent Read file_path "${H}/Org/repos/internal/notes.md"; denied
+    [[ "${output}" == *"this call reads inside company"* ]]
+    agent Grep path "${H}/ORG/Repos"; denied
+    bash_in "${H}" "cat ${H}/Org/repos/internal/notes.md"; denied
+    bash_in "${H}/ORG" "ls"; denied
+    # the client's own folders in another case: the client, not only the company around it
+    agent Read file_path "${H}/org/Clients/ACME/received/memo.md"; denied
+    [[ "${output}" == *"this call reads inside client"* ]]
+    if folds_case; then
+        bash_in "${H}" "cat Org/Repos/Internal/NOTES.md"; denied
+    fi
+}
+
+@test "area-guard: a decomposed spelling of an area's folder, in either case, is read as inside it" {
+    mkdir -p "${H}/org/clients/ガイド"
+    printf 'guide value 7.25\n' > "${H}/org/clients/ガイド/memo.md"
+    printf 'guide ~/org/clients/ガイド\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    local typed
+    typed="$(python3 -c 'import sys, unicodedata; print(unicodedata.normalize("NFD", sys.argv[1]))' "ガイド/memo.md")"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    local path
+    for path in "${H}/org/clients/${typed}" "${H}/ORG/Clients/${typed}"; do
+        agent Read file_path "${path}"; denied
+        [[ "${output}" == *"guide"* ]]
+        bash_in "${H}" "cat ${path}"; denied
+        [[ "${output}" == *"guide"* ]]
+    done
+}
+
+@test "area-guard: a marked session's write written in another case is judged where it lands" {
+    mkdir -p "${H}/org/clients/beta"
+    printf 'beta ~/org/clients/beta\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    read_case
+    write_to "${H}/ORG/Clients/Beta/note.md"; denied
+    bash_in "${H}" "echo x > ${H}/Org/clients/BETA/note.md"; denied
+    # and its own area in another case is still its own
+    write_to "${H}/Org/Clients/Acme/received/note.md"; passed
+    if folds_case; then
+        write_to "${H}/ORG/Repos/internal/a.py"; denied
+    fi
+}
+
+@test "area-guard: the private-document scan finds a place's areas in another case too" {
+    printf 'a line to send\n' > "${BATS_TEST_TMPDIR}/sent.txt"
+    local scan="${GUARD_ROOT}/scanners/corpus/corpus-scan.py"
+    run python3 "${scan}" --checked --text "${BATS_TEST_TMPDIR}/sent.txt" --repo "${CASE}"
+    [ "${status}" -eq 0 ]
+    local inside="${output}"
+    run python3 "${scan}" --checked --text "${BATS_TEST_TMPDIR}/sent.txt" --repo "${PERSONAL}"
+    [ "${status}" -eq 0 ]
+    [ "${output}" != "${inside}" ]
+    run python3 "${scan}" --checked --text "${BATS_TEST_TMPDIR}/sent.txt" --repo "${H}/ORG/Clients/ACME"
+    [ "${status}" -eq 0 ]
+    [ "${output}" = "${inside}" ] || { echo "checked against '${output}', not '${inside}'"; return 1; }
+}
+
+@test "area-guard: a line that takes places out of the areas takes out only what is spelled as it is" {
+    printf '_exempt ~/org/scratch\n_outside ~/org/own\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    agent Read file_path "${H}/org/scratch/a.md"; passed
+    agent Read file_path "${H}/org/own/a.md"; passed
+    local path
+    for path in "${H}/org/Scratch/a.md" "${H}/org/OWN/a.md"; do
+        agent Read file_path "${path}"
+        denied || { echo "taken out: ${path}"; return 1; }
+        [[ "${output}" == *"this call reads inside company"* ]]
+    done
+}
+
+@test "area-guard: a public repository in a folder spelled in another case than the area's line is asked about" {
+    mkdir -p "${H}/ORG/tool"
+    git init -q "${H}/ORG/tool"
+    origin "${H}/ORG/tool" me/public-tool
+    agent Read file_path "${COMPANY_REPO}/notes.md"; passed
+    write_to "${H}/ORG/tool/a.py"; denied
+}
+
+@test "area-guard: the walk of an area's documents leaves a nested area out in another case too" {
+    run python3 - "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" "${H}/org" <<'PY'
+import importlib.util, sys
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("corpus_scan", sys.argv[1])
+corpus = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(corpus)
+org = Path(sys.argv[2])
+areas = {"company": [org], "client": [org / "Clients" / "ACME"]}
+walked = {}
+list(corpus.documents([org], corpus.inner_roots(areas, "company"), [], corpus.Repos(), walked))
+print(*sorted(str(Path(folder).relative_to(org)) for folder in walked), sep="\n")
+PY
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"clients"* ]]
+    [[ "${output}" != *"clients/acme"* ]]
+}
+
+@test "area-guard: a hard-linked file is judged by the name it is read by" {
+    ln "${COMPANY_REPO}/notes.md" "${PERSONAL}/other-name.md"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    agent Read file_path "${PERSONAL}/other-name.md"; passed
+    agent Read file_path "${COMPANY_REPO}/notes.md"; denied
+    [[ "${output}" == *"this call reads inside company"* ]]
+}
+
 @test "area-guard: a folder whose name is stored decomposed is inside the area its line names composed" {
     # Finder and downloads store `ガ` as `カ` and a combining mark (NFD); a line is typed composed (NFC).
     local stored
@@ -1865,6 +1976,14 @@ write_text() {
     bash_in "${H}" "cat ${H}/org/clients/beta/memo.md"; denied
 }
 
+@test "area-guard: a work folder spelled in another case than the area's line does not read inside the area" {
+    export GUARD_WORK_FOLDER="${H}/ORG/Clients/ACME"
+    agent Read file_path "${CASE}/received/memo.md"; denied
+    [[ "${output}" == *"this call reads inside client"* ]]
+    export GUARD_WORK_FOLDER="${CASE}"
+    agent Read file_path "${CASE}/received/memo.md" "${H}" s2; passed
+}
+
 @test "area-guard: a session working outside every area reads inside none, and a refused read leaves no mark" {
     export GUARD_WORK_FOLDER="${PERSONAL}"
     agent Read file_path "${CASE}/received/memo.md"; denied
@@ -1928,6 +2047,98 @@ write_text() {
     bash_in "${H}" $'grep -rn someword \\\n  '"${PERSONAL}"; passed
 }
 
+# A move that opens nothing and keeps what it moves in the same areas only writes the paths down.
+unmarked() { [ ! -e "${AREA_GUARD_STATE}/s1.json" ] || [ "$(jq -c .areas "${AREA_GUARD_STATE}/s1.json")" = '[]' ]; }
+
+@test "area-guard: an mv within the same areas reads nothing, from a session that may not read there" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    mkdir -p "${H}/org/tiers" "${CASE}/archive"
+    local command
+    for command in "mv ${COMPANY_REPO} ${H}/org/repos/renamed" \
+        "mv -f -v ~/org/repos/internal ~/org/internal" \
+        "mv -nv org/repos/internal org/internal" \
+        "mv ${CASE}/received ${CASE}/archive/received" \
+        "mv ${NOTES} ${H}/notes/renamed"; do
+        bash_in "${H}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+    unmarked
+}
+
+@test "area-guard: an mv into a folder that is there is judged by where each source lands" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    mkdir -p "${H}/org/tiers" "${H}/org/docs" "${H}/org/other/acme"
+    bash_in "${H}" "mv ${COMPANY_REPO} ${H}/org/tiers"; passed
+    bash_in "${H}" "mv ${COMPANY_REPO} ${H}/org/docs ${H}/org/tiers/"; passed
+    unmarked
+    # org/clients is the company's, but what lands there as acme is the client's
+    bash_in "${H}" "mv ${H}/org/other/acme ${H}/org/clients"; denied
+    [[ "${output}" == *"this call reads inside"* ]]
+}
+
+@test "area-guard: an mv from one area to another, into one or out of one is still refused" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    mkdir -p "${PERSONAL}/stuff"
+    local command
+    for command in "mv ${CASE}/received ${H}/org/received" \
+        "mv ${COMPANY_REPO} ${CASE}/internal" \
+        "mv ${COMPANY_REPO} ${PERSONAL}/internal" \
+        "mv ${PERSONAL}/stuff ${H}/org/stuff" \
+        "mv ${COMPANY_REPO} ${NOTES}/internal" \
+        "mv ${COMPANY_REPO} ${H}/org/docs ${CASE}"; do
+        bash_in "${H}" "${command}"
+        denied || { echo "passed: ${command}"; return 1; }
+    done
+}
+
+@test "area-guard: an mv that carries an area's folder along passes only where that area goes with it" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    # the client's folder lies under org/clients: moved as is, it would count as the company's alone
+    bash_in "${H}" "mv ${H}/org/clients ${H}/org/customers"; denied
+    [[ "${output}" == *"this call reads inside"* ]]
+    printf 'client ~/org/customers/acme\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    bash_in "${H}" "mv ${H}/org/clients ${H}/org/customers"; passed
+    unmarked
+}
+
+@test "area-guard: an mv that is not alone and literal reads what it names" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    ln -s "${H}/org/repos" "${H}/org/repos-link"
+    local from="${H}/org/repos/internal" to="${H}/org/renamed" command
+    for command in "mv ${from} ${to} && cat ${COMPANY_REPO}/notes.md" \
+        "mv ${from} ${to}; ls" \
+        "mv ${from} ${to} > /tmp/moved.txt" \
+        "mv ${from}/* ${H}/org/repos" \
+        "mv ${H}/org/repos/{internal,renamed}" \
+        "D=${to}; mv ${from} \$D" \
+        "mv ${from} \$(echo ${to})" \
+        "mv --backup=numbered ${from} ${to}" \
+        "mv ${from} -v ${to}" \
+        "mv ${from} ${to} # ${H}/org/x" \
+        "mv ~/org/repos/internal '~/org/renamed'" \
+        "mv ~/org/repos/internal ~\"\"/org/renamed" \
+        "mv ${H}/org/repos-link ${to}" \
+        "mv ${H}/org/Repos/internal ${to}" \
+        "cp ${COMPANY_REPO}/notes.md ${H}/org/copy.md"; do
+        bash_in "${H}" "${command}"
+        denied || { echo "passed: ${command}"; return 1; }
+    done
+}
+
+@test "area-guard: the folder an mv runs in is read as ever" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    bash_in "${H}/org" "mv repos/internal renamed"; denied
+    [[ "${output}" == *"this call reads inside company"* ]]
+}
+
+@test "area-guard: an mv of a folder that holds a closed file is refused" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    printf '%s/key.txt\n' "${COMPANY_REPO}" > "${GUARD_CONFIG_DIR}/closed.txt"
+    printf 'k\n' > "${COMPANY_REPO}/key.txt"
+    bash_in "${H}" "mv ${COMPANY_REPO} ${H}/org/renamed"; denied
+    [[ "${output}" == *"closed to every session"* ]]
+}
+
 @test "area-guard: the areas a work folder's guard-reads.txt names are read too" {
     export GUARD_WORK_FOLDER="${PERSONAL}"
     printf 'client   # the client this tool is built for\n' > "${PERSONAL}/guard-reads.txt"
@@ -1956,6 +2167,32 @@ write_text() {
     bash_in "${PERSONAL}" "echo company >> guard-reads.txt"; denied
     # another folder's is another session's to keep
     write_to "${CASE}/guard-reads.txt"; passed
+}
+
+@test "area-guard: a session does not put a guard-reads.txt into the folder it works in by a copy, a move or a git mv" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    mkdir -p "${PERSONAL}/other"
+    printf 'company\n' > "${PERSONAL}/other/guard-reads.txt"
+    printf 'company\n' > "${PERSONAL}/notes.txt"
+    git -C "${PERSONAL}" init -q 2>/dev/null || true
+    local left=()
+    for command in \
+        "cp other/guard-reads.txt ." \
+        "cp other/guard-reads.txt ${PERSONAL}/" \
+        "cp other/Guard-Reads.txt ." \
+        "mv other/guard-reads.txt ." \
+        "ln -s other/guard-reads.txt ." \
+        "cp notes.txt guard-reads.txt" \
+        "mv notes.txt guard-reads.txt" \
+        "git mv notes.txt guard-reads.txt" \
+        "git mv notes.txt GUARD-reads.txt"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied || left+=("${command}")
+    done
+    [ "${#left[@]}" -eq 0 ] || { printf 'passed: %s\n' "${left[@]}"; return 1; }
+    # a copy of another file into the folder, and a guard-reads.txt copied elsewhere, are as ever
+    bash_in "${PERSONAL}" "cp notes.txt copy.txt"; passed
+    bash_in "${PERSONAL}" "cp other/guard-reads.txt other/second.txt"; passed
 }
 
 @test "area-guard: with no work folder named, a read marks the session as before" {
@@ -2185,10 +2422,17 @@ area_words() {
     denied
 }
 
-@test "area-guard: a path into an agent's folder that a command only reads or runs does not write the agent's name" {
+# A call of the hook costs about 0.6 s at load 22 and 1.0 s at load 26 (8 cores) here, because the hook reads each
+# script the command runs as code. The test limit is 17 s, so one test makes at most 5 calls (5 x 1.0 s = 5 s,
+# a factor of 3 under the limit); the six tests below were one test of 25 calls, 14.2 s at load 22, which ran
+# past the limit when the machine was busier.
+
+# The scripts a command runs from the scratch folder of an agent, and the folder where its tab's scratchpad is.
+# Sets S (the scratch folder) and SCRATCHPAD for the six tests below.
+agent_folder_fixture() {
     area_words
     export AGENT_PLATFORM_ROOT="${H}/platform"
-    local S="${H}/platform/agents/handlename/_scratch"
+    S="${H}/platform/agents/handlename/_scratch"
     mkdir -p "${S}"
     printf "print('ok')\n" > "${S}/gen.py"
     printf 'echo ok\n' > "${S}/run.sh"
@@ -2196,41 +2440,75 @@ area_words() {
     chmod +x "${S}/tool.sh"
     printf 'plain\n' > "${S}/a.txt"
     printf 'import os\nprint(os.getcwd())\n' > "${S}/where.py"
-    local scratch c
-    scratch="/tmp/claude-$(id -u)/$(printf '%s' "${H}/platform/agents/handlename" | sed 's/[^A-Za-z0-9]/-/g')-projects-x/s1/scratchpad"
-    for c in "python3 ${S}/gen.py > ${COMPANY_REPO}/out.txt" \
-             "python3 ${S}/gen.py ${S}/a.txt > ${COMPANY_REPO}/out.txt" \
-             "cd ${COMPANY_REPO} && bash ${S}/run.sh > out.txt" \
-             "cat ${S}/a.txt > ${COMPANY_REPO}/a.txt" \
-             "cp ${S}/a.txt ${COMPANY_REPO}/a.txt" \
-             "${S}/tool.sh > ${COMPANY_REPO}/o.txt" \
-             "sort < ${S}/a.txt > ${COMPANY_REPO}/o.txt" \
-             "python3 ~/platform/agents/handlename/_scratch/gen.py > ${COMPANY_REPO}/o.txt" \
-             "sort < ${scratch}/a.txt > ${COMPANY_REPO}/o.txt"; do
+    SCRATCHPAD="/tmp/claude-$(id -u)/$(printf '%s' "${H}/platform/agents/handlename" | sed 's/[^A-Za-z0-9]/-/g')-projects-x/s1/scratchpad"
+}
+
+# every call of the list passes with no word said (passed) or is refused (denied)
+all_pass() {
+    local c
+    for c in "$@"; do
         bash_in "${H}" "${c}"
         passed || { echo "refused: ${c}: ${output}"; return 1; }
     done
-    # the folder's name where the command may write it: printed, beside a path read, in a heredoc, as a word,
-    # copied as the folder itself, or as the folder a command stands in (it can print where it stands)
-    for c in "echo ${S}/a.txt > ${COMPANY_REPO}/o.txt" \
-             "python3 ${S}/gen.py > ${COMPANY_REPO}/o.txt; echo ${S} >> ${COMPANY_REPO}/o.txt" \
-             "wc -l ${S}/a.txt > ${COMPANY_REPO}/o.txt" \
-             "grep -H plain ${S}/a.txt > ${COMPANY_REPO}/o.txt" \
-             $'cat > '"${COMPANY_REPO}"$'/o.txt <<\'EOF\'\n'"${S}"$'/a.txt\nEOF' \
-             "python3 ${S}/gen.py handlename > ${COMPANY_REPO}/o.txt" \
-             "printf handlename > ${COMPANY_REPO}/o.txt" \
-             "cp -r ${H}/platform/agents/handlename ${COMPANY_REPO}/" \
-             "cp -r ${H}/platform/agents/handlename/ ${COMPANY_REPO}/x" \
-             "cd ${H}/platform/agents/handlename && pwd > ${COMPANY_REPO}/f" \
-             "cd ${S} && echo \$PWD > ${COMPANY_REPO}/f" \
-             "cd ${S} && python3 where.py > ${COMPANY_REPO}/f" \
-             "cd ${S} && git rev-parse --show-toplevel > ${COMPANY_REPO}/f" \
-             "cd ${S} && python3 gen.py > ${COMPANY_REPO}/o.txt" \
-             "cd ${S} && env > ${COMPANY_REPO}/f" \
-             "cd ${S} && ls ../../.. > ${COMPANY_REPO}/f"; do
+}
+all_denied() {
+    local c
+    for c in "$@"; do
         bash_in "${H}" "${c}"
         denied || { echo "not refused: ${c}"; return 1; }
     done
+}
+
+@test "area-guard: a script an agent's folder holds, run by a command, does not write the agent's name" {
+    agent_folder_fixture
+    all_pass "python3 ${S}/gen.py > ${COMPANY_REPO}/out.txt" \
+             "python3 ${S}/gen.py ${S}/a.txt > ${COMPANY_REPO}/out.txt" \
+             "cd ${COMPANY_REPO} && bash ${S}/run.sh > out.txt" \
+             "${S}/tool.sh > ${COMPANY_REPO}/o.txt" \
+             "python3 ~/platform/agents/handlename/_scratch/gen.py > ${COMPANY_REPO}/o.txt"
+}
+
+@test "area-guard: a file an agent's folder holds, read or copied by a command, does not write the agent's name" {
+    agent_folder_fixture
+    all_pass "cat ${S}/a.txt > ${COMPANY_REPO}/a.txt" \
+             "cp ${S}/a.txt ${COMPANY_REPO}/a.txt" \
+             "sort < ${S}/a.txt > ${COMPANY_REPO}/o.txt" \
+             "sort < ${SCRATCHPAD}/a.txt > ${COMPANY_REPO}/o.txt"
+}
+
+# the folder's name where the command may write it: printed, beside a path read, or in a heredoc
+@test "area-guard: the name of an agent's folder that a command prints is refused" {
+    agent_folder_fixture
+    all_denied "echo ${S}/a.txt > ${COMPANY_REPO}/o.txt" \
+               "python3 ${S}/gen.py > ${COMPANY_REPO}/o.txt; echo ${S} >> ${COMPANY_REPO}/o.txt" \
+               "wc -l ${S}/a.txt > ${COMPANY_REPO}/o.txt" \
+               "grep -H plain ${S}/a.txt > ${COMPANY_REPO}/o.txt" \
+               $'cat > '"${COMPANY_REPO}"$'/o.txt <<\'EOF\'\n'"${S}"$'/a.txt\nEOF'
+}
+
+# the folder's name as a word, or copied as the folder itself
+@test "area-guard: the name of an agent's folder that a command writes as a word or copies is refused" {
+    agent_folder_fixture
+    all_denied "python3 ${S}/gen.py handlename > ${COMPANY_REPO}/o.txt" \
+               "printf handlename > ${COMPANY_REPO}/o.txt" \
+               "cp -r ${H}/platform/agents/handlename ${COMPANY_REPO}/" \
+               "cp -r ${H}/platform/agents/handlename/ ${COMPANY_REPO}/x"
+}
+
+# the folder a command stands in (it can print where it stands)
+@test "area-guard: the name of an agent's folder that a command prints from the folder it stands in is refused" {
+    agent_folder_fixture
+    all_denied "cd ${H}/platform/agents/handlename && pwd > ${COMPANY_REPO}/f" \
+               "cd ${S} && echo \$PWD > ${COMPANY_REPO}/f" \
+               "cd ${S} && env > ${COMPANY_REPO}/f" \
+               "cd ${S} && ls ../../.. > ${COMPANY_REPO}/f"
+}
+
+@test "area-guard: the name of an agent's folder that a script run from the folder it stands in prints is refused" {
+    agent_folder_fixture
+    all_denied "cd ${S} && python3 where.py > ${COMPANY_REPO}/f" \
+               "cd ${S} && git rev-parse --show-toplevel > ${COMPANY_REPO}/f" \
+               "cd ${S} && python3 gen.py > ${COMPANY_REPO}/o.txt"
 }
 
 # --- a line shlex cannot split ----------------------------------------------

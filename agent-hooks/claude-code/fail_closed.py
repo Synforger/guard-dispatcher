@@ -4,7 +4,9 @@
 Claude Code lets a call run when its hook fails, runs out of time or is not there. So the hook is run
 inside this file: when the guard raises, ends half way, takes longer than DEADLINE_S, cannot be
 loaded (a file half written) or is gone, the call passes only if read_only.py says it only reads,
-and is refused otherwise. The operator's switch (`agent-off`) still passes every call.
+and is refused otherwise. A read that passes this way is kept (`<marks folder>/unjudged/`), and the
+guard marks the session with what it read inside before it judges the session's next call. The
+operator's switch (`agent-off`) still passes every call.
 
 install.sh copies this file and read_only.py out of the clone (`~/.git-hooks/fail-closed/`), so
 they stand while the clone is being updated or after it is gone, and the settings entry runs
@@ -27,6 +29,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import signal
 import sys
 import time
@@ -187,8 +190,9 @@ def _refuse_unless_read(text: str, why: str) -> None:
     try:
         event, reader = json.loads(text), _reader()
         if reader is not None and reader.reads_only(event.get("tool_name"), event.get("tool_input")):
+            _keep_for_later(event)
             return
-    except Exception:  # noqa: BLE001 — a call that cannot be read is not known to only read
+    except Exception:  # noqa: BLE001 — a call that cannot be read is not known to only read, or kept
         pass
     if _switch().exists():
         return
@@ -196,6 +200,29 @@ def _refuse_unless_read(text: str, why: str) -> None:
         "hookEventName": "PreToolUse", "permissionDecision": "deny",
         "permissionDecisionReason": f"area-guard: {why}, so this call, which changes something or may, is refused "
                                     f"while {STILL_PASSES}: tell the operator"}}, ensure_ascii=False))
+
+
+def passed_reads(session: str) -> Path:
+    """The folder of a session's reads that passed unjudged, one file each."""
+    return _marks_folder() / "unjudged" / re.sub(r"[^\w-]", "_", session)
+
+
+def _keep_for_later(event: dict) -> None:
+    """Keep a read that passes unjudged. Raises when it cannot be kept: it is refused then, since the
+    session could not be marked with it."""
+    folder = passed_reads(str(event.get("session_id", "unknown")))
+    folder.mkdir(parents=True, exist_ok=True)
+    written = folder / f"{time.time_ns()}-{os.getpid()}.part"
+    written.write_text(json.dumps(event))
+    written.rename(written.with_suffix(".json"))
+
+
+def _marks_folder() -> Path:
+    """Where `_common/guard_places.py` puts the marks (spelled here again, like `_switch`)."""
+    named, root = os.environ.get("AREA_GUARD_STATE"), os.environ.get("AGENT_PLATFORM_ROOT")
+    if named or not root:
+        return Path(named or Path.home() / ".cache/area-guard")
+    return Path(root).expanduser() / "state/guard/marks"
 
 
 def _switch() -> Path:

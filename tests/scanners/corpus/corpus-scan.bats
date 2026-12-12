@@ -2026,6 +2026,148 @@ sys.exit(0 if want and want == have else 1)
     [[ "$output" == *"company text"* ]]
 }
 
+# _exempt_fixture — the folders of the two tests below, with the areas written as they are read (links
+# resolved): the company, a client in it, an _exempt folder holding a file named by a long folder, and a
+# tier of the company inside the _exempt folder. $TMP is the resolved temporary folder.
+_exempt_fixture() {
+    TMP="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)"
+    RULES="the-code-writing-rules-every-tab-reads-before-it-starts"
+    TIER_FILE="the-quarterly-bench-plan-of-the-company-tier-folder"
+    mkdir -p "${TMP}/private/skills/${RULES}" "${TMP}/private/tiers/bench/plans"
+    echo "the rules" > "${TMP}/private/skills/${RULES}/SKILL.md"
+    echo "a plan" > "${TMP}/private/tiers/bench/plans/${TIER_FILE}.md"
+    printf 'company %s/work %s/private/tiers/bench\nclient  %s/work/clients/acme\n_exempt %s/private\n' \
+        "${TMP}" "${TMP}" "${TMP}" "${TMP}" > "${GUARD_CONFIG_DIR}/areas.txt"
+    # The company's notes hold copies of a text that named both places.
+    printf 'the body said: the rules are in `%s/private/skills/%s/SKILL.md` of version three\n' \
+        "${TMP}" "${RULES}" >> "${WORK}/meetings/plan.md"
+    printf 'the body said: the plan is in `%s/private/tiers/bench/plans/%s.md` of version three\n' \
+        "${TMP}" "${TIER_FILE}" >> "${WORK}/meetings/plan.md"
+}
+
+@test "corpus: a path to a file of an _exempt folder, written absolute or from home, is no area's text" {
+    _exempt_fixture
+    mk_repo other
+    commit_line "the body said: the rules are in \`${TMP}/private/skills/${RULES}/SKILL.md\` of version three"
+    scan_last
+    [ "$status" -eq 0 ]                                   # the company's notes hold the same path: the file is not theirs
+    commit_line "the body said: the rules are in \`~/private/skills/${RULES}/SKILL.md\` of version three"
+    run env HOME="${TMP}" python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --range HEAD~1..HEAD
+    [ "$status" -eq 0 ]                                   # written from home
+    commit_line "the body said: the rules are in \`${TMP}/private/skills/${RULES}/SKILL.md\` ${COMPANY_TEXT}"
+    scan_last
+    [ "$status" -eq 1 ]                                   # what follows the path is still compared
+    [[ "$output" == *"company text"* ]]
+    git reset -q --hard HEAD~1
+    commit_line "the body said: the rules are in \`${TMP}/private/skills/${RULES}-gone/SKILL.md\` of version three"
+    scan_last
+    [ "$status" -eq 1 ]                                   # no such file: the path is compared as text
+    [[ "$output" == *"company text"* ]]
+    run python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --text <(printf 'the body said: the rules are in `%s/private/skills/%s/SKILL.md` of version three\n' "${TMP}" "${RULES}") --dest-area OUTSIDE
+    [ "$status" -eq 0 ]                                   # a service outside every area
+}
+
+@test "corpus: a path to a place of an area inside an _exempt folder is still compared" {
+    _exempt_fixture
+    mk_repo other
+    commit_line "the body said: the plan is in \`${TMP}/private/tiers/bench/plans/${TIER_FILE}.md\` of version three"
+    scan_last
+    [ "$status" -eq 1 ]                                   # the tier is the company's, inside the _exempt folder
+    [[ "$output" == *"company text"* ]]
+}
+
+@test "corpus: an identifier shape inside a path of an _exempt folder is still the area's" {
+    _exempt_fixture
+    mkdir -p "${GUARD_CONFIG_DIR}/patterns" "${TMP}/private/research/AC4711-review"
+    printf 'AC\\d{4}\n' > "${GUARD_CONFIG_DIR}/patterns/client.txt"
+    echo "notes" > "${TMP}/private/research/AC4711-review/notes.md"
+    run python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --text <(printf 'see `%s/private/research/AC4711-review/notes.md`\n' "${TMP}") --dest-area OUTSIDE
+    [ "$status" -eq 1 ]                                   # the path is taken out of the text compared, not of the shapes
+    [[ "$output" == *"client shape"* ]]
+}
+
+# _public_clone_fixture — a public clone (a repository pushed to a remote, listed as `published` in
+# background.txt) holding a file named by a long folder and a folder `internal` that a tier of the company
+# holds, and a plain folder of public text beside it; the company's notes hold copies of a text that
+# named each of them from the clone's root and the plain folder's file by its absolute path. $TMP is the
+# resolved temporary folder, KIT the clone.
+_public_clone_fixture() {
+    TMP="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)"
+    RULES="the-code-writing-rules-every-tab-reads-before-it-starts"
+    TIER_FILE="the-quarterly-bench-plan-of-the-company-tier-folder"
+    GUIDE="the-guide-folder-a-plain-folder-of-public-text-keeps"
+    KIT="${TMP}/clones/kit"
+    git init -q --bare "${TMP}/remote.git"
+    mkdir -p "${TMP}/clones"
+    git clone -q "${TMP}/remote.git" "${KIT}" 2>/dev/null
+    (
+        cd "${KIT}" || exit 1
+        git config user.email "${ALLOWED_EMAIL}"
+        git config user.name "Fixture"
+        git config commit.gpgsign false
+        mkdir -p "src/.claude/skills/${RULES}" internal/plans
+        echo "the rules" > "src/.claude/skills/${RULES}/SKILL.md"
+        echo "a plan" > "internal/plans/${TIER_FILE}.md"
+        git add . && commit_bypassing_hooks "a kit"
+        git -c core.hooksPath=/dev/null push -q origin HEAD
+        git remote set-head origin -a >/dev/null
+    )
+    mkdir -p "${TMP}/plain/${GUIDE}"
+    echo "a guide" > "${TMP}/plain/${GUIDE}/README.md"
+    printf 'published %s\n%s\n' "${TMP}/clones" "${TMP}/plain" > "${GUARD_CONFIG_DIR}/background.txt"
+    printf 'company %s/work %s/internal\nclient  %s/work/clients/acme\n' "${TMP}" "${KIT}" "${TMP}" \
+        > "${GUARD_CONFIG_DIR}/areas.txt"
+    printf 'the body said: the rules are in `src/.claude/skills/%s/SKILL.md` of version three\n' "${RULES}" \
+        >> "${WORK}/meetings/plan.md"
+    printf 'the body said: the rules are in `%s/src/.claude/skills/%s/SKILL.md` of version three\n' "${KIT}" "${RULES}" \
+        >> "${WORK}/meetings/plan.md"
+    printf 'the body said: the guide is in `%s/plain/%s/README.md` of version three\n' "${TMP}" "${GUIDE}" \
+        >> "${WORK}/meetings/plan.md"
+    printf 'the body said: the plan is in `internal/plans/%s.md` of version three\n' "${TIER_FILE}" \
+        >> "${WORK}/meetings/plan.md"
+}
+
+@test "corpus: a path to a file of a public clone, written from the clone's root, is no area's text" {
+    _public_clone_fixture
+    mk_repo other
+    commit_line "the body said: the rules are in \`src/.claude/skills/${RULES}/SKILL.md\` of version three"
+    scan_last
+    [ "$status" -eq 0 ]                                   # the company's notes hold the same path: the file is public
+    commit_line "the body said: the rules are in \`src/.claude/skills/${RULES}/SKILL.md\` ${COMPANY_TEXT}"
+    scan_last
+    [ "$status" -eq 1 ]                                   # what follows the path is still compared
+    [[ "$output" == *"company text"* ]]
+}
+
+@test "corpus: a path to a file of a public clone, written absolute, is no area's text" {
+    _public_clone_fixture
+    mk_repo other
+    commit_line "the body said: the rules are in \`${KIT}/src/.claude/skills/${RULES}/SKILL.md\` of version three"
+    scan_last
+    [ "$status" -eq 0 ]
+    commit_line "the body said: the guide is in \`${TMP}/plain/${GUIDE}/README.md\` of version three"
+    scan_last
+    [ "$status" -eq 0 ]                                   # a plain folder of public text is read the same way
+}
+
+@test "corpus: a path that is no file of a public clone is still compared" {
+    _public_clone_fixture
+    mk_repo other
+    commit_line "the body said: the rules are in \`src/.claude/skills/${RULES}-gone/SKILL.md\` of version three"
+    scan_last
+    [ "$status" -eq 1 ]                                   # no such file: compared as text
+    [[ "$output" == *"company text"* ]]
+}
+
+@test "corpus: a path to a place of an area inside a public clone is still compared" {
+    _public_clone_fixture
+    mk_repo other
+    commit_line "the body said: the plan is in \`internal/plans/${TIER_FILE}.md\` of version three"
+    scan_last
+    [ "$status" -eq 1 ]                                   # the folder is the company's, inside the clone
+    [[ "$output" == *"company text"* ]]
+}
+
 @test "corpus: a scan says how long it took, clean or not" {
     mk_repo other
     commit_line "nothing private"

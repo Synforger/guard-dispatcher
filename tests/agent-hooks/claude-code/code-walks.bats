@@ -256,8 +256,56 @@ scan(a)' \
                 'def scan(d="org"): return list(os.walk(Path.home() / d))
 scan()' \
                 '[p.read_text() for p in Path.home().joinpath(a).glob("*/team/projects/*/received/*.md")]' \
-                '[open(p) for p in glob.glob(os.path.join(os.path.expanduser("~"), a, "*", "team", "projects", "*"))]'; do
+                '[open(p) for p in glob.glob(os.path.join(os.path.expanduser("~"), a, "*", "team", "projects", "*"))]' \
+                'ROOTS = [Path.home() / d for d in (a, "out")]
+for r in ROOTS: list(os.walk(r))' \
+                'for r in sorted(os.path.join(os.path.expanduser("~"), d) for d in {a}): list(os.walk(r))' \
+                'ROOTS = {Path.home() / d for d in [a]}
+[list(os.walk(r)) for r in ROOTS]' \
+                'list(os.walk(f"{Path.home()}/{a}/agents"))' \
+                'list(os.walk(os.path.expanduser("~") + "/" + a + "/agents"))' \
+                'h = os.path.expanduser("~")
+[open(p) for p in glob.glob(f"{h}/{a}/*/team/projects/*")]'; do
         walks 'a = "org"' "${line}"
+        bash_in "python3 s.py"; refused || { echo "not counted: ${line}"; return 1; }
+    done
+}
+
+@test "code walks: the records globbed under roots a comprehension, an f-string or added strings make are read" {
+    local roots='H = os.path.expanduser("~")'
+    local line
+    for line in 'ROOTS = [os.path.join(H, n, "projects") for n in (".claude", ".claude-work")]
+for f in [f for r in ROOTS for f in glob.glob(os.path.join(r, "*", "*.jsonl"))]: open(f).read()' \
+                'for f in glob.glob(f"{H}/.claude/projects/*/*.jsonl"): open(f).read()' \
+                'for n in (".claude",):
+    for f in glob.glob(H + "/" + n + "/" + "projects" + "/*/*.jsonl"): open(f).read()' \
+                'ROOTS = [os.path.join(H, name, "projects") for name in (".claude", ".claude-work")]
+files = [f for root in ROOTS for f in glob.glob(os.path.join(root, "*", "*.jsonl"))]
+for name, n in {}.items(): print(name)
+for f in files: open(f).read()' \
+                'ROOTS = [os.path.join(H, ".claude", "projects")]
+files = [f for root in ROOTS for f in glob.glob(os.path.join(root, "*", "*.jsonl"))]
+def short(f):
+    root = "a" if f else "b"
+    return root
+for f in files: open(f).read()' \
+                'ROOTS = [os.path.join(H, ".claude", "projects")]
+files = [f for root in ROOTS for f in glob.glob(os.path.join(root, "*", "*.jsonl"))]
+def root(f): return f
+for f in files: open(f).read()' \
+                '[[open(f) for f in glob.glob(os.path.join(r, "*", "*.jsonl"))] for n in [".claude"] for r in [os.path.join(H, n, "projects")]]'; do
+        walks "${roots}" "${line}"
+        bash_in "python3 s.py"; refused || { echo "not counted: ${line}"; return 1; }
+        [[ "${output}" == *"a conversation record holds what its session read inside"* ]]
+    done
+}
+
+@test "code walks: what an f-string, added strings or a comprehension make is read besides the folders the code names" {
+    # The walk composed from them is of `src`, which holds no area: the folder the code names still counts.
+    local line
+    for line in 'list(os.walk(f"{a}"))' 'list(os.walk("s" + "rc"))' \
+                'for d in [os.path.join(x, "") for x in [a]]: list(os.walk(d))'; do
+        walks 'NAMED = Path.home() / "org"' 'a = "src"' "${line}"
         bash_in "python3 s.py"; refused || { echo "not counted: ${line}"; return 1; }
     done
 }
@@ -286,9 +334,23 @@ list(os.walk(pick()))' \
 list(map(scan, ["src"]))' \
                 'ROOTS = []; ROOTS.append("x")
 for d in ROOTS: list(os.walk(d))' \
+                'for d in [os.path.join(x, "deep") for x in sys.argv]: list(os.walk(d))' \
+                'list(os.walk(f"{sys.argv[1]}/deep"))' \
                 'list(os.walk("src")); list(os.walk(input()))'; do
         walks 'NAMED = Path.home() / "org"' "${line}"
         bash_in "python3 s.py src"; refused || { echo "not counted: ${line}"; return 1; }
+    done
+}
+
+@test "code walks: a hidden folder under the home that the code names counts, the home by another spelling does not" {
+    local name
+    for name in '"~/.claude"' '"~/.claude/projects"' '"$HOME/.claude/projects"' '"${HOME}/.claude"'; do
+        walks "NAMED = ${name}" 'list(os.walk(sys.argv[1]))'
+        bash_in "python3 s.py src"; refused || { echo "not counted: ${name}"; return 1; }
+    done
+    for name in '"~"' '"~/"' '"~/."' '"~/.."' '"~/./"' '"$HOME/.."'; do
+        walks "NAMED = ${name}" 'list(os.walk(sys.argv[1]))'
+        bash_in "python3 s.py src"; passed || { echo "counted: ${name}"; return 1; }
     done
 }
 

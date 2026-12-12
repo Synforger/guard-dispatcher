@@ -118,9 +118,14 @@ class DriveTable:
         return parts[-1] if len(parts) > 1 else path.partition(":")[2]
 
     def holds_path(self, path: str) -> bool:
-        """Whether the last name of a path is the name of a file of the table, with or without the
-        extension an export adds. A `/` in a file's name is spelled `／` in an rclone path."""
+        return bool(self.ids_at(path))
+
+    def ids_at(self, path: str) -> set[str]:
+        """The files of the table a path may name: those whose name is the last name of the path, with
+        or without the extension an export adds. A `/` in a file's name is spelled `／` in an rclone path."""
         name = self.last_name(path)
+        if not name:
+            return set()
         stem, dot, extension = name.rpartition(".")
-        names = {held.replace("/", SLASH_IN_PATH) for held in self.files.values()}
-        return bool(name) and (name in names or (bool(dot) and len(extension) <= EXTENSION_LENGTH and stem in names))
+        spelled = {name, stem} if dot and len(extension) <= EXTENSION_LENGTH else {name}
+        return {file_id for file_id, held in self.files.items() if held.replace("/", SLASH_IN_PATH) in spelled}

@@ -13,6 +13,16 @@ load ../../_internal/helpers
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 AFTER="${GUARD_ROOT}/agent-hooks/claude-code/handed.py"
 
+# The time a look is given when it has to hold the first batch of files (SCAN_BATCH_FILES, 100 files, in
+# area_after.py) and then run out of time. Measured at load 21 on 8 cores: a batch of 100 files took 1.0 s and the
+# hook's start and walk 0.8 s, 1.8 s together, longer than the 1 s these tests gave it, so the file a test wanted
+# held first was cut off with the rest (on a quiet machine the two take 0.65 s and 0.3 s). The limit is that 1.8 s
+# times 2.2, rounded to the 4 s that is the hook's own default.
+LOOK_LIMIT_S=4
+# The files a look has to be cut off before reaching: they take 4.5 ms each on a quiet machine, so these take
+# 6.8 s there, more than LOOK_LIMIT_S (and 15 s at load 21).
+UNREACHED_FILES=1500
+
 setup() {
     setup_words
     H="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)/home"
@@ -112,7 +122,7 @@ with_client() {
 # before <command> [call id] — the entry guard on a Bash call, before it runs (in the session SESSION, s1 if unset).
 before() {
     local event
-    event="$(jq -n --arg c "$1" --arg d "${TOOL}" --arg id "${2:-toolu_1}" --arg s "${SESSION:-s1}" \
+    event="$(jq -n --arg c "$1" --arg d "${CWD:-${TOOL}}" --arg id "${2:-toolu_1}" --arg s "${SESSION:-s1}" \
         '{session_id: $s, tool_name: "Bash", tool_input: {command: $c}, cwd: $d,
           tool_use_id: $id, hook_event_name: "PreToolUse"}')"
     run python3 "${HOOK}" <<< "${event}"
@@ -140,6 +150,15 @@ ran() { (cd "${TOOL}" && eval "$1"); }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
 reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* ]]; }
+# noted — told beside the call's result, and not as an error.
+noted() {
+    [ "${status}" -eq 0 ] && [[ "${output}" == *'"hookEventName": "PostToolUse", "additionalContext"'* ]] \
+        && [[ "${output}" != *'"decision"'* ]]
+}
+# marked <call id> — whether the entry guard left a mark for the call; unmarked <call id> — that it left none.
+# (A `! marked` that fails stops a test only as its last line.)
+marked() { [ -e "${H}/state/area-writes/marks/s1_$1" ]; }
+unmarked() { [ ! -e "${H}/state/area-writes/marks/s1_$1" ]; }
 
 @test "after-call: a script that builds a file in the area's folder from notes with a word of its list is reported" {
     command="python3 build.py ${H}/org/team/settings.txt notes-dirty.txt"
@@ -283,14 +302,18 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
     [[ "${output}" != *"elsewhere.txt"* ]]
 }
 
-@test "after-call: a look that runs out of time is cut off and said so, not called clean" {
+@test "after-call: a look that runs out of time with nothing found is a note that says what was not looked at, not an error" {
     command="python3 build.py ${H}/org/team/settings.txt notes-clean.txt"
     before "${command}"
     ran "${command}"
     GUARD_AREA_WALK_LIMIT_S=0 after
-    reported
+    noted
     [[ "${output}" == *"cut off"* ]]
     [[ "${output}" == *"company.txt"* ]]
+    [[ "${output}" == *"Files looked at: 0; of the 0 files that changed there 0 were held"* ]]
+    [[ "${output}" == *"the rest were not looked at"* ]]
+    [[ "${output}" == *"Not looked at in full:\n  ${H}/org/team"* ]]
+    [[ "${output}" == *"a note, not a finding"* ]]
     [[ "${output}" != *"${SENTINEL}"* ]]
     # with time enough the same call is clean
     before "${command}" toolu_2
@@ -320,6 +343,19 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
     export GUARD_WORK_FOLDER="${H}/org"
     export DEST="${H}/org/clients/acme/from-env.txt"
     before "python3 build-from-env.py"
+    ran "python3 build-from-env.py"
+    after
+    passed
+}
+
+@test "after-call: a client's folder whose line is spelled in another case than the disk is not looked at either" {
+    mkdir -p "${H}/org/clients/acme"
+    printf 'client ~/org/Clients/ACME\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    printf '%s\n' "${SENTINEL}" > "${H}/.config/anon-words/client.txt"
+    export GUARD_WORK_FOLDER="${H}/org"
+    export DEST="${H}/org/clients/acme/from-env.txt"
+    before "python3 build-from-env.py"
+    passed
     ran "python3 build-from-env.py"
     after
     passed
@@ -487,14 +523,17 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
     ran "${command}"
     local start end
     start="$(now_ms)"
-    GUARD_AREA_CHECK_LIMIT_S=1 after toolu_1 3000
+    GUARD_AREA_CHECK_LIMIT_S="${LOOK_LIMIT_S}" after toolu_1 3000
     end="$(now_ms)"
-    reported
-    # without a limit the same look takes some nine seconds
-    [ "$((end - start))" -lt 4000 ]
+    noted
+    # without a limit the same look takes some nine seconds on a quiet machine; the limit and the hook's start
+    # and last batch come to under twice the limit
+    [ "$((end - start))" -lt "$((LOOK_LIMIT_S * 2000))" ]
     [[ "${output}" =~ of\ the\ 2000\ files\ that\ changed\ there\ ([0-9]+)\ were\ held ]]
     [ "${BASH_REMATCH[1]}" -gt 0 ] && [ "${BASH_REMATCH[1]}" -lt 2000 ]
     [[ "${output}" == *"the rest were not looked at"* ]]
+    [[ "${output}" == *"Files looked at: 2000;"* ]]
+    [[ "${output}" == *"Not looked at in full:\n  ${H}/org/team/gen/d"* ]]
     [[ "${output}" != *"${SENTINEL}"* ]]
 }
 
@@ -505,7 +544,7 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
         ran "${command}"
         GUARD_AREA_WALK_LIMIT_S=0 after "${id}"
         if [ "${id}" = toolu_1 ]; then
-            reported
+            noted
             [[ "${output}" == *"cut off"* ]]
         else
             passed
@@ -516,12 +555,12 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
     mkdir -p "${H}/org/team/other"
     ran "python3 build.py ${H}/org/team/other/settings.txt notes-clean.txt"
     GUARD_AREA_WALK_LIMIT_S=0 after toolu_4
-    reported
+    noted
     [[ "${output}" == *"cut off"* ]]
     SESSION=s2 before "${command}" toolu_5
     ran "${command}"
     SESSION=s2 GUARD_AREA_WALK_LIMIT_S=0 after toolu_5
-    reported
+    noted
     [[ "${output}" == *"cut off"* ]]
     # a word found in a look that is not cut off is told, with no cut-off in it, whatever was told before
     command="python3 build.py ${H}/org/team/settings.txt notes-dirty.txt"
@@ -534,11 +573,13 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
 }
 
 @test "after-call: the file a command names is held to the list first, though the code wrote hundreds of clean files beside it" {
-    many_beside "${H}/org/team/gen/settings.txt" 600
+    many_beside "${H}/org/team/gen/settings.txt" "${UNREACHED_FILES}"
     before "${command}"
     ran "${command}"
-    GUARD_AREA_CHECK_LIMIT_S=1 after
+    GUARD_AREA_CHECK_LIMIT_S="${LOOK_LIMIT_S}" after
+    # a word was found, so the call is held to it, cut off or not
     reported
+    [[ "${output}" != *"additionalContext"* ]]
     [[ "${output}" == *"gen/settings.txt"* ]]
     [[ "${output}" == *"the rest were not looked at"* ]]
     [[ "${output}" != *"${SENTINEL}"* ]]
@@ -550,7 +591,7 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
         before "${command}" "${id}"
         ran "${command}"
         GUARD_AREA_CHECK_LIMIT_S=1 after "${id}"
-        reported
+        noted
         [[ "${output}" =~ of\ the\ ([0-9]+)\ files\ that\ changed\ there\ ([0-9]+)\ were\ held ]]
         [ "${BASH_REMATCH[2]}" -lt "${BASH_REMATCH[1]}" ]
         [[ "${output}" == *"the rest were not looked at"* ]]
@@ -563,7 +604,7 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
     # the oldest file of the call, which the newest-first scan reaches last
     ran "printf 'x %s\n' '${SENTINEL}' > ${H}/org/team/gen/left-behind.txt; ${command}"
     GUARD_AREA_CHECK_LIMIT_S=1 after toolu_1
-    reported
+    noted
     [[ "${output}" == *"the rest were not looked at"* ]]
     [[ "${output}" != *"left-behind.txt"* ]]
     # the next call writes one file, and has time to look at all that was left
@@ -582,18 +623,19 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
 }
 
 @test "after-call: the files an earlier look left are held quietly, and time running out before them is not told" {
-    many_files "${H}/org/team/gen" 600
+    many_files "${H}/org/team/gen" "${UNREACHED_FILES}"
     before "${command}" toolu_1
     ran "${command}"
     GUARD_AREA_CHECK_LIMIT_S=1 after toolu_1
-    reported
+    noted
     [[ "${output}" == *"the rest were not looked at"* ]]
-    # a later call writes one clean file, held first; the time left does not reach all that was left
+    # a later call writes one clean file, held first in a batch with those left; the time left does not reach
+    # all that was left
     sleep 1
     command="python3 gen.py ${H}/org/team/gen 1"
     before "${command}" toolu_2
     ran "${command}"
-    GUARD_AREA_CHECK_LIMIT_S=1 after toolu_2 300
+    GUARD_AREA_CHECK_LIMIT_S="${LOOK_LIMIT_S}" after toolu_2 300
     passed
 }
 
@@ -603,7 +645,7 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
     # the oldest file of the call, which the newest-first scan reaches last
     ran "printf 'x %s\n' '${SENTINEL}' > ${H}/org/team/gen/left-behind.txt; ${command}"
     GUARD_AREA_CHECK_LIMIT_S=1 after toolu_1
-    reported
+    noted
     [[ "${output}" != *"left-behind.txt"* ]]
     # another hand moves its change time, and the next call writes into another folder of the area
     chmod 600 "${H}/org/team/gen/left-behind.txt"
@@ -614,4 +656,287 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
     GUARD_AREA_CHECK_LIMIT_S=120 after toolu_2 300
     reported
     [[ "${output}" == *"gen/left-behind.txt"* ]]
+}
+
+# A script that speaks of the home folder and hands a method on, so the guard reads all of its code, with
+# a sentence that names a path piece in a folder of the area.
+tells() {
+    cat > "${TOOL}/tell.py" <<PY
+import os
+
+
+class Stick:
+    def bound(self):
+        return 0
+
+
+order = sorted([Stick()], key=Stick.bound)
+home = os.path.expanduser("~")
+$1
+PY
+    mkdir -p "${H}/org/team"
+}
+
+@test "after-call: a path inside a sentence Python code prints is no place it writes, though all of its code is read" {
+    for line in 'print(f"no ledger under {home}: see org/team/ledger.toml.example")' \
+                'import sys; print("see org/team/ledger.toml.example", file=sys.stderr)' \
+                'import sys; sys.stderr.write("see org/team/ledger.toml.example\\n")' \
+                'import sys; sys.exit("see org/team/ledger.toml.example")'; do
+        tells "${line}"
+        before "python3 tell.py"
+        passed
+        unmarked toolu_1
+    done
+}
+
+@test "after-call: the same sentence kept, handed to a call, or printed beside a use of it still marks the folder" {
+    local n=0
+    for line in 'message = "see org/team/ledger.toml.example"' \
+                'print(os.path.join(home, "see org/team/ledger.toml.example"))' \
+                'print("see org/team/ledger.toml.example"); target = "org/team/ledger.toml.example"' \
+                'with open("notes.txt", "w") as f: print("see org/team/ledger.toml.example", file=f)'; do
+        n=$((n + 1))
+        tells "${line}"
+        before "python3 tell.py" "toolu_${n}"
+        passed
+        marked "toolu_${n}"
+    done
+}
+
+@test "after-call: a redirection to a file mktemp made does not have the folder the command stands in walked" {
+    cat > "${TOOL}/checks.sh" <<'SH'
+# read what the checks say, for each file
+checks_err="$(mktemp)"
+while read -r line; do echo "${line} ${checks_err}"; done < /dev/null
+trap 'rm -f "${checks_err}"' EXIT
+verdict="$(ls 2>"${checks_err}" | cat)"
+SH
+    local n=0
+    for command in 'E="$(mktemp)"; ls 2>"$E"' 'E=$(mktemp); ls > "${E}"' 'D="$(mktemp -d)"; ls > "$D/list"' \
+                   'E="$(mktemp -t x)"; ls > "$E"' 'D="$(mktemp -dt x)"; ls > "$D/list"' \
+                   'E="$(mktemp --tmpdir x.XXXXXX)"; ls > "$E"' 'E="$(mktemp --tmpdir=/tmp x.XXXXXX)"; ls > "$E"' \
+                   'D="$(mktemp -dp /tmp x.XXXXXX)"; ls > "$D/list"' 'E="$(mktemp -p /tmp)"; ls > "$E"' \
+                   'E="$(mktemp 2>/dev/null)"; ls > "$E"' "bash ${TOOL}/checks.sh"; do
+        n=$((n + 1))
+        CWD="${H}/org/team" before "${command}" "toolu_${n}"
+        passed
+        unmarked "toolu_${n}"
+    done
+}
+
+@test "after-call: a redirection to a variable the guard cannot read still has the folder the command stands in walked" {
+    local n=0
+    for command in 'ls 2>"$E"' 'E="$(date +%s)"; ls > "$E"' 'E="$(mktemp)"; E="$(date +%s)"; ls > "$E"' \
+                   'TMPDIR=.; E="$(mktemp)"; ls > "$E"' 'E="$(mktemp ./XXXXXX)"; ls > "$E"' \
+                   'E="$(mktemp)"; read -r E < names; ls > "$E"' 'E="$(mktemp)"; while IFS= read -r E; do ls > "$E"; done < names' \
+                   'E="$(mktemp)"; for E in a b; do ls > "$E"; done' 'E="$(mktemp)"; E+=.log; ls > "$E"' \
+                   'D="$(mktemp -d)"; f="$D/x"; read f < names; ls > "$f"'; do
+        n=$((n + 1))
+        CWD="${H}/org/team" before "${command}" "toolu_${n}"
+        passed
+        marked "toolu_${n}"
+    done
+}
+
+# A script that takes its words in a loop with `shift`, so the guard cannot read what it does with them,
+# and writes only a file mktemp made (a tool that lands a pull request by its number).
+takes_a_number() {
+    cat > "${TOOL}/land.sh" <<'SH'
+pr=""; how=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        [0-9]*) pr="$1" ;;
+        *) how="$1" ;;
+    esac
+    shift
+done
+checks_err="$(mktemp)"
+trap 'rm -f "${checks_err}"' EXIT
+verdict="$(ls "${pr}" 2>"${checks_err}" | cat)"
+SH
+}
+
+@test "after-call: a number and an option handed to a script the guard cannot follow are no files it writes where the command stands" {
+    takes_a_number
+    CWD="${H}/org/team" before "bash ${TOOL}/land.sh 12 --squash"
+    passed
+    unmarked toolu_1
+}
+
+@test "after-call: a word that holds a slash, or names something there, handed to such a script still has its folder walked" {
+    takes_a_number
+    mkdir -p "${H}/org/team/out"
+    touch "${H}/org/team/kept"
+    local n=0
+    for word in out/report.txt kept "--out=out/report.txt"; do
+        n=$((n + 1))
+        CWD="${H}/org/team" before "bash ${TOOL}/land.sh ${word}" "toolu_${n}"
+        passed
+        marked "toolu_${n}"
+    done
+}
+
+@test "after-call: what mktemp makes in the area, from a template with no slash or a folder named to it, is looked at" {
+    local n=0
+    for command in 'T=$(mktemp x.XXXXXX); cat '"${TOOL}"'/notes-dirty.txt > "$T"' \
+                   'T="$(mktemp -q x.XXXXXX)"; cat '"${TOOL}"'/notes-dirty.txt > "$T"' \
+                   'D="$(mktemp -d x.XXXXXX)"; cp '"${TOOL}"'/notes-dirty.txt "$D/notes.txt"' \
+                   'D="$(mktemp -d x.XXXXXX)"; cd "$D" && cat '"${TOOL}"'/notes-dirty.txt > notes.txt' \
+                   'D="$(mktemp -d -p '"${H}"'/org/team)"; cp '"${TOOL}"'/notes-dirty.txt "$D/notes.txt"' \
+                   'D="$(mktemp -d '"${H}"'/org/team/y.XXXXXX)"; cp '"${TOOL}"'/notes-dirty.txt "$D/notes.txt"'; do
+        n=$((n + 1))
+        CWD="${H}/org/team" before "${command}" "toolu_${n}"
+        passed
+        marked "toolu_${n}"
+        (cd "${H}/org/team" && eval "${command}")
+        after "toolu_${n}"
+        reported || { echo "not reported: ${command}: ${output}"; return 1; }
+        [[ "${output}" == *"${H}/org/team/"* ]]
+    done
+}
+
+# media_files <folder> <binary mebibytes> <text mebibytes> [form] [inside] — set `command` to code that writes
+# into the folder a text file with a word of the list (the notes, `notes.txt`, written first, and left out
+# when `inside` is 1), a text file of the given size that holds none (`log.txt`, left out when 0) and then a
+# binary file of the given size, in this form:
+#   `video`   an MP4 header, then random bytes: a form whose text cannot be read (`clip.mp4`)
+#   `raw`     random bytes with no known header (`clip.dat`)
+#   `tar`     a tar archive of one random file (`clip.tar.part`)
+#   `sqlite`  a database of one random blob (`clip.db`)
+#   `npy_num` a NumPy array of 8-byte floats, whose bytes are numbers (`clip.npy.part`)
+#   `npy_str` a NumPy array of one byte string, which keeps its text as it is (`clip.npy.part`)
+#   `hdf5`    the signature of an HDF5 file and random bytes (`clip.h5`)
+# The scan passes a file named `*.tar` or `*.npy` by its name without reading it, so those two are named
+# otherwise: it is the form that is tried here. With `inside` 1 the notes are put inside the archive, the
+# database, the array of strings or the HDF5 file, as a file, a row or the end of the bytes. Random bytes do
+# not shrink: the scan of them is as slow as it gets, and a file of zeros would be read in a fraction of the
+# time. The folder is under the test's own folder, which bats removes.
+media_files() {
+    cat > "${TOOL}/media.py" <<'PY'
+import io
+import os
+import sqlite3
+import struct
+import sys
+import tarfile
+from pathlib import Path
+
+
+def npy(path, descr, shape, data):
+    header = f"{{'descr': '{descr}', 'fortran_order': False, 'shape': {shape}, }}".encode()
+    header += b" " * (-(10 + len(header) + 1) % 64) + b"\n"
+    path.write_bytes(b"\x93NUMPY\x01\x00" + struct.pack("<H", len(header)) + header + data)
+
+
+root = Path(sys.argv[1])
+size, text_size, form, inside = int(sys.argv[2]) << 20, int(sys.argv[3]), sys.argv[4], sys.argv[5] == "1"
+root.mkdir(parents=True, exist_ok=True)
+notes = Path("notes-dirty.txt").read_text()
+if not inside:
+    (root / "notes.txt").write_text(notes)
+if text_size:
+    (root / "log.txt").write_text("a clean line of text\n" * (text_size * 52429))
+if form == "video":
+    (root / "clip.mp4").write_bytes(b"\0\0\0\x18ftypmp42" + os.urandom(size))
+elif form == "raw":
+    (root / "clip.dat").write_bytes(os.urandom(size))
+elif form == "tar":
+    with tarfile.open(root / "clip.tar.part", "w") as archive:
+        for name, data in (("clip.bin", os.urandom(size)), *((("notes.txt", notes.encode()),) if inside else ())):
+            member = tarfile.TarInfo(name)
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+elif form == "npy_num":
+    npy(root / "clip.npy.part", "<f8", f"({size // 8},)", os.urandom(size))
+elif form == "npy_str":
+    data = os.urandom(size) + (notes.encode() if inside else b"")
+    npy(root / "clip.npy.part", f"|S{len(data)}", "(1,)", data)
+elif form == "hdf5":
+    (root / "clip.h5").write_bytes(b"\x89HDF\r\n\x1a\n" + os.urandom(size) + (notes.encode() if inside else b""))
+elif form == "sqlite":
+    base = sqlite3.connect(root / "clip.db")
+    base.execute("create table t (v)")
+    base.execute("insert into t values (?)", (os.urandom(size),))
+    if inside:
+        base.execute("insert into t values (?)", (notes,))
+    base.commit()
+    base.close()
+PY
+    command="python3 media.py $1 $2 $3 ${4:-video} ${5:-0}"
+}
+
+@test "after-call: a binary file of a form whose text cannot be read, 8 MiB or more, is left out, so the text file the same call wrote is held to the list in time and the look is not cut off" {
+    local n=0 form
+    for form in video npy_num; do
+        n=$((n + 1))
+        media_files "${H}/org/team/${form}" 48 0 "${form}"
+        before "${command}" "toolu_${n}"
+        ran "${command}"
+        GUARD_AREA_CHECK_LIMIT_S=1 after "toolu_${n}"
+        reported || { echo "not reported: ${form}: ${output}"; return 1; }
+        [[ "${output}" == *"${H}/org/team/${form}/notes.txt"* ]]
+        [[ "${output}" != *"clip."* ]]
+        [[ "${output}" != *"cut off"* ]]
+        [[ "${output}" != *"${SENTINEL}"* ]]
+    done
+}
+
+@test "after-call: a call that writes such a file and nothing else holding a word passes without a note that the look was cut off" {
+    media_files "${H}/org/team/media" 48 0
+    command="${command} && printf 'notes: nothing to hide\n' > ${H}/org/team/media/notes.txt"
+    before "${command}"
+    ran "${command}"
+    GUARD_AREA_CHECK_LIMIT_S=1 after
+    passed
+}
+
+@test "after-call: a large file of text is still held to the list, and so is a small binary file with a run of text in it" {
+    media_files "${H}/org/team/media" 0 8
+    # a text file that starts with the letters of a header (`ID3`, `BZh`) is not of that form
+    command="${command} && rm ${H}/org/team/media/notes.txt && cat ${TOOL}/notes-dirty.txt >> ${H}/org/team/media/log.txt"
+    command="${command} && { printf 'ID3\\n'; cat ${H}/org/team/media/log.txt; } > ${H}/org/team/media/tagged.txt && rm ${H}/org/team/media/log.txt"
+    before "${command}"
+    ran "${command}"
+    # 8 MiB of text takes the scan some three seconds: the limit is set well above it
+    GUARD_AREA_CHECK_LIMIT_S=60 after
+    reported
+    [[ "${output}" == *"${H}/org/team/media/tagged.txt"* ]]
+    # a binary file below the limit is read by the runs of text in it, as before
+    media_files "${H}/org/team/small" 0 0
+    command="${command} && rm ${H}/org/team/small/notes.txt && { head -c 1048576 /dev/urandom; printf '\\0'; cat ${TOOL}/notes-dirty.txt; } > ${H}/org/team/small/clip.mp4"
+    before "${command}" toolu_2
+    ran "${command}"
+    after toolu_2
+    reported
+    [[ "${output}" == *"${H}/org/team/small/clip.mp4"* ]]
+}
+
+@test "after-call: a tar archive, a database, an array of strings and an HDF5 file of 8 MiB or more, which keep their text as it is, are held to the list" {
+    local n=0 form
+    for form in tar sqlite npy_str hdf5; do
+        n=$((n + 1))
+        media_files "${H}/org/team/${form}" 9 0 "${form}" 1
+        before "${command}" "toolu_${n}"
+        ran "${command}"
+        after "toolu_${n}"
+        reported || { echo "not reported: ${form}: ${output}"; return 1; }
+        [[ "${output}" == *"${H}/org/team/${form}/clip."* ]]
+        [[ "${output}" != *"${SENTINEL}"* ]]
+    done
+}
+
+@test "after-call: a large binary file of no known form is held to the list after the text files of the same call, which are looked at first" {
+    local n=0 form
+    for form in tar raw hdf5 npy_str; do
+        n=$((n + 1))
+        media_files "${H}/org/team/${form}" 48 0 "${form}" 0
+        before "${command}" "toolu_${n}"
+        ran "${command}"
+        GUARD_AREA_CHECK_LIMIT_S=1 after "toolu_${n}"
+        reported || { echo "not reported: ${form}: ${output}"; return 1; }
+        [[ "${output}" == *"${H}/org/team/${form}/notes.txt"* ]]
+        # the file written last, which a scan takes first, was not reached in the time: it is told as not looked at
+        [[ "${output}" == *"cut off"* ]]
+        [[ "${output}" =~ of\ the\ 2\ files\ that\ changed\ there\ 1\ were\ held ]]
+    done
 }

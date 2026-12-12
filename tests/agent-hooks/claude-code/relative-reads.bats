@@ -78,6 +78,42 @@ all() {
     all passed '(cd projects); cat acme/plan.txt' 'cd rules && cat always.md'
 }
 
+@test "relative reads: a cd to a variable the line set to a literal moves there" {
+    all refused 'T=~/org/agents/helper/projects; cd "$T" && cat acme/plan.txt' \
+        "D=${AGENT}/projects; cd \$D; cat acme/plan.txt" 'T=$HOME/org/agents/helper; cd "${T}/projects" && cat acme/plan.txt' \
+        'export T=~/org/agents/helper/projects && pushd "$T" && cat acme/plan.txt' \
+        'T=~/org/agents/helper/projects; (cd "$T"; grep -r client acme)'
+    printf 'T="$HOME/org/agents/helper/projects"\ncd "$T"\ncat acme/plan.txt\n' > "${AGENT}/run.sh"
+    all refused 'bash run.sh'
+}
+
+@test "relative reads: a cd to a variable that leads outside every area reads there, not where it stood" {
+    all passed 'T=~/template; cd "$T" && tar -czf /dev/null .' 'T=~/template; cd "$T" && grep -r skill .' \
+        'T=~/template; pushd "$T" && find . -type f -exec cat {} +'
+}
+
+@test "relative reads: a cd to a value the line does not tell is judged where the command stood" {
+    all refused 'cd "$ELSEWHERE" && cat projects/acme/plan.txt' \
+        'T=$(mktemp -d); cd "$T" && cat projects/acme/plan.txt' \
+        'T=~/template; T=$(mktemp -d); cd "$T" && cat projects/acme/plan.txt' \
+        'T=~/template cd "$T" && cat projects/acme/plan.txt' 'T=$(mktemp -d); cd "$T" && tar -czf /dev/null .'
+}
+
+@test "relative reads: a value that may not hold where the cd stands leaves the command where it stood" {
+    # The shell's `cd ""` leaves it in the agent's folder, so the client's file there is read.
+    all refused '(T=~/template); cd "$T"; cat projects/acme/plan.txt' \
+        'cd "$T"; cat projects/acme/plan.txt; T=~/template' \
+        'T=~/template | true; cd "$T"; cat projects/acme/plan.txt' \
+        'false && T=~/template; cd "$T"; cat projects/acme/plan.txt' \
+        '(T=~/template); tar -C "$T" -czf /dev/null .'
+}
+
+@test "relative reads: a write after a cd to a variable lands in that folder" {
+    bash_in 'T=~/.config/guard; cd "$T" && echo x > areas.txt'
+    [[ "${output}" == *'"permissionDecision": "deny"'* && "${output}" == *"the guard's settings"* ]]
+    all passed 'T=~/template; cd "$T" && echo x > areas.txt'
+}
+
 @test "relative reads: a relative name in code written into the command, or in text a program is fed" {
     all refused "python3 -c \"print(open('projects/acme/plan.txt').read())\"" \
         "python3 -c \"import os; print(open(os.path.join('projects', 'acme', 'plan.txt')).read())\"" \

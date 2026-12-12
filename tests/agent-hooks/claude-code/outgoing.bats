@@ -550,6 +550,27 @@ open('${H}/repos/tool/page.html', 'w').write(s)"
     passed
 }
 
+@test "outgoing: Python code that rewrites files under the home or the working folder holds its URLs as text, one that sends does not" {
+    destinations 'host:chat.example.com company order' 'host:api.example.com outside'
+    py_heredoc "from pathlib import Path
+target = Path.home() / 'repos/tool/copy.md'
+target.write_text(target.read_text().replace('http://a.example.com/x', 'https://chat.example.com/archives/C000/p123'))"
+    passed
+    py_heredoc "from pathlib import Path
+for f in sorted(Path.cwd().glob('*.md')):
+    if 'x' in f.read_text() and f.name.islower() and f.stem.isalpha():
+        f.write_text(f.read_text().replace('x', 'https://chat.example.com/archives/C000/p123'))"
+    passed
+    py_heredoc "import urllib.request
+from pathlib import Path
+urllib.request.urlopen('https://chat.example.com/api', data=(Path.home() / 'a').read_bytes())"
+    denied
+    py_heredoc "import subprocess
+from pathlib import Path
+subprocess.run(['curl', '-d', 'x', 'https://chat.example.com/api'], cwd=Path.cwd())"
+    denied
+}
+
 @test "outgoing: a refusal of code says why the guard counts its URLs as sends" {
     destinations 'host:chat.example.com company order'
     py_heredoc "import os

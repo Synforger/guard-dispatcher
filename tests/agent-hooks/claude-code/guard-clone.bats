@@ -388,6 +388,173 @@ SCRIPT
     bash_in "${G}" "cd ${G} && bash ${H}/land.sh 5 --squash"; refused_as_clone
 }
 
+# A tool that asks the guard before it walks where the guard cannot see (`area-guard.py may-read`, the README's
+# "A tool asks before it reads where the guard cannot see it walk") runs the hook as a file it reads. The hook is
+# the program the call runs and `may-read` the one command that only answers, so neither is a place the call writes.
+HOOK_LINK='.git-hooks/agent-hooks/claude-code/area-guard.py'
+
+ask_setup() {
+    ln -s "${G}/agent-hooks" "${H}/.git-hooks/agent-hooks"
+    deploy agent-hooks/claude-code/area-guard.py 'import sys; sys.exit(0)'
+    mkdir -p "${H}/tool"
+}
+
+# asks <body> — a Python file of a tool that runs the hook with the lines of <body> inside a function.
+asks() {
+    printf 'from __future__ import annotations\nimport os\nimport subprocess\nimport sys\nfrom pathlib import Path\n%s\n' "$1" > "${H}/tool/ask.py"
+}
+
+@test "guard clone: a tool that runs the hook's may-read as a list in Python does not write the clone, as a file or as code" {
+    ask_setup
+    local body c
+    for body in \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "may-read", *map(str, sys.argv[1:])], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)' \
+'DEFAULT = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+def ask(folders):
+    hook = Path(os.environ.get("AREA_GUARD_HOOK", DEFAULT))
+    if hook.is_file():
+        return subprocess.run([sys.executable, str(hook), "may-read", *map(str, folders)], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+ask(sys.argv[1:])' \
+'out = subprocess.check_output(["python3", os.path.expanduser("~/.git-hooks/agent-hooks/claude-code/area-guard.py"), "may-read", "a", "b"])' \
+'hook = str(Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py")
+command = [sys.executable, hook, "may-read", *sys.argv[1:]]
+print(subprocess.run(command, capture_output=True, text=True).returncode)' \
+'subprocess.run([sys.executable, "'"${G}"'/agent-hooks/claude-code/area-guard.py", "may-read", "x"])'; do
+        asks "${body}"
+        for c in "python3 ${H}/tool/ask.py a b" "cd ${H}/tool && python3 ask.py ${HOOK_LINK}"; do
+            bash_in "${H}" "${c}"
+            passed || { echo "refused: ${c}: ${output}"; echo "${body}"; return 1; }
+        done
+        bash_in "${H}" "python3 -c '$(sed 's/'"'"'/'"'"'"'"'"'"'"'"'/g' "${H}/tool/ask.py")'"
+        passed || { echo "refused as code: ${output}"; echo "${body}"; return 1; }
+    done
+}
+
+# fall_behind — merge a change of the hook into origin/develop and fetch it, as the startup check's fetch does, while the
+# clone is not yet deployed (guard-update.sh has not moved it): origin/develop is ahead of the clone's develop.
+fall_behind() {
+    git clone -q -b develop "${H}/pub/guard.git" "${H}/pusher"
+    printf '# merged later\n' >> "${H}/pusher/agent-hooks/claude-code/area-guard.py"
+    git -C "${H}/pusher" -c user.name=t -c user.email=t@example.invalid commit -q -am merged
+    git -C "${H}/pusher" push -q origin develop
+    git -C "${G}" fetch -q origin
+}
+
+@test "guard clone: a tool that asks may-read still passes while the clone is behind origin/develop, and a write still stops" {
+    ask_setup
+    deploy scripts/doctor.sh "echo '{}' > ${G}/agent-hooks/cache.json"
+    asks 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "may-read", *sys.argv[1:]], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)'
+    fall_behind
+    local c
+    for c in "python3 ${H}/tool/ask.py a b" "cd ${H}/tool && python3 ask.py a" \
+             'python3 "$HOME/.git-hooks/agent-hooks/claude-code/area-guard.py" may-read a b' "bash ${G}/scripts/doctor.sh"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused while behind: ${c}: ${output}"; return 1; }
+    done
+    for c in "echo x > ${G}/a.txt" "cp /etc/hosts ${H}/${HOOK_LINK}" "bash ${G}/scripts/doctor.sh > ${G}/a.txt"; do
+        bash_in "${H}" "${c}"
+        refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: a hook changed by hand, or committed in the clone, is still any other code while origin/develop is ahead" {
+    ask_setup
+    asks 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "may-read", *sys.argv[1:]])'
+    fall_behind
+    bash_in "${H}" "python3 ${H}/tool/ask.py a"; passed
+    printf '# changed by hand\n' >> "${G}/agent-hooks/claude-code/area-guard.py"
+    bash_in "${H}" "python3 ${H}/tool/ask.py a"; refused_as_clone
+    git -C "${G}" -c user.name=t -c user.email=t@example.invalid commit -q -am local
+    bash_in "${H}" "python3 ${H}/tool/ask.py a"; refused_as_clone
+}
+
+@test "guard clone: the program of a Python list that asks may-read is the interpreter in use, one the PATH finds, or one of the machine's" {
+    ask_setup
+    export AGENT_PLATFORM_ROOT="${H}/platform"
+    local program
+    for program in '"python3"' '"python3.12"' '"python"' '"/usr/bin/python3"' '"/opt/homebrew/bin/python3.12"' \
+                   '"/usr/local/bin/python3"' '"/Library/Frameworks/Python.framework/Versions/3.12/bin/python3"' \
+                   "\"${AGENT_PLATFORM_ROOT}/envs/claude-pwa-client/bin/python\""; do
+        asks "hook = Path.home() / \".git-hooks/agent-hooks/claude-code/area-guard.py\"
+subprocess.run([${program}, str(hook), \"may-read\", \"a\"])"
+        bash_in "${H}" "python3 ${H}/tool/ask.py"
+        passed || { echo "refused: ${program}: ${output}"; return 1; }
+    done
+    for program in '"./python"' '"python3/"' '"bin/python3"' '"../tool/python3"' '"/tmp/python3"' "\"${H}/tool/python\"" \
+                   '"/usr/bin/../../tmp/python3"' '"/usr/bin/python3/x"' '"/opt/homebrew/bin/evil"' \
+                   "\"${AGENT_PLATFORM_ROOT}/envs/claude-pwa-client/python\"" \
+                   "\"${AGENT_PLATFORM_ROOT}/envs/claude-pwa-client/bin/python/../../x\"" \
+                   "\"${AGENT_PLATFORM_ROOT}/state/bin/python\"" '"~/envs/x/bin/python"'; do
+        asks "hook = Path.home() / \".git-hooks/agent-hooks/claude-code/area-guard.py\"
+subprocess.run([${program}, str(hook), \"may-read\", \"a\"])"
+        bash_in "${H}" "python3 ${H}/tool/ask.py"
+        refused_as_clone || { echo "not refused as the clone's: ${program}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: the README's shell tool that asks may-read passes, run as a script or written into the command" {
+    ask_setup
+    printf '%s\n' '#!/usr/bin/env bash' 'python3 "$HOME/.git-hooks/agent-hooks/claude-code/area-guard.py" may-read "$@"' > "${H}/tool/ask.sh"
+    local c
+    for c in "bash ${H}/tool/ask.sh a b" "sh ${H}/tool/ask.sh" "cd ${H}/tool && bash ask.sh a" \
+             'python3 "$HOME/.git-hooks/agent-hooks/claude-code/area-guard.py" may-read a b' \
+             "python3 ${H}/${HOOK_LINK} may-read a" "python3 ${G}/agent-hooks/claude-code/area-guard.py may-read a b" \
+             "bash -c 'python3 \"\$HOME/${HOOK_LINK}\" may-read a'"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: a tool that runs another command of the hook, or writes the hook, is still refused" {
+    ask_setup
+    local body c
+    for body in \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "child", "add", "x"])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "may-write", "s1", "a"])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook)])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "may-read", "a"])
+open(hook, "w").write("x")' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "may-read", "a"])
+hook.write_text("x")' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run(["cp", "/etc/hosts", str(hook)])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run(["python3", "-c", "x", str(hook), "may-read"])' \
+'subprocess.run([sys.executable, "'"${H}"'/tool/area-guard.py", "may-read", "'"${G}"'/a.txt"])' \
+\
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+command = [sys.executable, str(hook), "may-read", "a"]
+subprocess.run(command)
+open(command[1], "w").write("x")' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "may-read", "a"]); subprocess.run(["cp", "/etc/hosts", "'"${G}"'/a.txt"])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "may-read", "a"], cwd="'"${G}"'/agent-hooks", env={"X": "1"}, stdout=open("'"${G}"'/a.txt", "w"))'; do
+        asks "${body}"
+        bash_in "${H}" "python3 ${H}/tool/ask.py"
+        refused_as_clone || { echo "not refused as the clone's: ${output}"; echo "${body}"; return 1; }
+    done
+    # a hook the deployment did not place (changed by hand) is any other file: what it is run with counts
+    asks 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "may-read", *sys.argv[1:]])'
+    bash_in "${H}" "python3 ${H}/tool/ask.py a"; passed
+    printf '# changed by hand\n' >> "${G}/agent-hooks/claude-code/area-guard.py"
+    bash_in "${H}" "python3 ${H}/tool/ask.py a"; refused_as_clone
+    for c in 'python3 "$HOME/.git-hooks/agent-hooks/claude-code/area-guard.py" may-read a > "$HOME/.git-hooks/agent-hooks/claude-code/area-guard.py"' \
+             "cp /etc/hosts ${H}/${HOOK_LINK}" "echo x > ${H}/${HOOK_LINK}" "tee ${H}/${HOOK_LINK} < /dev/null"; do
+        bash_in "${H}" "${c}"
+        refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
+    done
+}
+
 @test "guard clone: with no deployed clone on the machine, nothing is the clone's" {
     rm "${H}/.git-hooks/scripts"
     bash_in "${H}" "echo x > ${G}/a.txt"; passed

@@ -1,10 +1,10 @@
 #!/usr/bin/env bats
 # agent-hooks/claude-code/credentials.py (through area-guard.py) — an agent's call that changes a
-# password, a PIN, a key, a token or a login is held for the operator's yes to that very call;
-# a call that only looks passes.
+# password, a PIN, a key, a token or a login is refused, and no yes of the operator's opens it: the
+# machine's and the operator's own sign-in is the operator's by hand, a service's sign-in is the guard's
+# tab's to change. A call that only looks passes.
 #
-# A throwaway HOME with no areas; a made-up transcript holds what the agent showed and what the
-# operator answered.
+# A throwaway HOME with no areas; a made-up transcript holds what the operator answered.
 
 load ../../_internal/helpers
 load ../../_internal/transcript
@@ -18,7 +18,7 @@ setup() {
     export GUARD_CONFIG_DIR="${H}/.config/guard"
     export GUARD_CORPUS_CACHE="${H}/.cache/guard-corpus"
     export AREA_GUARD_STATE="${H}/state"
-    unset GIT_CONFIG_GLOBAL GUARD_WORK_FOLDER GUARD_TAB_BINDINGS AGENT_PLATFORM_ROOT
+    unset GIT_CONFIG_GLOBAL GUARD_WORK_FOLDER GUARD_TAB_BINDINGS AGENT_PLATFORM_ROOT AGENT_CHILD
     mkdir -p "${GUARD_CONFIG_DIR}"
     printf '%s\n' '送信して' '!も' '!いい' '!ない' '!る' '!た' > "${GUARD_CONFIG_DIR}/orders.txt"
     T="${H}/.claude/projects/work/s1.jsonl"
@@ -36,11 +36,13 @@ call() {
 }
 bash_call() { call Bash "$(jq -n --arg c "$1" '{command: $c}')" "${2:-toolu_1}"; }
 write_to() { call Write "$(jq -n --arg f "$1" '{file_path: $f, content: "x"}')"; }
-shown() { replied "$(printf 'May I run this?\n\n```guard\ntool: Bash\ncommand:\n%s\n```\n' "$1")"; }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
 held() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]] \
     && [[ "${output}" == *"does not change how the operator signs in"* ]]; }
+# own_signin / service_signin — held, as the operator's own to do by hand / as the guard's tab's to change.
+own_signin() { held && [[ "${output}" == *"the operator's own to do by hand"* ]]; }
+service_signin() { held && [[ "${output}" == *"ask the guard's tab"* ]]; }
 
 # Each line: a command that changes how the operator signs in, one of every kind.
 CHANGES=(
@@ -301,20 +303,21 @@ spec = importlib.util.spec_from_file_location("area_guard", "${HOOK}")
 guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guard)
 for command in sys.argv[2:]:
-    print(("held" if guard.credential_change(command, sys.argv[1]) else "passes") + "\t" + command)
+    found = guard.credential_change(command, sys.argv[1])
+    print(("own" if found and found.operators else "held" if found else "passes") + "\t" + command)
 PY
 }
 
-@test "credentials: every kind of change to a password, a key, a token or a login is held" {
+@test "credentials: every kind of change to a password, a key, a token or a login is refused" {
     judged "${CHANGES[@]}"
     [ "${status}" -eq 0 ]
-    [ "$(grep -c $'^held\t' <<< "${output}")" -eq "${#CHANGES[@]}" ] || { grep $'^passes\t' <<< "${output}"; return 1; }
+    [ "$(grep -cE $'^(held|own)\t' <<< "${output}")" -eq "${#CHANGES[@]}" ] || { grep $'^passes\t' <<< "${output}"; return 1; }
 }
 
 @test "credentials: a command that only looks at a key, a token or a login passes" {
     judged "${LOOKS[@]}"
     [ "${status}" -eq 0 ]
-    [ "$(grep -c $'^passes\t' <<< "${output}")" -eq "${#LOOKS[@]}" ] || { grep $'^held\t' <<< "${output}"; return 1; }
+    [ "$(grep -c $'^passes\t' <<< "${output}")" -eq "${#LOOKS[@]}" ] || { grep -E $'^(held|own)\t' <<< "${output}"; return 1; }
 }
 
 @test "credentials: a change is read past what runs it and inside what it hands on" {
@@ -359,17 +362,105 @@ PY
     done
 }
 
-@test "credentials: a change the agent showed passes on the operator's yes, once" {
-    said "sign the gh CLI in again"
-    bash_call "gh auth login --web"
+# py_heredoc <code> — a Bash call that feeds <code> to python3 on a quoted heredoc.
+py_heredoc() { bash_call "$(printf "python3 - <<'EOF'\n%s\nEOF" "$1")"; }
+
+@test "credentials: Python that only reads a file that keeps a key or a token passes, one that writes it is held" {
+    mkdir -p "${H}/agent-platform/secrets/google"
+    printf '{"installed": {"client_id": "x"}, "scopes": ["a"]}\n' > "${H}/agent-platform/secrets/google/calendar-company.json"
+    local kept='"~/agent-platform/secrets/google/calendar-company.json"' body refused=""
+    for body in \
+"import json, os
+d = json.load(open(os.path.expanduser(${kept})))
+print(sorted(d.keys()))" \
+"import json, os
+d = json.load(open(os.path.expanduser(${kept})))
+for key, value in d.items():
+    print(key, type(value).__name__)" \
+"import json, os
+with open(os.path.expanduser(${kept})) as f:
+    d = json.load(f)
+print([k for k in d], d.get('scopes'))" \
+"import json
+from pathlib import Path
+d = json.loads((Path.home() / 'agent-platform/secrets/google/calendar-company.json').read_text())
+print(list(d))" \
+"import json, os
+p = os.path.expanduser(${kept})
+print(list(json.load(open(p))))"; do
+        py_heredoc "${body}"
+        passed || refused="${refused}"$'\n'"${body}"
+    done
+    [ -z "${refused}" ] || { echo "held:${refused}"; return 1; }
+    py_heredoc "import os
+open(os.path.expanduser(${kept}), 'w').write('x')"
     held
-    [[ "${output}" == *'```guard'* ]]
-    shown "gh auth login --web"
+    py_heredoc "import json, os
+p = os.path.expanduser(${kept})
+d = json.load(open(p))
+json.dump(d, open(p, 'w'))"
+    held
+}
+
+@test "credentials: the machine's and the operator's own sign-in is the operator's by hand, whatever the operator says" {
+    said "change my password"
+    for c in "passwd" "dscl . -passwd someone newpass" "sysadminctl -resetPasswordFor me -newPassword x" \
+             "security add-generic-password -s svc -a me -w x" "fdesetup changerecovery -personal" \
+             "diskutil apfs changePassphrase disk3s1 -user me" "bioutil -w -u 0" \
+             "defaults write com.apple.loginwindow autoLoginUser me" "ssh-keygen -t ed25519 -f ~/.ssh/id_new" \
+             "gpg --change-passphrase me" "rm ~/.ssh/id_rsa" "sudo passwd"; do
+        bash_call "${c}"
+        own_signin || { echo "not the operator's own: ${c}"; echo "${output}"; return 1; }
+    done
+    for f in "${H}/.ssh/id_ed25519" "${H}/.ssh/authorized_keys" "${H}/Library/Keychains/login.keychain-db" \
+             "${H}/.gnupg/pubring.kbx"; do
+        write_to "${f}"
+        own_signin || { echo "not the operator's own: ${f}"; echo "${output}"; return 1; }
+    done
+    replied "$(printf 'May I run this?\n\n```guard\ntool: Bash\ncommand:\npasswd\n```\n')"
     said "はい"
-    bash_call "gh auth login --web"
-    passed
+    bash_call "passwd" toolu_2
+    own_signin
+    [[ "${output}" != *'```guard'* ]]
+}
+
+@test "credentials: a service's sign-in is the guard's tab's: a session asks that tab" {
+    said "sign the gh CLI in again"
+    for c in "gh auth login --web" "npm token create" "docker login ghcr.io" "gcloud auth login" "aws configure" \
+             "claude setup-token" "tailscale up --auth-key=tskey-abc" "kubectl create secret generic db" \
+             "rm ~/.npmrc" "git config --global credential.helper osxkeychain"; do
+        bash_call "${c}"
+        service_signin || { echo "not the guard's tab's: ${c}"; echo "${output}"; return 1; }
+    done
+    for f in "${H}/.config/gh/hosts.yml" "${H}/.git-credentials" "${H}/agent-platform/secrets/bot/token"; do
+        write_to "${f}"
+        service_signin || { echo "not the guard's tab's: ${f}"; echo "${output}"; return 1; }
+    done
+    [[ "${output}" == *'tabs ticket pass <id> 番人'* ]]
+    said "はい"
     bash_call "gh auth login --web" toolu_2
-    held
+    service_signin
+}
+
+@test "credentials: the guard's tab signs a service in, and still not the operator's own sign-in" {
+    mkdir -p "${H}/tabs/guard"
+    printf '%s\n' "${H}/tabs/guard" > "${GUARD_CONFIG_DIR}/guard-owners.txt"
+    export GUARD_WORK_FOLDER="${H}/tabs/guard"
+    said "sign the gh CLI in again"
+    for c in "gh auth login --web" "npm token create" "docker login ghcr.io"; do
+        bash_call "${c}"
+        passed || { echo "refused for the guard's tab: ${c}"; echo "${output}"; return 1; }
+    done
+    write_to "${H}/.config/gh/hosts.yml"
+    passed
+    for c in "passwd" "security add-generic-password -s svc -a me -w x" "ssh-keygen -t ed25519 -f ~/.ssh/id_new"; do
+        bash_call "${c}"
+        own_signin || { echo "not the operator's own: ${c}"; echo "${output}"; return 1; }
+    done
+    write_to "${H}/.ssh/authorized_keys"
+    own_signin
+    AGENT_CHILD=1 bash_call "gh auth login --web"
+    service_signin
 }
 
 @test "credentials: the judging names what the command changes" {
@@ -377,7 +468,9 @@ PY
 import sys; sys.path.insert(0, '${GUARD_ROOT}/agent-hooks/claude-code')
 import credentials
 print(credentials.change(['gh', 'auth', 'login']))
-print(credentials.change(['ssh-keygen', '-lf', 'k.pub']))"
+print(credentials.change(['ssh-keygen', '-lf', 'k.pub']))
+print(credentials.is_own(['gh', 'auth', 'login']), credentials.is_own(['passwd']), credentials.is_own(['ssh-keygen', '-p']))"
     [ "${lines[0]}" = "gh auth login changes a login" ]
     [ "${lines[1]}" = "None" ]
+    [ "${lines[2]}" = "False True True" ]
 }

@@ -11,3 +11,6 @@ replace_options = ["-I", "--replace", "-J"]
 [[runs_rest]]
 reads_text = true
 hands_input = true
+
+[[walks]]
+reads_piped_names = true     # `find dir | xargs cat`

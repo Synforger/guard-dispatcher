@@ -84,7 +84,7 @@ send_scan = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(send_scan)
 import word_table
 
-held = [pattern for pattern, where, _ in send_scan.DEFAULTS if where == send_scan.OUTSIDE]
+held = [pattern for pattern, where, *_ in send_scan.DEFAULTS if where == send_scan.OUTSIDE]
 named = list(word_table.DEFAULT_OUTSIDE)
 assert held == named, f"send-scan.py DEFAULTS {held} != word_table.py DEFAULT_OUTSIDE {named}"
 PY

@@ -75,10 +75,12 @@ denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "d
     passed
 }
 
-@test "monitor: the operator's yes to the command shown passes the watch that runs it" {
+@test "monitor: a watch that runs a command the guard keeps from an agent is refused as the command is, whatever the operator says" {
     said "the hooks should run"
-    replied "$(printf 'May I?\n\n```guard\ntool: Bash\ncommand:\ngit config core.hooksPath .husky\n```\n')"
+    watch_command "git config core.hooksPath .husky"
+    denied
+    [[ "${output}" == *"the operator's own to do by hand"* ]]
     said "はい"
     watch_command "git config core.hooksPath .husky"
-    passed
+    denied
 }

@@ -13,8 +13,10 @@ is judged once, by the first session to see it (`<marks folder>/handed/`), so an
 is not reported twice.
 
 The same hook also runs area_after.py for a call that left a mark before it ran: the files the
-code of a command wrote into an area's folders are held to that area's word list. The two are
-told together, in one reply.
+code of a command wrote into an area's folders are held to that area's word list. And
+narrowed_after.py for a search the guard let run with channels left out: its result is looked at for
+them. All are told together, in one reply. What the agent has to act on blocks the reply; a look at
+an area's folders that was cut off with nothing found is only a note beside the call's result.
 
 A file whose text cannot be taken out while it is still being written (a PDF an application is
 saving) is held, not reported: it is looked at again at each later call, and reported only once it
@@ -52,6 +54,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import area_after  # noqa: E402
 import call_changes  # noqa: E402
 import guard_places  # noqa: E402
+import narrowed_after  # noqa: E402
 from path_forms import resolved  # noqa: E402
 
 SEND_SCAN = Path(__file__).resolve().parents[2] / "scanners/destinations/send-scan.py"
@@ -219,9 +222,15 @@ def main() -> int:
     # when the call began is read (and that check's stamp moved) only by a check that has files to look at
     handed_began = functools.cache(lambda: call_changes.call_began(event, session, check="handed"))
     area_began = functools.cache(lambda: call_changes.call_began(event, session, check="area"))
-    reasons = handed_reasons(handed_began) + area_after.reasons(event, session, area_began)
+    # the search's result first: its marks are kept even if looking at the files fails
+    reasons = narrowed_after.reasons(event, session) + handed_reasons(handed_began)
+    refused, notes = area_after.reasons(event, session, area_began)
+    reasons += refused
     if reasons:
-        print(json.dumps({"decision": "block", "reason": "\n\n".join(reasons)}, ensure_ascii=False))
+        print(json.dumps({"decision": "block", "reason": "\n\n".join(reasons + notes)}, ensure_ascii=False))
+    elif notes:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": event.get("hook_event_name", "PostToolUse"),
+                                                 "additionalContext": "\n\n".join(notes)}}, ensure_ascii=False))
     return 0
 
 

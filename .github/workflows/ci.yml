@@ -41,7 +41,6 @@ jobs:
     outputs:
       ci_runner: ${{ steps.read.outputs.ci_runner }}
       base_branch: ${{ steps.base.outputs.base_branch }}
-      ci_shards: ${{ steps.shards.outputs.ci_shards }}
       shards: ${{ steps.shards.outputs.shards }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -88,17 +87,23 @@ jobs:
               *) echo "::error file=${file}::ci_shards is not a whole number from 1 to 20: ${line}"; exit 1 ;;
             esac
           fi
-          list=1 shard=1
-          while [ "${shard}" -lt "${count}" ]; do shard=$((shard + 1)); list="${list},${shard}"; done
-          echo "ci_shards=${count}" >> "${GITHUB_OUTPUT}"
+          # Each value is the TEST_SHARD of one job and the part of its name in brackets; one job gets "", which
+          # leaves both empty: it runs every selected test and is named `gates`.
+          list='""'
+          if [ "${count}" -gt 1 ]; then
+            list="\"1/${count}\"" shard=1
+            while [ "${shard}" -lt "${count}" ]; do shard=$((shard + 1)); list="${list},\"${shard}/${count}\""; done
+          fi
           echo "shards=[${list}]" >> "${GITHUB_OUTPUT}"
 
   gates:
     needs: choices
     # A push runs the gates only on the base branch.
     if: ${{ !github.event.repository.private && (github.event_name != 'push' || github.ref_name == needs.choices.outputs.base_branch) }}
-    # One job keeps the name `gates`; N jobs are `gates (k/N)`, each a check of its own.
-    name: ${{ needs.choices.outputs.ci_shards == '1' && 'gates' || format('gates ({0}/{1})', matrix.shard, needs.choices.outputs.ci_shards) }}
+    # A literal name, to which Actions adds the value of the matrix in brackets: N jobs are `gates (k/N)`, each a
+    # check of its own, and one job, whose value is empty, keeps the name `gates`. An expression here would show as
+    # written on a skipped run, since Actions evaluates `if` before the matrix and never evaluates the name then.
+    name: gates
     runs-on: ${{ needs.choices.outputs.ci_runner }}
     timeout-minutes: 15
     strategy:
@@ -146,5 +151,5 @@ jobs:
           # After a push to the base branch every test runs; for a pull request the tests a change needs.
           TEST_SELECT: ${{ github.event_name == 'push' && 'all' || '' }}
           # The k-th of N shards of the selected tests; empty with one job, which runs them all.
-          TEST_SHARD: ${{ needs.choices.outputs.ci_shards != '1' && format('{0}/{1}', matrix.shard, needs.choices.outputs.ci_shards) || '' }}
+          TEST_SHARD: ${{ matrix.shard }}
         run: task ci

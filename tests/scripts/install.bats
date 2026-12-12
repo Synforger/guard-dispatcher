@@ -9,6 +9,12 @@ setup() {
     printf '%s\n' "${SENTINEL}" > "${H}/.config/anon-words/master.txt"
     export HOME="${H}"
     unset GIT_CONFIG_GLOBAL CLAUDE_CONFIG_DIR GUARD_CONFIG_DIR ANON_TRUTH_PATH
+    # doctor asks tailscale what this machine serves; a tailscale that cannot answer keeps the
+    # machine the tests run on (its app, its served names) out of the throwaway HOME's doctor.
+    mkdir -p "${H}/no-tailscale"
+    printf '#!/bin/sh\nexit 1\n' > "${H}/no-tailscale/tailscale"
+    chmod +x "${H}/no-tailscale/tailscale"
+    export PATH="${H}/no-tailscale:${PATH}"
     cd "${H}" || return 1
 }
 

@@ -4,8 +4,9 @@ names = ["zip"]
 [[walks]]
 operand = "all"
 recursive_when = "copy"
+recursive_options = ["r", "R", "--recurse-paths", "--recurse-patterns"]
 options_with_value = [
-  "--exclude", "--files-from", "--include", "--rsh", "-C", "-T", "-e", "-f", "-x",
+  "--exclude", "--include", "--password", "--suffixes", "--temp-path", "-P", "-Z", "-b", "-i", "-n", "-t", "-tt", "-x",
 ]
 
 # `-O` / `--output-file` names the archive it writes, and the first operand is then the one it reads.
