@@ -81,3 +81,10 @@ denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "d
     denied
     [[ "${output}" == *"company.txt"* ]]
 }
+
+@test "edit-whole: an Edit that keeps a word the file holds already, and adds none, goes on" {
+    printf 'one %s\ntwo plain text\n' "${SENTINEL}" > "${TEAM}/kept.txt"
+    edit "${TEAM}/kept.txt" "plain" "other"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" != *'"permissionDecision": "deny"'* ]]
+}
