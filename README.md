@@ -1667,7 +1667,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   nothing, so a tool that runs it, as a shell command or as a list in Python
   (`subprocess.run([sys.executable, hook, "may-read", *folders])`), does not
   write the hook or the folders it asks about; any other command of the hook
-  (`child add`) and a hook changed by hand still count as writing the clone.
+  (`child add`) and a hook changed by hand still count as writing the clone. The
+  program of such a list is the interpreter in use (`sys.executable`), a name with no
+  `/` that the PATH finds (`python3`), a system interpreter by its whole path
+  (`/usr/bin/python3`, `/opt/homebrew/bin/python3.12`) or one of the platform's
+  environments (`<root>/envs/<tool>/bin/python`): any other name with a `/` is a
+  file of the folder the command stands in (as `python` written with a leading dot and
+  slash), a program it may have written, and counts.
 
 - **A session may hand work to a child of its own.** The client that opens a child's
   tab registers it with the guard (`area-guard.py child add --child TAB --parent TAB

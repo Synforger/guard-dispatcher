@@ -235,7 +235,11 @@ RUNS_COMMAND = re.compile(r"subprocess\.\w+|os\.(?:system|popen|exec\w*|spawn\w*
 #: the deployment placed it is the guard's to tell (area-guard.py hands it in as `is_the_guard_hook`): a word that is
 #: any other file counts as before, since a program the guard does not know may write any path it is given.
 ASKS_THE_HOOK = "may-read"
-PYTHON_PROGRAM = re.compile(r"python[\d.]*")
+#: A Python interpreter's file name: `python`, `python3`, `python3.12`.
+PYTHON_PROGRAM = re.compile(r"python(?:\d+(?:\.\d+)*)?")
+#: The interpreters of the machine, by their whole path: the system's and the package managers'.
+SYSTEM_PYTHON = re.compile(r"/(?:usr/bin|usr/local/bin|opt/homebrew/bin)/python(?:\d+(?:\.\d+)*)?"
+                           r"|/Library/Frameworks/Python\.framework/Versions/\d+(?:\.\d+)*/bin/python(?:\d+(?:\.\d+)*)?")
 
 
 def _not_the_guard_hook(source: str) -> bool:
@@ -942,8 +946,7 @@ class _Reader:
         program, hook, command = line.elts[:3]
         if self._word(command) != ASKS_THE_HOOK or isinstance(hook, ast.Starred) or isinstance(program, ast.Starred):
             return False
-        python_word = self._word(program).rsplit("/", 1)[-1]
-        if self._dotted(program) != "sys.executable" and not PYTHON_PROGRAM.fullmatch(python_word):
+        if self._dotted(program) != "sys.executable" and not _is_an_interpreter(self._word(program)):
             return False
         parts: list[str] = []
         self._sources(hook, set(), parts)
@@ -1664,6 +1667,27 @@ def _held_by_module(name: str) -> bool:
     """Whether the dotted name of a module's thing is a value the code holds: a pure function or a module's data,
     but not `sys.argv`, the words the command hands the code."""
     return name != "sys.argv" and (_pure(name) or name in MODULE_VALUES)
+
+
+def _is_an_interpreter(word: str) -> bool:
+    """Whether a word that names the program of a command line is an interpreter the command does not bring: a
+    name with no `/` (the PATH finds it, as `python3`), a system interpreter by its whole path (SYSTEM_PYTHON), or
+    one of the platform's environments, `<root>/envs/<tool>/bin/python`. A word with any other `/` (`./python`,
+    `bin/python3`) is a file of the folder the command stands in, which the command may have written."""
+    if "/" not in word:
+        return PYTHON_PROGRAM.fullmatch(word) is not None
+    if SYSTEM_PYTHON.fullmatch(word):
+        return True
+    try:
+        import guard_places
+    except ImportError:
+        return False
+    root = guard_places.platform_root()
+    if root is None:
+        return False
+    prefixes = {str(root), str(root.resolve())}
+    return any(re.fullmatch(re.escape(prefix) + r"/envs/(?!\.)[\w.-]+/bin/" + PYTHON_PROGRAM.pattern, word)
+               for prefix in prefixes)
 
 
 def _rebound_names(tree: ast.Module) -> set[str]:
