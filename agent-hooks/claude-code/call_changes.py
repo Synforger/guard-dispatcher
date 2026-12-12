@@ -5,8 +5,10 @@ wrote into an area's folders), both run by Claude Code after each tool call. Rea
 what to do with a changed file is theirs to decide.
 
 During the call means since the call began (its duration, given by Claude Code, back from now), or
-since this session's last call ended if that is earlier: a command left running in the
-background writes after its own call has ended.
+since the last call of this session that the same check looked after ended, if that is earlier: a
+command left running in the background writes after its own call has ended. Each check keeps its own
+stamp (`<session>.<check>`), so a check that looks after every call does not move the start of one
+that looks after some calls only, past what the background wrote in between.
 
 A file changed when its content changed (`content_ns`, its modification time): the operator who opens
 a file, renames it or gives it another mode has not written it. A check that must also see a file
@@ -100,13 +102,13 @@ def changed_files_within(places: list[tuple[Path, bool]], since: float, *, hidde
     return found, True
 
 
-def call_began(event: dict, session: str) -> float:
-    """When this call began, or this session's last call ended if that is earlier; the session's
-    last call is then taken to end now."""
+def call_began(event: dict, session: str, *, check: str) -> float:
+    """When this call began, or the session's last call that `check` (`handed`, `area`) looked after
+    ended if that is earlier; that check's last call is then taken to end now."""
     now = time.time()
     duration_ms = event.get("duration_ms")
     began = now - (duration_ms / 1000 if isinstance(duration_ms, (int, float)) else UNTIMED_CALL_S) - SLACK_S
-    stamp = STATE / f"{session}.handed"
+    stamp = STATE / f"{session}.{check}"
     try:
         began = min(began, float(stamp.read_text()) - SLACK_S)
     except (OSError, ValueError):

@@ -1379,7 +1379,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   call's own when that call's walk finds it, and stays kept when it does not. A word found in a file is
   told each time. Each change of a file is told once. What a command leaves running
   (`python3 slow.py &`) writes after its own call has ended: it is not seen by that call, nor by a
-  call that looks at no such place, but by the next call that leaves a mark on the same place.
+  call that looks at no such place, but by the next call that leaves a mark on the same place,
+  whatever calls run in between (a file tool's, or one after which the files left for the operator
+  are judged).
 - On every machine too, the agent writes nothing in the guard's settings folder
   (`~/.config/guard/`: `areas.txt`, `allow.txt`, `background.txt`, `ignore.txt`,
   `patterns/`, `destinations.txt`, `orders.txt`, `handoff.txt`, and a file put there tomorrow),
