@@ -2086,6 +2086,88 @@ _exempt_fixture() {
     [[ "$output" == *"client shape"* ]]
 }
 
+# _public_clone_fixture — a public clone (a repository pushed to a remote, listed as `published` in
+# background.txt) holding a file named by a long folder and a folder `internal` that a tier of the company
+# holds, and a plain folder of public text beside it; the company's notes hold copies of a text that
+# named each of them from the clone's root and the plain folder's file by its absolute path. $TMP is the
+# resolved temporary folder, KIT the clone.
+_public_clone_fixture() {
+    TMP="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)"
+    RULES="the-code-writing-rules-every-tab-reads-before-it-starts"
+    TIER_FILE="the-quarterly-bench-plan-of-the-company-tier-folder"
+    GUIDE="the-guide-folder-a-plain-folder-of-public-text-keeps"
+    KIT="${TMP}/clones/kit"
+    git init -q --bare "${TMP}/remote.git"
+    mkdir -p "${TMP}/clones"
+    git clone -q "${TMP}/remote.git" "${KIT}" 2>/dev/null
+    (
+        cd "${KIT}" || exit 1
+        git config user.email "${ALLOWED_EMAIL}"
+        git config user.name "Fixture"
+        git config commit.gpgsign false
+        mkdir -p "src/.claude/skills/${RULES}" internal/plans
+        echo "the rules" > "src/.claude/skills/${RULES}/SKILL.md"
+        echo "a plan" > "internal/plans/${TIER_FILE}.md"
+        git add . && commit_bypassing_hooks "a kit"
+        git -c core.hooksPath=/dev/null push -q origin HEAD
+        git remote set-head origin -a >/dev/null
+    )
+    mkdir -p "${TMP}/plain/${GUIDE}"
+    echo "a guide" > "${TMP}/plain/${GUIDE}/README.md"
+    printf 'published %s\n%s\n' "${TMP}/clones" "${TMP}/plain" > "${GUARD_CONFIG_DIR}/background.txt"
+    printf 'company %s/work %s/internal\nclient  %s/work/clients/acme\n' "${TMP}" "${KIT}" "${TMP}" \
+        > "${GUARD_CONFIG_DIR}/areas.txt"
+    printf 'the body said: the rules are in `src/.claude/skills/%s/SKILL.md` of version three\n' "${RULES}" \
+        >> "${WORK}/meetings/plan.md"
+    printf 'the body said: the rules are in `%s/src/.claude/skills/%s/SKILL.md` of version three\n' "${KIT}" "${RULES}" \
+        >> "${WORK}/meetings/plan.md"
+    printf 'the body said: the guide is in `%s/plain/%s/README.md` of version three\n' "${TMP}" "${GUIDE}" \
+        >> "${WORK}/meetings/plan.md"
+    printf 'the body said: the plan is in `internal/plans/%s.md` of version three\n' "${TIER_FILE}" \
+        >> "${WORK}/meetings/plan.md"
+}
+
+@test "corpus: a path to a file of a public clone, written from the clone's root, is no area's text" {
+    _public_clone_fixture
+    mk_repo other
+    commit_line "the body said: the rules are in \`src/.claude/skills/${RULES}/SKILL.md\` of version three"
+    scan_last
+    [ "$status" -eq 0 ]                                   # the company's notes hold the same path: the file is public
+    commit_line "the body said: the rules are in \`src/.claude/skills/${RULES}/SKILL.md\` ${COMPANY_TEXT}"
+    scan_last
+    [ "$status" -eq 1 ]                                   # what follows the path is still compared
+    [[ "$output" == *"company text"* ]]
+}
+
+@test "corpus: a path to a file of a public clone, written absolute, is no area's text" {
+    _public_clone_fixture
+    mk_repo other
+    commit_line "the body said: the rules are in \`${KIT}/src/.claude/skills/${RULES}/SKILL.md\` of version three"
+    scan_last
+    [ "$status" -eq 0 ]
+    commit_line "the body said: the guide is in \`${TMP}/plain/${GUIDE}/README.md\` of version three"
+    scan_last
+    [ "$status" -eq 0 ]                                   # a plain folder of public text is read the same way
+}
+
+@test "corpus: a path that is no file of a public clone is still compared" {
+    _public_clone_fixture
+    mk_repo other
+    commit_line "the body said: the rules are in \`src/.claude/skills/${RULES}-gone/SKILL.md\` of version three"
+    scan_last
+    [ "$status" -eq 1 ]                                   # no such file: compared as text
+    [[ "$output" == *"company text"* ]]
+}
+
+@test "corpus: a path to a place of an area inside a public clone is still compared" {
+    _public_clone_fixture
+    mk_repo other
+    commit_line "the body said: the plan is in \`internal/plans/${TIER_FILE}.md\` of version three"
+    scan_last
+    [ "$status" -eq 1 ]                                   # the folder is the company's, inside the clone
+    [[ "$output" == *"company text"* ]]
+}
+
 @test "corpus: a scan says how long it took, clean or not" {
     mk_repo other
     commit_line "nothing private"

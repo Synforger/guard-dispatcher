@@ -1605,6 +1605,18 @@ def published_heads(source: Path) -> dict[str, str]:
     return heads
 
 
+def public_roots(source: Path) -> list[Path]:
+    """The folders the table of public text is read from (= `public_files`): a folder background.txt
+    lists, and each repository under a `published` one."""
+    roots: list[Path] = []
+    for entry in read_lines(source):
+        if entry.startswith("published "):
+            roots += [Path(repo) for repo in published_repos(expand(entry.split(None, 1)[1]))]
+        else:
+            roots.append(expand(entry))
+    return roots
+
+
 def public_is_behind(source: Path) -> bool:
     """A published repository moved since the table was built (= its words are public and the table
     does not hold them yet). Waiting out the week, an area that took up such words stopped the very
@@ -3150,9 +3162,10 @@ def main(argv: list[str] | None = None) -> int:
     public = background_prints()
     own_roots = [root for n in own if n not in UNSCANNED for root in areas.get(n, [])]
     shaped = [without_own_paths(line, written_from(group, sender), own_roots) for group, _, line in lines]
-    # A place of an `_exempt` folder that no area holds is nobody's text, whoever the line goes to: its
-    # path is no copy of an area's documents. An identifier shape in it is still an area's identifier.
-    left_out = areas.get(EXEMPT, [])
+    # A place of an `_exempt` folder or of a public clone that no area holds is nobody's text, whoever the
+    # line goes to: its path is no copy of an area's documents. An identifier shape in it is still an
+    # area's identifier.
+    left_out = areas.get(EXEMPT, []) + public_roots(guard_places.setting("background.txt"))
     area_roots = [root for n, rs in areas.items() if n not in UNSCANNED for root in rs]
     compared = [without_own_paths(line, written_from(group, sender), own_roots, left_out, area_roots)
                 for group, _, line in lines]
