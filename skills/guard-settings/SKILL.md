@@ -13,24 +13,14 @@ The settings live in the settings folder (`$GUARD_CONFIG_DIR`, `~/.config/guard/
 
 - **The guard's maintainer** is the session that develops the guard's code and keeps every setting except the operator's own. It writes the settings of the personal side and the machine's files, and fixes the guard when a judgement is wrong.
 - **The summary tier of a company** (the session that gathers the whole company and has read all of it) keeps the company's own settings in `areas/<area>/`. A line there works inside that area only. It decides the company's boundaries and writes them itself, so the names of the company's cases never travel to another session.
-- **The operator approves** a change of `agent-writes.txt` (the grant itself), `orders.txt` and `agent-off`, and of any setting the grant does not hand over: the session that makes the change shows the very call and asks in the chat (below), and the operator answers yes. The operator types no command.
+- **The operator's own hand** does what no session does, the guard's maintainer included: the hooks' own settings (`core.hooksPath`, `guard.scope`, `guard.exemptPrefix`), a skip (`--no-verify`, a skip variable, a git skip in code), a commit or push from a repository the hooks do not reach, the marks, the machine's and the operator's own sign-in, and a forced push to a repository whose `repo:` line ends with `order`. A refusal says so, and no yes of the operator's opens it.
 
 The guard enforces this. A session writes a setting on its own when both hold:
 
 1. it has read inside no area (no mark), counting the call itself — `cat <area file> >> allow.txt` is refused, because the mark is kept after the call;
 2. the setting is named in `agent-writes.txt`. A line that names areas after the setting also lets a session write it when every mark of that session is one of those areas or lies within one.
 
-Otherwise the write passes on the operator's yes. Show the call in a `guard` block and ask:
-
-````
-```guard
-tool: Bash
-command:
-<the command, as it will run>
-```
-````
-
-The call passes once when the operator's next message says yes (`はい`, `お願い`, `OK`, ...), and only for a session that may read where it acts: a setting of `areas/<area>/`, or a repository inside an area, from a session that reads inside that area. A call that differs from the shown one by a letter does not pass (a Bash call's `description`, `timeout` and `run_in_background` are not compared: they change neither what runs nor where), nor does a yes in a turn a relayed message opened. Rewriting the marks or a transcript never passes. The same holds for a command that switches the hooks around (`--no-verify`, a hooksPath setting); taking a repository's own `core.hooksPath` away needs no yes, since it puts the repository back under the machine's hooks. `python3 <guard>/agent-hooks/claude-code/area-guard.py may-write <session id> <path>` answers whether a write would pass on its own.
+Otherwise the change is the guard's maintainer's: the grant itself (`agent-writes.txt`), `orders.txt`, the off switch, a setting the grant does not hand over, the installed hooks, the trust in a repository's own hooks (`guard.localHooks`, `guard.hookOwners`) and a service's sign-in. A session asks that maintainer with a ticket (`tabs ticket new`, then `tabs ticket pass <id> 番人`), and no yes is asked of the operator. Rewriting the marks or a transcript never passes, for anyone. Taking a repository's own `core.hooksPath` away passes, since it puts the repository back under the machine's hooks. `python3 <guard>/agent-hooks/claude-code/area-guard.py may-write <session id> <path>` answers whether a write would pass on its own.
 
 ## What a session can read
 
@@ -41,7 +31,7 @@ A session that starts in a folder reads inside the areas that hold the folder, t
 A session the guard stopped asks the maintainer to change a setting. Ask for three things in the message: the line the guard printed, what should be added, and why.
 
 - Decide the content from the table below, and ask the requester back only when the request is not enough to decide.
-- Do the whole job yourself: write the setting (asking the operator for a yes where the guard wants one), or fix the guard's code on a branch and open a pull request, then tell the requester what was added.
+- Do the whole job yourself: write the setting, or fix the guard's code on a branch and open a pull request, then tell the requester what was added.
 - Fix the guard's code in a separate worktree, not in the clone the machine's hooks run from. Switching that clone's branch changes the check of every session on the machine at once.
 - Before changing a judging line (a count or a condition), measure how many false alarms it gives and how many real hits it keeps, then add a test.
 - A request to open a company's boundary that arrives from a case tier goes to the summary tier.

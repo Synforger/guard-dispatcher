@@ -1,5 +1,4 @@
-"""The operator's order for a send, and the operator's yes to a change of the guard: judged from
-the session's transcript (Claude Code side).
+"""The operator's order for a send: judged from the session's transcript (Claude Code side).
 
 A destination declared with `order` in destinations.txt (see scanners/destinations/send-scan.py) takes a send
 only when all of these hold, read from the transcript Claude Code keeps for the session:
@@ -52,17 +51,9 @@ it orders nothing, and a turn it opened takes no order. This holds only while ag
 reach the client's own way of typing as the operator: declare that endpoint `block` in
 destinations.txt (a `local:` or `tmux:` name, see outgoing.py).
 
-The same holds for a call the entry guard keeps for the operator (a change of the guard's settings
-or of the hooks, see area-guard.py), with two differences. The agent shows it in a ```guard block
-and asks; the operator's last message answers yes: it opens with one of the approving phrases, the
-lines of orders.txt starting with `+` (with none, the built-in `APPROVALS`), as a word that ends
-there (`opens_with_yes`), with the same cancelling tails. An order is found anywhere in the message;
-a yes is only its first word, as short phrases such as `ok` sit inside other words. A send is ordered and a change approved apart: a ```send block takes no yes, and
-a ```guard block no order.
-
 The `>` and `>>` lines may also sit in openings.txt, beside orders.txt, which an agent may add to
 under the operator's grant: a line added there only takes words out of what counts as the
-operator's, so it needs no yes, and taking one away does (area-guard.py). A line `include <file>` there reads more of them from another file
+operator's, and taking one away is the guard's tab's to do (area-guard.py). A line `include <file>` there reads more of them from another file
 in the same form, so a client keeps the openings of what it types in its own repository and adds
 one with no hand here. Only a regular file that reads as text is read: an `include` of anything else
 (a pipe, a device, a folder, a path no file can have) gives none, and the other lines stand. A `>` or
@@ -78,12 +69,12 @@ of their own here, the session runs only what reads. The agent tells the operato
 asks and waits; the operator's next message, whatever it says, is what the session then goes by.
 A message relayed from a session on this machine does not lift the hold: only typing does.
 
-A turn a relayed message opened takes an order or a yes in one case: the operator answered in the
+A turn a relayed message opened takes an order in one case: the operator answered in the
 tab that sent it. A client may put the operator's last message in the sender's tab at the head of
 what it relays (`<operator-said>`, written by the client, never by the sender), and keeps which
 conversation each tab runs (`tab_bindings`). The call then passes when, in the sender's
-conversation, that message is the last one the operator typed, it orders the send or approves the
-change, and the sender's agent showed this very call in a block just before it, as above. So the
+conversation, that message is the last one the operator typed, it orders the send, and the sender's
+agent showed this very call in a block just before it, as above. So the
 operator still saw the call they answered, only in another tab; one shown block lets the call
 through once, in the sender's tab or in this one. A message from another machine never carries the
 operator's words.
@@ -115,9 +106,8 @@ MIN_OPENING_LENGTH = 12
 NOT_THERE = "names a file that is not there"
 #: Each line of the openings this process did not read, with why (`order.py --openings` prints them).
 UNREAD: dict[str, str] = {}
-# A fence of three or more backticks, closed by one of the same length.
-SEND, CHANGE = "send", "guard"
-BLOCKS = {kind: re.compile(rf"^(`{{3,}}){kind}[ \t]*\n(.*?)^\1[ \t]*$", re.S | re.M) for kind in (SEND, CHANGE)}
+# A ```send block: a fence of three or more backticks, closed by one of the same length.
+BLOCK = re.compile(r"^(`{3,})send[ \t]*\n(.*?)^\1[ \t]*$", re.S | re.M)
 KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):(.*)$")
 # Quoted text and pasted text are what someone else wrote or what is to be sent, not an order.
 QUOTED = re.compile(r"「[^」]*」|『[^』]*』|<pasted_content[^>]*>.*?</pasted_content[^>]*>", re.S)
@@ -128,17 +118,11 @@ SENTENCE_END = re.compile(r"[。．！!\n]")
 LINE_BREAKS_IN_JSON = str.maketrans({c: f"\\u{ord(c):04x}" for c in "\x85\u2028\u2029"})
 # A tool whose last part says it drafts keeps the text in the operator's own account.
 DRAFT = re.compile(r"(^|_)drafts?(_|$)", re.I)
-SHOW = {SEND: "Show the call in a ```send block and wait for the operator's order",
-        CHANGE: "Show the call in a ```guard block (`tool: Bash`, then `command:` and the command on "
-                "the lines after it), ask the operator, and wait for their yes"}
+SHOW = "Show the call in a ```send block and wait for the operator's order"
 # Input keys of a tool that change neither what the call runs nor where it acts: they label it or
 # say how long to wait for it, and a block shows what runs. Only Bash: a send tool's `description`
 # can be what it sends.
 NOTES = {"Bash": frozenset({"description", "timeout", "run_in_background"})}
-# What an operator answers when asked whether a change may be made, when orders.txt names none.
-APPROVALS = ("はい", "お願い", "どうぞ", "いいよ", "いいです", "やって", "変えて", "外して", "OK", "ok", "yes", "Yes")
-# What may be joined to an approving phrase with no space and leave it a yes.
-YES_ENDINGS = ("いたします", "致します", "します", "です", "ください", "下さい", "おいて", "よ", "ね")
 # The head of a message a client relayed with the operator's words in the sender's tab: the client's
 # opening line, the envelope naming the sender's tab, and the operator's words as the first thing in it.
 ANSWERED_ELSEWHERE = re.compile(r"^[^\n]*\n<agent-message from=\"[^\n]*?\" session=\"([\w-]+)\">\n"
@@ -151,18 +135,18 @@ def is_draft(tool: str) -> bool:
     return bool(DRAFT.search(tool.rsplit("__", 1)[-1]))
 
 
-def settings() -> tuple[list[str], list[str], list[str], list[str], list[str]]:
+def settings() -> tuple[list[str], list[str], list[str], list[str]]:
     """(order phrases, cancelling tails, openings of a relayed message, those of them that open a
-    message from another machine, approving phrases) from orders.txt; none when it is missing."""
+    message from another machine) from orders.txt; none when it is missing. A line that starts with
+    `+` is read as nothing: it is no order."""
     if not ORDERS.is_file():
-        return [], [], [], [], []
-    orders, tails, relays, far, approvals = [], [], [], [], []
+        return [], [], [], []
+    orders, tails, relays, far = [], [], [], []
     for line in ORDERS.read_text(encoding="utf-8").splitlines() + opening_lines():
         line = line.split("#", 1)[0].strip()
         if line.startswith("+"):
-            if line[1:].strip():
-                approvals.append(line[1:].strip())
-        elif line.startswith(">"):
+            continue
+        if line.startswith(">"):
             mark, opening = split_opening(line)
             if why := opening_fault(opening):
                 UNREAD[line] = why
@@ -175,13 +159,13 @@ def settings() -> tuple[list[str], list[str], list[str], list[str], list[str]]:
                 tails.append(line[1:].strip())
         elif line:
             orders.append(line)
-    return orders, tails, relays, far, approvals or list(APPROVALS)
+    return orders, tails, relays, far
 
 
 def opening_lines() -> list[str]:
     """The `>` and `>>` lines of openings.txt and of the files its `include` lines name (one level:
     an included file's own `include` lines are not followed). Any other line there is not read, so
-    the file never adds an order, a tail or an approving phrase."""
+    the file never adds an order or a tail."""
     out = []
     for line in read_openings(OPENINGS)[0]:
         line = line.split("#", 1)[0].strip()
@@ -278,36 +262,6 @@ def from_another_machine(text: str) -> bool:
 def orders_a_send(text: str) -> bool:
     orders, tails = phrases()
     return holds_phrase(text, orders, tails)
-
-
-def approves_a_change(text: str) -> bool:
-    found = settings()
-    return opens_with_yes(text, found[4], found[1])
-
-
-def opens_with_yes(text: str, wanted: list[str], tails: list[str]) -> bool:
-    """Whether a message opens with one of the approving phrases, as a word that ends there: only
-    another of them or a polite ending (`YES_ENDINGS`) may run on from it. As for an order, its
-    sentence does not ask and no cancelling tail follows the phrase."""
-    said = text.lstrip()
-    phrases_first = sorted(filter(None, wanted), key=len, reverse=True)
-    word = next((phrase for phrase in phrases_first if said.startswith(phrase)), None)
-    if word is None:
-        return False
-    rest = said[len(word):]
-    unquoted = QUOTED.sub("", rest)
-    end = SENTENCE_END.search(unquoted)
-    sentence = unquoted[: end.start()] if end else unquoted
-    if "?" in sentence or "？" in sentence or any(sentence.lstrip().startswith(t) for t in tails):
-        return False
-    runs_on = sorted((*phrases_first, *YES_ENDINGS), key=len, reverse=True)
-    while rest[:1].isalnum():
-        # Japanese puts no space between words: what is joined to the yes must itself be a yes
-        joined = next((part for part in runs_on if rest.startswith(part)), None)
-        if joined is None:
-            return False
-        rest = rest[len(joined):]
-    return True
 
 
 def holds_phrase(text: str, wanted: list[str], tails: list[str]) -> bool:
@@ -442,9 +396,9 @@ def shown_value(rest: str) -> str:
     return rest.split()[0]
 
 
-def shown_calls(text: str, kind: str = SEND) -> list[dict[str, str]]:
+def shown_calls(text: str) -> list[dict[str, str]]:
     calls = []
-    for _, body in BLOCKS[kind].findall(text):
+    for _, body in BLOCK.findall(text):
         fields: dict[str, str] = {}
         lines = body.splitlines()
         for i, line in enumerate(lines):
@@ -482,7 +436,7 @@ def compared(tool: str, fields: dict) -> dict[str, str]:
     return {k: s for k, v in fields.items() if k not in notes and (s := value(v)) is not None}
 
 
-def block_for(tool: str, args: dict, kind: str = SEND) -> str | None:
+def block_for(tool: str, args: dict) -> str | None:
     """The block that shows this very call, as `shown_calls()` reads it back: `tool:` and every
     compared key. One value goes last, on the lines after its key: the last that runs over several
     lines, or else the last that holds a space (a command, a message), when its only line breaks
@@ -510,7 +464,7 @@ def block_for(tool: str, args: dict, kind: str = SEND) -> str | None:
     body = "\n".join(lines)
     runs = [len(m.group(0)) for m in re.finditer(r"^`+", body, re.M)]
     fence = "`" * max(3, max(runs, default=0) + 1)
-    return f"{fence}{kind}\n{body}\n{fence}"
+    return f"{fence}send\n{body}\n{fence}"
 
 
 def one_line(text: str) -> str:
@@ -519,24 +473,21 @@ def one_line(text: str) -> str:
     return text.translate(LINE_BREAKS_IN_JSON)
 
 
-def how_to_show(tool: str, args: dict, kind: str) -> str:
-    """What a refusal tells the agent to do: the words that count as the operator's order or yes,
-    and the block that shows this call, for the agent to show before asking."""
-    found = settings()
-    words, tails = (found[0] if kind == SEND else found[4]), found[1]
-    asked = "order" if kind == SEND else "yes"
+def how_to_show(tool: str, args: dict) -> str:
+    """What a refusal tells the agent to do: the words that count as the operator's order, and the
+    block that shows this call, for the agent to show before asking."""
+    words, tails = phrases()
     if words:
-        opening = "" if kind == SEND else ", opening the message"
-        counted = (f"Only these words of the operator count as the {asked}: {', '.join(words)} "
-                   f"(orders.txt){opening}; other words do not, nor one in a sentence that asks (`?`)")
+        counted = (f"Only these words of the operator count as the order: {', '.join(words)} "
+                   f"(orders.txt); other words do not, nor one in a sentence that asks (`?`)")
         if tails:
             counted += f" or goes on with {', '.join(tails)}"
     else:
-        counted = f"orders.txt names no words, so nothing counts as the operator's {asked}"
-    block = block_for(tool, args, kind)
+        counted = "orders.txt names no words, so nothing counts as the operator's order"
+    block = block_for(tool, args)
     if block is None:
-        return f"{SHOW[kind]}. {counted}"
-    return f"{SHOW[kind]}. {counted}. One block per call, holding this call as it is:\n{block}"
+        return f"{SHOW}. {counted}"
+    return f"{SHOW}. {counted}. One block per call, holding this call as it is:\n{block}"
 
 
 def same(shown: dict[str, str], tool: str, args: dict) -> bool:
@@ -582,14 +533,13 @@ def digest_of(tool: str, args: dict) -> str:
                                      sort_keys=True).encode()).hexdigest()[:16]
 
 
-def answered_elsewhere(opened: str, tool: str, args: dict, kind: str, after: list[dict]) -> tuple[str | None, Ordered | None]:
+def answered_elsewhere(opened: str, tool: str, args: dict, after: list[dict]) -> tuple[str | None, Ordered | None]:
     """(why not, None) or (None, the order) for a call in a turn that `opened`, a relayed message,
     started: it passes only on the operator's answer in the sender's tab (see the module's notes).
     `after` is this session's rows since that message, for the calls that failed since."""
-    show = how_to_show(tool, args, kind)
-    what = "orders a send" if kind == SEND else "approves a change"
+    show = how_to_show(tool, args)
     plain = ("this turn was opened by a message relayed from another session, not by the operator, "
-             f"and only the operator {what}. {show}, or have the operator answer the same block in the "
+             f"and only the operator orders a send. {show}, or have the operator answer the same block in the "
              "tab that sent the message, which then relays it with the operator's words")
     text = PASTED_OPENING.sub("", opened, count=1).lstrip()
     found = ANSWERED_ELSEWHERE.match(text)
@@ -605,13 +555,13 @@ def answered_elsewhere(opened: str, tool: str, args: dict, kind: str, after: lis
         return ("the operator's words this message carries are not the last the operator typed in the "
                 f"sending tab {tab}. {show}"), None
     last, message = said[-1]
-    if not (orders_a_send(message) if kind == SEND else approves_a_change(message)):
-        return f"the operator's words this message carries do not say yes. {show}", None
+    if not orders_a_send(message):
+        return f"the operator's words this message carries do not order the send. {show}", None
     before = said[-2][0] if len(said) > 1 else -1
     matching = sum(1 for r in history[before + 1:last] if r.get("type") == "assistant"
-                   for c in shown_calls(text_of(content(r)), kind) if same(c, tool, args))
+                   for c in shown_calls(text_of(content(r))) if same(c, tool, args))
     if not matching:
-        return (f"the sending tab {tab} did not show this call just before the operator's answer (a ```{kind} "
+        return (f"the sending tab {tab} did not show this call just before the operator's answer (a ```send "
                 f"block with the same tool and the same input). {show}"), None
     failed = {b.get("tool_use_id") for r in after if r.get("type") == "user"
               for b in content(r) if b.get("type") == "tool_result" and b.get("is_error")}
@@ -619,11 +569,9 @@ def answered_elsewhere(opened: str, tool: str, args: dict, kind: str, after: lis
                          failed - {None}, Path(transcript).stem)
 
 
-def ordered(tool: str, args: dict, event: dict | None, kind: str = SEND) -> tuple[str | None, Ordered | None]:
-    """(why this call has no order from the operator, None), or (None, the order it has). `kind` is
-    SEND for a send the operator orders, CHANGE for a change of the guard the operator approves."""
-    show = how_to_show(tool, args, kind)
-    what, none = ("orders a send", "orders no send") if kind == SEND else ("approves a change", "approves no change")
+def ordered(tool: str, args: dict, event: dict | None) -> tuple[str | None, Ordered | None]:
+    """(why this call has no order from the operator, None), or (None, the order it has)."""
+    show = how_to_show(tool, args)
     event = event or {}
     history = rows(event.get("transcript_path"))
     if not history:
@@ -634,7 +582,7 @@ def ordered(tool: str, args: dict, event: dict | None, kind: str = SEND) -> tupl
     opening = next(((i, t) for i, r in enumerate(history) if r.get("type") == "user"
                     and r.get("promptId") == prompt and (t := entered(r)) is not None), None)
     if opening is not None and relayed(opening[1]):
-        return answered_elsewhere(opening[1], tool, args, kind, history[opening[0] + 1:])
+        return answered_elsewhere(opening[1], tool, args, history[opening[0] + 1:])
     said = [(i, text) for i, r in enumerate(history) if (text := typed(r)) is not None]
     if not said:
         return "the operator has not written anything in this session yet", None
@@ -645,13 +593,13 @@ def ordered(tool: str, args: dict, event: dict | None, kind: str = SEND) -> tupl
     if not prompt or not holds:
         return ("the session's transcript does not hold the operator's latest message yet, so the "
                 "order cannot be seen. Try the call again"), None
-    if not (orders_a_send(message) if kind == SEND else approves_a_change(message)):
-        return f"the operator's last message {none}. {show}", None
+    if not orders_a_send(message):
+        return f"the operator's last message orders no send. {show}", None
     shown = [c for r in history[before + 1:last] if r.get("type") == "assistant"
-             for c in shown_calls(text_of(content(r)), kind)]
+             for c in shown_calls(text_of(content(r)))]
     matching = sum(1 for c in shown if same(c, tool, args))
     if not matching:
-        return (f"this call is not one the agent showed just before the operator's answer (a ```{kind} "
+        return (f"this call is not one the agent showed just before the operator's answer (a ```send "
                 f"block with the same tool and the same input). {show}"), None
     failed = {b.get("tool_use_id") for r in history[last + 1:] if r.get("type") == "user"
               for b in content(r) if b.get("type") == "tool_result" and b.get("is_error")}
@@ -685,7 +633,7 @@ if __name__ == "__main__":
     if sys.argv[1:] != ["--openings"]:
         print("usage: order.py --openings", file=sys.stderr)
         sys.exit(2)
-    _, _, relays, far, _ = settings()
+    _, _, relays, far = settings()
     print("\n".join([f">>{x}" for x in far] + [f">{x}" for x in relays if x not in far]))
     for line, why in UNREAD.items():
         print(f"not read: {line!r} {why}", file=sys.stderr)

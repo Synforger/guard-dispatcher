@@ -57,12 +57,13 @@ copying them out, pass. The operator may hand some of the settings to the agent
 (`agent-writes.txt`, one name per line, `*` for all): a session that has read inside no area,
 counting the call itself, writes those.
 
-Both pass on the operator's yes, with no command for the operator to type (`approval`): the agent
-shows the very call in a ```guard block and asks, and the operator's next message says yes
-(order.py). It passes only for a session that may read where the call acts: a repository or a
-folder inside an area, or a setting of `areas/<area>/`, from a session that reads inside that
-area. Rewriting the marks or a transcript never passes: the marks keep areas apart, and a
-transcript is what the yes is read from.
+No yes of the operator's opens them. What only the operator's own hand may do is refused to every
+session: the hooks' own settings (`core.hooksPath`, `guard.scope`, `guard.exemptPrefix`), a skip
+variable, `--no-verify`, a git skip in code, a commit or push from a repository the hooks do not
+reach, the machine's and the operator's own sign-in, a forced push to a repository whose `repo:` line
+ends with `order`, and the marks. The rest (the guard's settings and lines, the switch, the installed
+hooks, the trust in a repository's own hooks, a service's sign-in) is the guard's tab's to change, and
+a session asks that tab by a ticket (`owner_refusal`).
 
 A message relayed from a session on another machine holds the session it came into, on every
 machine (`order.py`, the `>>` lines of `orders.txt`): until the operator types a message of their
@@ -139,7 +140,6 @@ import destination_words  # noqa: E402
 import commit_options  # noqa: E402
 import commit_scope  # noqa: E402
 import word_table  # noqa: E402
-import force_push  # noqa: E402
 import guard_places  # noqa: E402
 import local_doors  # noqa: E402
 import monitor_calls  # noqa: E402
@@ -168,9 +168,6 @@ CONFIG = guard_places.settings_folder()
 AREAS = guard_places.setting("areas.txt")
 HANDOFF = guard_places.setting("handoff.txt")
 STATE = guard_places.marks_folder()
-# The operator's approvals of forced pushes (git-hooks' force_push.py): what lets a push that rewrites
-# history through the pre-push hook. Kept like the marks: an agent that wrote it would approve its own push.
-GRANTS = force_push.grants_folder()
 # The operator's switch: while this file exists the entry guard passes every call. Installing or
 # updating the guard leaves it as it is, so switching off holds until the operator removes it.
 OFF = guard_places.setting("agent-off")
@@ -2522,7 +2519,7 @@ def write_targets(command: str, cwd: str) -> list[Path]:
 
 
 # What the guard judges from: the whole of its settings folder, and a session's transcript (an order
-# for a send is read from it). They change on the operator's yes (`approval`), a transcript never. An
+# for a send is read from it). They change by the guard's tab (`owner_refusal`), a transcript never. An
 # agent that could write them on its own would draw an area around what it wants to send, call a
 # phrase fine to send, or make an order itself.
 SETTINGS_WHY = "what the guard lets through is judged from it"
@@ -2816,7 +2813,7 @@ def adds_openings(path: Path, tool: str, args: dict, marks: set[str]) -> bool:
 def unread_addition(path: Path, tool: str, args: dict) -> str | None:
     """Why a line an Edit or a Write adds to orders.txt, openings.txt or a file openings.txt includes
     would not be read (order.line_fault), or None. Such a line is not added as an opening: the change
-    waits for the operator's yes."""
+    is the guard's tab's to make."""
     try:
         before = path.read_text(encoding="utf-8") if path.exists() else ""
     except (OSError, UnicodeDecodeError):
@@ -3364,7 +3361,7 @@ def read_places(tool: str, args: dict, cwd: str, areas) -> list[Path]:
 
 def closed_refusal(tool: str, args: dict, cwd: str) -> str | None:
     """Why a call is refused for the files closed to every session (closed.txt), or None. No marks and
-    no approval change it. A table that cannot be read refuses every call but one on the table itself."""
+    no owner change it. A table that cannot be read refuses every call but one on the table itself."""
     try:
         closed = closed_files.ClosedFiles.load(CLOSED)
     except closed_files.ClosedFilesBroken as broken:
@@ -4713,12 +4710,15 @@ def returns_to_global_hooks(flags: set[str], positional: list[str]) -> bool:
         and bool(keys) and keys[0].casefold() == HOOKS_PATH
 
 
-def config_writes_guard_key(command: str) -> bool:
-    """True when any `git config` in the command writes core.hooksPath, guard.scope or
-    guard.exemptPrefix. Each invocation is judged on its own words, so a read beside a write
-    does not excuse the write. Taking a repository's own core.hooksPath away is no such write
-    (`returns_to_global_hooks`)."""
-    return bool(guard_key_writes(command))
+#: The guard keys that widen the trust in a repository's own hooks: the guard's tab may write them,
+#: while the others (`core.hooksPath`, `guard.scope`, `guard.exemptPrefix`) switch the hooks off.
+TRUST_KEYS = frozenset({"guard.localhooks", "guard.hookowners"})
+
+
+def writes_only_trust(writes: list[tuple[list[str], set[str], list[str]]]) -> bool:
+    """True when every guard key that `guard_key_writes` found written is one of TRUST_KEYS."""
+    keys = {key.casefold() for _, _, positional in writes for word in positional for key in GUARD_KEYS.findall(word)}
+    return bool(keys) and keys <= TRUST_KEYS
 
 
 #: The one guard key write whose value the place already gives: `guard.scope corpus` in a
@@ -4726,9 +4726,9 @@ def config_writes_guard_key(command: str) -> bool:
 DERIVED_SCOPE = ["guard.scope", "corpus"]
 
 
-#: The scopes a repository may hold before `guard.scope corpus` is written without a yes: none (what
+#: The scopes a repository may hold before `guard.scope corpus` is written as it stands: none (what
 #: the hooks already read in an agent's folder), `exempt` (corpus checks more) and corpus itself.
-#: A stricter one (`enforced`, named here or by an include) is lowered only on the operator's yes.
+#: A stricter one (`enforced`, named here or by an include) is lowered by no agent.
 SCOPES_BELOW_CORPUS = {"", "exempt", "corpus"}
 #: Words that change which repository a command reaches or which config it writes: the move into
 #: another folder, and the setting of the environment git reads (`GIT_DIR=...`, `env`, `export`).
@@ -4738,7 +4738,7 @@ REDIRECTS = re.compile(r"^(?:cd|pushd|popd|env|export|[A-Za-z_][A-Za-z0-9_]*=.*)
 def writes_derived_scope(command: str, cwd: str) -> bool:
     """True when every guard key the command writes is `guard.scope corpus` in the repository's own
     config, of a repository inside an agent's own folder that holds no stricter scope: it writes
-    what the hooks already read there, so it needs no yes. Only `git config ...` and
+    what the hooks already read there, so it is no switch-off. Only `git config ...` and
     `git -C <folder> config ...` as they stand are read, with nothing that moves to another folder
     or sets what git reads (`cd`, `GIT_DIR=...`, `--git-dir`, `--work-tree`): the repository judged
     is then the one written. The environment of the session names no repository either."""
@@ -4768,7 +4768,9 @@ def writes_derived_scope(command: str, cwd: str) -> bool:
 
 def guard_key_writes(command: str) -> list[tuple[list[str], set[str], list[str]]]:
     """(the words of the command before `config`, the options, the other words) of every
-    `git config` in the command that writes a guard key (see config_writes_guard_key)."""
+    `git config` in the command that writes a guard key (core.hooksPath, guard.scope, guard.exemptPrefix, the trust
+    in a repository's own hooks). Each invocation is judged on its own words, so a read beside a write does not
+    excuse the write. Taking a repository's own core.hooksPath away is no such write (`returns_to_global_hooks`)."""
     found = []
     words = shell_words(command)
     start = 0
@@ -4848,11 +4850,8 @@ def has_remote(repo: Path) -> bool:
 
 
 def marks_names() -> set[str]:
-    """How a path to the folder of marks, or to the one of forced-push grants beside it, may be spelled:
-    the usual tails, and this machine's folders themselves."""
-    return {".cache/area-guard", "state/guard/marks", str(STATE), str(real(STATE)),
-            f".cache/{force_push.GRANTS_FOLDER}", f"state/guard/{force_push.GRANTS_FOLDER}",
-            str(GRANTS), str(real(GRANTS))}
+    """How a path to the folder of marks may be spelled: the usual tails, and this machine's folder itself."""
+    return {".cache/area-guard", "state/guard/marks", str(STATE), str(real(STATE))}
 
 
 MARKS_REWRITE = "removes or rewrites the entry guard's marks"
@@ -4869,7 +4868,7 @@ def guards_reached(command: str, cwd: str) -> str | None:
     the spellings are: every Bash call is judged so, and reading the code of each file a line runs costs
     seconds for a large one."""
     written, removed, _ = named_with_folders(command, cwd, NESTED)
-    folders = {*(Path(os.path.abspath(p)) for p in (STATE, GRANTS)), real(STATE), real(GRANTS)}
+    folders = {Path(os.path.abspath(STATE)), real(STATE)}
     switches = {Path(os.path.abspath(OFF)), real(OFF)}
     hooks = {real(Path.home() / ".git-hooks"), real(Path.home() / ".git-hooks" / "agent-hooks")}
     for path in [*written, *removed]:
@@ -4888,18 +4887,24 @@ def setting_area(path: Path) -> str | None:
     return parts[1] if len(parts) > 2 and parts[0] == "areas" else None
 
 
-def approval(tool: str, args: dict, event: dict, places: list[Path], areas) -> str | None:
-    """None when the operator said yes to this very call and every place it acts on lies where
-    this session may read; else why it does not pass. The agent shows the call in a ```guard block
-    and asks (order.py): the operator answers in the chat, and types no command."""
-    reachable = reach(areas)
-    acted = {a for p in places if (a := setting_area(p) or area_of(real(p), areas)) and a != EXEMPT}
-    if reachable is not None and (beyond := acted - reachable):
-        return (f"it acts inside {', '.join(sorted(beyond))}, which this session does not read "
-                f"(it works in {work_folder()}). "
-                f"{ask_whom(beyond, areas, set(load_state(event.get('session_id', 'unknown'))['areas']))}")
-    why, found = order_module().ordered(tool, args, event, kind=order_module().CHANGE)
-    return why or order_module().spend(found, event, STATE)
+class Refused(NamedTuple):
+    """What a call changes that is kept from an agent, and whose it is to change."""
+    reason: str
+    operators: bool = False   # only the operator's own hand makes it; otherwise the guard's tab does
+
+
+#: What a refusal tells an agent whose call only the operator's own hand makes.
+OPERATORS_OWN = ("this is the operator's own to do by hand: no tab does it, the guard's tab included. "
+                 "Tell the operator what it is for")
+#: What a refusal tells an agent whose call the guard's tab makes.
+ASK_GUARD_TAB = ("ask the guard's tab: open a ticket with `tabs ticket new`, then hand it over with "
+                 "`tabs ticket pass <id> 番人`. That tab writes the guard's settings and lines as their owner")
+
+
+def owner_refusal(event: dict) -> str | None:
+    """None when the session is the guard's own tab, else why a change that is the guard's tab's to make
+    does not pass: ask that tab by a ticket (ASK_GUARD_TAB)."""
+    return ASK_GUARD_TAB
 
 
 def handed_code(command: str, cwd: str) -> list[tuple[str, str, str]]:
@@ -4987,9 +4992,11 @@ def skip_variable(command: str, outside: tuple[str, ...]) -> str | None:
     return None
 
 
-def bypass(command: str, cwd: str, areas, depth: int = 0) -> str | None:
-    """Why a command switches the guards off or around, or None. It passes on the operator's yes
-    (`approval`), but for the marks. A shell script the command runs from a file (ran_scripts) is
+def bypass(command: str, cwd: str, areas, depth: int = 0) -> Refused | None:
+    """Why a command switches the guards off or around, or None, and whose it is to do (Refused.operators):
+    the hooks' own settings, a skip, a repository the hooks do not reach and the marks are the operator's
+    own; the switch, the installed hooks and the trust in a repository's own hooks are the guard's tab's.
+    A shell script the command runs from a file (ran_scripts) is
     held to the same lines, its comment lines left out: they are matched as text here. So is a
     command line Python code runs (code_writes.python.commands_run); another language's code that
     names git and a way to switch its hooks off is held as it stands."""
@@ -5001,34 +5008,36 @@ def bypass(command: str, cwd: str, areas, depth: int = 0) -> str | None:
         if calls.language_of(program) == "python":
             for line in code_writes.python.commands_run(code):
                 if reason := bypass(line, here, areas, depth + 1):
-                    return f"{reason}, in a command the Python code runs"
+                    return reason._replace(reason=f"{reason.reason}, in a command the Python code runs")
             if found := code_writes.python.git_skip(code):
-                return f"Python code that runs git with {found}"
+                return Refused(f"Python code that runs git with {found}", operators=True)
         elif re.search(r"\bgit\b", code) and (m := CODE_GIT_BYPASS.search(code)):
-            return f"{program} code that runs git with {m.group(0)} (only Python's commands are read)"
+            return Refused(f"{program} code that runs git with {m.group(0)} (only Python's commands are read)",
+                           operators=True)
     texts = command_texts(command)
     marks = "|".join(re.escape(name) for name in sorted(marks_names()))
     reached = guards_reached(command, cwd)
     if reached == MARKS_REWRITE or any(
             re.search(rf"\b(rm|mv|cp|truncate|tee|touch|ln)\b[^|;&]*(?:{marks})|>\s*\S*(?:{marks})", text)
             for text in texts):
-        return MARKS_REWRITE
+        return Refused(MARKS_REWRITE, operators=True)
     if reached == "switches the entry guard off" or any(
             re.search(r"\b(mv|cp|tee|touch|ln|install)\b[^|;&]*agent-off|>\s*\S*agent-off", text) for text in texts):
-        return "switches the entry guard off"
+        return Refused("switches the entry guard off")
     if reached == HOOKS_REMOVED or any(
             re.search(r"\b(rm|mv|unlink|ln)\b[^|;&]*\.git-hooks(/agent-hooks)?/?(\s|$|[;&|])", text) for text in texts):
-        return HOOKS_REMOVED
+        return Refused(HOOKS_REMOVED)
     ordered_line = in_run_order(command)
-    if config_writes_guard_key(ordered_line) and not writes_derived_scope(ordered_line, cwd):
-        return "a git config that switches the hooks off"
+    if (writes := guard_key_writes(ordered_line)) and not writes_derived_scope(ordered_line, cwd):
+        return Refused("a git config that widens the trust in a repository's own hooks") if writes_only_trust(writes) \
+            else Refused("a git config that switches the hooks off", operators=True)
     sends, _, skipping, _, _, outside = send_places(command, cwd)
     if not sends and not skipping:
         return None
     if reason := skip_variable(command, outside):
-        return reason
+        return Refused(reason, operators=True)
     if skipping:
-        return skipping[0]
+        return Refused(skipping[0], operators=True)
     for target, dest_args in sends:
         # A machine with no areas still has the hooks' word scan to keep, so it is held to them too.
         if dest_args[:1] == ["--gh-argv-inline"] or (areas and area_of(target, areas) == EXEMPT):
@@ -5038,13 +5047,14 @@ def bypass(command: str, cwd: str, areas, depth: int = 0) -> str | None:
         if not dest_args and not has_remote(target):
             continue
         if reason := unguarded(target, scope=bool(areas)):
-            return f"{repo_root(target)}: {reason}"
+            return Refused(f"{repo_root(target)}: {reason}", operators=True)
     return None
 
 
-def credential_change(command: str, cwd: str, depth: int = 0) -> str | None:
+def credential_change(command: str, cwd: str, depth: int = 0) -> Refused | None:
     """What a Bash command changes of how the operator signs in (credentials.change: a password,
-    a key, a token, a login), or None. Every simple command is read past what runs it, inside
+    a key, a token, a login), or None, and whose it is to change (Refused.operators: the machine's and the
+    operator's own sign-in are the operator's, a service's is the guard's tab's). Every simple command is read past what runs it, inside
     command substitutions, `-c` strings, `eval` and `trap`; a shell script it runs from a file and
     the command lines Python code runs are held to the same lines, as `bypass` holds them, and so are
     the command lines a command hands on as text (`su -c`, `ssh <host> …`, `tmux send-keys`, `expect`,
@@ -5059,13 +5069,13 @@ def credential_change(command: str, cwd: str, depth: int = 0) -> str | None:
         if calls.language_of(program) == "python":
             for line in code_writes.python.commands_run(code):
                 if reason := credential_change(line, here, depth + 1):
-                    return f"{reason}, in a command the Python code runs"
+                    return reason._replace(reason=f"{reason.reason}, in a command the Python code runs")
     line = in_run_order(heredoc_bodies_as_words(shell_heredocs_as_code(command)))
     for words, _, _, _ in read_steps(line, written=command, rough_line=command):
         rest, lines, nested = program_words(words)
-        for found in (credentials.change(rest), *(credentials.change(program_words(inner)[0]) for inner in nested)):
-            if found:
-                return found
+        for candidate in (rest, *(program_words(inner)[0] for inner in nested)):
+            if found := credentials.change(candidate):
+                return Refused(found, credentials.is_own(candidate))
         ran = credentials.past_runners(rest)
         tool = os.path.basename(ran[0]) if ran else ""
         if SHELL_CODE.fullmatch(tool):
@@ -5077,12 +5087,15 @@ def credential_change(command: str, cwd: str, depth: int = 0) -> str | None:
                 return reason
         home = real(str(Path.home()))
         for word in credentials.changed_paths(ran):
-            if credentials.holds_credentials(real(os.path.expanduser(word), cwd), home):
-                return f"{tool} {word} takes away, moves or opens up what keeps a password, a key or a token"
+            kept = real(os.path.expanduser(word), cwd)
+            if credentials.holds_credentials(kept, home):
+                return Refused(f"{tool} {word} takes away, moves or opens up what keeps a password, a key or a token",
+                               credentials.holds_credentials(kept, home, own=True))
     home = real(str(Path.home()))
     for target in write_targets(command, cwd):
         if credentials.credential_file(real(target), home):
-            return f"writes {target}, which keeps a password, a key or a token"
+            return Refused(f"writes {target}, which keeps a password, a key or a token",
+                           credentials.credential_file(real(target), home, own=True))
     return None
 
 
@@ -5099,23 +5112,16 @@ def forced_push_needs_order(url: str) -> bool:
     return r.returncode != 0 or r.stdout.strip() == corpus_module().ORDER
 
 
-def forced_push_refusal(tool: str, args: dict, event: dict, cwd: str, areas,
-                        approved: bool) -> tuple[str | None, list[tuple[Path, str]]]:
-    """(why a command's forced push does not pass, or None; the grants it earns). A push that forces
-    its refs (push_options) to a repository marked `order` passes on the operator's yes to this very
-    call, shown in a ```guard block (`approval`, which `approved` says the call has had already), and
-    that yes is kept for the pre-push hook as a grant of each such repository (force_push.give): the
-    hook stops a rewrite the command line did not show. The caller gives the grants only once every
-    other judgement has passed the call, so a call refused later leaves none behind."""
-    held = [(repo, url, form) for repo, url, form in send_places(args.get("command", ""), cwd)[3]
-            if forced_push_needs_order(url)]
+def forced_push_refusal(args: dict, cwd: str) -> str | None:
+    """Why a command's forced push does not pass, or None. A push that forces its refs (push_options) to a
+    repository marked `order` is the operator's own to make by hand: no tab, the guard's tab included,
+    rewrites its history. The hook of git (pre-push, force_push.py) holds the rest."""
+    held = [(url, form) for _, url, form in send_places(args.get("command", ""), cwd)[3] if forced_push_needs_order(url)]
     if not held:
-        return None, []
-    if not approved and (why := approval(tool, args, event, [repo for repo, _, _ in held], areas)):
-        named = ", ".join(f"{form} to {url}" for _, url, form in held)
-        return (f"area-guard: an agent does not push with {named}: the destination's history is held to the "
-                f"operator's approval (`order` on its repo: line in destinations.txt): {why}"), []
-    return None, [(repo_root(repo) or repo, url) for repo, url, _ in held]
+        return None
+    named = ", ".join(f"{form} to {url}" for url, form in held)
+    return (f"area-guard: an agent does not push with {named}: the destination's history is held "
+            f"(`order` on its repo: line in destinations.txt): {OPERATORS_OWN}")
 
 
 def ask(argv: list[str]) -> int:
@@ -5349,7 +5355,7 @@ def main() -> int:
         return 0
     tool, args, cwd = event.get("tool_name", ""), event.get("tool_input", {}), event.get("cwd", os.getcwd())
     session = event.get("session_id", "unknown")
-    shown = monitor_calls.as_shell(tool, args)[1]       # what the operator is shown, and says yes to
+    shown = monitor_calls.as_shell(tool, args)[1]       # the call as the operator sees it: a send's order is held against it
     if tool == "Bash" and "command" in args:
         args = {**args, "command": syntax_checks.as_reads(args["command"])}
     # A closed file stays closed whatever the session read, and on a machine with no areas.
@@ -5389,35 +5395,23 @@ def main() -> int:
     if tool == "Bash" and (why := clone_git_refusal(args.get("command", ""), cwd)):
         deny(f"area-guard: an agent does not write {why}: {CLONE_WHY}")
         return 0
-    # Switching the guards off or around is refused even on a machine with no areas, but on the
-    # operator's yes to this very call: the marks, which keep areas apart, never.
-    approved = False
+    # Switching the guards off or around is refused even on a machine with no areas: the hooks' own
+    # settings and the ways round a scan are no tab's to change, and the rest is the guard's tab's.
     if tool == "Bash" and (reason := bypass(args.get("command", ""), cwd, areas)):
-        command = args.get("command", "")
-        places = [real(cwd), *mentioned_paths(command, areas, cwd), *(t for t, _ in sends_of(command, cwd))]
-        if reason == MARKS_REWRITE or (why := approval(tool, shown, event, places, areas)):
-            deny(f"area-guard: an agent does not switch the guards off or around ({reason})"
-                 + ("" if reason == MARKS_REWRITE else f": {why}"))
+        if why := (OPERATORS_OWN if reason.operators else owner_refusal(event)):
+            deny(f"area-guard: an agent does not switch the guards off or around ({reason.reason}): {why}")
             return 0
-        approved = True
     # A push that rewrites the history of a repository whose destination line says `order` is the
-    # operator's to approve, on every machine, as a change of the guards is.
-    why, grants = forced_push_refusal(tool, args, event, cwd, areas, approved) if tool == "Bash" else (None, [])
-    if why:
+    # operator's own to make, on every machine.
+    if tool == "Bash" and (why := forced_push_refusal(args, cwd)):
         deny(why)
-        return 0
-
-    def passed() -> int:
-        """The call passes every judgement: the forced pushes it was approved for are granted now."""
-        for repo, url in grants:
-            force_push.give(repo, url)
         return 0
 
     if tool == "Bash" and children.rules.runs_registration(in_run_order(args.get("command", ""))):
         deny("area-guard: an agent does not register a child: the client does, once it has opened the child's tab")
         return 0
     written = str(real(args.get("file_path") or args.get("notebook_path") or "", cwd)) if tool in WRITES else ""
-    if written.endswith("/agent-off") and (why := approval(tool, args, event, [Path(written)], areas)):
+    if written.endswith("/agent-off") and (why := owner_refusal(event)):
         deny(f"area-guard: an agent does not switch the entry guard off: {why}")
         return 0
     if tool in WRITES and any(name in written for name in marks_names()):
@@ -5461,29 +5455,25 @@ def main() -> int:
             (what[1].endswith(ADDS_ONLY) and adds_openings(Path(written), tool, args, writer))
             or (not writer and adds_relay_lines(Path(written), tool, args))):
         what = None
-    # The guard's settings change on the operator's yes; a transcript, which judges that yes, never.
+    # The guard's settings change by the guard's tab; a transcript, which an order for a send is judged from, never.
     if what:
         is_setting = what[1].startswith(SETTINGS_WHY)
-        if tool in WRITES:
-            paths = [Path(written)]
-        else:
-            paths = [*boundaries,
-                     *(p for found in named(args.get("command", ""), cwd) for p in found if in_settings(p))]
-        why = approval(tool, shown, event, paths or [real(cwd)], areas) if is_setting else None
+        why = owner_refusal(event) if is_setting else None
         if not is_setting or why:
             deny(f"area-guard: an agent does not write or remove {what[0]}: {what[1]} "
                  f"(code written into a command counts as writing every path it names)"
                  + (f"; {unread}" if unread else "") + (f": {why}" if why else ""))
             return 0
 
-    # A password, a key, a token or a login is the operator's to change (after the settings and the
-    # transcripts, whose own reasons come first): an agent's call that changes
-    # one passes on the operator's yes to that very call, as a change of the guards does.
+    # A password, a key, a token or a login is not an agent's to change (after the settings and the
+    # transcripts, whose own reasons come first): the operator's own sign-in is the operator's by hand,
+    # a service's is the guard's tab's.
     changed = credential_change(args.get("command", ""), cwd) if tool == "Bash" else \
-        f"writes {written}, which keeps a password, a key or a token" \
+        Refused(f"writes {written}, which keeps a password, a key or a token",
+                credentials.credential_file(Path(written), real(str(Path.home())), own=True)) \
         if tool in WRITES and credentials.credential_file(Path(written), real(str(Path.home()))) else None
-    if changed and (why := approval(tool, shown, event, [real(cwd)], areas)):
-        deny(f"area-guard: an agent does not change how the operator signs in ({changed}): {why}")
+    if changed and (why := (OPERATORS_OWN if changed.operators else owner_refusal(event))):
+        deny(f"area-guard: an agent does not change how the operator signs in ({changed.reason}): {why}")
         return 0
 
     if areas and (why := area_words_refusal(tool, args, cwd, areas)):
@@ -5533,7 +5523,7 @@ def main() -> int:
         tabs.update(opened)
         session_state.add(STATE, session, tabs=opened)
     if not areas:
-        return passed()
+        return 0
     touched: list[Path] = []
     remote: set[str] = set()
 
@@ -5645,7 +5635,7 @@ def main() -> int:
         session_state.add(STATE, session, areas=read_marks | new, narrowed=searches)
     if narrowed:
         replace_input(narrowed.arguments)
-    return passed()
+    return 0
 
 
 if __name__ == "__main__":
