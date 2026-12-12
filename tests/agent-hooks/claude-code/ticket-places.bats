@@ -116,7 +116,12 @@ says_tabs() { [[ "${output}" == *'a ticket is written with `tabs ticket`'* ]]; }
     passed
 }
 
-@test "tickets: peers.py is asked about the calling session only where it prints what that session read" {
+# Each call of the hook reads peers.py as code (an AST walk of it and of what it imports), about 1.1 s on a
+# machine at load 22 (8 cores) and about 0.4 s on a quiet one. The test limit is 17 s, so one test makes at
+# most 7 calls (7 x 1.1 s = 8 s, a factor of 2 under the limit); the two tests below were one test of 13 calls,
+# 14.5 s at load 22, which ran past the limit when the machine was busier.
+
+@test "tickets: peers.py is asked about another session only where it prints what that session read, and is refused there" {
     local other=11111111-1111-4111-8111-111111111111
     for line in "--place-for ${other}" "--place-f=${other}" "--places --session ${other}" "--sess=${other} --places" \
                 "--place-for s1 --typed-in ${other}" "--roles --folder ${H} --session ${other}" "--places --session"; do
@@ -124,7 +129,10 @@ says_tabs() { [[ "${output}" == *'a ticket is written with `tabs ticket`'* ]]; }
         denied || { echo "passed: ${line}"; return 1; }
         [[ "${output}" == *"names another session"*"name your own session, s1"* ]]
     done
-    # the calling session itself, and options that print no folder or role for the session they name
+}
+
+@test "tickets: peers.py is asked about the calling session itself, and options that print no folder or role for the session they name, pass" {
+    local other=11111111-1111-4111-8111-111111111111
     for line in "--place-for s1" "--place-for s1 --typed-in s1 --folder ${H}" "--places --session s1" \
                 "--to ${other} --covers-place ${H}/tickets" "--to-place ${H}/tickets --text ${H}/m.txt --typed-in ${other}" \
                 "--to ${other} --text ${H}/m.txt"; do

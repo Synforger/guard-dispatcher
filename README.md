@@ -1103,7 +1103,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   that write it, the destination of a rename) or a call the guard does not
   know (`shutil.copy`, a library's `save`), following a name
   back to the values it was given: a path handed to `os.path.relpath`, a
-  string's methods, `print` or an `open` that reads is text. A call that runs a
+  string's or a set's methods (`isdigit`, `isdisjoint`, `union`), `print` or an `open` that reads is text. A call that runs a
   command (`subprocess.run`, `os.system`) counts what it is handed, as a program
   the guard does not know may write any path it is given, but for the program
   itself (the first word of a list) and the variables it sets (`env=`); its
@@ -1119,7 +1119,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   library's pure functions, not by its module: `uuid`, `typing` and `operator`
   also hold functions that run a command, evaluate a string or take an
   attribute by its name.
-  Python that does not parse, that hands on other than by calling it a
+  Data is what a value holds, not what it runs, so handing it on writes nothing: a part of a
+  path, a match or a date (`.name`, `.year`), a field of a stat result (any `st_…`,
+  `os.stat(p).st_uid`), a module's value and what it holds (`sys.version_info.major`), and the
+  name of a type or a function (`type(x).__name__`). Python that does not parse, that hands on other than by calling it a
   function the guard does not know, or a method of a value that is neither
   pure nor data (`key=shutil.copy`, `starmap(shutil.copy, …)`,
   `key=p.write_text`), and every other interpreter's code (`node -e`, `ruby -e`), counts
@@ -1387,8 +1390,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   table's cache or a `__pycache__` file named as a path. A program of the guard's own that a command runs from
   the clone (`cd <clone> && bash scripts/doctor.sh`, `python3 <clone>/scanners/corpus/corpus-scan.py`) is the
   guard at work: what its code writes as it runs is not counted, as long as the file holds what the clone's
-  `origin/develop` holds at the same path (git hashes the file and reads the blob; a file changed by hand there
-  is read as any other code). What the command line itself writes into the clone, a redirection of that
+  `origin/develop` holds at the same path (git hashes the file and reads the blob), or what the clone's HEAD holds
+  while HEAD is in the history of `origin/develop`: a merge the startup check has fetched and `guard-update.sh` has
+  not yet deployed leaves the clone behind, and the tools that run the hook (`may-read`) must go on meanwhile. A file
+  changed by hand there, or committed in the clone beyond `origin/develop`, is read as any other code). What the
+  command line itself writes into the clone, a redirection of that
   program's output included, is still refused. A name holding a variable set to `$(mktemp …)` is a new
   temporary file or folder, not a file of the clone (`2> "$tmp"` after `tmp=$(mktemp)`), and so is a name
   made under such a folder that does not leave it by `..`, unless the command names `TMPDIR` (one that
@@ -1681,7 +1687,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   nothing, so a tool that runs it, as a shell command or as a list in Python
   (`subprocess.run([sys.executable, hook, "may-read", *folders])`), does not
   write the hook or the folders it asks about; any other command of the hook
-  (`child add`) and a hook changed by hand still count as writing the clone.
+  (`child add`) and a hook changed by hand still count as writing the clone. The
+  program of such a list is the interpreter in use (`sys.executable`), a name with no
+  `/` that the PATH finds (`python3`), a system interpreter by its whole path
+  (`/usr/bin/python3`, `/opt/homebrew/bin/python3.12`) or one of the platform's
+  environments (`<root>/envs/<tool>/bin/python`): any other name with a `/` is a
+  file of the folder the command stands in (as `python` written with a leading dot and
+  slash), a program it may have written, and counts.
 
 - **A session may hand work to a child of its own.** The client that opens a child's
   tab registers it with the guard (`area-guard.py child add --child TAB --parent TAB
@@ -1863,7 +1875,8 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   only such modules, names no `eval`, `exec`, `getattr` or dunder, hands on no
   function it does not know, and every call in it is one the file-write reader
   knows, read as above, or one that makes, copies, moves or removes the local
-  files and folders it is handed, such as `os.makedirs` or `shutil.copy`) sends nothing: a URL in it is text it holds, such as one
+  files and folders it is handed, such as `os.makedirs` or `shutil.copy`, or tells the home or the
+  working folder, `Path.home()` and `Path.cwd()`) sends nothing: a URL in it is text it holds, such as one
   it writes into a local file. When code is counted as sending, the refusal
   says why on a line of its own: the first call, import or name that may reach
   past this machine, or that the interpreter is not Python. A

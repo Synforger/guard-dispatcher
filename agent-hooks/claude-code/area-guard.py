@@ -2637,18 +2637,28 @@ def in_guard_clone(path: Path) -> bool:
 @functools.lru_cache(maxsize=None)
 def deployed_file(path: Path) -> bool:
     """Whether a file is the guard's own as its deployment placed it: it lies in a deployed clone and holds
-    what the clone's `refs/remotes/origin/develop` holds at the same path, as git reads both (a file changed
-    by hand there, or one origin does not hold, is not)."""
+    what the clone's `refs/remotes/origin/develop` holds at the same path, as git reads both. So does a file the
+    clone's HEAD holds while HEAD is in the history of origin/develop: a merge fetched (the startup check
+    fetches) and not yet deployed (guard-update.sh) leaves the clone behind, and what it runs is still what
+    origin/develop once held. A file changed by hand there, or one origin never held, is not."""
     import subprocess
+
+    def git(*words: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", str(clone), *words], capture_output=True, text=True)
+
     path = real(path)
     for clone in deployed_clones(str(Path.home())):
         if clone not in path.parents:
             continue
         relative = path.relative_to(clone).as_posix()
-        placed = subprocess.run(["git", "-C", str(clone), "rev-parse", "--verify", "-q",
-                                 f"refs/remotes/origin/develop:{relative}"], capture_output=True, text=True)
-        held = subprocess.run(["git", "-C", str(clone), "hash-object", "--", relative], capture_output=True, text=True)
-        return placed.returncode == 0 and held.returncode == 0 and placed.stdout.strip() == held.stdout.strip()
+        held = git("hash-object", "--", relative)
+        if held.returncode != 0:
+            return False
+        placed_in = [f"refs/remotes/origin/develop:{relative}"]
+        if git("merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/develop").returncode == 0:
+            placed_in.append(f"HEAD:{relative}")
+        return any((placed := git("rev-parse", "--verify", "-q", name)).returncode == 0
+                   and placed.stdout.strip() == held.stdout.strip() for name in placed_in)
     return False
 
 
