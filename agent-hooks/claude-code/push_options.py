@@ -14,7 +14,8 @@ looks like an option (`-o -f`, `--repo -f`) is not taken for one:
 - `--` ends the options: what follows are the repository and the refspecs, and a refspec that starts
   with `+` forces its ref (`+main`, `+HEAD:refs/heads/x`).
 
-`forced_branches` names the branches such a push writes, for the check of a default branch.
+`forced_branches` names the branches such a push writes, for the check of a default branch. `deletes`
+names the branches a push deletes (`--delete`, `-d`, a refspec with nothing before its `:`), for the same check.
 """
 
 from __future__ import annotations
@@ -32,6 +33,10 @@ SKIP_LONG_SHORTEST = len("--no-ver")
 FORCING_REFSPEC = "+"
 #: The options that write every branch the repository holds, whatever refspecs are named.
 EVERY_BRANCH_OPTIONS = ("--all", "--branches", "--mirror")
+#: The options that make every refspec the name of a ref to delete (`git push --delete origin main`).
+DELETING_OPTIONS = ("--delete", "-d")
+#: A refspec of a deletion has nothing before its `:` (`:main`).
+DELETING_REFSPEC = ":"
 
 
 @functools.cache
@@ -75,14 +80,42 @@ def forced_branches(arguments: list[str]) -> list[str] | None:
     `HEAD` (force_push.CURRENT_BRANCH) for one that names the current branch. A refspec of another ref (a tag)
     names no branch. An empty list when no refspec names one: the push writes the current branch. None
     when it writes every branch (`--all`, `--branches`, `--mirror`, a refspec with a `*`)."""
-    names: list[str] = []
+    targets: list[str] = []
     for kind, word in words_of(arguments):
         if kind == "option" and word in EVERY_BRANCH_OPTIONS:
             return None
-        if kind != "refspec":
-            continue
-        target = word.removeprefix(FORCING_REFSPEC)
-        target = target.partition(":")[2] if ":" in target else target
+        if kind == "refspec":
+            target = word.removeprefix(FORCING_REFSPEC)
+            targets.append(target.partition(":")[2] if ":" in target else target)
+    return branches_named(targets)
+
+
+def deletes(arguments: list[str]) -> tuple[str, list[str] | None] | None:
+    """What a `git push` (the words after `push`) deletes, as (the word that deletes, the branches it names as
+    forced_branches gives them), or None when it deletes no branch. The word is the option (`--delete`, `-d`:
+    every refspec is then the name of a ref to delete) or the refspec with nothing before its `:` (`:main`,
+    `+:main`). The branches are None when a deleted name has a `*`."""
+    option = None
+    refspecs: list[str] = []
+    for kind, word in words_of(arguments):
+        if kind == "option" and word in DELETING_OPTIONS:
+            option = option or word
+        elif kind == "refspec":
+            refspecs.append(word)
+    targets = {word: word.removeprefix(FORCING_REFSPEC) for word in refspecs}
+    deleted = {word: target.removeprefix(DELETING_REFSPEC) for word, target in targets.items()
+               if option or target.startswith(DELETING_REFSPEC)}
+    names = branches_named(list(deleted.values()))
+    if names == []:
+        return None
+    return option or next(word for word in deleted), names
+
+
+def branches_named(targets: list[str]) -> list[str] | None:
+    """The branches the destinations of a push's refspecs name, without their `refs/heads/`: a destination of
+    another ref (a tag) and an empty one name none. None when one has a `*`."""
+    names: list[str] = []
+    for target in targets:
         if "*" in target:
             return None
         if target.startswith("refs/") and not target.startswith(BRANCH_PREFIX):
