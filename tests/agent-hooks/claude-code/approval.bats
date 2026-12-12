@@ -25,7 +25,7 @@ setup() {
     export GUARD_CONFIG_DIR="${H}/.config/guard"
     export GUARD_CORPUS_CACHE="${H}/.cache/guard-corpus"
     export AREA_GUARD_STATE="${H}/state"
-    unset GIT_CONFIG_GLOBAL GUARD_WORK_FOLDER GUARD_TAB_BINDINGS AGENT_PLATFORM_ROOT
+    unset GIT_CONFIG_GLOBAL GUARD_WORK_FOLDER GUARD_TAB_BINDINGS AGENT_PLATFORM_ROOT AGENT_CHILD
     mkdir -p "${GUARD_CONFIG_DIR}/areas/company"
     printf 'company ~/org\nclient  ~/org/clients/acme\n' > "${GUARD_CONFIG_DIR}/areas.txt"
     printf '%s\n' '送信して' '!も' '!いい' '!ない' '!る' '!た' ">${RELAYED}" > "${GUARD_CONFIG_DIR}/orders.txt"
@@ -48,7 +48,7 @@ call() {
 bash_in() { call Bash "$(jq -n --arg c "$2" '{command: $c}')" "$1" "${3:-toolu_1}"; }
 write_to() { call Write "$(jq -n --arg f "$1" --arg c "$2" '{file_path: $f, content: $c}')" "${H}" "${3:-toolu_1}"; }
 
-passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
+passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ] || { echo "refused: ${output}"; return 1; }; }
 denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 # own — the call is refused as the operator's own to make, and says so.
 own() { denied && [[ "${output}" == *"the operator's own to do by hand"* ]]; }
@@ -138,6 +138,87 @@ PY_PLUS
     mkdir -p "${GUARD_CONFIG_DIR}/areas/client"
     bash_in "${H}" "rm -r ${GUARD_CONFIG_DIR}/areas/client"
     ask_tab
+}
+
+# owners <line>... — guard-owners.txt names the folders whose sessions own the guard.
+owners() { printf '%s\n' "$@" > "${GUARD_CONFIG_DIR}/guard-owners.txt"; }
+
+@test "owner: a session whose work folder is a line of guard-owners.txt changes what is the guard's tab's" {
+    local owner="${H}/tabs/guard"
+    mkdir -p "${owner}" "${H}/outside" "${GUARD_CONFIG_DIR}/areas/client"
+    git init -q "${H}/outside"
+    owners "# the guard's tab" "${owner}   # its folder"
+    export GUARD_WORK_FOLDER="${owner}"
+    said "fix the guard"
+    bash_in "${H}" "touch ${GUARD_CONFIG_DIR}/agent-off"
+    passed
+    write_to "${GUARD_CONFIG_DIR}/agent-off" ""
+    passed
+    bash_in "${H}" "rm -rf ~/.git-hooks"
+    passed
+    bash_in "${H}/outside" "git config guard.localHooks trusted"
+    passed
+    write_to "${GUARD_CONFIG_DIR}/orders.txt" "送って"
+    passed
+    write_to "${GUARD_CONFIG_DIR}/areas.txt" "x ~/x"
+    passed
+    write_to "${GUARD_CONFIG_DIR}/guard-owners.txt" "${owner}"
+    passed
+}
+
+@test "owner: what is the operator's own to do by hand is refused to an owner too" {
+    local owner="${H}/tabs/guard"
+    mkdir -p "${owner}"
+    owners "${owner}"
+    export GUARD_WORK_FOLDER="${owner}"
+    said "fix the guard"
+    for command in "${HOOKS_OFF}" "git config guard.scope exempt" "git commit --no-verify -m x" "GH_GUARD_SKIP=1 git push" \
+                   "rm -f ~/state/s1.json"; do
+        bash_in "${COMPANY_REPO}" "${command}"
+        own || { echo "passed for an owner: ${command}"; echo "${output}"; return 1; }
+    done
+    write_to "${T}" "x"
+    denied
+}
+
+@test "owner: a session of another folder, a child tab of an owner, or a machine with no guard-owners.txt is no owner" {
+    local owner="${H}/tabs/guard"
+    mkdir -p "${owner}" "${H}/tabs/other"
+    said "fix the guard"
+    export GUARD_WORK_FOLDER="${owner}"
+    bash_in "${H}" "rm -rf ~/.git-hooks"
+    ask_tab
+    owners "${owner}"
+    export GUARD_WORK_FOLDER="${H}/tabs/other"
+    bash_in "${H}" "rm -rf ~/.git-hooks"
+    ask_tab
+    export GUARD_WORK_FOLDER="${owner}/sub"
+    bash_in "${H}" "rm -rf ~/.git-hooks"
+    ask_tab
+    unset GUARD_WORK_FOLDER
+    bash_in "${H}" "rm -rf ~/.git-hooks"
+    ask_tab
+    export GUARD_WORK_FOLDER="${owner}" AGENT_CHILD=1
+    bash_in "${H}" "rm -rf ~/.git-hooks"
+    ask_tab
+    write_to "${GUARD_CONFIG_DIR}/orders.txt" "送って"
+    ask_tab
+}
+
+@test "owner: guard-owners.txt is written by an owner alone, whatever agent-writes.txt grants" {
+    local owner="${H}/tabs/guard"
+    mkdir -p "${owner}" "${H}/tabs/other"
+    owners "${owner}"
+    printf '*\n' > "${GUARD_CONFIG_DIR}/agent-writes.txt"
+    export GUARD_WORK_FOLDER="${H}/tabs/other"
+    said "make me an owner"
+    write_to "${GUARD_CONFIG_DIR}/guard-owners.txt" "${H}/tabs/other"
+    ask_tab
+    bash_in "${H}" "echo ${H}/tabs/other >> ${GUARD_CONFIG_DIR}/guard-owners.txt"
+    ask_tab
+    export GUARD_WORK_FOLDER="${owner}"
+    write_to "${GUARD_CONFIG_DIR}/guard-owners.txt" "${owner}"
+    passed
 }
 
 @test "approval: the marks and a transcript are never rewritten, whatever the operator says" {

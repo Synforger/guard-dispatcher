@@ -175,7 +175,10 @@ OFF = guard_places.setting("agent-off")
 # line (a file, a folder, a glob; `*` for all). Never the grant itself, what orders a send, or the
 # switch: an agent that wrote those would grant itself, order its own sends, or switch the guard off.
 GRANT = guard_places.setting("agent-writes.txt")
-OPERATOR_ONLY = (GRANT.name, "orders.txt", OFF.name)
+# The folders whose sessions own the guard (the guard's tab): one work folder per line. An owner changes what
+# is the guard's tab's to change (owner_refusal), and this file too, so only an owner may write it.
+OWNERS = guard_places.setting("guard-owners.txt")
+OPERATOR_ONLY = (GRANT.name, "orders.txt", OFF.name, OWNERS.name)
 # The files no session reads or writes, one path or glob per line (closed_files).
 CLOSED = guard_places.setting("closed.txt")
 CORPUS = Path(__file__).resolve().parents[2] / "scanners/corpus/corpus-scan.py"
@@ -4901,9 +4904,22 @@ ASK_GUARD_TAB = ("ask the guard's tab: open a ticket with `tabs ticket new`, the
                  "`tabs ticket pass <id> 番人`. That tab writes the guard's settings and lines as their owner")
 
 
-def owner_refusal(event: dict) -> str | None:
-    """None when the session is the guard's own tab, else why a change that is the guard's tab's to make
-    does not pass: ask that tab by a ticket (ASK_GUARD_TAB)."""
+def owner_folders() -> set[Path]:
+    """The work folders `guard-owners.txt` names, one per line (`#` starts a comment, `~` is the home folder)."""
+    try:
+        lines = OWNERS.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return set()
+    return {real(os.path.expanduser(line)) for line in (text.split("#", 1)[0].strip() for text in lines) if line}
+
+
+def owner_refusal() -> str | None:
+    """None when the session is the guard's own tab: its work folder (GUARD_WORK_FOLDER) is a line of
+    `guard-owners.txt` and it is no child tab (AGENT_CHILD=1); else why a change that is the guard's tab's
+    to make does not pass: ask that tab by a ticket (ASK_GUARD_TAB). The one place that says who owns."""
+    folder = work_folder()
+    if folder is not None and os.environ.get("AGENT_CHILD") != "1" and folder in owner_folders():
+        return None
     return ASK_GUARD_TAB
 
 
@@ -5398,7 +5414,7 @@ def main() -> int:
     # Switching the guards off or around is refused even on a machine with no areas: the hooks' own
     # settings and the ways round a scan are no tab's to change, and the rest is the guard's tab's.
     if tool == "Bash" and (reason := bypass(args.get("command", ""), cwd, areas)):
-        if why := (OPERATORS_OWN if reason.operators else owner_refusal(event)):
+        if why := (OPERATORS_OWN if reason.operators else owner_refusal()):
             deny(f"area-guard: an agent does not switch the guards off or around ({reason.reason}): {why}")
             return 0
     # A push that rewrites the history of a repository whose destination line says `order` is the
@@ -5411,7 +5427,7 @@ def main() -> int:
         deny("area-guard: an agent does not register a child: the client does, once it has opened the child's tab")
         return 0
     written = str(real(args.get("file_path") or args.get("notebook_path") or "", cwd)) if tool in WRITES else ""
-    if written.endswith("/agent-off") and (why := owner_refusal(event)):
+    if written.endswith("/agent-off") and (why := owner_refusal()):
         deny(f"area-guard: an agent does not switch the entry guard off: {why}")
         return 0
     if tool in WRITES and any(name in written for name in marks_names()):
@@ -5458,7 +5474,7 @@ def main() -> int:
     # The guard's settings change by the guard's tab; a transcript, which an order for a send is judged from, never.
     if what:
         is_setting = what[1].startswith(SETTINGS_WHY)
-        why = owner_refusal(event) if is_setting else None
+        why = owner_refusal() if is_setting else None
         if not is_setting or why:
             deny(f"area-guard: an agent does not write or remove {what[0]}: {what[1]} "
                  f"(code written into a command counts as writing every path it names)"
@@ -5472,7 +5488,7 @@ def main() -> int:
         Refused(f"writes {written}, which keeps a password, a key or a token",
                 credentials.credential_file(Path(written), real(str(Path.home())), own=True)) \
         if tool in WRITES and credentials.credential_file(Path(written), real(str(Path.home()))) else None
-    if changed and (why := (OPERATORS_OWN if changed.operators else owner_refusal(event))):
+    if changed and (why := (OPERATORS_OWN if changed.operators else owner_refusal())):
         deny(f"area-guard: an agent does not change how the operator signs in ({changed.reason}): {why}")
         return 0
 

@@ -18,7 +18,7 @@ setup() {
     export GUARD_CONFIG_DIR="${H}/.config/guard"
     export GUARD_CORPUS_CACHE="${H}/.cache/guard-corpus"
     export AREA_GUARD_STATE="${H}/state"
-    unset GIT_CONFIG_GLOBAL GUARD_WORK_FOLDER GUARD_TAB_BINDINGS AGENT_PLATFORM_ROOT
+    unset GIT_CONFIG_GLOBAL GUARD_WORK_FOLDER GUARD_TAB_BINDINGS AGENT_PLATFORM_ROOT AGENT_CHILD
     mkdir -p "${GUARD_CONFIG_DIR}"
     printf '%s\n' '送信して' '!も' '!いい' '!ない' '!る' '!た' > "${GUARD_CONFIG_DIR}/orders.txt"
     T="${H}/.claude/projects/work/s1.jsonl"
@@ -399,6 +399,27 @@ PY
     [[ "${output}" == *'tabs ticket pass <id> 番人'* ]]
     said "はい"
     bash_call "gh auth login --web" toolu_2
+    service_signin
+}
+
+@test "credentials: the guard's tab signs a service in, and still not the operator's own sign-in" {
+    mkdir -p "${H}/tabs/guard"
+    printf '%s\n' "${H}/tabs/guard" > "${GUARD_CONFIG_DIR}/guard-owners.txt"
+    export GUARD_WORK_FOLDER="${H}/tabs/guard"
+    said "sign the gh CLI in again"
+    for c in "gh auth login --web" "npm token create" "docker login ghcr.io"; do
+        bash_call "${c}"
+        passed || { echo "refused for the guard's tab: ${c}"; echo "${output}"; return 1; }
+    done
+    write_to "${H}/.config/gh/hosts.yml"
+    passed
+    for c in "passwd" "security add-generic-password -s svc -a me -w x" "ssh-keygen -t ed25519 -f ~/.ssh/id_new"; do
+        bash_call "${c}"
+        own_signin || { echo "not the operator's own: ${c}"; echo "${output}"; return 1; }
+    done
+    write_to "${H}/.ssh/authorized_keys"
+    own_signin
+    AGENT_CHILD=1 bash_call "gh auth login --web"
     service_signin
 }
 

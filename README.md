@@ -135,7 +135,7 @@ for a place: `python3 _common/guard_places.py marks`).
 |---|---|
 | `~/.config/guard/areas.txt`, `areas/`, `ignore.txt`, `patterns/` | `<root>/config/guard/boundaries/` (same names) |
 | `~/.config/guard/background.txt` | `<root>/config/guard/boundaries/public.txt` |
-| `~/.config/guard/agent-writes.txt`, `agent-off`, `handoff.txt`, `work-folders.txt`, `closed.txt` | `<root>/config/guard/entry/` |
+| `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt` | `<root>/config/guard/entry/` |
 | `~/.config/guard/allow.txt`, `destinations.txt`, `orders.txt` | `<root>/config/guard/exit/` |
 | `~/.config/anon-words/` (the word lists) | `<root>/config/guard/exit/words/` |
 | `~/.config/guard-dispatcher/weekly-audit.conf`, `known/` | `<root>/config/guard/audit/` |
@@ -1397,7 +1397,15 @@ step earlier, before each tool call, from the same `areas.txt`:
     `guard.hookOwners`), and a service's sign-in. A refusal tells the session to ask that tab by a
     ticket: open it with `tabs ticket new` and hand it over with `tabs ticket pass <id> 番人`.
 
-  A call the guard's tab makes is refused with no block to show and no words to wait for.
+  **The guard's tab** is a session whose work folder (`GUARD_WORK_FOLDER`) is a line of
+  `guard-owners.txt` (one folder per line, `~` and `#` comments allowed) and that is no child tab
+  (`AGENT_CHILD=1`). Its calls of the second kind pass: it writes the guard's settings and lines as their
+  owner. A child of the guard's tab is no owner and asks its parent's tab by a ticket like any other
+  session. The one place that decides is `owner_refusal` in area-guard.py. The first kind is refused
+  to an owner as to anyone. Only an owner writes `guard-owners.txt`: the operator writes the first line
+  by hand, and `agent-writes.txt` never hands it over.
+
+  A refusal shows no block to answer and names no words that count as a yes.
 - **A forced push is the operator's own to make, to a repository whose `repo:`
   line ends with `order`.** Two checks keep it, one for what the command line
   shows and one for what it hides:
@@ -1433,7 +1441,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   call itself (`cat <area file> >> allow.txt` is refused: the mark is kept after
   the call). Drawing an area around a send needs reading inside the area first,
   and a session that has done so writes none of them. The grant itself,
-  `orders.txt` and `agent-off` are never granted: an agent that wrote those on
+  `orders.txt`, `guard-owners.txt` and `agent-off` are never granted: an agent that wrote those on
   its own would grant itself, order its own sends, or switch the guard off. They
   are the guard's tab's to change, with one exception: an Edit or a Write of
   `orders.txt` that only adds openings of relayed messages (`>` and `>>` lines,
