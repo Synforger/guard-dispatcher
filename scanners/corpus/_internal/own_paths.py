@@ -4,8 +4,10 @@ written from and the roots of the areas the destination lies in.
 
 A place inside an area is named in that area's own records, and in the records of every area that
 speaks of it (the summary of a company names its clients' folders). Writing that name into the
-area itself carries nothing it does not hold already. A path naming a place outside those areas, or
-one that does not exist, stays in the line and is compared as any other text.
+area itself carries nothing it does not hold already. A place of a folder the scan leaves out
+(`_exempt`) and of no area is named in every area's records that copied a text naming it, and it
+is nobody's text: it is taken out wherever the line goes. A path naming any other place, or one that
+does not exist, stays in the line and is compared as any other text.
 """
 
 from __future__ import annotations
@@ -22,19 +24,34 @@ PATH_WORD = re.compile(r"[^\s\"'<>()\[\]{}`,;|]*/[^\s\"'<>()\[\]{}`,;|]*")
 LINK_TAIL = re.compile(r"[#?].*$")
 
 
-def without_own_paths(line: str, base: Path, roots: list[Path]) -> str:
-    """The line with every path that names an existing place inside one of `roots` replaced by a
-    space. A relative path is read from `base` (the folder of the file the line is in) and from
-    each folder above it (a tier's records name its pages from the tier's folder or the agent's,
-    `pages/<tab>/index.html`), and from HOME (how paths are written in notes); a link's
-    percent-escapes are decoded."""
-    if not roots or "/" not in line:
+def without_own_paths(line: str, base: Path, roots: list[Path],
+                      shared: list[Path] = (), apart: list[Path] = ()) -> str:
+    """The line with every path that names an existing place inside one of `roots`, or inside one
+    of `shared` and inside none of `apart`, replaced by a space. A relative path is read from
+    `base` (the folder of the file the line is in) and from each folder above it (a tier's records
+    name its pages from the tier's folder or the agent's, `pages/<tab>/index.html`), and from HOME
+    (how paths are written in notes); a link's percent-escapes are decoded."""
+    if not (roots or shared) or "/" not in line:
         return line
-    real_roots = [root.resolve() for root in roots]
-    return PATH_WORD.sub(lambda m: " " if _names_own_place(m.group(0), base, real_roots) else m.group(0), line)
+    places = _Places([r.resolve() for r in roots], [r.resolve() for r in shared], [r.resolve() for r in apart])
+    return PATH_WORD.sub(lambda m: " " if _names_own_place(m.group(0), base, places) else m.group(0), line)
 
 
-def _names_own_place(word: str, base: Path, roots: list[Path]) -> bool:
+class _Places:
+    """Where a path may lie to be taken out: inside `roots`, or inside `shared` and not inside `apart`
+    (the areas that lie in a shared folder keep their places)."""
+
+    def __init__(self, roots: list[Path], shared: list[Path], apart: list[Path]) -> None:
+        self.roots, self.shared, self.apart = roots, shared, apart
+
+    def hold(self, place: Path) -> bool:
+        if any(place.is_relative_to(root) for root in self.roots):
+            return True
+        return (any(place.is_relative_to(root) for root in self.shared)
+                and not any(place.is_relative_to(root) for root in self.apart))
+
+
+def _names_own_place(word: str, base: Path, places: _Places) -> bool:
     written = LINK_TAIL.sub("", word.removeprefix("file://"))
     for spelling in {written, unquote(written)}:
         if not spelling.strip("/."):
@@ -44,7 +61,7 @@ def _names_own_place(word: str, base: Path, roots: list[Path]) -> bool:
             else [folder / expanded for folder in (base, *base.parents)] + [Path.home() / expanded]
         for place in candidates:
             try:
-                if place.exists() and any(place.resolve().is_relative_to(root) for root in roots):
+                if place.exists() and places.hold(place.resolve()):
                     return True
             except (OSError, ValueError):
                 continue

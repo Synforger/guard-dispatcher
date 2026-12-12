@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # agent-hooks/claude-code/area-guard.py + ticket_places.py — the folders a client keeps its tickets
 # in are written by the client alone: an agent's Write, Edit and shell writes there are refused,
-# reads pass, and `peers.py --places` is asked with a session or not at all.
+# reads pass, and `peers.py --places` is asked with a session or not at all. A session that has read
+# areas no area lies around opens its ticket outside the areas, where the text of every area is kept out.
 #
 # A throwaway HOME holds a company folder with a client inside it, and a platform root; a ticket
 # folder sits outside every area, in the company and in the client.
@@ -148,4 +149,29 @@ says_tabs() { [[ "${output}" == *'a ticket is written with `tabs ticket`'* ]]; }
     passed
     bash_call "grep -n places ${PEERS}"
     passed
+}
+
+# --- a ticket opened by a session that has read areas no area lies around ----------------------
+
+@test "tickets: a session that has read two areas no area lies around opens its ticket outside, and what the areas hold stays out" {
+    local acme_text="the calibration table reads seventeen at dawn" beta_text="quarterly planning keeps the bench schedule"
+    local own_text="the page builder drops the last row when a title wraps" id="55555555-5555-4555-8555-555555555555"
+    mkdir -p "${H}/lab/acme/received" "${H}/lab/beta/received" "${H}/.claude-work/sessions"
+    printf '%s\n' "${acme_text}" > "${H}/lab/acme/received/notes.md"
+    printf '%s\n' "${beta_text}" > "${H}/lab/beta/received/notes.md"
+    printf '%s\n' 'acme ~/lab/acme' 'beta ~/lab/beta' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    jq -n --arg i "${id}" --argjson p "$$" '{pid: $p, sessionId: $i, name: "apart"}' > "${H}/.claude-work/sessions/apart-1.json"
+    mkdir -p "${AREA_GUARD_STATE}"
+    jq -n '{areas: $ARGS.positional, tabs: {}}' --args acme beta > "${AREA_GUARD_STATE}/${id}.json"
+    run python3 "${PEERS}" --place-for "${id}"
+    [ "${status}" -eq 0 ]; [ "${output}" = "${OUTSIDE_PLACE}" ]
+    # the place is outside every area, so a copy of either area's document and either name is kept out of it
+    for text in "${acme_text}" "${beta_text}" "ask the acme tab to fix the title" "ask the beta tab to fix the title"; do
+        printf '%s\n' "${text}" > "${H}/message.txt"
+        run python3 "${PEERS}" --to-place "${OUTSIDE_PLACE}" --text "${H}/message.txt"
+        [ "${status}" -eq 1 ] || { echo "passed: ${text}"; return 1; }
+    done
+    printf '%s\n' "${own_text}" > "${H}/message.txt"
+    run python3 "${PEERS}" --to-place "${OUTSIDE_PLACE}" --text "${H}/message.txt"
+    [ "${status}" -eq 0 ]; [ -z "${output}" ]
 }

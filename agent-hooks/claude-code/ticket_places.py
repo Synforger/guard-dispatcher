@@ -13,8 +13,9 @@ place, no listing of every place by an agent) cannot differ.
   in the area alone and outside every git work tree;
 - areas read that do not lie one inside the next (two clients of one company): the place of the
   innermost area around them all (the company). What is written there is judged for a reader of that
-  area, so the text of one client is not let into it. When no area lies around them all, no single
-  place holds them.
+  area, so the text of one client is not let into it. When no area lies around them all, the ticket
+  sits outside the areas, where what is written is judged for a reader of none, so the text of every
+  area is kept out of it.
 
 A place has boundaries: the area it lies in most closely and the areas around that one. A place
 in no area has none. What may be written into a place is judged as a message to a session that
@@ -49,8 +50,7 @@ PRINTS_FOR_SESSION = {"--place-for": (), "--typed-in": ("--place-for",), SESSION
 PEERS_OPTIONS = ("--to", "--text", "--covers", "--typed-in", "--roles", "--folder", "--session", "--place-for",
                  "--to-place", "--covers-place", "--places")
 
-#: The exit status the relay answers with: no single place holds the areas read / cannot be judged.
-NO_SINGLE_PLACE = 1
+#: The exit status the relay answers with when a place cannot be named.
 CANNOT_JUDGE = 2
 
 
@@ -108,15 +108,12 @@ def _lies_inside(area: str, other: str, areas: area_roles.Areas) -> bool:
     return area_roles.outer(other, area, areas) and not area_roles.outer(area, other, areas)
 
 
-def _innermost_of(marks: set[str], areas: area_roles.Areas) -> str:
+def _innermost_of(marks: set[str], areas: area_roles.Areas) -> str | None:
     """The one area of `marks` that lies inside all the others; when they are not in a line, the innermost
-    area around them all (_innermost_around); PlaceError when there is none."""
+    area around them all (_innermost_around), or None when there is none."""
     for first, second in itertools.combinations(sorted(marks), 2):
         if not (_lies_inside(first, second, areas) or _lies_inside(second, first, areas)):
-            if (around := _innermost_around(marks, areas)) is not None:
-                return around
-            raise PlaceError(NO_SINGLE_PLACE, f"the areas read ({first}, {second}) do not fit in one place: "
-                                              f"neither lies inside the other, and no area lies around them all")
+            return _innermost_around(marks, areas)
     return next(name for name in sorted(marks) if all(name == other or _lies_inside(name, other, areas) for other in marks))
 
 
@@ -144,7 +141,8 @@ def _declared_place(area: str, areas: area_roles.Areas, why_needed: str) -> Path
 
 
 def place_for(marks: set[str], areas: area_roles.Areas) -> Path:
-    """The place of a ticket opened by a session that has read inside `marks`. Raises PlaceError."""
+    """The place of a ticket opened by a session that has read inside `marks`: outside the areas when it
+    read none or areas that no area lies around. Raises PlaceError."""
     marks = {name for name in marks if not name.startswith("_")}
     if not marks:
         return outside_place()
@@ -152,6 +150,8 @@ def place_for(marks: set[str], areas: area_roles.Areas) -> Path:
         raise PlaceError(CANNOT_JUDGE, f"{', '.join(stale)} is read inside, but areas.txt no longer names it, so "
                                        f"where the ticket sits cannot be told")
     area = _innermost_of(marks, areas)
+    if area is None:
+        return outside_place()
     roots = sorted({root for name, root in areas if name == area})
     if len(roots) == 1 and _fits(resolved(roots[0] / FOLDER_NAME), area, areas):
         return resolved(roots[0] / FOLDER_NAME)
