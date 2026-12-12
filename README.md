@@ -1011,13 +1011,16 @@ step earlier, before each tool call, from the same `areas.txt`:
 
   A session connected to an editor is handed files with no tool call: the lines the
   operator selected, or the path of the file in front, come in with the operator's next
-  message. Before it judges a call, the guard reads what the conversation's record has
-  gained since the session's last call, and marks the session as a `Read` of each such
-  file does: the `selected_lines_in_ide` and `opened_file_in_ide` attachments of a
-  terminal (`--ide`, `/ide`), and the blocks the editor's chat panel puts in a message,
-  `<ide_selection>` and `<ide_opened_file>`, where a block opens with the tag and names
-  an absolute path (a tag quoted further into a message is text). A record that cannot
-  be read marks nothing. Of the editor's own tools, `mcp__ide__getDiagnostics` is judged
+  message, and so does what an `@<absolute path>` in a message names. Before it judges a
+  call, the guard reads what the conversation's record has gained since the session's
+  last call, and marks the session as a `Read` of each such file does: the
+  `selected_lines_in_ide` and `opened_file_in_ide` attachments of a terminal (`--ide`,
+  `/ide`), the `file` and `directory` attachments an `@<absolute path>` makes (the same
+  rows when another session's message carries it), and the blocks the editor's chat
+  panel puts in a message, `<ide_selection>` and `<ide_opened_file>`, where a block opens
+  with the tag and names an absolute path (a tag quoted further into a message is text,
+  and so is an `@` the record shows no attachment for). A record that cannot be read
+  marks nothing. Of the editor's own tools, `mcp__ide__getDiagnostics` is judged
   as a `Read` of the file its `uri` names and is refused without one (the editor would
   answer for every file it has), and `mcp__ide__executeCode` is always refused: the
   guard cannot tell what the code reads or sends.

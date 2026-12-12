@@ -9,6 +9,8 @@ sees them come in. The conversation's record does show them:
 
 - from the terminal (`--ide`, `/ide`): a row of an attachment, `selected_lines_in_ide` or
   `opened_file_in_ide`, with the file in `filename`
+- from `@<absolute path>` typed in a message, whichever way it got there: a row of an attachment, `file`
+  (the text, with the path in `filename`) or `directory` (the names in it, with the path in `path`)
 - from the chat panel of the editor's extension: a text block of the operator's message that opens
   with `<ide_selection>` or `<ide_opened_file>`. A message sent while the agent works is in a
   `queued_command` attachment, with the same blocks. A tag further into a block is text someone
@@ -35,6 +37,8 @@ import session_state  # noqa: E402
 
 STATE = guard_places.marks_folder()
 ATTACHMENTS = frozenset({"selected_lines_in_ide", "opened_file_in_ide"})
+#: The attachments `@<path>` makes, and the field of each that holds the absolute path.
+AT_ATTACHMENTS = {"file": "filename", "directory": "path"}
 SELECTION_OPENING = "<ide_selection>"
 OPENED_OPENING = "<ide_opened_file>"
 #: The head of each of the chat panel's two blocks, with the file's absolute path. The wordings
@@ -43,7 +47,7 @@ SELECTION = re.compile(r"<ide_selection>The user selected (?:the lines \d+ to \d
 OPENED = re.compile(r"<ide_opened_file>The user opened (?:the )?file (/[^\n]+) in (?:the )?(?:IDE|editor)\b"
                     r"[^\n]*</ide_opened_file>")
 #: A line of the record with neither of these holds nothing to count, and is not parsed.
-LINE_HINTS = (b"_in_ide", b"<ide_")
+LINE_HINTS = (b"_in_ide", b"<ide_", b'"type":"file"', b'"type":"directory"')
 DIAGNOSTICS = "mcp__ide__getDiagnostics"
 RUNS_CODE = "mcp__ide__executeCode"
 REFUSED_CODE = (f"area-guard: an agent does not run code in the editor's notebook kernel ({RUNS_CODE}): the guard "
@@ -101,6 +105,9 @@ def _files_in(row: object) -> list[str]:
         if attachment.get("type") in ATTACHMENTS:
             file = attachment.get("filename")
             return [file] if isinstance(file, str) and file else []
+        if attachment.get("type") in AT_ATTACHMENTS:
+            file = attachment.get(AT_ATTACHMENTS[attachment["type"]])
+            return [file] if isinstance(file, str) and file.startswith("/") else []
         content = attachment.get("prompt") if attachment.get("type") == "queued_command" else None
     elif row.get("type") == "user" and isinstance(row.get("message"), dict):
         content = row["message"].get("content")

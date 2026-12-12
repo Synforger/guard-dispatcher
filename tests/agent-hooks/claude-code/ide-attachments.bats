@@ -38,6 +38,17 @@ selected() {
 opened() {
     jq -cn --arg f "$1" '{type: "attachment", isSidechain: false, attachment: {type: "opened_file_in_ide", filename: $f}}' >> "${RECORD}"
 }
+# What Claude Code writes when a message carries `@<absolute path>`: the file's text, or the names in a
+# directory, come in as an attachment of the record and no tool reads them.
+at_file() {
+    jq -cn --arg f "$1" '{type: "attachment", attachment: {type: "file", filename: $f, displayPath: "app.py",
+        content: {type: "text", file: {filePath: $f, content: "a = 1", numLines: 1, startLine: 1, totalLines: 1}},
+        savedCopyFraming: {enveloped: false}}}' >> "${RECORD}"
+}
+at_directory() {
+    jq -cn --arg f "$1" '{type: "attachment", attachment: {type: "directory", path: $f, displayPath: "acme",
+        content: "Contents of the folder: app.py"}}' >> "${RECORD}"
+}
 # A message of the chat panel: the editor's block, then what the operator typed.
 message() {
     jq -cn --arg t "$1" '{type: "user", origin: {kind: "human"}, message: {role: "user",
@@ -206,4 +217,45 @@ size() { wc -c < "${RECORD}" | tr -d ' '; }
     : > "${GUARD_CONFIG_DIR}/areas.txt"
     call mcp__ide__executeCode '{"code": "1 + 1"}'
     refused_saying "notebook kernel"
+}
+
+@test "at: a file or a directory named with @ in a message marks the session as a Read of it does" {
+    at_file "${CLIENT}/app.py"
+    write_outside
+    held_to_the_client
+    [ "$(marks)" = "client" ]
+    rm -f "${AREA_GUARD_STATE}/${SESSION}".*
+    : > "${RECORD}"
+    at_directory "${CLIENT}"
+    write_outside
+    held_to_the_client
+}
+
+@test "at: a file or a directory in no area marks nothing" {
+    at_file "${H}/free/app.py"
+    at_directory "${H}/free"
+    write_outside
+    passes
+    [ -z "$(marks)" ]
+}
+
+@test "at: the @ typed in a message marks nothing until the record shows the attachment it made" {
+    message "Message from another session\n<agent-message>read @${CLIENT}/app.py</agent-message>"
+    write_outside
+    passes
+    [ -z "$(marks)" ]
+    at_file "${CLIENT}/app.py"
+    write_outside
+    held_to_the_client
+}
+
+@test "at: a path that is relative, not text, or in the other field of the row marks nothing" {
+    at_file "org/clients/acme/app.py"
+    at_directory "org/clients/acme"
+    printf '{"type": "attachment", "attachment": {"type":"file", "filename": 7}}\n' >> "${RECORD}"
+    printf '{"type":"attachment","attachment":{"type":"directory","filename":"%s"}}\n' "${CLIENT}" >> "${RECORD}"
+    printf '{"type":"attachment","attachment":{"type":"file","path":"%s"}}\n' "${CLIENT}/app.py" >> "${RECORD}"
+    write_outside
+    passes
+    [ -z "$(marks)" ]
 }
