@@ -413,7 +413,7 @@ inside the area only:
 | file | read | not read |
 |---|---|---|
 | `areas.txt` | a sub-area whose folders lie inside the area's; a `_carries` line between areas within it | `_exempt` / `_outside` / `_shows`, an area of the machine's own file outside it, a folder outside it |
-| `destinations.txt` | a destination placed in the area or an area within it, or `block`ed; `+<area>` and `order` as in the machine's file (on a `repo:` line `order` holds a forced push) | `outside`, a pattern that catches every destination (`*`), an area outside it; a `+<area>` word that cannot stand is left out alone and the rest of its line is read |
+| `destinations.txt` | a destination placed in the area or an area within it, or `block`ed; `+<area>` and `order` as in the machine's file (on a `repo:` line `order` holds a forced push and a deletion of a default branch) | `outside`, a pattern that catches every destination (`*`), an area outside it; a `+<area>` word that cannot stand is left out alone and the rest of its line is read |
 | `allow.txt` | a phrase fine to send of the text of the areas within it | — |
 | `patterns/<name>.txt` | a shape of the identifiers of an area within it | a shape that does not compile |
 | `ignore.txt` | a folder inside it that holds none of its documents; with a wildcard in a name, when the names before it lead to the area or a folder inside it | a folder outside it |
@@ -1011,6 +1011,22 @@ step earlier, before each tool call, from the same `areas.txt`:
   `~/a/*/*.md`). A pattern globbed from the home folder in code
   (`Path.home().glob("*/a.md")`) is such a glob.
 
+  A session connected to an editor is handed files with no tool call: the lines the
+  operator selected, or the path of the file in front, come in with the operator's next
+  message, and so does what an `@<absolute path>` in a message names. Before it judges a
+  call, the guard reads what the conversation's record has gained since the session's
+  last call, and marks the session as a `Read` of each such file does: the
+  `selected_lines_in_ide` and `opened_file_in_ide` attachments of a terminal (`--ide`,
+  `/ide`), the `file` and `directory` attachments an `@<absolute path>` makes (the same
+  rows when another session's message carries it), and the blocks the editor's chat
+  panel puts in a message, `<ide_selection>` and `<ide_opened_file>`, where a block opens
+  with the tag and names an absolute path (a tag quoted further into a message is text,
+  and so is an `@` the record shows no attachment for). A record that cannot be read
+  marks nothing. Of the editor's own tools, `mcp__ide__getDiagnostics` is judged
+  as a `Read` of the file its `uri` names and is refused without one (the editor would
+  answer for every file it has), and `mcp__ide__executeCode` is always refused: the
+  guard cannot tell what the code reads or sends.
+
   A command that only checks the paths it names marks nothing either: `test`,
   `[ … ]`, `stat`, `realpath`, `readlink` or `ls -d` run on its own, every
   argument literal (no second command, pipe, redirect, substitution, glob or
@@ -1302,7 +1318,20 @@ step earlier, before each tool call, from the same `areas.txt`:
   one area's folders has the places of each walked for up to two seconds of their own, so that one
   large folder does not leave the next unwalked, and each walk after the first adds the time it takes
   to the four seconds (a call into three areas: eight seconds at most). The agents' own folders are
-  not walked. A call that wrote more files than the scan holds in that time is told how many files
+  not walked. A binary file of 8 MiB or more whose first bytes name a form that keeps no text in it as
+  it is (a video: MP4 and the like, Matroska and WebM, AVI; a sound: WAVE, MP3 with a tag, FLAC; an
+  image: PNG, JPEG, GIF, WebP, TIFF; a compressed stream: gzip, xz, Zstandard, bzip2; also a NumPy
+  array whose dtype, read from the header at its start, is a number (`f`, `i`, `u`, `b`, `c`); the
+  table is `UNREADABLE_FORMS` in `area_after.py`) is left out before anything is counted: the scan
+  reads a binary file at some 13 MB/s, so a few hundred megabytes used the whole look and left the
+  files of text the same call wrote unlooked at. A big binary file of any other form (a tar archive, a
+  SQLite database, a zip, a PDF, a pickle, an HDF5 file, a NumPy array of strings or objects: the text
+  put in one stays in it) is held to the list, but after the files of text and the small files of the
+  call, and alone in its scan, so that those are looked at first; if time runs out before it, it is
+  counted in the notice that the look was cut off. A text file is held to the list at any size (one
+  that starts with the letters of a header is not of its form), and a binary file below 8 MiB is read
+  by the runs of text inside it, as before.
+  A call that wrote more files than the scan holds in that time is told how many files
   were looked at, how many of the files that changed were held to the list, where the rest is, and
   that the rest were not looked at, rather than that it was clean. Where nothing found in what was
   looked at holds a word of the list, this is a note beside the call's result (`additionalContext`),
@@ -1415,10 +1444,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   by hand, and `agent-writes.txt` never hands it over.
 
   A refusal shows no block to answer and names no words that count as a yes.
-- **A forced push of a default branch is the operator's own to make, to a
+- **A forced push or a deletion of a default branch is the operator's own to make, to a
   repository whose `repo:` line ends with `order`.** A default branch is `main`,
   `master`, `develop` and the branch each remote's HEAD names
-  (`refs/remotes/<remote>/HEAD`). A forced push of any other branch goes as before. Two
+  (`refs/remotes/<remote>/HEAD`). A forced push or a deletion of any other branch goes as before. Two
   checks keep it, one for what the command line shows and one for what it hides:
 
   1. *Before the command runs* (area-guard.py): the pushes of a command are read
@@ -1428,23 +1457,26 @@ step earlier, before each tool call, from the same `areas.txt`:
      `--force-with-lease` (with or without `=<value>`), `--force-if-includes`,
      `--mirror`, a short option bundled with others (`-uf`), a refspec that
      starts with `+` (`+main`, `+HEAD:refs/heads/x`), and a shortened long option
-     (`--force-w`). The value of an option (`-o -f`, `--push-option=-f`,
-     `--repo <name>`) and what follows `--` are not read as options. The
-     branch it writes is the destination of each refspec (`+main`,
-     `HEAD:refs/heads/main`); with none named it is the branch checked out; one that
+     (`--force-w`). So is one that deletes a default branch: `--delete` or `-d`
+     (`git push --delete origin main`, also shortened as `--del`) and a refspec with
+     nothing before its `:` (`:main`, `:refs/heads/develop`, `+:main`). The value of an option (`-o -f`,
+     `--push-option=-f`, `--repo <name>`) and what follows `--` are not read as options. The
+     branch it writes or deletes is the destination of each refspec (`+main`,
+     `HEAD:refs/heads/main`, `:main`) or, after `--delete`, each name; with none named a force
+     writes the branch checked out and a deletion deletes nothing; a force that
      writes every branch (`--all`, `--branches`, `--mirror`, a refspec with `*`) or
      whose branch cannot be told (a detached HEAD) counts as writing a default
-     branch. A refusal names the form that forces and the destination.
+     branch, and a deletion with a `*` counts as deleting one. A refusal names the form that
+     forces or deletes and the destination.
   2. *As git pushes* (`git-hooks/pre-push`): every push to such a repository,
      whoever makes it, is read by what it does to each ref (a shell can drop any
      variable that would tell an agent's push from a person's).
      A ref the push overwrites with a commit that does not descend from the
      one the remote holds (or a remote commit this repository does not hold) is a
-     rewrite; a new branch, a fast-forward and a deletion are not. A force set in
-     a config, an alias or code never shows on the command line, so only this
-     check sees it. A rewrite of a default branch stops; a rewrite of another
-     branch or of a tag passes.
-     A person pushing by hand who means the rewrite pushes with `--no-verify`.
+     rewrite, and a ref the push removes is a deletion; a new branch and a fast-forward are
+     neither. A force set in a config, an alias or code never shows on the command line, so only this
+     check sees it. A rewrite or a deletion of a default branch stops; one of another branch or of a tag passes.
+     A person pushing by hand who means it pushes with `--no-verify`.
 - **A watch the Monitor tool starts** is judged as the Bash call of its
   command: what it reads, writes, sends and is kept from an agent for. A socket it
   listens to is judged as a client listening at that address, and subprotocols
@@ -1934,7 +1966,7 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   below); every other push goes as before:
 
   ```
-  repo:my-company/*         company order   # a forced push of main there is the operator's own to make
+  repo:my-company/*         company order   # a forced push or a deletion of main there is the operator's own to make
   ```
 
   The first `repo:` line that fits the repository decides, the machine's lines
@@ -2583,7 +2615,7 @@ What the guard is for is in *What it watches*; these lie outside it.
 ```
 git-hooks/          entry points git calls: pre-commit / commit-msg / pre-push
   _internal/        the dispatcher library they share (dispatcher-common.sh) and
-                    force_push.py, the check of a push that rewrites a default branch
+                    force_push.py, the check of a push that rewrites or deletes a default branch
 gh-shim/            entry point PATH resolves as `gh`: gh-guard.sh
 agent-hooks/        entry points an AI agent calls before each tool:
                     claude-code/fail_closed.py, which runs area-guard.py and
