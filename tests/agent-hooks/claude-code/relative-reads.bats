@@ -64,7 +64,7 @@ all() {
 }
 
 @test "relative reads: a tier named to tabs open is a tier, not a file, and a file handed to tabs is read" {
-    all passed 'tabs open projects/acme' 'tabs open projects/acme/subprojects/x'
+    all passed 'tabs open projects/acme' 'tabs open projects/acme/tiers/x'
     all refused 'tabs send someone projects/acme/plan.txt' 'tabs new title projects/acme/plan.txt'
 }
 
