@@ -163,6 +163,61 @@ unheld() {
     denied
 }
 
+@test "force push: every form that deletes a default branch is the operator's own to make" {
+    local command
+    for command in "git push origin :main" "git push origin :master" "git push origin :develop" \
+        "git push origin :refs/heads/main" "git push origin +:main" "git push --delete origin main" \
+        "git push -d origin master" "git push --del origin develop" "git push --delete origin refs/heads/main" \
+        "git push origin --delete main" "git push -o ci --delete origin main" "git push -ud origin main" \
+        "git push origin :feature/x :main" "git push --delete origin feature/x main" \
+        "git push origin :refs/heads/*"; do
+        held "${command}"
+    done
+}
+
+@test "force push: a deletion names the form and the destination, and says it may delete" {
+    bash_in "${HELD}" "git push origin :main"
+    denied
+    local reason
+    reason="$(jq -r '.hookSpecificOutput.permissionDecisionReason' <<< "${output}")"
+    [[ "${reason}" == *":main to ${HELD_URL}"* ]]
+    [[ "${reason}" == *"delete a default branch"* ]]
+    [[ "${reason}" != *'```guard'* ]]
+}
+
+@test "force push: a deletion of the branch the remote's HEAD names is held, of another branch or a tag goes as before" {
+    unheld "git push origin :trunk"
+    git -C "${HELD}" -c user.name=a -c user.email=a@example.com commit -q --allow-empty -m x
+    git -C "${HELD}" update-ref refs/remotes/origin/trunk HEAD
+    git -C "${HELD}" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+    held "git push origin :trunk"
+    held "git push --delete origin trunk"
+    unheld "git push origin :feature/x"
+}
+
+@test "force push: a deletion of another branch or a tag goes as before, and a value is not read as --delete" {
+    local command
+    for command in "git push --delete origin feature/x" "git push -d origin old" \
+        "git push origin :refs/tags/main" "git push --delete origin refs/tags/main" "git push --delete origin" \
+        "git push -o -d origin main" "git push --push-option=-d origin main"; do
+        unheld "${command}"
+    done
+}
+
+@test "force push: a deletion with no branch named deletes nothing, and a repository without order is not held" {
+    unheld "git push --delete origin"
+    bash_in "${FREE}" "git push origin :main"; passed
+    bash_in "${FREE}" "git push --delete origin main"; passed
+    bash_in "${FREE}" "git -C ${HELD} push origin :main"; denied
+}
+
+@test "force push: a deletion in a shell's -c string or a script the command runs is held too" {
+    held "bash -c 'git push origin :main'"
+    unheld "bash -c 'git push origin :feature/x'"
+    printf '#!/bin/sh\ngit push --delete origin main\n' > "${HELD}/drop.sh"
+    held "bash drop.sh"
+}
+
 @test "force push: a force in a shell's -c string or a script the command runs is held too" {
     held "bash -c 'git push --force origin main'"
     unheld "bash -c 'git push --force origin feature/x'"

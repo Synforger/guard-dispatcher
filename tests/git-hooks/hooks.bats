@@ -752,6 +752,48 @@ rewrite() {
     done
 }
 
+@test "force-push hook: a deletion of a default branch stops, names the ref and the destination, and says whose hand makes it" {
+    held_repo
+    mk_repo synforger
+    base="$(git rev-parse HEAD)"
+    for branch in main master develop; do
+        run_pre_push "(delete) ${ZERO_SHA} refs/heads/${branch} ${base}"
+        [ "$status" -eq 1 ] || { echo "passed: ${branch}"; return 1; }
+        [[ "$output" == *"deletes refs/heads/${branch} on ${SYNFORGER_URL}"* ]]
+        [[ "$output" == *"--no-verify"* ]]
+        [[ "$output" != *'```guard'* ]]
+    done
+}
+
+@test "force-push hook: a deletion of the branch the remote's HEAD names stops, and of any other branch or a tag passes" {
+    held_repo
+    mk_repo synforger
+    base="$(git rev-parse HEAD)"
+    run_pre_push "(delete) ${ZERO_SHA} refs/heads/trunk ${base}" "(delete) ${ZERO_SHA} refs/tags/main ${base}"
+    [ "$status" -eq 0 ]
+    git update-ref refs/remotes/origin/trunk "${base}"
+    git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+    run_pre_push "(delete) ${ZERO_SHA} refs/heads/trunk ${base}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"deletes refs/heads/trunk"* ]]
+}
+
+@test "force-push hook: a push that rewrites one default branch and deletes another names both" {
+    held_repo
+    mk_repo synforger
+    rewrite
+    run_pre_push "refs/heads/main ${new} refs/heads/main ${old}" "(delete) ${ZERO_SHA} refs/heads/develop ${old}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"rewrites refs/heads/main"* ]]
+    [[ "$output" == *"deletes refs/heads/develop"* ]]
+}
+
+@test "force-push hook: a deletion of a default branch passes in a repository without order" {
+    mk_repo synforger
+    run_pre_push "(delete) ${ZERO_SHA} refs/heads/main $(git rev-parse HEAD)"
+    [ "$status" -eq 0 ]
+}
+
 @test "force-push hook: the branch the remote's HEAD names is a default branch too" {
     held_repo
     mk_repo synforger
