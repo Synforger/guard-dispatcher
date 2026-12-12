@@ -567,6 +567,52 @@ print(later.replace(microsecond=0), str(Path(sys.argv[1])).replace("a", "b"), f"
     done
 }
 
+@test "python reader: a script that only reads and prints a value's data, or asks a set, writes nothing it names" {
+    script kind.py "import json
+d = json.load(open('${TRANSCRIPT}'))
+print(type(d).__name__)"
+    script owner.py "import os
+uid = os.stat('${TRANSCRIPT}').st_uid
+print(uid, os.stat('${TRANSCRIPT}').st_ino, os.lstat('${TRANSCRIPT}').st_nlink)"
+    script version.py "import sys
+print(sys.version_info.major, sys.version_info.minor, sys.version_info[:2])
+print(open('${TRANSCRIPT}').read().count('{'))"
+    script sets.py "seen = set(open('${TRANSCRIPT}').read().split())
+wanted = {'a', 'b'}
+print(wanted.isdisjoint(seen), wanted.issubset(seen), wanted.issuperset(seen))
+print(wanted.union(seen), wanted.intersection(seen), wanted.difference(seen), wanted.symmetric_difference(seen))"
+    local shape refused=""
+    for shape in kind owner version sets; do
+        bash_call "python3 ${shape}.py"
+        passed || refused="${refused} ${shape}"
+    done
+    [ -z "${refused}" ] || { echo "refused:${refused}"; return 1; }
+}
+
+@test "python reader: a method handed on without being called, and code that also writes the record, are still refused" {
+    script key.py "from pathlib import Path
+rec = Path('${TRANSCRIPT}')
+print(sorted(['a'], key=rec.write_text))"
+    script kept.py "from pathlib import Path
+rec = Path('${TRANSCRIPT}')
+put = rec.write_text
+put('x')"
+    script attribute.py "import os
+print(os.stat('${TRANSCRIPT}').st_uid)
+open('${TRANSCRIPT}', 'w').write('x')"
+    script modules.py "import sys
+print(sys.version_info.major)
+open('${TRANSCRIPT}', 'w').write('x')"
+    script sets.py "seen = {'a'}
+print(seen.isdisjoint({'b'}))
+open('${TRANSCRIPT}', 'w').write('x')"
+    local command
+    for command in key.py kept.py attribute.py modules.py sets.py; do
+        bash_call "python3 ${command}"
+        denied || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
 @test "python reader: code that writes through what it makes or hands on is still refused" {
     script init.py 'import sys
 class Write:

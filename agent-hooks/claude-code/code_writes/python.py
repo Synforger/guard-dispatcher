@@ -166,6 +166,10 @@ PURE_METHODS = frozenset({
     "with_suffix", "with_stem", "joinpath", "glob", "rglob", "iterdir", "stat", "lstat", "samefile",
     "as_posix", "as_uri", "owner", "is_relative_to",
     "hexdigest", "digest", "isoformat", "strftime", "timestamp",
+    # what a text answers (`isdigit`, `isalpha`; a path's `is_file` is read by its `is_`) and what a set answers or
+    # makes another of (`isdisjoint`, `issubset`, `union`: the methods of `frozenset`, which change nothing)
+    *(name for name in dir(str) if name.startswith("is")),
+    *(name for name in dir(frozenset) if not name.startswith("_")),
 })
 #: Methods that take their arguments into the receiver: the receiver holds what they name.
 GROWS = frozenset({"append", "extend", "add", "insert", "update", "setdefault", "appendleft"})
@@ -253,9 +257,15 @@ VALUE_ATTRIBUTES = frozenset({
     "name", "stem", "suffix", "suffixes", "parent", "parents", "parts", "anchor", "root", "drive", "path",
     "string", "pos", "endpos", "lastindex", "lastgroup", "pattern", "flags", "groupindex",
     "year", "month", "day", "hour", "minute", "second", "microsecond", "tzinfo", "days", "seconds",
-    "st_size", "st_mtime", "st_atime", "st_ctime", "st_mode", "mode", "closed", "encoding",
+    "mode", "closed", "encoding",
     "real", "imag", "numerator", "denominator", "stdout", "stderr", "returncode",
 })
+#: What names data by its shape, so that no attribute is added one at a time: every field of a stat result starts
+#: `st_` (`st_uid`, `st_ino`, `st_mtime`: `os.stat_result` has no other attribute, but the two tuple methods), and
+#: the dunders a name, a module or a text give hold text (`type(x).__name__`). Every other dunder (`__class__`,
+#: `__dict__`, `__call__`) is a way into code, so it is not data here.
+STAT_FIELD = re.compile(r"st_\w+")
+DATA_DUNDERS = frozenset({"__name__", "__qualname__", "__module__", "__doc__"})
 #: Builtins that run, or reach, code or objects the tree does not show: named anywhere (a call, or a
 #: value handed on, `sorted(xs, key=eval)`), they make the code one this module does not know.
 #: How much of a part of the code a refusal line shows.
@@ -536,7 +546,7 @@ class _Reader:
                 if name is not None:
                     if not _held_by_module(name):
                         return False
-                elif part.attr in VALUE_ATTRIBUTES:
+                elif _data_attribute(part.attr):
                     pending.append(part.value)
                 else:
                     return False
@@ -616,13 +626,14 @@ class _Reader:
                 if name is None:
                     if node.attr in _receiver_writes() or node.attr == "open" or not (
                             node.attr in PURE_METHODS or node.attr in GROWS or node.attr.startswith("is_")
-                            or node.attr in VALUE_ATTRIBUTES):
+                            or _data_attribute(node.attr)):
                         return node
                     continue
             else:
                 continue
             last = name.rpartition(".")[2]
-            if not (_pure(name) or name in MODULE_VALUES or last.isupper() or EXCEPTION_CLASS.fullmatch(last)):
+            if not (_pure(name) or name in MODULE_VALUES or _part_of_module_value(name) or last.isupper()
+                    or EXCEPTION_CLASS.fullmatch(last)):
                 return node
         return None
 
@@ -1661,9 +1672,22 @@ def _pure(name: str) -> bool:
 
 
 def _held_by_module(name: str) -> bool:
-    """Whether the dotted name of a module's thing is a value the code holds: a pure function or a module's data,
-    but not `sys.argv`, the words the command hands the code."""
-    return name != "sys.argv" and (_pure(name) or name in MODULE_VALUES)
+    """Whether the dotted name of a module's thing is a value the code holds: a pure function or a module's data
+    (or a part of one, `sys.version_info.major`), but not `sys.argv`, the words the command hands the code."""
+    return name != "sys.argv" and (_pure(name) or name in MODULE_VALUES or _part_of_module_value(name))
+
+
+def _part_of_module_value(name: str) -> bool:
+    """Whether the dotted name is an attribute of one of MODULE_VALUES (`sys.version_info.major`). Those values
+    are data and the standard streams, and what they hold is data or one of their pure methods."""
+    owner = name.rpartition(".")[0]
+    return owner != "sys.argv" and owner in MODULE_VALUES
+
+
+def _data_attribute(attribute: str) -> bool:
+    """Whether the attribute of a value is data, which handed on is not a method a known call may call: one of
+    VALUE_ATTRIBUTES, a field of a stat result (STAT_FIELD) or a dunder that holds text (DATA_DUNDERS)."""
+    return attribute in VALUE_ATTRIBUTES or attribute in DATA_DUNDERS or STAT_FIELD.fullmatch(attribute) is not None
 
 
 def _rebound_names(tree: ast.Module) -> set[str]:
