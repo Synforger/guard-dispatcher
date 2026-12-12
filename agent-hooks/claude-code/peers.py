@@ -67,6 +67,7 @@ boundaries of that folder:
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import functools
 import glob
 import importlib.util
@@ -151,12 +152,13 @@ def subagent(to: str, transcript: str | None) -> bool:
     return (Path(transcript).with_suffix("") / "subagents" / f"agent-{to}.jsonl").is_file()
 
 
-def scan(name: str, payload: Path, areas: list[str]) -> tuple[int, str]:
+def scan(name: str, payload: Path, areas: list[str], takes: list[str] = ()) -> tuple[int, str]:
     """(exit status, the line why) for a message to the destination `name`, whose session has read
-    inside `areas`: the send scan's judgement of the text in `payload`."""
+    inside `areas` and which takes the text of the areas `takes` among them although they lie around
+    the one it sits in: the send scan's judgement of the text in `payload`."""
     try:
         r = subprocess.run(["python3", str(SEND_SCAN), "--dest", name, "--text", str(payload),
-                            "--session-areas", ",".join(areas)],
+                            "--session-areas", ",".join(areas), "--session-takes", ",".join(takes)],
                            capture_output=True, text=True, timeout=180)
     except subprocess.TimeoutExpired:
         return 2, (f"not sent to {name}: the send scan did not finish within 180s -- refused because "
@@ -172,11 +174,12 @@ def scan(name: str, payload: Path, areas: list[str]) -> tuple[int, str]:
     return (1 if r.returncode == 1 else 2), why
 
 
-def judge_for(name: str, payload: Path, area_sets: list[list[str]]) -> tuple[int, str]:
+def judge_for(name: str, payload: Path, area_sets: list[list[str]], takes: list[str] | None = None) -> tuple[int, str]:
     """(exit status, the line why) for a message to the destination `name`, judged as bound for a
-    reader that has read inside each set of areas in turn: the first set that refuses decides."""
+    reader that has read inside each set of areas in turn: the first set that refuses decides.
+    `takes` names areas of each set whose text the destination takes too."""
     for areas in area_sets:
-        status, why = scan(name, payload, areas)
+        status, why = scan(name, payload, areas, takes or [])
         if status:
             return status, why
     return 0, ""
@@ -247,6 +250,20 @@ def place_boundaries(folder: Path) -> set[str]:
     return ticket_places.boundaries(resolved(folder), area_pairs(corpus_module().load_areas()))
 
 
+def place_carried(folder: Path) -> list[str]:
+    """The boundaries of a ticket folder whose text it may hold although they lie around the area it is in
+    most closely: those the `_carries` lines of that area name (a name, or a glob over names; the lines are
+    read where a commit reads them, `corpus-scan.py`). Only a boundary the place's reader has read inside
+    counts, so what the line names and the reader has not read stays out."""
+    named = corpus_module().load_areas()
+    carries = corpus_module().load_carries(named)
+    areas = area_pairs(named)
+    own = area_roles.innermost(resolved(folder), areas)
+    patterns = [pattern for name in own for pattern in carries.get(name, ())]
+    return sorted(name for name in place_boundaries(folder) - own
+                  if any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns))
+
+
 def place_for(session: str, typed: str | None, work_folder: Path | None = None) -> tuple[int, str]:
     """(exit status, the folder or the line why) for a ticket opened by `session`, that holds what
     the operator typed in `typed`. With `work_folder`, the areas holding the folder `session` works in
@@ -266,13 +283,15 @@ def place_for(session: str, typed: str | None, work_folder: Path | None = None) 
 
 def judge_place(folder: Path, payload: Path) -> tuple[int, str]:
     """(exit status, the line why) for a message written into the ticket folder `folder`, which
-    stands for a reader that has read inside the folder's boundaries."""
+    stands for a reader that has read inside the folder's boundaries, and that takes the text of the
+    boundaries around its area that the area's `_carries` line names (`place_carried`)."""
     name = f"place:{resolved(folder)}"
     try:
         wanted = place_boundaries(folder)
+        takes = place_carried(folder)
     except (OSError, ValueError) as error:
         return ticket_places.CANNOT_JUDGE, f"not sent to {name}: the areas could not be read ({error})"
-    return judge_for(name, payload, [sorted(wanted)])
+    return judge_for(name, payload, [sorted(wanted)], takes)
 
 
 def reached(work_folder: Path, *, with_reads_file: bool = True) -> set[str]:

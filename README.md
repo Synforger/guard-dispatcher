@@ -719,11 +719,16 @@ with the text of `company` and of every `client-…` area (a name, or a glob ove
 names). It holds for a commit only, and only while the repository has no
 remote: a commit stays on this machine, and a repository with no remote sends
 what it holds nowhere. An agent's session that read those areas may write the
-repository's files and commit there, for the same reason (*Agent entry guard*). Its files are still documents of `hub`, and whatever
-leaves it — a push, a `gh` call, a tool's send, a message to another session —
-is judged as before. The scan says when it is at work (`it may hold the text
-of 2 areas more`). The line is the operator's to write: the agent writes
-nothing in the settings folder.
+repository's files and commit there, for the same reason (*Agent entry guard*).
+The line also holds for what is written into the ticket folder of `hub`
+(`peers.py --to-place`), but only for the areas that folder's reader has read
+inside already — the company around `hub`, not a client: a ticket's lines are
+judged again for each reader who opens one, so the text goes no further than
+that reader. Its files are still documents of `hub`, and whatever leaves it — a
+push, a `gh` call, a tool's send, a message to another session — is judged as
+before. The scan says when it is at work (`it may hold the text of 2 areas
+more`). The line is the operator's to write: the agent writes nothing in the
+settings folder.
 
 What such an area writes down of a client — the words a client's session sent
 it, a line it took from that session's record — is the client's text, but kept

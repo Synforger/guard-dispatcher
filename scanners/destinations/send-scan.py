@@ -88,6 +88,7 @@ the areas it has read inside, which the entry point that knows the sessions pass
 word list, since only the operator's agents read it:
 
     send-scan.py --dest NAME --text FILE --session-areas AREAS   AREAS joined by commas, empty for none
+                 [--session-takes AREAS]   of them, the areas whose text it takes though they lie around the one it sits in
 """
 
 from __future__ import annotations
@@ -431,9 +432,12 @@ def documents(name: str, place: str, dest_area: str, payload: Path, env: dict, r
     return 0, ""
 
 
-def judge_session(name: str, payload: Path, read_inside: list[str]) -> tuple[int, str]:
+def judge_session(name: str, payload: Path, read_inside: list[str], taken: tuple[str, ...] = ()) -> tuple[int, str]:
     """(exit status, the line why) for a payload bound for another session of the operator's
-    agents, which has read inside `read_inside` (none: it sits outside every area).
+    agents, which has read inside `read_inside` (none: it sits outside every area). `taken` names
+    areas among them whose text the destination takes although they lie around the one it sits in
+    (a place that an area's `_carries` line lets hold them: peers.py), as a destination line's
+    `+<area>` word does.
 
     The session sits where it has read: text of those areas, and of an area around them, tells
     it nothing new, and it can write only inside them. Text of any other area would be carried
@@ -452,7 +456,7 @@ def judge_session(name: str, payload: Path, read_inside: list[str]) -> tuple[int
         else "a session that has read inside no area"
     status, why = documents(name, place, ",".join(sorted(read_inside)) or "OUTSIDE", payload,
                             dict(os.environ),
-                            "Replace the text with words of your own")
+                            "Replace the text with words of your own", taken)
     if status:
         return status, why
     # The names of the areas it does not know are not told it either: a client's name in a message
@@ -485,6 +489,9 @@ def main() -> int:
     parser.add_argument("--reading", action="store_true", help="the payload is a reading call's own strings")
     parser.add_argument("--session-areas", metavar="AREAS", help="the destination is another agent session that "
                         "has read inside these areas (joined by commas; empty for none)")
+    parser.add_argument("--session-takes", metavar="AREAS", default="", help="with --session-areas: the areas "
+                        "among them whose text the destination takes although they lie around the one it sits in "
+                        "(joined by commas)")
     parser.add_argument("--file-patterns", action="store_true", help="print the `file:` patterns of the "
                         "destination lines, one per line")
     args = parser.parse_args()
@@ -495,7 +502,8 @@ def main() -> int:
     if args.session_areas is not None:
         if not (args.dest and args.text):
             parser.error("give --dest and --text with --session-areas")
-        status, why = judge_session(args.dest, args.text, [n for n in args.session_areas.split(",") if n])
+        status, why = judge_session(args.dest, args.text, [n for n in args.session_areas.split(",") if n],
+                                    tuple(n for n in args.session_takes.split(",") if n))
         if why:
             print(f"send-scan: {why}", file=sys.stderr)
         return status
