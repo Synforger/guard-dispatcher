@@ -5,21 +5,26 @@ areas' folders) and by area_after.py after it (`take`: which folders to look at;
 and `remember`: each change of a file is judged once per area, by the first session to see it;
 `cut_off_told` and `remember_cut_off`: a walk that was cut off is told once to a session for the same
 places; `keep_unlooked` and `take_unlooked`: the files a scan that ran out of time did not reach, looked
-at first by the session's next marked call in the same area).
+at first by the session's next marked call in the same area; `keep_edit_judged` and `edited_as_judged`:
+a file an Edit left as the whole file the call was held to the area's list for, which the look after a
+later call does not judge again).
 A call with no mark is not looked at after it: the check never walks a folder for it.
 
 A mark is one file per call under `<marks folder>/area-writes/marks/`, named by the session and the
 call, and is taken (removed) by the check that reads it. A mark of a call that never ran (it was
 refused after the mark was left) is removed once it is older than STALE_S.
 
-Both hooks start a process for every tool call, so this file imports little: no `hashlib`, no
-`dataclasses`, no `typing` (each is a few milliseconds of every call).
+Both hooks start a process for every tool call, so this file imports little: `hashlib` only where a
+file is hashed (`digest`), no `dataclasses`, no `typing` (each is a few milliseconds of every call).
 """
 
 from __future__ import annotations
 
+import functools
 import json
+import os
 import re
+import stat
 import sys
 import time
 import zlib
@@ -28,6 +33,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import guard_places  # noqa: E402
+from path_forms import resolved  # noqa: E402
 
 STATE = guard_places.marks_folder() / "area-writes"
 # A mark older than this belongs to a call that did not run.
@@ -89,6 +95,71 @@ def remember(area: str, path: Path, changed_ns: int) -> None:
         record.write_text(f"{path}\n{changed_ns}\n")
     except OSError:
         pass
+
+
+def keep_edit_judged(area: str, path: Path, *, inode: int, text_digest: str, at_ns: int) -> None:
+    """Keep that a file tool's call was held to the area's list as the whole file `path` becomes: the
+    path it resolves to, the inode it has now, the hash of the file as the call will leave it, and when
+    this was kept. A later call of the area finds the file as that call left it by `edited_as_judged`."""
+    path = resolved(path)
+    record = _edited_file(area, path)
+    try:
+        record.parent.mkdir(parents=True, exist_ok=True)
+        _remove_stale(record.parent)
+        record.write_text(json.dumps({"area": area, "path": str(path), "inode": inode, "digest": text_digest, "at_ns": at_ns}))
+    except OSError:
+        pass
+
+
+def edited_as_judged(area: str, path: Path) -> bool:
+    """Whether the file is, at the path it resolves to, the file a call was held to the area's list
+    for: the same text, and either the inode it had, or a file made after that call was judged (the
+    tool writes a new file and puts it in the old one's place), never one that was there before. A
+    link is followed: a file a link leads to is judged where it is, and a link taken out and put
+    back as a file of its own is another path. Where no call was judged yet there is nothing to look
+    up, which is every look of a session that edited no file."""
+    if not (STATE / "edited").is_dir():
+        return False
+    real = _resolved_file(path)
+    try:
+        kept = json.loads(_edited_file(area, real).read_text())
+        if kept["area"] != area or kept["path"] != str(real):
+            return False
+        found = real.stat()
+        if not stat.S_ISREG(found.st_mode) or (found.st_ino != kept["inode"] and _made_ns(found) < kept["at_ns"]):
+            return False
+        return digest(real.read_bytes()) == kept["digest"]
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+
+
+def _resolved_file(path: Path) -> Path:
+    """The path a file resolves to: a link is followed, any other file is its name in the folder it is
+    in, resolved once for all the files of that folder (a look at thousands of files asks for each)."""
+    return resolved(path) if path.is_symlink() else _resolved_folder(path.parent) / path.name
+
+
+@functools.cache
+def _resolved_folder(folder: Path) -> Path:
+    return resolved(folder)
+
+
+def digest(data: bytes) -> str:
+    """The hash of a file's bytes."""
+    import hashlib
+    return hashlib.sha256(data).hexdigest()
+
+
+def _made_ns(found: os.stat_result) -> int:
+    """When the file was made (its birth time where the system keeps one, else its change time)."""
+    birth = getattr(found, "st_birthtime", None)
+    return int(birth * 1e9) if birth is not None else found.st_ctime_ns
+
+
+def _edited_file(area: str, path: Path) -> Path:
+    """The file that keeps what a call was judged for at a path in an area. It holds the area and the
+    path too, so two that share a checksum only make the guard judge the other again."""
+    return STATE / "edited" / f"{zlib.crc32(f'{area}:{path}'.encode()):08x}"
 
 
 def cut_off_told(session: str, mark: AreaMark) -> bool:

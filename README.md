@@ -1281,7 +1281,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   it holds reads (`cat`, `sed`, `sort`, `head` or `tail` of one file, …) not at all. The commands after, which
   put nothing there, are not read for the list; a line with a command in that stretch that acts later
   (sent to the background, a trap, a function, an `exec` that opens a file) is read whole. A word of
-  the list is refused before it is written, with the words it met. A file in an agent's own folder
+  the list is refused before it is written, with the words it met. An Edit, a MultiEdit or a
+  NotebookEdit is held to it as the whole file it leaves as well, not the text it writes alone: the
+  file as it is and as it will be are both read, and the call is refused when a word of the list
+  stands in more places in the second than in the first (a word the file holds already, and keeps, is
+  not a reason: the call writes nothing of it), so that taking out the text between two pieces of a
+  word is refused though what the call writes holds none. A file in an agent's own folder
   (`<platform root>/agents/…`) is the agent's notes and is not held to it. What a program reads
   from elsewhere and writes is not seen before the call, so a command that runs code (a script from
   a file, `python3 -c`, a heredoc fed to an interpreter, a module run by its name, a file `xargs` or
@@ -1295,6 +1300,15 @@ step earlier, before each tool call, from the same `areas.txt`:
   time lies in the call, so a file renamed in, copied with its old time kept, or set back to an old
   one is told as well (a file left for the operator is judged by its modification time alone: the
   operator who opens, renames or gives another mode to a file they were handed has not written it).
+  A file such an Edit left is not told as a change of the call after it while it is the whole file the
+  Edit was held to the list for: the hook keeps, before the Edit, the path the file resolves to, its
+  inode and the hash of the file as the Edit will leave it, and the look after a call compares the
+  file with them (a link is followed to where it goes; one taken out and put back as a file of its own
+  is another path; the tool writes a new file in the old one's place, so the inode may be a new one,
+  but one made after the Edit was judged, never one that was there before). The file is told as any
+  change when it differs in a byte, when the file before the Edit was not held to the list (it is not
+  text, it is larger than four megabytes, the scan did not finish) or when the call cannot be applied to
+  its text (a notebook cell named by anything but its id, a cell added or given another type).
   The places are the folder a path the command names as written (or a script is
   handed as its destination) is, in full; the folder of a file it names, with all that is under it
   where code runs and only the files in it for a copy; and, when the code writes where it does not

@@ -53,8 +53,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import call_changes  # noqa: E402
 import guard_places  # noqa: E402
-from area_marks import (AreaMark, UNNAMED_CALL, cut_off_told, judged_before, keep_unlooked, remember,  # noqa: E402
-                        remember_cut_off, take, take_unlooked)
+from area_marks import (AreaMark, UNNAMED_CALL, cut_off_told, edited_as_judged, judged_before,  # noqa: E402
+                        keep_unlooked, remember, remember_cut_off, take, take_unlooked)
 from path_forms import holds, holds_below  # noqa: E402
 
 ANON_SCAN = Path(__file__).resolve().parents[2] / "scanners/words/anon-scan.sh"
@@ -157,7 +157,8 @@ def _judged(session: str, mark: AreaMark, changed: list[tuple[Path, int]], walke
     # enough to this call's start to fall in its window; one that has changed since is this call's when
     # its walk found it, and stays carried when it did not.
     mine = {path: changed_ns for path, changed_ns in changed
-            if _in_places(path, mark) and path not in unchanged and not judged_before(mark.area, path, changed_ns)}
+            if _in_places(path, mark) and path not in unchanged and not judged_before(mark.area, path, changed_ns)
+            and not edited_as_judged(mark.area, path)}
     # A big file of a form that keeps no text in it as it is is not held to the list: it counts as judged
     # (each change once) and is in none of the numbers of a cut-off notice. A big binary file of another
     # form is held to it last.
@@ -250,7 +251,8 @@ def _carried(session: str, mark: AreaMark, agents: Path | None) -> tuple[dict[Pa
         except OSError:
             continue
         if not any(holds_below(skipped, path) for skipped in mark.skips) \
-                and not (agents is not None and agents in path.parents) and not judged_before(mark.area, path, changed_ns):
+                and not (agents is not None and agents in path.parents) and not judged_before(mark.area, path, changed_ns) \
+                and not edited_as_judged(mark.area, path):
             carried[path] = changed_ns
             if kept_ns is None or kept_ns == changed_ns:
                 unchanged.add(path)

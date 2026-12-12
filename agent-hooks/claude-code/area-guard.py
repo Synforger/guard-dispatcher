@@ -4462,6 +4462,17 @@ def area_words_refusal(tool: str, args: dict, cwd: str, areas) -> str | None:
     return None
 
 
+def area_whole_edit_refusal(tool: str, args: dict, cwd: str, areas) -> str | None:
+    """Why the file an Edit, a MultiEdit or a NotebookEdit leaves may not stay as it will be, or None:
+    it holds a word of the list of the area it is in (area_word_lists) in more places than it does
+    now (area_edits), as the text the call writes was already held to that list (area_words_refusal)."""
+    target = real(args.get("file_path") or args.get("notebook_path") or "", cwd)
+    if not (lists := area_word_lists([target], areas)):
+        return None
+    import area_edits   # loaded where it is used: it starts a scan, which most calls never do
+    return (why := area_edits.refusal(tool, args, target, lists)) and f"{why}\n  {WORDS_HINT}"
+
+
 def unread_interpreter(words: list[str], here: str, handed_on: bool) -> bool:
     """Whether `words` run an interpreter's code that was not read (ran_scripts): a module run by its
     name (`python3 -m pkg`), or code in a file that a program before it hands on (`handed_on`)."""
@@ -5541,6 +5552,9 @@ def main() -> int:
         return 0
 
     if areas and (why := area_words_refusal(tool, args, cwd, areas)):
+        deny(why)
+        return 0
+    if areas and tool in WRITES and tool != "Write" and (why := area_whole_edit_refusal(tool, args, cwd, areas)):
         deny(why)
         return 0
     if areas and tool == "Bash":
