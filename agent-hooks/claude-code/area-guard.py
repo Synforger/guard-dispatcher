@@ -5308,8 +5308,9 @@ CP_REACHES_BACK = re.compile(r"-[A-Za-z]*[lst][A-Za-z]*|--(?:link|symbolic-link|
 PYTHON_OPTION = re.compile(r"-[^-cimWX]*([cimWX])(.*)", re.S)
 #: Where a line may put a sentence that nothing will run: notes, and nowhere.
 NOTE_TARGET = re.compile(r".*\.(?:md|txt)|/dev/null")
-#: What Python code on the line may write, as written_code gives a name (quoted): notes and Python files.
-PYTHON_TARGET = re.compile(r"\.(?:md|txt|py)['\"]$")
+#: What Python code on the line may write, as written_code gives a name (quoted): notes. A Python file may be
+#: run by another program on its own (`usercustomize.py`, a hook).
+PYTHON_TARGET = re.compile(r"\.(?:md|txt)['\"]$")
 #: The subcommands of git that only read and run no program they are handed (`grep -O`, `ls-remote
 #: --upload-pack` do).
 GIT_RUNS_NOTHING = clone_git.GIT_READS - {"grep", "ls-remote"}
@@ -5320,10 +5321,9 @@ def commands_without_sentences(command: str, cwd: str) -> list[str] | None:
     the line, a heredoc's body), or None when the line may run one: a program that is not of NO_TEXT_RUNNERS or
     Python, a command line handed on (`eval`, `trap`, `find -exec`), a git that is not one that only reads
     (GIT_RUNS_NOTHING) or is handed a variable, a `cp` that does not write notes or reads under `/dev/`,
-    Python code on the line that does more than compute and read or write files (stays_here) or writes what is
-    not notes or a Python file, a heredoc fed to anything else than Python and SENTENCE_TAKERS, a file the line
-    redirects into and hands to Python, or Python that runs
-    what the guard has not seen: a script that is not there yet (the line may write it), a module (`-m`), code
+    Python code on the line that does more than compute and read or write files (stays_here) or writes anything
+    but notes, a heredoc fed to anything else than Python and SENTENCE_TAKERS, a file the line redirects into
+    and hands to Python, or Python that runs what the guard has not seen: a script that is not there yet (the line may write it), a module (`-m`), code
     from a pipe, its input after a script (`-i`), or words another program adds (`xargs`). Also None where a
     sentence may be run later or a name may stand for something else: a redirection into anything but notes,
     a variable set for a command or the line (`X=... git x`, `export`), a function the line defines."""
