@@ -1442,7 +1442,7 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
         tiers = len(rest) > 1 and any(entry.get("subcommand") == rest[1] and entry.get("operands_are_values")
                                       for entry in registry.entries(tool, "reads"))
         moved = {first + place: folder for place, folder in packed_from(tool, rest[1:], here, line)}
-        stands = [here, *moved_by_options(words, here, line)]
+        stands = standing.of_call(words)
         for at, word in enumerate(words):
             if code:                            # the code after `-c` / `-e`: read as what it is
                 for stood in stands:
@@ -1458,10 +1458,13 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
         for code in [*lines, *map(shlex.join, nested)] if depth < NESTED else []:
             yield from said(code, here, depth + 1)
         if here_string is not None:
-            yield from handed(tool, here_string, here)
+            for stood in stands:
+                yield from handed(tool, here_string, stood)
         for operator, _ in redirects:
             if operator in ("<<", "<<-") and waiting:
-                yield from handed(*waiting.pop(0), here)
+                body = waiting.pop(0)
+                for stood in stands:
+                    yield from handed(*body, stood)
         if rest:
             standing.move(tool, rest[1:])
         if ended_by == "(":
@@ -1936,10 +1939,11 @@ class Standing:
     """Where a command line stands as it is read in order: `cd`, `pushd` / `popd` move it, and a
     `( ... )` subshell gives the place back when it closes.
 
-    The writes (named), the sends (sends_of) and the recursive reads (recursive_reads) all follow it,
-    so a relative name is judged from the same folder by all three. A reader that writes out no variable
-    of its own gives the command line or script it steps through (`line`), and a `cd` to a variable goes
-    where the value that line surely holds there says (with_values_held)."""
+    The writes (named), the sends (sends_of), the recursive reads (recursive_reads) and what a call takes
+    whole (taken_whole) all follow it, so a relative name is judged from the same folder by all of them; a
+    call that an option moves (of_call) is judged from the folder it is moved to as well. A reader that
+    writes out no variable of its own gives the command line or script it steps through (`line`), and a
+    `cd` to a variable goes where the value that line surely holds there says (with_values_held)."""
 
     def __init__(self, cwd: str, *, line: str = "", unknown_stays: bool = True) -> None:
         self.here = self.previous = str(real(cwd))
@@ -1969,6 +1973,13 @@ class Standing:
                 self.previous, self.here = self.here, self.dirs.pop()
             return True
         return False
+
+    def of_call(self, words: list[str], line: str | None = None) -> list[str]:
+        """The folders one call of the command line stands in, the one the line stands in first: the folders its
+        options move it to (`env -C DIR`, `git -C DIR`; moved_by_options) stand beside it for that call only.
+        The next call stands where the line does, as no `cd` was made. A folder spelled from a variable is
+        read from `line` (the command line the reader holds), the one this was made with when none is given."""
+        return [self.here, *moved_by_options(words, self.here, self._line if line is None else line)]
 
     def open(self, carried: object = None) -> None:
         """A subshell opens: remember the place, and whatever else the reader keeps per subshell."""
@@ -2359,64 +2370,64 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
         tool, args = os.path.basename(words[0]), [filled(a) for a in words[1:]]
         if standing.move(tool, args):
             return
-        here = standing.here
-        paths = [a for a in args if not a.startswith("-")]
-        operands = _operands(args, set())       # what follows `--` is a name too, `-home-tool` included
-        if tool in registry.names_with("writes", operand="all", when_option_prefix=None):
-            written.extend((p, here) for p in paths)
-        elif tool in registry.names_with("writes", operand="last", remote=None) \
-                and (target_directory(args) is not None or len(paths) >= 2):
-            target = target_directory(args)
-            sources = [o for o in operands if o != target] if target is not None else operands[:-1]
-            destination = target if target is not None else operands[-1]
-            written.append((destination, here))
-            if tool in registry.names_with("moves", operand="all_but_last"):
-                removed.extend((p, here) for p in sources)
-                folder_orders.extend((p, here, ABOVE_HOME) for p in sources)
-            if tool == "ln":
-                folder_orders.append((destination, here, RECORDS if destination.endswith("/") else ABOVE_HOME))
-            else:
-                folder_orders.append((destination, here, CONFIG_HOMES if _copy_recursive(tool, args) else RECORDS))
-        elif tool in registry.names_with("writes", operand="last", remote=True) and len(operands) >= 2:
-            if not REMOTE.match(operands[-1]):
-                written.append((operands[-1], here))
-                folder_orders.append((operands[-1], here, CONFIG_HOMES))
-            if tool == "rsync" and "--remove-source-files" in args:
-                gone = [o for o in operands[:-1] if not REMOTE.match(o)]
-                removed.extend((o, here) for o in gone)
-                folder_orders.extend((o, here, ABOVE_HOME) for o in gone)
-        elif (roots := find_deletes(args) if tool in FIND_NAMES else
-              search_deletes(tool, args) if tool in registry.names_with("walks", recursive_when="search") else []):
-            removed.extend((root, here) for root in roots)
-            folder_orders.extend((root, here, ABOVE_HOME) for root in roots)
-        elif tool in registry.names_with("archive") and (unpacked := unpacks_into(tool, args)) is not None:
-            written.append((unpacked, here))
-            folder_orders.append((unpacked, here, CONFIG_HOMES))
-        elif tool in registry.names_with("archive") and (archive := archive_written(tool, args)) is not None:
-            written.append((archive, here))
-            folder_orders.append((archive, here, RECORDS))
-        elif tool in registry.names_with("removes", operand="all"):
-            removed.extend((p, here) for p in paths)
-            folder_orders.extend((p, here, ABOVE_HOME) for p in operands)
-        elif (in_place := registry.words_of(tool, "writes", "when_option_prefix")) \
-                and any(a.startswith(tuple(in_place)) for a in args):
-            written.extend((p, here) for p in paths if path_checks.is_file(Path(real(p, here)), untold=True))
-        elif tool == "dd":
-            written.extend((a[3:], here) for a in args if a.startswith("of="))
-        written.extend((value, here) for value in [*output_options(tool, args), *downloaded(tool, args)])
-        shell = bool(SHELL_CODE.fullmatch(tool))
-        flags = code_flags(tool)
-        for flag, code in zip(args, args[1:]):
-            # a shell takes its command line after -c, alone or among other letters (`-lc`)
-            if flag in flags or (shell and re.fullmatch(r"-[A-Za-z]*c", flag)):
-                run(tool, code, here)
-        if stdin is not None:
-            run(tool, stdin, here)
-        if depth < NESTED:
-            call = Call((filled(words[0]), *args), here, tuple(filled(f) for f in fed))
-            for source in calls.read(call).sources:
-                if deployed_code or not deployed_program(source):
-                    run(source.program, source.text, here, from_file=True)
+        for here in standing.of_call(leading, line):
+            paths = [a for a in args if not a.startswith("-")]
+            operands = _operands(args, set())       # what follows `--` is a name too, `-home-tool` included
+            if tool in registry.names_with("writes", operand="all", when_option_prefix=None):
+                written.extend((p, here) for p in paths)
+            elif tool in registry.names_with("writes", operand="last", remote=None) \
+                    and (target_directory(args) is not None or len(paths) >= 2):
+                target = target_directory(args)
+                sources = [o for o in operands if o != target] if target is not None else operands[:-1]
+                destination = target if target is not None else operands[-1]
+                written.append((destination, here))
+                if tool in registry.names_with("moves", operand="all_but_last"):
+                    removed.extend((p, here) for p in sources)
+                    folder_orders.extend((p, here, ABOVE_HOME) for p in sources)
+                if tool == "ln":
+                    folder_orders.append((destination, here, RECORDS if destination.endswith("/") else ABOVE_HOME))
+                else:
+                    folder_orders.append((destination, here, CONFIG_HOMES if _copy_recursive(tool, args) else RECORDS))
+            elif tool in registry.names_with("writes", operand="last", remote=True) and len(operands) >= 2:
+                if not REMOTE.match(operands[-1]):
+                    written.append((operands[-1], here))
+                    folder_orders.append((operands[-1], here, CONFIG_HOMES))
+                if tool == "rsync" and "--remove-source-files" in args:
+                    gone = [o for o in operands[:-1] if not REMOTE.match(o)]
+                    removed.extend((o, here) for o in gone)
+                    folder_orders.extend((o, here, ABOVE_HOME) for o in gone)
+            elif (roots := find_deletes(args) if tool in FIND_NAMES else
+                  search_deletes(tool, args) if tool in registry.names_with("walks", recursive_when="search") else []):
+                removed.extend((root, here) for root in roots)
+                folder_orders.extend((root, here, ABOVE_HOME) for root in roots)
+            elif tool in registry.names_with("archive") and (unpacked := unpacks_into(tool, args)) is not None:
+                written.append((unpacked, here))
+                folder_orders.append((unpacked, here, CONFIG_HOMES))
+            elif tool in registry.names_with("archive") and (archive := archive_written(tool, args)) is not None:
+                written.append((archive, here))
+                folder_orders.append((archive, here, RECORDS))
+            elif tool in registry.names_with("removes", operand="all"):
+                removed.extend((p, here) for p in paths)
+                folder_orders.extend((p, here, ABOVE_HOME) for p in operands)
+            elif (in_place := registry.words_of(tool, "writes", "when_option_prefix")) \
+                    and any(a.startswith(tuple(in_place)) for a in args):
+                written.extend((p, here) for p in paths if path_checks.is_file(Path(real(p, here)), untold=True))
+            elif tool == "dd":
+                written.extend((a[3:], here) for a in args if a.startswith("of="))
+            written.extend((value, here) for value in [*output_options(tool, args), *downloaded(tool, args)])
+            shell = bool(SHELL_CODE.fullmatch(tool))
+            flags = code_flags(tool)
+            for flag, code in zip(args, args[1:]):
+                # a shell takes its command line after -c, alone or among other letters (`-lc`)
+                if flag in flags or (shell and re.fullmatch(r"-[A-Za-z]*c", flag)):
+                    run(tool, code, here)
+            if stdin is not None:
+                run(tool, stdin, here)
+            if depth < NESTED:
+                call = Call((filled(words[0]), *args), here, tuple(filled(f) for f in fed))
+                for source in calls.read(call).sources:
+                    if deployed_code or not deployed_program(source):
+                        run(source.program, source.text, here, from_file=True)
 
     # The command line is read in order, following where it stands, as sends_of does for a send:
     # `cd`, `pushd` / `popd` move it and a `( ... )` subshell gives the place back, so
@@ -2523,19 +2534,22 @@ def ran_scripts_with_arguments(command: str, cwd: str, depth: int = 0, *,
     standing = Standing(cwd, line=line)
     for index, (words, redirects, _, ended_by) in enumerate(steps):
         rest, lines, nested = program_words(words)
+        places = standing.of_call(words)
         for code in [*lines, *map(shlex.join, nested)] if depth < NESTED else []:
-            found += ran_scripts_with_arguments(code, standing.here, depth + 1, fed_only=fed_only)
+            for here in places:
+                found += ran_scripts_with_arguments(code, here, depth + 1, fed_only=fed_only)
         if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
-            tool, here = os.path.basename(rest[0]), standing.here
+            tool = os.path.basename(rest[0])
             fed = tuple(fed_files(redirects, steps[index - 1] if index else None))
-            reading = calls.read(Call(tuple(rest), here, fed))
-            # `fed_only` keeps the code a program reads from files: it is handed none by its words.
-            if not fed_only or (fed and calls.read(Call(tuple(rest), here)).on_disk is None):
-                found += [(source, here) for source in reading.sources]
-            if reading.on_disk is None and depth < NESTED and SHELL_CODE.fullmatch(tool):
-                codes = [rest[at + 1] for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
-                for code in codes:
-                    found += ran_scripts_with_arguments(code, here, depth + 1, fed_only=fed_only)
+            for here in places:
+                reading = calls.read(Call(tuple(rest), here, fed))
+                # `fed_only` keeps the code a program reads from files: it is handed none by its words.
+                if not fed_only or (fed and calls.read(Call(tuple(rest), here)).on_disk is None):
+                    found += [(source, here) for source in reading.sources]
+                if reading.on_disk is None and depth < NESTED and SHELL_CODE.fullmatch(tool):
+                    codes = [rest[at + 1] for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
+                    for code in codes:
+                        found += ran_scripts_with_arguments(code, here, depth + 1, fed_only=fed_only)
         if ended_by == "(":
             standing.open()
         elif ended_by == ")":
@@ -3577,6 +3591,22 @@ def search_deletes(tool: str, args: list[str]) -> list[str]:
     return _search_parts(tool, args, runs)[2] if deletes else []
 
 
+def _searched_by_subcommand(tool: str, args: list[str]) -> list[str] | None:
+    """The folders a search that is a subcommand of its program (`git grep`, `recursive_when = "subcommand"`)
+    reads every file under, `[]` when it is given none (it reads where it runs), or None when the call is no such
+    subcommand. The options before the subcommand are the program's own (`git -C DIR -c k=v grep`)."""
+    valued = git_valued() if tool == "git" else registry.value_arguments(tool)
+    at = 0
+    while at < len(args) and args[at].startswith("-"):
+        at += 1 + (args[at] in valued)
+    if at >= len(args) or args[at] not in registry.words_of(tool, "walks", "subcommands"):
+        return None
+    rest = args[at + 1:]
+    operands = _operands(rest, registry.words_of(tool, "walks", "options_with_value"))
+    pattern_given = any(w in ("-e", "-f", "--regexp", "--file") or w.startswith(("--regexp=", "--file=")) for w in rest)
+    return operands if pattern_given else operands[1:]
+
+
 def _sent_folders(tool: str, args: list[str]) -> list[str] | None:
     """The folders a service's tool sends every file under (`recursive_when = "send"`: `aws s3 sync`,
     `rclone copy`), or None when, called so, it sends no whole folder."""
@@ -3660,20 +3690,28 @@ def _walked(words: list[str], steps: list, index: int, standing: Standing, depth
     and those of the command lines it hands on (`eval`, `trap`, `env -S`, `watch`). What `find -exec`
     runs is read with the find."""
     rest, lines, _ = program_words(words)
-    handed = [read for code in (lines if depth < NESTED else [])
-              for read in recursive_reads(code, standing.here, depth + 1, listings=listings)]
+    places = standing.of_call(words)
+    handed = [read for code in (lines if depth < NESTED else []) for place in places
+              for read in recursive_reads(code, place, depth + 1, listings=listings)]
     return handed + _program_walked(rest, steps, index, standing, depth, line, listings)
 
 
 def _program_walked(rest: list[str], steps: list, index: int, standing: Standing, depth: int,
                     line: str, listings: bool) -> list[tuple[Path, list[str]]]:
-    """The folders a command reads every file under, its words taken from its program on."""
+    """The folders a command reads every file under, its words taken from its program on: from each of the
+    folders the call stands in (Standing.of_call), the one an option moves it to (`env -C DIR`) as well."""
     if not rest:
         return []
-    tool, args = os.path.basename(rest[0]), rest[1:]
-    if standing.move(tool, args):
+    if standing.move(os.path.basename(rest[0]), rest[1:]):
         return []
-    cwd = standing.here
+    return [read for place in standing.of_call(steps[index][0], line)
+            for read in _program_walked_from(rest, steps, index, place, depth, line, listings)]
+
+
+def _program_walked_from(rest: list[str], steps: list, index: int, cwd: str, depth: int,
+                         line: str, listings: bool) -> list[tuple[Path, list[str]]]:
+    """The folders a command reads every file under (_program_walked), its relative names taken from `cwd`."""
+    tool, args = os.path.basename(rest[0]), rest[1:]
     ended_by = steps[index][3]
     found: list[tuple[Path, list[str]]] = []
     if depth < NESTED:
@@ -3722,6 +3760,8 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
         elif not (_one_level(words, {"-maxdepth"}) or _narrowed(expression)):
             # Names alone tell an area's where they are not picked.
             written, pruned = starts, _pruned(words, expression, starts, cwd)
+    elif tool in registry.names_with("walks", recursive_when="subcommand"):
+        given = _searched_by_subcommand(tool, args)
     elif tool in registry.names_with("walks", recursive_when="names"):
         written = _listed(tool, args)
     elif tool in registry.names_with("walks", recursive_when="send"):
@@ -3871,28 +3911,30 @@ def python_runs(command: str, cwd: str, depth: int = 0,
         given = [next(bodies, "") for operator, _ in redirects if operator == "<<"]
         given += [here_string] if here_string is not None else []
         rest, lines, nested = program_words(words)
+        places = standing.of_call(words)
         for code in [*lines, *map(shlex.join, nested)]:
-            yield from python_runs(code, standing.here, depth + 1, source)
+            for here in places:
+                yield from python_runs(code, here, depth + 1, source)
         if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
-            here = standing.here
-            files = tuple(fed_files(redirects, steps[index - 1] if index else None))
-            readings = calls.read(Call(tuple(rest), here, files)).sources
-            for reading in readings:
-                read_from = None if reading.file is None else (reading.file, reading.text)
-                if SHELL_CODE.fullmatch(reading.program):
-                    yield from python_runs(reading.text, here, depth + 1, read_from)
-                elif calls.language_of(reading.program) == "python":
-                    yield reading.text, list(reading.arguments), here, read_from
-            tool = os.path.basename(rest[0])
-            flag = next((at for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)), None)
-            if not readings and SHELL_CODE.fullmatch(tool):
-                for code in [*([rest[flag + 1]] if flag else []), *given]:
-                    yield from python_runs(code, here, depth + 1, source)
-            elif not readings and calls.language_of(tool) == "python":
-                if flag:
-                    yield rest[flag + 1], rest[flag + 2:], here, source
-                for code in given:
-                    yield code, rest[1:], here, source
+            for here in places:
+                files = tuple(fed_files(redirects, steps[index - 1] if index else None))
+                readings = calls.read(Call(tuple(rest), here, files)).sources
+                for reading in readings:
+                    read_from = None if reading.file is None else (reading.file, reading.text)
+                    if SHELL_CODE.fullmatch(reading.program):
+                        yield from python_runs(reading.text, here, depth + 1, read_from)
+                    elif calls.language_of(reading.program) == "python":
+                        yield reading.text, list(reading.arguments), here, read_from
+                tool = os.path.basename(rest[0])
+                flag = next((at for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)), None)
+                if not readings and SHELL_CODE.fullmatch(tool):
+                    for code in [*([rest[flag + 1]] if flag else []), *given]:
+                        yield from python_runs(code, here, depth + 1, source)
+                elif not readings and calls.language_of(tool) == "python":
+                    if flag:
+                        yield rest[flag + 1], rest[flag + 2:], here, source
+                    for code in given:
+                        yield code, rest[1:], here, source
         if ended_by == "(":
             standing.open()
         elif ended_by == ")":
@@ -4039,25 +4081,28 @@ def taken_whole(command: str, cwd: str, depth: int = 0) -> tuple[list[Path], lis
     for words, _, _, ended_by in read_steps(line, written=written):
         rest, lines, nested = program_words(words)
         inner = [*lines, *map(shlex.join, nested)]
+        places = standing.of_call(words)
         if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
-            tool, args, here = os.path.basename(rest[0]), rest[1:], standing.here
+            tool, args = os.path.basename(rest[0]), rest[1:]
             operands = _operands(args, set())
             if SHELL_CODE.fullmatch(tool):
                 inner += [args[at + 1] for at, word in enumerate(args[:-1]) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
-            if tool == "ln":
-                folders += [real(each, here) for word in (operands[:-1] if len(operands) > 1 else operands)
-                            for each in brace_expanded(word)]
-            folders += [real(each, folder) for place, folder in packed_from(tool, args, here, line)
-                        for each in brace_expanded(args[place])]
-            if tool in registry.names_with("writes", operand="last", remote=None) and len(operands) > 1:
-                landing = real(operands[-1], here)
-                if os.path.isdir(landing):
-                    files += [landing / os.path.basename(source.rstrip("/")) for source in operands[:-1]
-                              if os.path.basename(source.rstrip("/")) not in ("", ".", "..")]
+            for here in places:
+                if tool == "ln":
+                    folders += [real(each, here) for word in (operands[:-1] if len(operands) > 1 else operands)
+                                for each in brace_expanded(word)]
+                folders += [real(each, folder) for place, folder in packed_from(tool, args, here, line)
+                            for each in brace_expanded(args[place])]
+                if tool in registry.names_with("writes", operand="last", remote=None) and len(operands) > 1:
+                    landing = real(operands[-1], here)
+                    if os.path.isdir(landing):
+                        files += [landing / os.path.basename(source.rstrip("/")) for source in operands[:-1]
+                                  if os.path.basename(source.rstrip("/")) not in ("", ".", "..")]
         for code in inner if depth < NESTED else []:
-            found = taken_whole(code, standing.here, depth + 1)
-            folders += found[0]
-            files += found[1]
+            for here in places:
+                found = taken_whole(code, here, depth + 1)
+                folders += found[0]
+                files += found[1]
         if ended_by == "(":
             standing.open()
         elif ended_by == ")":

@@ -1844,8 +1844,10 @@ glob, braces, a variable set on the same line, a link that leads there, a `file:
 URI with or without its `?` part, a relative name after a `cd`, or one that
 `git -C`, `make -C` or `env -C` reads from the folder it moves to), writes it,
 removes it or hands it to a program. So is a call that takes a whole folder
-holding one without naming it: a recursive search or copy, an archive, code
-that walks the folder, `ln`, `mv`, `rm -r`, and a `Grep` of the folder. The
+holding one without naming it: a recursive search (`git grep` too) or copy, an
+archive, code that walks the folder, `ln`, `mv`, `rm -r`, and a `Grep` of the folder;
+the folder is read from where the call stands and, for that call alone, from the
+folder `git -C` or `env -C` moves it to. The
 other files beside a listed one are used as before, and listing the folder's
 names passes (`ls`, `Glob`). The refusal names the table and nothing of the
 file. A line that cannot be read refuses every call but one on the table.
@@ -1858,9 +1860,7 @@ search: a recursive search of any folder above it is refused.
 
 Not seen: a path put together only while the command runs; a program the guard
 does not know to read a whole folder (`aws s3 sync <folder>`, a backup tool, a
-container's mount); a recursive search, copy, link, move or removal of a
-folder that holds a listed file, when the folder is named from where `env -C` or
-`git -C` has moved the call; a recursive copy or an unpacking *into* the folder; and
+container's mount); a recursive copy or an unpacking *into* the folder; and
 what the service itself prints or serves.
 
 #### What an agent sends out

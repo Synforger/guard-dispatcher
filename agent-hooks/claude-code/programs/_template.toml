@@ -155,6 +155,8 @@ recursive_when = "option"         # "option": with a recursive option; "always";
                                   # "names": it writes out names alone (`depth_options`, `total_options`)
                                   # "send": it sends every file under what follows one of `subcommands` (with
                                   # `recursive_options`, but for `every_subcommands`);
+                                  # "subcommand": one of `subcommands` (`git grep`) is a search that goes down into every
+                                  # folder it is given, with no recursive option, then a pattern and the folders;
                                   # "search": a pattern, then folders (`all_patterns` picks no name; its
                                   # `runs_rest` options run a command on what is found)
 options_with_value = ["-e"]       # its options that take the next word (no folder)
