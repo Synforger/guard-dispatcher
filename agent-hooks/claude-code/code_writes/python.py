@@ -245,6 +245,18 @@ def _opens() -> frozenset[str]:
 
 def _local_writes() -> frozenset[str]:
     return registry.calls_with(["writes", "removes", "moves"], language="python", local=True)
+
+
+def _receiver_takes_away() -> frozenset[str]:
+    return registry.methods_with(["removes", "moves"], language="python", receiver=True)
+
+
+def _local_takes_away() -> frozenset[str]:
+    return registry.calls_with(["removes", "moves"], language="python", local=True)
+
+
+#: The keywords of the calls that move or remove a path that name the path they take away.
+_SOURCE_KEYWORDS = ("src", "path", "old")
 #: Calls that run a command besides RUNS_COMMAND: a terminal's child and asyncio's subprocesses.
 RUNS_COMMAND_TOO = re.compile(r"pty\.\w*spawn|asyncio\.create_subprocess_\w+")
 #: git, as a word, and the ways to run it without its hooks (an option, a setting given a value, a variable).
@@ -357,6 +369,29 @@ def written_code(code: str, *, known_writes_only: bool = False) -> str:
     except (SyntaxError, ValueError):
         return code
     return reader.written(known_writes_only=known_writes_only)
+
+
+@functools.lru_cache(maxsize=None)
+def taken_away_code(code: str) -> str:
+    """The source of every part of `code` that names a path a call moves away or removes (`os.rename(src, dst)`:
+    `src`; `shutil.rmtree(folder)`: `folder`; `Path(p).rename(dst)`: `Path(p)`), one part a line, with the strings
+    its names were given (as `written_code` gives them). Nothing for code that does not parse: it runs nothing."""
+    try:
+        reader = _writes_reader(code, ast.parse(code))
+    except (SyntaxError, ValueError, RecursionError):
+        return ""
+    return reader.taken_away_targets()
+
+
+@functools.lru_cache(maxsize=None)
+def takes_away_where_unknown(code: str) -> bool:
+    """Whether `code` moves away or removes a path it does not hold (`os.rename(os.environ["SRC"], dst)`): a
+    path the program takes in as it runs. Code that does not parse runs nothing, so it does not."""
+    try:
+        reader = _writes_reader(code, ast.parse(code))
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+    return reader.takes_away_where_unknown()
 
 
 def with_arguments(code: str, words: list[str]) -> str:
@@ -503,6 +538,35 @@ class _Reader:
         for target in targets:
             self._sources(target, seen, parts)
         return "\n".join(parts)
+
+    def taken_away_targets(self) -> str:
+        """The source of what the calls move away or remove, and of the values their names were given."""
+        seen: set[int] = set()
+        parts: list[str] = []
+        for target in (t for node in self._calls for t in self._taken_away(node)):
+            self._sources(target, seen, parts)
+        return "\n".join(parts)
+
+    def takes_away_where_unknown(self) -> bool:
+        """Whether a call moves away or removes a path the code does not hold (a name an unknown call gave, a
+        value the program takes in as it runs: the environment, standard input, what a file holds)."""
+        return any(not self._held(target, frozenset()) or self._reads_in(target, frozenset())
+                   for node in self._calls for target in self._taken_away(node))
+
+    def _taken_away(self, call: ast.Call) -> list[ast.AST]:
+        """What `call` takes away from where it is: the path a function of the program table that moves or removes
+        local files is handed first (`os.rename`, `shutil.move`, `shutil.rmtree`, `os.remove`), and the receiver of a
+        path's method that does (`rename`, `replace`, `unlink`). What a move puts somewhere is no part of it."""
+        if self._defined_call(call):
+            return []
+        name = self._dotted(call.func)
+        if name is None and isinstance(call.func, ast.Attribute):
+            method, receiver = call.func.attr, call.func.value
+            replaces_text = method == "replace" and self._replaces_text_or_date(call, receiver)
+            return [receiver] if method in _receiver_takes_away() and not replaces_text else []
+        if name in _local_takes_away():
+            return [*call.args[:1], *(k.value for k in call.keywords if k.arg in _SOURCE_KEYWORDS)]
+        return []
 
     def writes_where_unknown(self) -> bool:
         """Whether a call writes a target the code does not hold (a value of `sys.argv` the reading
