@@ -1378,14 +1378,29 @@ class Said(NamedTuple):
     kind: str | None = None     # how it may name a file by a relative name; None: it names none that way
 
 
+@functools.cache
+def chdir_options_of(program: str) -> frozenset[str]:
+    """registry.chdir_options of a word of a call, asked once however many calls and readers of the line meet it."""
+    return registry.chdir_options(os.path.basename(program))
+
+
 def moved_by_options(words: list[str], here: str, line: str) -> list[str]:
     """The folders the options of a call run it in (`git -C DIR`, `make -C DIR`, `env -C DIR`; registry.chdir_options),
     each from the one before it, the folder `here` the command stands in left out. The option may stand anywhere
     among the call's words (`make -f x -C DIR`), so the whole call is read from each of them as well as from
-    `here`. A folder spelled from a variable that `line` does not settle is none."""
+    `here`. A folder spelled from a variable that `line` does not settle is none. Each reader of a line asks
+    for each of its calls, so one call is answered once (moved_by_words)."""
+    return list(moved_by_words(tuple(words), here, line))
+
+
+@functools.lru_cache(maxsize=None)
+def moved_by_words(words: tuple[str, ...], here: str, line: str) -> tuple[str, ...]:
+    """moved_by_options of one call, as the words of the call it is asked of."""
     folders: list[str] = []
     for at, program in enumerate(words):
-        options = registry.chdir_options(os.path.basename(program))
+        options = chdir_options_of(program)
+        if not options:
+            continue                # no option of this word moves a call: its words after it are not read
         folder = here
         words_after = words[at + 1:]
         for place, word in enumerate(words_after):
@@ -1401,7 +1416,7 @@ def moved_by_options(words: list[str], here: str, line: str) -> list[str]:
             if value and not UNKNOWN.search(value):
                 folder = str(real(value, folder))
                 folders.append(folder)
-    return [folder for folder in dict.fromkeys(folders) if folder != here]
+    return tuple(folder for folder in dict.fromkeys(folders) if folder != here)
 
 
 def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
