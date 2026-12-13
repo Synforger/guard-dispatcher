@@ -2200,6 +2200,25 @@ inside a client can tell the session that owns the tool, in its own words.
   # exit 0 passes, 1 refuses (one line why on stderr), 2 cannot judge
   ```
 
+- A receiver that works in a tier of the platform has read the boundary of that
+  tier even before it has read a document there, and a message that names the
+  tier (a restart envelope carries its path) is no leak to it. The receiver's
+  own process starts at the platform's root, so the client passes the tier's
+  folder with `--folder`: the area holding that folder most closely and the areas
+  around it count as read, but not the names its reads file gives; a folder
+  cut out of an area by an `_outside` line is in none of them, and an area
+  does not lie around a client whose folder is inside such a cut (the company
+  is not around a client kept in a folder it has cut out). Without
+  `--folder` only the areas the session has read inside count. The same
+  `--folder` goes with `--covers`.
+  The receiver also knows where it works, so with `--folder` the path of that
+  folder is taken out of the text before it is scanned (a scanned copy; the
+  message is not changed): whole, with `~`, or cut from the left at the edge of
+  a name, from two names on (the form a restart envelope carries). That path is
+  a copy of no one's document, even when a document of an area around the
+  receiver writes it. A neighbouring tier's path, a path whose last name goes on
+  and a folder below it are not taken out.
+
 What the operator typed in a session is judged the way an agent's message is. A
 client that passes it on to another session asks with `--typed-in`:
 
@@ -2578,7 +2597,11 @@ contract:
   word of four characters or fewer counts only with no letter or digit going on
   from it on either side (the bytes of weights and packed data hold three letters
   between letters by chance; a path a build wrote has a symbol around the name),
-  and a longer word counts wherever it stands. Pinned in
+  and a longer word counts wherever it stands. The matches in a run are taken
+  from the left, one place at a time: where the reading the word list's pattern
+  chooses first does not count, the other readings of the pattern at that same
+  place are tried in the pattern's order and the first that counts is the hit;
+  nothing is tried across places. Pinned in
   `tests/scanners/words/scanners.bats`.
 - **No push publishes** matching content: every outgoing commit is
   deep-scanned — all blobs (full diffs), the message, and the

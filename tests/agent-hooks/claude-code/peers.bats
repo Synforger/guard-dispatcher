@@ -137,6 +137,110 @@ tell() { call SendMessage "$(jq -n --arg to "$1" --arg m "$2" '{to: $to, message
     run python3 "${PEERS}" --to plain --covers "${ID_PLAIN}"; [ "${status}" -eq 0 ]
 }
 
+@test "peers: --folder counts the areas holding the receiver's working folder as read, and no others" {
+    # a tier of the platform: `tiers/company/tiers/client-x` is the folder of the boundary `client-x`
+    mkdir -p "${H}/org/tiers/company/tiers/client-x" "${H}/org/tiers/company/tiers/other"
+    printf '%s\n' 'company ~/org' 'client-x ~/org/tiers/company/tiers/client-x' > "${GUARD_CONFIG_DIR}/areas.txt"
+    printf '%s\n' 'tier=tiers/company/tiers/client-x' > "${H}/message.txt"
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/message.txt"; [ "${status}" -eq 1 ]
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/message.txt" --folder "${H}/org/tiers/company/tiers/client-x"
+    [ "${status}" -eq 0 ]
+    [ -z "${output}" ]
+    # the company around the client does not reach the client
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/message.txt" --folder "${H}/org"; [ "${status}" -eq 1 ]
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/message.txt" --folder "${H}/org/tiers/company/tiers/other"
+    [ "${status}" -eq 1 ]
+    # a folder outside every boundary reaches none
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/message.txt" --folder "${H}/repos/tool"; [ "${status}" -eq 1 ]
+    # the names a reads file gives do not count
+    printf '%s\n' 'client-x' > "${H}/repos/tool/guard-reads.txt"
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/message.txt" --folder "${H}/repos/tool"; [ "${status}" -eq 1 ]
+    # --covers takes the folder the same way
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --covers "${ID_BOTH}"; [ "${status}" -eq 1 ]
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --covers "${ID_BOTH}" --folder "${H}/org/tiers/company/tiers/client-x"
+    [ "${status}" -eq 0 ]
+}
+
+@test "peers: --folder inside an _outside folder of an area reaches none of the areas around it" {
+    local tier="${H}/org/tiers/company/tiers"
+    mkdir -p "${tier}/client-x/pub" "${tier}/client-y"
+    printf '%s\n' 'company ~/org' 'client-x ~/org/tiers/company/tiers/client-x' \
+        'client-y ~/org/tiers/company/tiers/client-y' '_outside ~/org/tiers/company/tiers/client-x/pub' \
+        > "${GUARD_CONFIG_DIR}/areas.txt"
+    printf '%s\n' 'tier=tiers/company/tiers/client-x' > "${H}/message.txt"
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/message.txt" --folder "${tier}/client-x"; [ "${status}" -eq 0 ]
+    # the folder the platform cuts out of the client is outside it: the client's name is not read there
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/message.txt" --folder "${tier}/client-x/pub"; [ "${status}" -eq 1 ]
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/message.txt" --folder "${tier}/client-y"; [ "${status}" -eq 1 ]
+    # a link to the client's folder is the client's folder
+    ln -s "${tier}/client-x" "${H}/link-x"
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/message.txt" --folder "${H}/link-x"; [ "${status}" -eq 0 ]
+    # the company's own name is read at the client, and not in the cut folder either
+    printf '%s\n' 'the org planning tab' > "${H}/message.txt"
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/message.txt" --folder "${tier}/client-x"; [ "${status}" -eq 0 ]
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/message.txt" --folder "${tier}/client-x/pub"; [ "${status}" -eq 1 ]
+}
+
+@test "peers: --folder in a client the platform cut out of the company reaches the client, not the company around it" {
+    local z_text="the harbour crane logs forty at noon"
+    mkdir -p "${H}/org/pub/z/w"
+    printf '%s\n' "${z_text}" > "${H}/org/pub/z/notes.md"
+    printf '%s\n' 'company ~/org' '_outside ~/org/pub' 'client-z ~/org/pub/z' > "${GUARD_CONFIG_DIR}/areas.txt"
+    printf '%s\n' "${z_text}" > "${H}/z.txt"
+    printf '%s\n' "${COMPANY_TEXT}" > "${H}/company.txt"
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/z.txt" --folder "${H}/org/pub/z/w"; [ "${status}" -eq 0 ]
+    # the company is no area around a folder it has cut out of itself: its text is not read there
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/company.txt" --folder "${H}/org/pub/z/w"; [ "${status}" -eq 1 ]
+    # a folder of the company itself reads the company
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/company.txt" --folder "${H}/org"; [ "${status}" -eq 0 ]
+}
+
+# a tier `hub` inside the company, and a company document that writes the tier paths down as a restart
+# envelope carries them; HUB_ID has read inside the company and the hub, and works in ${HUB}
+HUB_ID="66666666-6666-4666-8666-666666666666"
+hub_fixture() {
+    HUB="${H}/org/tiers/company/tiers/harbour/tiers/crane-hub"
+    mkdir -p "${HUB}" "${H}/org/tiers/company/tiers/harbour/tiers/crane-dock"
+    printf '%s\n' 'company ~/org' 'hub ~/org/tiers/company/tiers/harbour/tiers/crane-hub' > "${GUARD_CONFIG_DIR}/areas.txt"
+    printf '%s\n' 'the restart envelope of the hub tab starts with tier=tiers/company/tiers/harbour/tiers/crane-hub and nothing else' \
+        'the neighbour tab is restarted with tier=tiers/company/tiers/harbour/tiers/crane-dock each morning' \
+        'the notes tab keeps tiers/company/tiers/harbour/tiers/crane-hub-notes and tiers/company/tiers/harbour/tiers/crane-hub/pages in its list' \
+        > "${H}/org/meetings/tiers.md"
+    session .claude-work hubtab "${HUB_ID}" company hub
+}
+
+@test "peers: --folder takes the receiver's own folder path out of the text before it is scanned" {
+    hub_fixture
+    # the receiver's own path, in each form a text carries it, is no copy of the company's document
+    for own in "tier=tiers/company/tiers/harbour/tiers/crane-hub" "tier=company/tiers/harbour/tiers/crane-hub" "tier=${HUB}" \
+               "tier=~/org/tiers/company/tiers/harbour/tiers/crane-hub" "(tier=tiers/company/tiers/harbour/tiers/crane-hub)." \
+               "tier=tiers/company/tiers/harbour/tiers/crane-hub/"; do
+        printf '%s\n' "${own}" > "${H}/message.txt"
+        run python3 "${PEERS}" --to "${HUB_ID}" --text "${H}/message.txt" --folder "${HUB}"; [ "${status}" -eq 0 ]
+        [ -z "${output}" ]
+    done
+    # the text on file is the sender's: it is read, not rewritten
+    [ "$(cat "${H}/message.txt")" = "tier=tiers/company/tiers/harbour/tiers/crane-hub/" ]
+}
+
+@test "peers: --folder still refuses what is not the receiver's own path" {
+    hub_fixture
+    # another sentence of the same document is a copy, with or without the path in it
+    printf '%s\n' "tier=tiers/company/tiers/harbour/tiers/crane-hub the restart envelope of the hub tab starts with" > "${H}/message.txt"
+    run python3 "${PEERS}" --to "${HUB_ID}" --text "${H}/message.txt" --folder "${HUB}"; [ "${status}" -eq 1 ]
+    printf '%s\n' "${COMPANY_TEXT}" > "${H}/message.txt"
+    run python3 "${PEERS}" --to "${HUB_ID}" --text "${H}/message.txt" --folder "${HUB}"; [ "${status}" -eq 1 ]
+    # the path of a neighbouring tier, a name that goes on, and a folder below are other paths
+    for other in "tier=tiers/company/tiers/harbour/tiers/crane-dock" "tier=tiers/company/tiers/harbour/tiers/crane-hub-notes" \
+                 "tiers/company/tiers/harbour/tiers/crane-hub/pages"; do
+        printf '%s\n' "${other}" > "${H}/message.txt"
+        run python3 "${PEERS}" --to "${HUB_ID}" --text "${H}/message.txt" --folder "${HUB}"; [ "${status}" -eq 1 ]
+    done
+    # without --folder the receiver's path is read like any text
+    printf '%s\n' "tier=tiers/company/tiers/harbour/tiers/crane-hub" > "${H}/message.txt"
+    run python3 "${PEERS}" --to "${HUB_ID}" --text "${H}/message.txt"; [ "${status}" -eq 1 ]
+}
+
 @test "peers: no word list applies to a session: only the operator's agents read the message" {
     tell plain "ask ${SENTINEL} about the build"
     passed

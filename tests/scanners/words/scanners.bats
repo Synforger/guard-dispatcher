@@ -456,6 +456,41 @@ PY
     done
 }
 
+@test "anon-scan: in a run of a binary a reading of a row that counts is found whatever the order of the rows, at the place another reading does not" {
+    mk_repo other
+    python3 - "$(pwd)" <<'PY'
+import sys, zipfile
+folder = sys.argv[1]
+runs = {
+    # the short row first, the long one after it: the long reading of the same place counts
+    "long": b"\0\1\2 zz1qzxlongTools-xx \0\377",
+    # the first reading touches a letter, the next one ends at a symbol
+    "symbol": b"\0\1\2 qzxy-ab and more words \0\377",
+    # neither reading counts: a letter on both sides of the short ones, and the long row not there
+    "none": b"\0\1\2 zz1qzxyab-xx and more words \0\377",
+}
+for name, data in runs.items():
+    open(f"{folder}/{name}.dat", "wb").write(data)
+    with zipfile.ZipFile(f"{folder}/{name}.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("weights.iff", data)
+PY
+    printf 'qzx\nqzxlong\nqzxy\n' > "${BATS_TEST_TMPDIR}/forward.txt"
+    printf 'qzxlong\nqzxy\nqzx\n' > "${BATS_TEST_TMPDIR}/backward.txt"
+    for rows in forward backward; do
+        export ANON_WORDS_FILE="${BATS_TEST_TMPDIR}/${rows}.txt"
+        for name in long symbol; do
+            for ext in dat zip; do
+                ANON_SCAN_PATHS="$(pwd)/${name}.${ext}" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+                [ "$status" -ne 0 ] || { echo "no hit in ${name}.${ext} with the rows ${rows}"; return 1; }
+            done
+        done
+        for ext in dat zip; do
+            ANON_SCAN_PATHS="$(pwd)/none.${ext}" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+            [ "$status" -eq 0 ] || { echo "hit in none.${ext} with the rows ${rows}: ${output}"; return 1; }
+        done
+    done
+}
+
 @test "anon-scan: a word inside a file named .zip, .tar, .npy or .bin is found, and a form that keeps no text is passed by its name" {
     mk_repo other
     python3 - "$(pwd)" "${SENTINEL}" <<'PY'
