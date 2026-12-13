@@ -35,6 +35,8 @@ all() {
     all denied "find ${D}/linked -follow -type f -exec cat {} +" "cd ${D}/linked && find -L . -type f -exec cat {} +" \
         "find -L ${D}/linked -type f -exec cat {} +" "find -L ${D}/linked -type f | xargs cat" \
         "find -L ${D}/chained -type f -exec cat {} +"
+    # -H follows a starting point that is a link, and a starting point is read where it leads
+    all denied "find -H ${D}/linked/sub/lnk -type f -exec cat {} +"
 }
 
 @test "followed links: the names a find that follows links writes out are those below where they lead" {
