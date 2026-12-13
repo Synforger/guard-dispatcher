@@ -358,6 +358,8 @@ class _Place:
             else:
                 searched = cdpath.moved(str(target or ""), self.here, self._line, self._moves[str(target)])
                 self._moves[str(target)] += 1
+                if searched == cdpath.UNREAD:
+                    searched = None
                 new = os.path.realpath(os.path.join(self.here, os.path.expanduser(searched or target or "~")))
             self.previous, self.here = self.here, new
             return True

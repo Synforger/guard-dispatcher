@@ -159,7 +159,8 @@ marked_client() {
         denied && [[ "${output}" == *"from a folder only known as it runs"* ]] || { echo "${call}: ${output}"; wrong=1; }
     done
     for call in 'CDPATH=$X; git push' 'CDPATH=$X; cd ./sub && git push' "CDPATH=\$X; cd ${CASE_REPO} && git push" \
-        "CDPATH=\$X; git -C ${CASE_REPO} push" 'CDPATH=$X; (cd sub); git push'; do
+        "CDPATH=\$X; git -C ${CASE_REPO} push" 'CDPATH=$X; (cd sub); git push' \
+        'CDPATH=$X; cd sub && echo y > out.txt' $'cat > note.md <<\'EOF\'\nCDPATH=$X\nEOF\ncd sub && git push'; do
         mkdir -p "${CASE_REPO}/sub"
         bash_in "${CASE_REPO}" "${call}"; passed || { echo "refused: ${call}: ${output}"; wrong=1; }
     done
@@ -183,8 +184,13 @@ cdpath.judging(line)
 print(sorted(path.removeprefix(base) for path in line_writes.of(line, base + "/here").texts))
 last = CommandFolder.along(simple_commands(line), base + "/here")[-1]
 print([path.removeprefix(base) for path in last.paths], last.is_unknown)
+# A value only the run tells: the writes are read under the folder the line stands in.
+unread = "CDPATH=$X; cd sub && echo x > out.txt"
+cdpath.judging(unread)
+print(sorted(path.removeprefix(base) for path in line_writes.of(unread, base + "/here").texts))
 PY
     echo "${output}"
     [ "${lines[0]}" = "['/far/sub/out.txt']" ]
     [ "${lines[1]}" = "['/here', '/here/sub', '/far/sub'] False" ]
+    [ "${lines[2]}" = "['/here/sub/out.txt']" ]
 }

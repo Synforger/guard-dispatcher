@@ -10,6 +10,8 @@ import os
 import re
 from typing import NamedTuple
 
+from shell_lines import HEREDOC
+
 #: What `moved` answers when CDPATH holds a value that only the run of the line tells.
 UNREAD = "\0unread"
 
@@ -97,6 +99,7 @@ def _value(target: str, line: str, occurrence: int, *, child: bool = False) -> s
     the line starts gets."""
     if "CDPATH" not in line:
         return None
+    line = _without_bodies(line)
     masked = QUOTED.sub(lambda m: m.group(0)[0] + "_" * (len(m.group(0)) - 2) + m.group(0)[-1]
                         if len(m.group(0)) > 1 and m.group(0)[0] in "'\"" else "__", line)
     moves = list(re.finditer(rf"(?<![\w./-])(?:cd|pushd)(?:[ \t]+-[-\w@]*)*[ \t]+[\"']?{re.escape(target)}(?![\w.-])",
@@ -116,6 +119,20 @@ def _value(target: str, line: str, occurrence: int, *, child: bool = False) -> s
         if held:
             value = "$?" if setting.value is None else _written_out(setting.value, masked, line, value)
     return value
+
+
+def _without_bodies(line: str) -> str:
+    """The line without the bodies of its heredocs: text a command is fed sets nothing in the shell that reads
+    the line (a body a shell runs is read as code of its own)."""
+    at = 0
+    while opening := HEREDOC.search(line, at):
+        start = line.find("\n", opening.end()) + 1
+        if not start:
+            break
+        close = re.compile(rf"^\t*{re.escape(opening.group(3))}[ \t]*$", re.M).search(line, start)
+        line = line[:start] + (line[close.end():] if close else "")
+        at = start
+    return line
 
 
 def _closed(between: str) -> bool:
