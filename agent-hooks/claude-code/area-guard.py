@@ -3728,13 +3728,23 @@ def recursive_reads(command: str, cwd: str, depth: int = 0, *,
 
     What runs inside a word or a `<( ... )` is read a second time, as commands of their own
     (with_inner_first), and a folder the line makes from another one is read as that one too (made_walks)."""
+    return list(_recursive_reads_once(command, cwd, depth, listings,
+                                      calls.current(), cdpath.judged_line(), os.environ.get(cdpath.OFF)))
+
+
+@functools.lru_cache(maxsize=None)
+def _recursive_reads_once(command: str, cwd: str, depth: int, listings: bool,
+                          *_told: object) -> tuple[tuple[Path, list[str]], ...]:
+    """recursive_reads, read once a call of the hook for each command line: a shell's `-c` string and a script
+    are reached by several ways at every level. `_told` is what the answer reads beside its own arguments:
+    the judged line, whose writes are read with the scripts it runs (calls.current), and what CDPATH is told."""
     written = spell_home(command)
     line, _ = split_heredocs(written)
     line = compared_listings.followed(line, nowhere=NOWHERE, passes_names=passes_names)
     found = _line_walked(line, written, cwd, depth, listings)
     if (opened := with_inner_first(line)) != line:
         found += _line_walked(opened, opened, cwd, depth, listings)
-    return found
+    return tuple(found)
 
 
 #: The operators after which the next command runs only as the one before it came out.

@@ -268,3 +268,50 @@ for _ in range(3):
 print(len(read) == len(set(read)), any(path.name == "notes.md" for path in paths))' "${HOOK}" "${REPO}"
     [ "${output}" = "True True" ]
 }
+
+# The three below load the guard as a module, judge in one process, and ask for the folders read whole.
+folders_read() {
+    run python3 -c 'import importlib.util, os, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("guard", sys.argv[1])
+guard = importlib.util.module_from_spec(spec)
+sys.modules["guard"] = guard
+spec.loader.exec_module(guard)
+cwd = sys.argv[2]
+def under(command):
+    return sorted(os.path.relpath(folder, cwd) for folder, _ in guard.recursive_reads(command, cwd))
+'"$1" "${HOOK}" "${REPO}"
+}
+
+@test "command reading: the folders a script reads whole are walked once, however it is reached" {
+    local n
+    for n in 1 2 3; do
+        printf 'v="$(bash w%d.sh)"\nbash w%d.sh\nbash -c "bash w%d.sh"\n' $((n + 1)) $((n + 1)) $((n + 1)) > "${REPO}/w${n}.sh"
+    done
+    printf 'grep -r x kept\n' > "${REPO}/w4.sh"
+    mkdir "${REPO}/kept"
+    folders_read 'walked, walk = [], guard._line_walked
+guard._line_walked = lambda *asked: walked.append(asked) or walk(*asked)
+found = under("bash w1.sh; bash w1.sh")
+print(len(walked) == len(set(walked)), "kept" in found)'
+    [ "${output}" = "True True" ]
+}
+
+@test "command reading: the folders a command reads whole are kept for its judged line only" {
+    printf 'true\n' > "${REPO}/t.sh"
+    mkdir "${REPO}/later"
+    folders_read 'guard.calls.judging("bash t.sh", cwd)
+before = under("bash t.sh")
+guard.calls.judging("echo grep -r x later > t.sh; bash t.sh", cwd)
+print("later" in before, "later" in under("bash t.sh"))'
+    [ "${output}" = "False True" ]
+}
+
+@test "command reading: the folders a command reads whole are read anew when CDPATH has no say" {
+    mkdir -p "${REPO}/base/named" "${REPO}/named"
+    CDPATH="${REPO}/base" folders_read 'taken = under("cd named && grep -r x .")
+with guard.cdpath.without():
+    plain = under("cd named && grep -r x .")
+print(taken, plain)'
+    [ "${output}" = "['base/named'] ['named']" ]
+}
