@@ -2757,7 +2757,10 @@ ODD=$'echo $\'don\\\'t\'; '
     bash_in "${PERSONAL}" "find ${H}/data -type f"; denied
     bash_in "${PERSONAL}" "find ${H}/data -path ${H}/data/outer -prune -o -type f -print"; passed
     bash_in "${PERSONAL}" "find ${H}/data -type d -path ${H}/data/outer -prune -o -print"; passed
-    bash_in "${PERSONAL}" "find ${H}/data -path ${H}/data/outer -prune -o -type f -exec cat {} +"; passed
+    # what a find hands on is read under its starts, pruned or not
+    bash_in "${PERSONAL}" "find ${H}/data -path ${H}/data/outer -prune -o -type f -exec cat {} +"; denied
+    # a path written to grep's --exclude-dir, which matches names alone, keeps nothing out
+    bash_in "${PERSONAL}" "grep -r someword ${H}/data --exclude-dir=${H}/data/outer"; denied
     # a pattern find never matches, as it spells each path from its start, prunes nothing
     bash_in "${PERSONAL}" "find ${H}/data -path ./outer -prune -o -print"; denied
     bash_in "${PERSONAL}" "find ${H}/data \\( -name x -o -type f \\) -exec cat {} +"; denied
@@ -2779,4 +2782,19 @@ ODD=$'echo $\'don\\\'t\'; '
     bash_in "${PERSONAL}" "grep -r someword ${H}/vault"; denied
     bash_in "${PERSONAL}" "find ${H}/vault -type f -exec cat {} +"; denied
     bash_in "${PERSONAL}" "grep -r someword ${H}/.claude/projects"; denied
+    # a source rsync is given beside a destination is read, listed or not
+    bash_in "${PERSONAL}" "rsync --list-only ${H}/vault/ /tmp/x"; denied
+}
+
+# What was read before the listings were counted is still read: a walk only adds folders.
+@test "area-guard: a command that lists or walks a folder still reads the folder it stands in as before" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    local c wrong=0
+    # Run from the home, which holds the company: the command is handed a folder without areas.
+    for c in "rg --files ${PERSONAL}" "rsync --list-only ${PERSONAL}/" \
+             "find -L ${PERSONAL} -type f -exec cat {} +" "find ${H} -name org -prune -o -type f -exec cat {} +"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
 }
