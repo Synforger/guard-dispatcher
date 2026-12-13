@@ -2594,3 +2594,16 @@ ODD=$'echo $\'don\\\'t\'; '
     bash_in "${PERSONAL}" $'echo "bodies written with <<EOF\nare text" && git push --no-verify'
     denied
 }
+
+# A file system that tells no case apart writes the guard's own places by any spelling of their names.
+@test "area-guard: the marks and the switch are not written under another case of their names" {
+    local file
+    for file in "${H}/State/s1.json" "${H}/.cache/Area-Guard/s1.json"; do
+        write_to "${file}"
+        { denied && [[ "${output}" == *"rewrite the entry guard's marks"* ]]; } || { echo "written: ${file} ${output}"; return 1; }
+    done
+    bash_in "${H}" "rm -f ${H}/State/s1.json"
+    { denied && [[ "${output}" == *"marks"* ]]; } || { echo "removed: ${output}"; return 1; }
+    # The switch is a setting, which is kept in any case already.
+    agent Write file_path "${GUARD_CONFIG_DIR}/Agent-Off"; denied
+}
