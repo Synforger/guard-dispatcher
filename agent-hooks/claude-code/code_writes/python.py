@@ -751,6 +751,15 @@ class _Reader:
                 for item in node.items:
                     if item.optional_vars is not None:
                         self._bind(item.optional_vars, item.context_expr)
+            elif isinstance(node, ast.Match):
+                # `case str() as path`, `[*rest]`, `{**rest}` bind a part of what is matched: the whole of it is
+                # read as their value, as a loop's target is read as what it walks
+                for case in node.cases:
+                    for pattern in ast.walk(case.pattern):
+                        name = pattern.name if isinstance(pattern, (ast.MatchAs, ast.MatchStar)) \
+                            else pattern.rest if isinstance(pattern, ast.MatchMapping) else None
+                        if name:
+                            self._bind(ast.copy_location(ast.Name(id=name, ctx=ast.Store()), pattern), node.subject)
         calls = self._calls
         for node in calls:
             if (function := self._function(node.func)) is not None:
