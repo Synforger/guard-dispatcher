@@ -18,13 +18,22 @@ setup() {
     cd "${H}" || return 1
 }
 
-# clone_to <dir> — a throwaway clone holding this checkout's tracked files as they are
-# on disk (staged, not committed, so it carries uncommitted work under test).
+# The checkout's tracked files as they are on disk (staged, not committed, so it carries uncommitted
+# work under test), made once for the file: every test takes its clone from this copy, as a file
+# system clone where it has one, instead of packing and staging the tree again.
+setup_file() {
+    CLONE_SOURCE="${BATS_FILE_TMPDIR}/clone-source"
+    mkdir -p "${CLONE_SOURCE}"
+    ( cd "${GUARD_ROOT}" && git ls-files -z | tar --null -T - -cf - ) | tar -xf - -C "${CLONE_SOURCE}"
+    git -C "${CLONE_SOURCE}" init -q
+    git -C "${CLONE_SOURCE}" add -A
+    export CLONE_SOURCE
+}
+
+# clone_to <dir> — a throwaway clone of that copy, owned by the test that asks for it.
 clone_to() {
     mkdir -p "$1"
-    ( cd "${GUARD_ROOT}" && git ls-files -z | tar --null -T - -cf - ) | tar -xf - -C "$1"
-    git -C "$1" init -q
-    git -C "$1" add -A
+    cp -cpR "${CLONE_SOURCE}/." "$1" 2>/dev/null || cp -pR "${CLONE_SOURCE}/." "$1"
 }
 
 agent_entries() {
