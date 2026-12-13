@@ -21,7 +21,7 @@ lambda whose body only reads (called where it is written, by the one name it is 
 
 A call runs a lambda or a function of the file handed to it on values the reading does not bind to its
 parameters (`sorted(files, key=lambda p: os.remove(p))`, `functools.reduce`, `list.sort`): when that one
-does not only read, what else the call is handed, and the receiver of a method, are targets too.
+makes a call known to write, what else the call is handed, and the receiver of a method, are targets too.
 
 A name is read by what it stands for only while nothing rebinds it: a name the code loops over, takes
 as a parameter or binds twice is a call this module does not know. A name one plain assignment alone
@@ -1028,10 +1028,12 @@ class _Reader:
         return [*([call.func.value] if method else []), *rest]
 
     def _writes_when_run(self, node: ast.AST) -> bool:
-        """Whether `node` is a lambda or a function of the code that does not only read when it is run: written
-        where it is handed, by a name, picked by a condition or wrapped by `functools.cmp_to_key`. Each call of
-        its body is judged as a reading lambda's is (_only_reads), and a function of the code it calls by that
-        function's body. The parts are read with a stack of this function's own, each function once."""
+        """Whether `node` is a lambda or a function of the code that writes when it is run: written where it is
+        handed, by a name, picked by a condition or wrapped by `functools.cmp_to_key`. It writes when its body
+        makes a call known to write (what `known_writes_only` counts, and a write method called off a path's
+        class), itself or in a function of the code it calls or hands on. A call this module does not know
+        makes it no writer: a key or a replacement function calls many that write nothing. The parts are read
+        with a stack of this function's own, each function once."""
         pending = [node]
         met: set[int] = set()
         while pending:
@@ -1045,21 +1047,13 @@ class _Reader:
             elif (function := self._lambda(part) or self._function(part)) is not None and id(function) not in met:
                 met.add(id(function))
                 for inner in ast.walk(function):
-                    if isinstance(inner, ast.NamedExpr):
-                        return True
-                    if not isinstance(inner, ast.Call) or self._plain_class(inner.func):
+                    if not isinstance(inner, ast.Call):
                         continue
-                    applied = inner.func
-                    if self._dotted(applied) in APPLIERS and inner.args:
-                        applied = inner.args[0]
-                        if self._lambda(applied) is None and self._function(applied) is None:
-                            if not _pure(self._dotted(applied) or ""):
-                                return True
-                            continue
-                    if self._lambda(applied) is not None or self._function(applied) is not None:
-                        pending.append(applied)
-                    elif not self._only_reads(inner):
+                    owner, _, method = (self._dotted(inner.func) or "").rpartition(".")
+                    if (self._own_targets(inner, known_writes_only=True)
+                            or owner in PATH_CLASSES and method in _receiver_writes()):
                         return True
+                    pending.extend(each for each in (inner.func, *inner.args) if self._function(each) is not None)
         return False
 
     def _runs_reading_lambda(self, call: ast.Call) -> bool:

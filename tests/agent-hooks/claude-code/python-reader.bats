@@ -754,6 +754,7 @@ ${call}"
         'max(["M/s1.json"], key=lambda p: Path(p).write_text("x"))' \
         'import functools, shutil; functools.reduce(lambda a, p: shutil.rmtree(p), ["M"], None)' \
         'import os; fs = ["M/s1.json"]; fs.sort(key=lambda p: os.remove(p))' \
+        'sorted(["M/s1.json"], key=lambda p: Path.unlink(Path(p)))' \
         'import os; drop = lambda p: os.remove(p); min(["M/s1.json"], key=drop)' \
         'import os, re; re.sub(".+", lambda found: os.remove(found[0]), "M/s1.json")' \
         'import functools, os; sorted(["M/s1.json", "a.json"], key=functools.cmp_to_key(lambda a, b: os.remove(b) or 0))' \
@@ -768,6 +769,8 @@ ${call}"
         'sorted(["M/s1.json"], key=lambda p: tuple(map(int, "1.2".split("."))))' \
         'import functools; functools.reduce(lambda a, p: a + len(p), ["M/s1.json"], 0)' \
         'import re; re.sub(".+", lambda found: found[0].upper(), "M/s1.json")' \
+        'max(["M/s1.json"], key=lambda p: Path(p).stat().st_size.bit_length())' \
+        $'import re\ndef fix(fn): return re.sub(".+", lambda found: fn(found[0]), Path("M/s1.json").read_text())\nfix(lambda s: s)' \
         $'pass\ndef size(p): return Path(p).stat().st_size\nsorted(["M/s1.json"], key=lambda p: size(p))' \
         $'pass\ndef size(p): return Path(p).stat().st_size\nsorted(["M/s1.json"], key=size)'
 }
