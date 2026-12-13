@@ -82,6 +82,12 @@ def xargs_replace() -> frozenset[str]:
 
 
 @functools.cache
+def _find_names() -> frozenset[str]:
+    """The names find goes by (`gfind`)."""
+    return frozenset(registry.row("find").names)
+
+
+@functools.cache
 def find_runs() -> frozenset[str]:
     """find's actions that run the words after them up to a `;` (or `+`), with `{}` the file found."""
     return registry.words_of("find", "runs_rest", "option")
@@ -608,7 +614,7 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
         # xargs adds what it reads to the words, or writes it where its replace string stands.
         rest = [Word(w, expands=True) if replace and replace in w else w for w in rest]
         rest += [] if replace else [Word("", expands=True)]
-    return rest, lines, _found_runs(rest) if name == "find" else []
+    return rest, lines, _found_runs(rest) if name in _find_names() else []
 
 
 def _trap_action(args: list[Word]) -> list[Word]:

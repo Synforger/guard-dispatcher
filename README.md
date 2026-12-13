@@ -991,9 +991,18 @@ step earlier, before each tool call, from the same `areas.txt`:
   A walk that follows symlinks reads what the links below its folders lead to,
   folders and files, and what the links below those folders lead to (`find -L` / `-follow`, `grep -R` / `-S`,
   `rg -L`, `cp -r` / `-L`, `rsync -L` / `-k`, `tar -h`, `zip -r` without `-y`,
-  `diff -r`, `ls -LR`, `du -L`, `tree -l`; each declares it in its program's
-  table). Past 400,000 entries or 64 folders deep it is not looked through and
-  the call is refused.
+  `diff -r`, `ls -LR`, `du -L`, `tree -l`, `eza -R --follow-symlinks`, `fd -L`,
+  `cpio -L`; each declares it in its program's table, under every name it goes
+  by, such as `gfind`, `gls` and `gdu`), so do `aws s3 cp --recursive` /
+  `aws s3 sync` without `--no-follow-symlinks` and `rclone copy -L`, and so does
+  Python code that asks for it (`os.walk(followlinks=True)`,
+  `Path.walk(follow_symlinks=True)`, `shutil.copytree` without `symlinks=True`).
+  A `find` that does not follow links still hands a link's own path to the
+  program it runs or pipes to, and one that opens that path reads what it leads
+  to (`find <dir> -exec cat {} +`): counted unless the expression passes no link
+  (`-type f`, a `-name` the link does not match) or the program only looks at
+  the name or keeps the link (`ls`, `rm`, `echo`, `tar`). Past 400,000 entries
+  or 64 folders deep the links are not looked through and the call is refused.
   A walk that writes out names without picking by one (`find` with no name or
   path test that spells a name, `ls -R`, `tree`, `du`, `rg --files`, `rsync`
   given one folder) reads the areas below the folder too, though not the

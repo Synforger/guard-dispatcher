@@ -577,6 +577,80 @@ marks_code() {
     done
 }
 
+# What the symlinks of a walked folder lead to is read. `walk` holds a link to a folder over an area,
+# `linked` a link to a file of the area, `plain` no link at all.
+links_to_an_area() {
+    mkdir -p "${H}/data/held" "${H}/walk" "${H}/linked/sub" "${H}/plain/sub"
+    printf 'held ~/data/held\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    printf 'x\n' > "${H}/data/held/notes.md"
+    printf 'x\n' > "${H}/plain/sub/a.txt"
+    ln -s "${H}/data" "${H}/walk/lnk"
+    ln -s "${H}/data/held/notes.md" "${H}/linked/sub/flink"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+}
+
+# `held_as <expected> <command>...`: each command is refused, or passes.
+held_as() {
+    local expected="$1" c wrong=0
+    shift
+    for c in "$@"; do
+        bash_in "${PERSONAL}" "${c}"
+        "${expected}" || { echo "not ${expected}: ${c}: ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+@test "area-guard: python code that walks or copies through links reads what they lead to" {
+    links_to_an_area
+    local w="${H}/walk" to="${PERSONAL}/out"
+    held_as denied "python3 -c \"import os; list(os.walk('${w}', followlinks=True))\"" \
+        "python3 -c \"import os; list(os.walk('${w}', True, None, True))\"" \
+        "python3 -c \"import shutil; shutil.copytree('${w}', '${to}')\"" \
+        "python3 -c \"import shutil; shutil.copytree('${w}', '${to}', symlinks=False)\"" \
+        "python3 -c \"from pathlib import Path; list(Path('${w}').walk(follow_symlinks=True))\""
+    held_as passed "python3 -c \"import os; list(os.walk('${w}'))\"" \
+        "python3 -c \"import os; list(os.walk('${w}', followlinks=False))\"" \
+        "python3 -c \"import shutil; shutil.copytree('${w}', '${to}', symlinks=True)\"" \
+        "python3 -c \"import shutil; shutil.copytree('${w}', '${to}', True)\"" \
+        "python3 -c \"import shutil; shutil.copytree('${H}/plain', '${to}')\"" \
+        "python3 -c \"import os; list(os.walk('${H}/plain', followlinks=True))\""
+}
+
+@test "area-guard: a folder sent through its links is read as what they lead to" {
+    links_to_an_area
+    local w="${H}/walk"
+    held_as denied "aws s3 cp --recursive ${w} s3://bucket/x" "aws s3 sync ${w} s3://bucket/x" \
+        "aws --profile p s3 mv ${w} s3://bucket/x --recursive" "aws s3 sync ${H}/data s3://bucket/x" \
+        "rclone copy -L ${w} remote:x" "rclone sync ${w} remote:x --copy-links"
+    held_as passed "aws s3 cp --recursive ${w} s3://bucket/x --no-follow-symlinks" \
+        "aws s3 cp ${H}/plain/sub/a.txt s3://bucket/x" "aws s3 sync ${H}/plain s3://bucket/x" "aws s3 ls s3://bucket/x" \
+        "rclone copy ${w} remote:x" "rclone copy -L ${H}/plain remote:x" "rclone lsd remote:x"
+}
+
+@test "area-guard: find, ls, du, eza, fd and cpio under any of their names follow links as told" {
+    links_to_an_area
+    local w="${H}/walk"
+    held_as denied "gfind -L ${w} -type f -exec cat {} +" "gfind ${H}/data -exec cat {} +" "gls -LR ${w}" \
+        "gdu -L ${w}" "eza -R --follow-symlinks ${w}" "eza -T --follow-symlinks ${w}" "fd -L . ${w} -x cat" \
+        "fd --follow . ${w}" "find ${H}/linked | cpio -pdmL ${PERSONAL}/out"
+    held_as passed "gfind ${w} -type f -exec cat {} +" "gls -R ${w}" "gdu ${w}" "eza -R ${w}" "eza -L 1 ${w}" \
+        "fd . ${w}" "fd -L notes ${w}" "fd -L . ${H}/plain -x cat" "find ${H}/linked | cpio -pdm ${PERSONAL}/out" \
+        "find ${H}/plain | cpio -pdmL ${PERSONAL}/out"
+}
+
+@test "area-guard: a link find hands to a program that opens it is read as what it leads to" {
+    links_to_an_area
+    local l="${H}/linked" w="${H}/walk"
+    held_as denied "find ${l} -exec cat {} +" "find ${l} -exec head -n 1 {} \\;" "find ${l} | xargs cat" \
+        "find ${l} -name 'f*' -exec cat {} +" "find ${l} -iname 'FLINK' -exec cat {} +" \
+        "find ${l} \\( -name 'f*' -o -name other \\) -exec cat {} +" "find ${l} -maxdepth 2 -exec grep x {} +" \
+        "find ${l} -exec cp {} ${PERSONAL}/ \\;" "find ${w} -exec grep -r x {} +" "fd . ${l} -x cat"
+    held_as passed "find ${l} -type f -exec cat {} +" "find ${l} ! -type l -exec cat {} +" \
+        "find ${l} -name '*.py' -exec cat {} +" "find ${l} -maxdepth 1 -exec cat {} +" "find ${l} -exec ls -l {} +" \
+        "find ${l} -exec echo {} +" "find ${l} -exec stat {} +" "find ${l} -exec tar -cf ${PERSONAL}/a.tar {} +" \
+        "find ${l} | xargs ls -l" "find ${w} -exec cat {} +" "find ${H}/plain -exec cat {} +"
+}
+
 # find holds -path against the path it spells, letter for letter: a pattern it never matches, or a
 # prune it never reaches, keeps nothing out of the listing.
 @test "area-guard: a prune find would not make keeps nothing out of a listing" {

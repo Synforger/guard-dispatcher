@@ -6,6 +6,7 @@ names = ["tar", "bsdtar", "gtar"]
 operand = "all"
 recursive_when = "copy"
 follow_options = ["h", "L", "--dereference"]
+keeps_links = true
 reads_piped_names = true     # `find dir | tar -cf a.tar -T -`
 
 # The mode is one letter (alone or in a bundle, with or without a dash: `cf`, `-czf`, `xzf`) or a long option;

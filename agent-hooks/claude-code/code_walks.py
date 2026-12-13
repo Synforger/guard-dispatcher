@@ -100,11 +100,12 @@ HOLDS_HOME = re.compile(r"""\bexpanduser\b|\bexpandvars\b|\.home\s*\(|\bHOME\b|[
 class Walk(NamedTuple):
     """What code walks, as far as it can be composed (a relative path is read from the folder the code
     runs in): the folders it reads every file under, the patterns of the globs that go down into none,
-    and whether those are all there is."""
+    whether those are all there is, and whether a call of it reads through the symlinks below them."""
 
     folders: tuple[str, ...]
     patterns: tuple[str, ...]
     complete: bool
+    follows: bool = False
 
 
 class Pointed(NamedTuple):
@@ -158,6 +159,7 @@ def walk_of(code: str) -> Walk | None:
     patterns: list[str] = []
     complete = True
     pointed = 0
+    follows = False
     widely: path_values.PathValues | None = None
     for node, function, method in named:
         if not (function in walking or method in walking_methods):
@@ -175,12 +177,37 @@ def walk_of(code: str) -> Walk | None:
             more = _pointed_at(call, function, method, widely)
             found = Pointed(found.folders | more.folders, found.patterns | more.patterns, complete=False)
         pointed += 1
+        follows = follows or _goes_through_links(call, function, method, values)
         folders += sorted(found.folders)
         patterns += sorted(found.patterns)
         complete = complete and found.complete
     if functions & MOVING:
         complete = complete and all(os.path.isabs(path) for path in [*folders, *patterns])
-    return Walk(tuple(dict.fromkeys(folders)), tuple(dict.fromkeys(patterns)), complete and pointed > 0)
+    return Walk(tuple(dict.fromkeys(folders)), tuple(dict.fromkeys(patterns)), complete and pointed > 0, follows)
+
+
+def _goes_through_links(call: ast.Call, function: str | None, method: str | None,
+                        values: path_values.PathValues) -> bool:
+    """Whether a walking call reads what the symlinks below its folder lead to: one that does when told
+    (`follow_keyword`), or one that does unless told to keep them (`keep_keyword`). A value the code
+    does not spell, or a `**` that may hold one, is taken as told to follow."""
+    name = function if function is not None else f".{method}"
+    # A path's method called through its class takes the path first.
+    shift = 1 if function is None and values.dotted(call.func) is not None else 0
+    for entry in registry.entries(name, "walks", language=PYTHON):
+        keyword = entry.get("follow_keyword") or entry.get("keep_keyword")
+        if not keyword:
+            continue
+        keeps = "keep_keyword" in entry
+        at = entry.get("link_argument")
+        if at is not None and len(call.args) > at + shift:
+            given = call.args[at + shift]
+        else:
+            given = next((k.value for k in call.keywords if k.arg == keyword), None)
+        if given is None:
+            return keeps or any(k.arg is None for k in call.keywords)
+        return bool(given.value) != keeps if isinstance(given, ast.Constant) else True
+    return False
 
 
 def running_code(code: str) -> str:
