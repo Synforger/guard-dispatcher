@@ -5,9 +5,6 @@
 load ../../_internal/helpers
 load _internal/area-guard
 
-# Here the reason is checked too, where a test names one.
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* && "${output}" == *"${1:-}"* ]]; }
-
 # A session that read the client, in the client's repository whose origin is the client's own: what a push sends is
 # judged by where git really sends it.
 client_with_origin() {
