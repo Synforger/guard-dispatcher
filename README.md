@@ -997,7 +997,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   given one folder) reads the areas below the folder too, though not the
   conversation records or the closed files under it; one level or totals
   alone (`ls`, `find -maxdepth 1`, `du -s`, `tree -L 1`) reads nothing more,
-  and a folder `find -prune` leaves out of such a listing is not read.
+  and a folder `find -prune` leaves out of such a listing is not read, where
+  find is sure to make that prune: `-path` written letter for letter as find
+  spells the folder (no trailing `/`, the folder's own case) under a single
+  starting point, no `-d` / `-depth`, and no other branch acting before it.
   A command line written as one string inside other code
   (`os.system("cat <path>")`) is a sentence too and is not read. A file of
   code the command hands to a program is read as that code written into the

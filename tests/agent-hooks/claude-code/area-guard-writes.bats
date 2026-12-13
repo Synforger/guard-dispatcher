@@ -524,6 +524,42 @@ marks_code() {
     bash_in "${PERSONAL}" "find ${H}/data \\( -name x -o -type f \\) -exec cat {} +"; denied
 }
 
+# find holds -path against the path it spells, letter for letter: a pattern it never matches, or a
+# prune it never reaches, keeps nothing out of the listing.
+@test "area-guard: a prune find would not make keeps nothing out of a listing" {
+    mkdir -p "${H}/data/held" "${H}/walk"
+    printf 'held ~/data/held\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    ln -s "${H}/data" "${H}/walk/lnk"
+    ln -s "${H}/data" "${H}/alias"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    local c wrong=0
+    for c in "find . -path ./held/ -prune -o -print" "find . -path ./HELD -prune -o -print" \
+             "find . -path .//held -prune -o -print" "find . -path ./../data/held -prune -o -print" \
+             "find -d . -name held -prune -o -print" "find . -name held -d -prune -o -print" \
+             "find . -type d -print -o -name held -prune" \
+             "find . ${H}/alias/ -path ./held -prune -o -print" \
+             "find -L ${H}/walk . -path ./held -prune -o -print"; do
+        bash_in "${H}/data" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    # -L reaches the pruned folder again through a link, under a path the pattern does not spell
+    mkdir -p "${H}/tree/mid/box"
+    printf 'boxed ~/tree/mid/box\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    ln -s "${H}/tree/mid" "${H}/tree/via"
+    bash_in "${H}/tree" "find -L . -path ./mid/box -prune -o -print"
+    denied || { echo "passed through a link"; wrong=1; }
+    bash_in "${H}/tree" "find . -path ./mid/box -prune -o -print"
+    passed || { echo "refused without -L"; wrong=1; }
+    # spelled as find spells it, under one start, the prune is one find makes
+    for c in "find . -path ./held -prune -o -print" "find . -name held -prune -o -print" \
+             "find ./ -path ./held -prune -o -print" "find ../data/ -path ../data/held -prune -o -print" \
+             "find . -name other -prune -o -name held -prune -o -print"; do
+        bash_in "${H}/data" "${c}"
+        passed || { echo "refused: ${c}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
 # What a listing writes out is names: it reads no closed file and no conversation record.
 @test "area-guard: a listing over a closed file or a conversation record reads neither" {
     local id="0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d"
