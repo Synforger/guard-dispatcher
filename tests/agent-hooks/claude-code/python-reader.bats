@@ -745,3 +745,39 @@ ${call}"
         denied && says "${TRANSCRIPT_REASON}" || { echo "not refused: ${call}"; return 1; }
     done
 }
+
+# --- a function handed to a call that runs it --------------------------------------------------------
+
+@test "python reader: a writing lambda or function handed to a call that runs it writes what the call is handed" {
+    each_call denied \
+        'import os; sorted(["M/s1.json"], key=lambda p: os.remove(p))' \
+        'max(["M/s1.json"], key=lambda p: Path(p).write_text("x"))' \
+        'import functools, shutil; functools.reduce(lambda a, p: shutil.rmtree(p), ["M"], None)' \
+        'import os; fs = ["M/s1.json"]; fs.sort(key=lambda p: os.remove(p))' \
+        'sorted(["M/s1.json"], key=lambda p: Path.unlink(Path(p)))' \
+        'import os; drop = lambda p: os.remove(p); min(["M/s1.json"], key=drop)' \
+        'import os, re; re.sub(".+", lambda found: os.remove(found[0]), "M/s1.json")' \
+        'import functools, os; sorted(["M/s1.json", "a.json"], key=functools.cmp_to_key(lambda a, b: os.remove(b) or 0))' \
+        $'import os\ndef drop(p): os.remove(p)\nsorted(["M/s1.json"], key=drop)' \
+        $'import os\ndef drop(p): os.remove(p)\nsorted(["M/s1.json"], key=lambda p: drop(p))'
+}
+
+@test "python reader: a lambda or function that only reads, handed to a call that runs it, writes nothing" {
+    each_call passed \
+        'sorted(["M/s1.json"], key=lambda p: Path(p).stat().st_mtime)' \
+        'max(["M/s1.json"], key=lambda p: len(Path(p).read_text()))' \
+        'sorted(["M/s1.json"], key=lambda p: tuple(map(int, "1.2".split("."))))' \
+        'import functools; functools.reduce(lambda a, p: a + len(p), ["M/s1.json"], 0)' \
+        'import re; re.sub(".+", lambda found: found[0].upper(), "M/s1.json")' \
+        'max(["M/s1.json"], key=lambda p: Path(p).stat().st_size.bit_length())' \
+        $'import re\ndef fix(fn): return re.sub(".+", lambda found: fn(found[0]), Path("M/s1.json").read_text())\nfix(lambda s: s)' \
+        $'pass\ndef size(p): return Path(p).stat().st_size\nsorted(["M/s1.json"], key=lambda p: size(p))' \
+        $'pass\ndef size(p): return Path(p).stat().st_size\nsorted(["M/s1.json"], key=size)'
+}
+
+@test "python reader: a file of code that hands a writing lambda a relative name of the record is refused" {
+    script put.py "import os
+sorted(['../../.claude/projects/-w/abc.jsonl'], key=lambda p: os.remove(p))"
+    bash_call "python3 put.py"
+    denied; says "${TRANSCRIPT_REASON}"
+}
