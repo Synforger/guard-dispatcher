@@ -133,6 +133,34 @@ client_with_origin() {
     [ "${wrong}" -eq 0 ]
 }
 
+# The folder of `find -execdir` and of `cd {}` is a found one, and `xargs` without `-I` adds what it reads.
+@test "area-guard: a push under find -execdir, cd {} or an xargs that adds the address is held" {
+    client_with_origin
+    local call wrong=0
+    for call in "find . | xargs git push" "find . | xargs -n1 git push" "find . | xargs git push --repo=origin" \
+                "find . | xargs env git push" "find . | xargs -0 -n 1 timeout 9 git push" \
+                "git remote | xargs -I% git push %"; do
+        bash_in "${CASE_REPO}" "${call}"; denied "address only known as it runs" || { echo "${call}: ${output}"; wrong=1; }
+    done
+    for call in "find . -name .git -execdir git push \;" "find . -okdir git push origin \;" \
+                "find . -execdir git commit -m x \;" "find . -execdir sh -c 'git push' \;" \
+                "find . -exec sh -c 'cd {} && git push' \;" "find . -exec sh -c 'cd {}/.. && git push' \;" \
+                "find . -exec sh -c 'cd {} && cd sub && git push' \;" \
+                "find . -exec sh -c 'cd {} && bash -c \"git push\"' \;" "find . -exec sh -c '(cd {} && git push)' \;" \
+                "find . | xargs -I{} sh -c 'cd {} && git push'" "find . | xargs -I% git -C % push" \
+                "find . | xargs -I % sh -c 'cd % && git push'"; do
+        bash_in "${CASE_REPO}" "${call}"; denied "from a folder only known as it runs" || { echo "${call}: ${output}"; wrong=1; }
+    done
+    for call in "find . -execdir git status \;" "find . -execdir git -C ${CASE_REPO} push \;" \
+                "find . -exec git push origin \;" "find . | xargs git log --oneline" "find . | xargs git add" \
+                "find . | xargs git push origin" "find . | xargs sh -c 'git push'" \
+                "find . -exec sh -c 'cd {} && git status' \;" "find . -exec sh -c '(cd {} && git status); git push' \;" \
+                "find . -exec sh -c 'cd {} && cd ${CASE_REPO} && git push' \;"; do
+        bash_in "${CASE_REPO}" "${call}"; passed || { echo "refused: ${call}: ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
 @test "area-guard: a push to an address the line writes out is judged as before" {
     client_with_origin
     local call

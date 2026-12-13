@@ -29,6 +29,7 @@ values = ["-name"]
 options_with_value = ["-u"]       # options that take the next word as their value
 words_before = 1                  # words after the options that are the program's own (`timeout 10 cmd`)
 option = ["-exec"]                # the options that run the words after them (`find`), up to `ends`
+in_found_folder = ["-execdir"]    # those of `option` that run them in the folder of what is found
 ends = [";", "+"]                 # the words that end what an option runs
 replace_options = ["-I"]          # options that name the string replaced by what is read (`xargs`)
 placeholder = "\\{\\}"             # `option`: the pattern of a word that stands for what was found,
