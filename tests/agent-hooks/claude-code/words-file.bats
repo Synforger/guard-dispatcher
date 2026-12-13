@@ -219,3 +219,49 @@ denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "d
     read_table "${H}/org/clients/acme/work" .client.txt.12345
     passed
 }
+
+@test "words file: a table spelled in another case lies in its area too" {
+    export_words
+    call "${H}/agent" Read "$(jq -n --arg f "${H}/.cache/Word-Tables/client.txt" '{file_path: $f}')"
+    denied
+    call "${H}/agent" Grep "$(jq -n --arg p "${H}/.cache/WORD-TABLES" '{pattern: "x", path: $p}')"
+    denied
+}
+
+@test "words file: a refusal places its session as the entry guard does, through a linked area folder and a work folder in another case" {
+    local content
+    ln -s "${H}/org/clients/acme" "${H}/acme-link"
+    printf 'company ~/org\nclient ~/acme-link\nhub ~/org/hub\n' > "${GUARD_CONFIG_DIR}/areas.txt"
+    content="$(jq -n --arg f "${H}/org/clients/acme/work/note.txt" '{file_path: $f, content: "nickname-zz\n"}')"
+    call "${H}/org/clients/acme/work" Write "${content}"
+    denied
+    [[ "${output}" == *"read ${TABLES}/client.txt"* ]]
+    call "${H}/ORG/clients/acme/work" Write "${content}"
+    denied
+    [[ "${output}" == *"read ${TABLES}/client.txt"* ]]
+}
+
+@test "words file: a tier's boundary.txt written, or one taken away, writes the tables again" {
+    export AGENT_PLATFORM_ROOT="${H}/platform"
+    local tier="${H}/platform/agents/helper/tiers/shop"
+    local tables="${H}/platform/state/guard/word-tables"
+    mkdir -p "${tier}" "${H}/platform/config/guard/boundaries"
+    printf 'shop\n' > "${tier}/boundary.txt"
+    export_words
+    [ -s "${tables}/shop.txt" ]
+    touch -t 203001010000 "${tables}"/*.txt
+    touch -t 203101010000 "${tier}/boundary.txt"
+    run python3 "${GUARD_ROOT}/_common/words_file.py"
+    [ "${status}" -eq 0 ]
+    [ -z "$(find "${tables}/_none.txt" -newermt '2029-01-01')" ] || { echo "not written again after an edit"; return 1; }
+    # Taken away: the list of the tiers' files is written anew, and that is what tells of it.
+    rm "${tier}/boundary.txt"
+    # Folders changed a moment ago are walked again at the next call: set back, so the list is written once.
+    find "${H}/platform/agents" -type d -exec touch -t 202001010000 {} +
+    export_words
+    touch -t 203001010000 "${tables}"/*.txt
+    touch -t 203101010000 "${H}/platform/state/guard/marks/tiers/boundary-files.json"
+    run python3 "${GUARD_ROOT}/_common/words_file.py"
+    [ "${status}" -eq 0 ]
+    [ -z "$(find "${tables}/_none.txt" -newermt '2029-01-01')" ] || { echo "not written again after a removal"; return 1; }
+}

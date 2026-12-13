@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 import guard_places
-from path_forms import resolved
+from path_forms import line_holds, resolved
 
 #: The table of a session that works in no area.
 NONE = "_none"
@@ -25,6 +25,8 @@ UNPLACED = ("_exempt", "_outside")
 #: The variable that names the folder a session works in (area-guard.py's WORK_FOLDER).
 WORK_FOLDER = "GUARD_WORK_FOLDER"
 AGENT_HOOKS = Path(__file__).resolve().parents[1] / "agent-hooks/claude-code"
+#: Where tier_files.py lies, which knows the tiers' boundary.txt files.
+CORPUS_PARTS = Path(__file__).resolve().parents[1] / "scanners/corpus/_internal"
 #: What writes the tables.
 EXPORT = AGENT_HOOKS / "area-guard.py"
 #: The seconds the tables are given to be written again: a refusal waits on it once.
@@ -42,10 +44,10 @@ def area_of_work(folder: Path | None, areas: dict[str, list[Path]]) -> str | Non
     when no area holds it, it lies in a folder kept out of every area, or no folder is given."""
     if folder is None:
         return None
-    roots = sorted(((name, root) for name, held in areas.items() for root in held),
+    roots = sorted(((name, resolved(root)) for name, held in areas.items() for root in held),
                    key=lambda pair: len(str(pair[1])), reverse=True)
     for name, root in roots:
-        if folder == root or root in folder.parents:
+        if line_holds(name, root, folder):
             return None if name in UNPLACED else name
     return None
 
@@ -56,10 +58,23 @@ def work_folder() -> Path | None:
     return resolved(os.path.expanduser(os.path.expandvars(value))) if value else None
 
 
+def tier_sources() -> list[Path]:
+    """The tiers' boundary.txt files, which stand for lines of areas.txt, and the kept list of them,
+    written anew when one is made or taken away."""
+    if str(CORPUS_PARTS) not in sys.path:
+        sys.path.insert(0, str(CORPUS_PARTS))
+    import tier_files   # loaded where it is used: the entry guard imports this file for every call
+    try:
+        found = tier_files.files()
+    except OSError:     # folders of tiers that cannot be listed: the entry guard refuses for that itself
+        return []
+    return [*found, tier_files.record_file()]
+
+
 def sources() -> list[Path]:
     """What the tables are built from: the word lists, areas.txt and destinations.txt, the settings
-    each area keeps, the folders that hold them (a file added or removed there), and the file that
-    lays a table out."""
+    each area keeps, the folders that hold them (a file added or removed there), the tiers'
+    boundary.txt files, and the file that lays a table out."""
     areas_txt = guard_places.setting("areas.txt")
     destinations = guard_places.setting("destinations.txt")
     kept = guard_places.setting("areas")
@@ -71,7 +86,7 @@ def sources() -> list[Path]:
     if kept.is_dir():
         for folder in sorted(kept.iterdir()):
             found += [folder, folder / "areas.txt", folder / "destinations.txt"]
-    return found
+    return found + tier_sources()
 
 
 def is_stale(table: Path) -> bool:

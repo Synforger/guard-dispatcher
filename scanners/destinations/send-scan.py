@@ -212,9 +212,8 @@ def area_names() -> set[str]:
 
 def words_hint() -> str:
     """The line a word-list refusal shows under its hits: the word table to read (words_file.hint)."""
-    areas = guard_places.setting("areas.txt")
     try:
-        named = corpus_module().load_areas(areas) if areas.is_file() else {}
+        named = corpus_module().load_areas(guard_places.setting("areas.txt"))
     except Exception:  # noqa: BLE001 — areas that cannot be read place no session; the line names the folder
         named = None
     return words_file.hint(named)

@@ -553,9 +553,10 @@ def load_carries() -> dict[str, list[str]]:
 
 def area_of(path: Path, areas) -> str | None:
     """The innermost area holding path, or None. A file among WORD_TABLES lies in the area its name
-    begins with (`<area>.txt`, and `.<area>.txt.<pid>` while it is written), wherever the folder is,
-    and `_none.txt` in none: the table of an area that is gone names no area a session may read."""
-    if path.parent == WORD_TABLES:
+    begins with (`<area>.txt`, and `.<area>.txt.<pid>` while it is written), wherever the folder is
+    and in whatever case it is spelled (`holds`), and `_none.txt` in none: the table of an area that is
+    gone names no area a session may read."""
+    if len(path.parts) == len(WORD_TABLES.parts) + 1 and holds(WORD_TABLES, path):
         if path.name == f"{words_file.NONE}.txt":
             return None
         return path.name.lstrip(".").partition(".txt")[0] or path.name
@@ -3443,7 +3444,7 @@ def roots_under(folders: list[tuple[Path, list[str]]], areas) -> list[Path]:
     leaves out (an area the folder itself is inside is named by the folder already), and the word
     table of each area when the folder holds WORD_TABLES (area_of places each file there in its area)."""
     tables = []
-    if WORD_TABLES.is_dir() and any(folder in WORD_TABLES.parents or folder == WORD_TABLES for folder, _ in folders):
+    if WORD_TABLES.is_dir() and any(holds(folder, WORD_TABLES) for folder, _ in folders):
         tables = [table for table in WORD_TABLES.iterdir() if table.name != f"{words_file.NONE}.txt"]
     found = []
     for folder, excluded in folders:
@@ -5350,7 +5351,7 @@ class WordSettings(NamedTuple):
     """What the tables of which words may go where are built from, read once for every table a call writes."""
 
     named: dict[str, list[Path]]                # areas.txt's areas by name, as corpus-scan.py reads them
-    machine: list[tuple[str, str, bool]]        # the machine's own destination lines
+    machine: list[tuple[str, str, bool, tuple[str, ...]]]  # the machine's own destination lines
     lists: dict[str, list[str]]                 # each word list's patterns: master's and each area's
     enclosing: dict[str, set[str]]              # area -> the areas whose folders hold its folders
 
@@ -5431,7 +5432,7 @@ def save_table(path: Path, text: str) -> Path:
 def words_hint() -> str:
     """The line a word-list refusal ends with (words_file.hint), for the area the session works in."""
     try:
-        named = corpus_module().load_areas(AREAS) if AREAS.is_file() else {}
+        named = corpus_module().load_areas(AREAS)
     except Exception:  # noqa: BLE001 — areas that cannot be read place no session; the line names the folder
         named = None
     return words_file.hint(named)
