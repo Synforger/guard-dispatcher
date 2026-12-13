@@ -12,16 +12,16 @@
 #
 # Slow tests: the suite prints its ten slowest tests at the end (tests/setup_suite.bash). In Actions
 # (run 46166091177, the whole suite 322 s on 4 cores) every slow one is a table of forms, each form a call of the hook:
-#   6.0 s  area-guard.bats    an area path that stands by itself in code, or in what a command is fed, still marks
-#   6.0 s  outgoing.bats      a send in arithmetic, a default, a function, a coprocess, a trap or a local ssh command
-#   5.6 s  area-guard.bats    find, tar, unzip, -t and rsync on the transcripts' and the settings' folders
-#   5.5 s  force-push.bats    a push that forces nothing goes as before
-#   5.2 s  area-guard.bats    a path Python code only reads or turns into text is not a place it writes
-#   5.1 s  ticket-places.bats peers.py is asked about the calling session only where it prints what that session read
-#   4.9 s  outgoing.bats      a send inside a loop, a substitution, after a keyword or behind a program that runs it
-#   4.8 s  area-guard.bats    inline code naming a relative path writes it where the command runs
-#   4.7 s  script-files.bats  a script that writes where its argument says, naming the settings or a transcript
-#   4.6 s  scanners.bats      a weekly-audit finding is reported until it is accepted
+#   6.0 s  area-guard.bats             an area path that stands by itself in code, or in what a command is fed, still marks
+#   6.0 s  outgoing-commands.bats      a send in arithmetic, a default, a function, a coprocess, a trap or a local ssh command
+#   5.6 s  area-guard-switch-off.bats  find, tar, unzip, -t and rsync on the transcripts' and the settings' folders
+#   5.5 s  force-push.bats             a push that forces nothing goes as before
+#   5.2 s  area-guard-writes.bats      a path Python code only reads or turns into text is not a place it writes
+#   5.1 s  ticket-places.bats          peers.py is asked about the calling session only where it prints what that session read
+#   4.9 s  outgoing-commands.bats      a send inside a loop, a substitution, after a keyword or behind a program that runs it
+#   4.8 s  area-guard-writes.bats      inline code naming a relative path writes it where the command runs
+#   4.7 s  script-files.bats           a script that writes where its argument says, naming the settings or a transcript
+#   4.6 s  scanners.bats               a weekly-audit finding is reported until it is accepted
 # Each form is a way round the guard someone found; they are kept whole, not cut to save the time.
 
 # --- shared readers ---
@@ -30,7 +30,9 @@ _common/shell_commands.py                   | tests/_common/shell_commands.bats 
 _common/shell_tree.py                       | tests/_common/shell_tree.bats                               | A command line is read into the steps of its syntax tree as bash runs it, and a line with no tree is refused saying why: no shfmt, no answer in time, or not bash.
 
 # --- the agent's entry guard ---
-agent-hooks/claude-code/area-guard.py       | tests/agent-hooks/claude-code/area-guard.bats               | A session that read inside an area writes, commits, pushes and sends only where that area may go, and no session switches the guards off or around.
+agent-hooks/claude-code/area-guard.py       | tests/agent-hooks/claude-code/area-guard.bats               | A session that read inside an area writes, commits, pushes and sends only where that area may go.
+agent-hooks/claude-code/area-guard.py       | tests/agent-hooks/claude-code/area-guard-switch-off.bats    | No session switches the guards off or around, and what the guard judges from is the operator's to write.
+agent-hooks/claude-code/area-guard.py       | tests/agent-hooks/claude-code/area-guard-writes.bats        | What a command or a script writes is judged by where it writes, and text written into an area is held to that area's word list.
 scanners/corpus/_internal/tier_lines.py     | tests/agent-hooks/claude-code/tier-boundary.bats           | A boundary declared in a tier's boundary.txt is judged as one written in the guard's settings, moves with the tier, and is written only with the grant for those settings, never by a session working there.
 agent-hooks/claude-code/area-guard.py       | tests/agent-hooks/claude-code/guard-places-by-link.bats     | The guard's own places (its marks, its switch, its installed hooks) are held by where a path leads as well as by how it is spelled: a link to them, or a name relative to where the command stands, does not reach them unseen.
 agent-hooks/claude-code/fail_closed.py      | tests/agent-hooks/claude-code/fail-closed.bats              | A guard that cannot judge a call (it raises, runs out of time, is half written or gone, or cannot read areas.txt) refuses it unless the call only reads, and areas.txt can still be mended.
@@ -54,8 +56,11 @@ agent-hooks/claude-code/area-guard.py       | tests/agent-hooks/claude-code/mark
 agent-hooks/claude-code/monitor_calls.py    | tests/agent-hooks/claude-code/monitor-calls.bats            | A watch the Monitor tool starts is judged as the command it runs, or the socket it listens to.
 agent-hooks/claude-code/order.py            | tests/agent-hooks/claude-code/openings.bats                 | The openings of relayed messages may sit in openings.txt and the files it includes, and only take words out of what counts as the operator's.
 agent-hooks/claude-code/orders_edit.py      | tests/agent-hooks/claude-code/orders-edit.bats              | orders.txt is the operator's, but for a call from a session that read inside no area which only adds openings of relayed messages.
-agent-hooks/claude-code/outgoing.py         | tests/agent-hooks/claude-code/outgoing.bats                 | What a tool or a network command sends out is judged like a push: its payload against the areas its destination lies outside of.
-agent-hooks/claude-code/peers.py            | tests/agent-hooks/claude-code/peers.bats                    | A message to another session is judged by where that session has read; a local endpoint or a tmux session is reached only through a line that names it.
+agent-hooks/claude-code/outgoing.py         | tests/agent-hooks/claude-code/outgoing.bats                 | What a tool sends to a service or the web is judged like a push: its payload against the areas its destination lies outside of.
+agent-hooks/claude-code/outgoing.py         | tests/agent-hooks/claude-code/outgoing-commands.bats        | A network command is judged by the files it names, from the folder it may run in, here and on other machines.
+agent-hooks/claude-code/outgoing.py         | tests/agent-hooks/claude-code/outgoing-order.bats           | A destination held to an order takes a send only as the operator ordered it, a browser tab is judged by the page it shows, and a scan that runs out of time says so.
+agent-hooks/claude-code/peers.py            | tests/agent-hooks/claude-code/peers.bats                    | A message to another session is judged by where that session has read.
+agent-hooks/claude-code/peers.py            | tests/agent-hooks/claude-code/peers-local.bats              | A local endpoint or a tmux session is reached only through a line that names it, and a ticket's place is judged by where the session has read.
 agent-hooks/claude-code/area-guard.py       | tests/agent-hooks/claude-code/reach.bats                    | `area-guard.py reach` prints the areas a session of a work folder may read inside, one per line, and `may-read` refuses each path that lies in an area outside them.
 agent-hooks/claude-code/calls/call_reading.py | tests/agent-hooks/claude-code/script-files.bats             | A file of code a command hands to a program is read as that code written into the command, by every reader.
 agent-hooks/claude-code/code_writes/python.py | tests/agent-hooks/claude-code/python-reader.bats | A file of Python is read for what it writes through names, sums and words however long or deep they run, and the ordinary shapes of code write nothing.
@@ -74,7 +79,8 @@ agent-hooks/claude-code/narrowed_after.py | tests/agent-hooks/claude-code/narrow
 agent-hooks/claude-code/ide_attachments.py  | tests/agent-hooks/claude-code/ide-attachments.bats          | A file a connected editor or an `@<path>` puts into a conversation marks the session as reading it does; the editor's diagnostics are judged as a read of the one file they name, and running code in the editor is refused.
 agent-hooks/claude-code/ticket_places.py    | tests/agent-hooks/claude-code/ticket-places.bats            | The client alone writes its tickets folders: an agent's writes there are refused, its reads pass. A session that has read areas no area lies around opens its ticket outside the areas, where the text and the names of every area are kept out.
 agent-hooks/claude-code/apple_events.py     | tests/agent-hooks/claude-code/apple-events.bats             | A script for osascript is judged as a send to each application it names.
-agent-hooks/claude-code/word_table.py       | tests/agent-hooks/claude-code/word-table.bats               | `area-guard.py words` prints which words may go where, naming only the areas the session may read, and a word-list refusal names it.
+agent-hooks/claude-code/word_table.py       | tests/agent-hooks/claude-code/word-table.bats               | `area-guard.py words` prints which words may go where, naming only the areas the session may read.
+_common/words_file.py                       | tests/agent-hooks/claude-code/words-file.bats               | Which words may go where is a file per area that a session opens only for an area it may read and never writes, and a word-list refusal names the one of its area, written again when older than its settings.
 agent-hooks/claude-code/programs/registry.py  | tests/agent-hooks/claude-code/programs.bats                  | The program table is one TOML file per program, read once: a file of a kind that is not one of the fifteen, with no name, or with a name another file claims is refused, and an edited file is never served stale.
 agent-hooks/claude-code/calls/line_writes.py  | tests/agent-hooks/claude-code/written-files.bats            | A file a command writes or copies and then runs, and code a shell is fed on standard input, is judged as the code that runs.
 agent-hooks/claude-code/credentials.py      | tests/agent-hooks/claude-code/credentials.bats              | An agent's call that changes a password, a key, a token or a login is refused, as the operator's own to do by hand for the machine's and the operator's own sign-in and as the guard's tab's for a service's; a call that only looks passes.
@@ -95,6 +101,8 @@ git-hooks/_internal/hook_trust.py           | tests/git-hooks/local-hooks.bats  
 # --- the scanners ---
 scanners/corpus/corpus-scan.py              | tests/scanners/corpus/_internal/sqlite-text.bats            | Text copied out of a table of an area's SQLite database does not leave the area, whatever the database file is called.
 scanners/corpus/corpus-scan.py              | tests/scanners/corpus/corpus-scan.bats                      | Text copied out of a private document does not leave the area the document lives in.
+scanners/corpus/corpus-scan.py              | tests/scanners/corpus/corpus-scan-content.bats              | What counts as copied text is told apart from what is nobody's, in code, data, PDF and markup, and a repository holds only the text it may.
+scanners/corpus/corpus-scan.py              | tests/scanners/corpus/corpus-scan-tables.bats               | The tables the scan judges with are the current ones: a walk, a build or a lock never lets a new document's or area's text pass unchecked.
 scanners/corpus/corpus-scan.py              | tests/scanners/corpus/catch-up-stat.bats                    | When Spotlight cannot answer, a private document added, removed or rewritten since the last look, or moved with its folder, is still found.
 scanners/corpus/corpus-scan.py              | tests/scanners/corpus/public-delta.bats                     | When a published repository moves, only the text it made public since is added to the table of public text and taken out of the areas' tables, nothing an area holds is let out, and text that stops being published stays public until the next full build.
 scanners/words                              | tests/scanners/words/scanners.bats                          | The word-list scan and the deep audit find a flagged word however it is written, in files, history and GitHub's metadata.
