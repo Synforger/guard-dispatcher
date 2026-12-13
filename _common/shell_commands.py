@@ -99,6 +99,12 @@ def xargs_replace() -> frozenset[str]:
 
 
 @functools.cache
+def _find_names() -> frozenset[str]:
+    """The names find goes by (`gfind`)."""
+    return frozenset(registry.row("find").names)
+
+
+@functools.cache
 def find_runs() -> frozenset[str]:
     """find's actions that run the words after them up to a `;` (or `+`), with `{}` the file found."""
     return registry.words_of("find", "runs_rest", "option")
