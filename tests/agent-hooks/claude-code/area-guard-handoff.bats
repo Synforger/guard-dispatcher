@@ -568,3 +568,21 @@ all_denied() {
         denied || { echo "passed: ${command}"; return 1; }
     done
 }
+
+# the folder a value spells before its unread part may hold a boundary below it (the home holds the areas, the platform's
+# root holds the agents' folders): a name made there may be in it, so the line is read where it stands, as written
+@test "area-guard: a name made under a folder that holds an area, a guarded place or the agents' folder below it is read where the line stands" {
+    area_words
+    mkdir -p "${H}/platform/agents/one"
+    local command
+    for command in "D=~/\${X}; echo handlename > \"\$D/f\"" \
+                   "D=${H}/\${X}/f; echo handlename > \"\$D\"" \
+                   "D=${H}/org/clients/\${n}; echo handlename > \"\$D\"" \
+                   "D=${H}/org/\${n}; echo handlename > \"\$D\""; do
+        bash_in "${COMPANY_REPO}" "${command}"
+        denied || { echo "passed: ${command}"; return 1; }
+    done
+    export AGENT_PLATFORM_ROOT="${H}/platform"
+    bash_in "${COMPANY_REPO}" "D=${H}/platform/\${X}/f; echo handlename > \"\$D\""
+    denied
+}
