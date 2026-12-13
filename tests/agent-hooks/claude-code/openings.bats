@@ -7,6 +7,7 @@
 bats_require_minimum_version 1.5.0
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 ORDER_DIR="${GUARD_ROOT}/agent-hooks/claude-code"
 HOOK="${ORDER_DIR}/area-guard.py"
@@ -95,7 +96,7 @@ shells() {
     done
 }
 hook_passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-hook_denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
+hook_denied() { denied "$@"; }
 
 kept_openings() {
     printf '*\n' > "${GUARD_CONFIG_DIR}/agent-writes.txt"

@@ -10,6 +10,7 @@
 # `rclone backend query` from files the test writes, and logs what it was asked.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 SCAN="${GUARD_ROOT}/scanners/corpus/corpus-scan.py"
@@ -105,7 +106,6 @@ age_tables() {
 marks() { jq -r '.areas | join(",")' "${AREA_GUARD_STATE}/${1:-s1}.json" 2>/dev/null; }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 
 @test "service reads: a mail search reads inside the hub: refused before it runs elsewhere, marked in the hub" {
     as "${CLIENT}"

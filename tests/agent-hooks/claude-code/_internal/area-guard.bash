@@ -8,6 +8,8 @@
 # repository, and the operator's own notes (_exempt). Every call feeds the hook
 # the JSON Claude Code sends before a tool runs.
 
+load _internal/verdicts
+
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 
 setup() {
@@ -62,7 +64,6 @@ agent() {
 bash_in() { agent Bash command "$2" "$1" "${3:-s1}"; }
 write_to() { agent Write file_path "$1" "${H}" "${2:-s1}"; }
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 
 read_case() {
     agent Read file_path "${CASE}/received/memo.md" "${H}" "${1:-s1}"

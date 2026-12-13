@@ -7,6 +7,7 @@
 # guard's settings and in the tiers, and one table of calls is judged under each.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 SCAN="${GUARD_ROOT}/scanners/corpus/corpus-scan.py"
@@ -77,7 +78,6 @@ edits() { call "$1" Edit "$(jq -n --arg p "$2" --arg o "$3" --arg n "$4" '{file_
 runs() { call "$1" Bash "$(jq -n --arg c "$2" '{command: $c}')"; }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 
 verdict() {
     if passed; then echo pass; elif denied; then echo deny; else echo "no verdict (${status}): ${output}"; fi

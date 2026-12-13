@@ -763,6 +763,60 @@ held_as() {
     held_as passed "find ${H}/plain -exec cat {} +"
 }
 
+# `diff <(cd A && find .) <(cd B && find .)` lists under A and B. The command stands in a folder that
+# holds an area; only what bash itself keeps under A and B is let through.
+two_listings() {
+    mkdir -p "${H}/data/held" "${H}/data/plain/base" "${H}/data/plain/head"
+    printf 'held ~/data/held\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+}
+
+@test "area-guard: listings after a cd that diff, comm or cmp only compare are read under that folder" {
+    two_listings
+    local p="${H}/data/plain" c wrong=0
+    ln -s "${H}/data" "${p}/to-data"
+    local a="<(cd \$D/base && find . -type f)" b="<(cd \$D/head && find . -type f)"
+    for c in "D=${p}; diff ${a} ${b}" \
+             "D=${p}; diff <(cd \$D/base && find . -type f | sort) <(cd \"\$D/head\" && find . -type f | sort) | head -20" \
+             "D=${p}; comm -23 <(cd \$D/base && find . | sort) <(cd \$D/head && find . | sort | uniq -c)" \
+             "D=${p}; mkdir -p \$D/new && diff <( cd \$D/new && find . ) ${b} > \$D/out.diff && echo same" \
+             "diff <(cd ${p}/base && find . 2>/dev/null) /dev/null; echo done" \
+             "cmp <(cd ${p}/base && find . \\( -name x -o -name y \\) -print) <(cd ${p}/head && find . | grep -v z)"; do
+        bash_in "${H}/data" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; wrong=1; }
+    done
+    for c in "diff <(cd ${H}/data && find . -type f) <(cd ${p}/head && find . -type f)" \
+             "D=${H}/data; diff <(cd \$D && find .) /dev/null" \
+             "diff <(cd ${p}/base && find . ${H}/data) /dev/null" "diff <(cd ${p}/to-data && find .) /dev/null"; do
+        bash_in "${H}/data" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+@test "area-guard: a substitution that may walk, or be opened from, the folder of the command is read as before" {
+    two_listings
+    local p="${H}/data/plain" c wrong=0
+    local under="<(cd ${H}/data/plain/base && find . -type f)"
+    for c in "diff <(cd ${p}/none; find .) /dev/null" "diff <(cd ${p}/none || find .) /dev/null" \
+             "diff <(cd ${p}/base; find .) /dev/null" "diff ${under} <(cd ${p}/none; find .)" \
+             "diff <(cd ${p}/base && find . && find .) /dev/null" "diff <(cd ${p}/base/.. && find .) /dev/null" \
+             "diff <(cd ${p}/base && find ..) /dev/null" "diff <(cd \$UNSET_FOLDER && find .) /dev/null" \
+             "diff <(cd ${p}/ba* && find .) /dev/null" "diff <(cd \$(pwd) && find .) /dev/null" \
+             "diff <(cd ${p}/base && find . -exec echo {} +) /dev/null" "diff ${under} <(find .)" \
+             "diff ${under} /dev/null; find ." "cat ${under}" "diff ${under} <(cat x)" \
+             "while read f; do echo \$f; done < ${under}" "diff ${under} /dev/null | xargs cat" \
+             "comm ${under} /dev/null | xargs cat" "comm ${under} /dev/null > names.txt" \
+             "x=\$(comm ${under} /dev/null); cat \$x" "comm ${under} /dev/null | sort -o names.txt" \
+             "for i in 1; do comm ${under} /dev/null; done | xargs cat" "( diff ${under} /dev/null ) | xargs cat" \
+             "{ diff ${under} /dev/null; } | xargs cat" "exec > names.txt; comm ${under} /dev/null" \
+             "echo 'diff ${under}' ; find ."; do
+        bash_in "${H}/data" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
 # find holds -path against the path it spells, letter for letter: a pattern it never matches, or a
 # prune it never reaches, keeps nothing out of the listing.
 @test "area-guard: a prune find would not make keeps nothing out of a listing" {
