@@ -56,6 +56,16 @@ unheld() { bash_in "${PERSONAL}" "$1" "${2:-s1}"; passed || { echo "refused: $1:
     done
 }
 
+# The copy runs after the line as written, with the values it gave: the folder `mktemp` made is still the new one.
+@test "substitution: a commit in a folder mktemp makes passes with a substitution among other words" {
+    local made='T="$(mktemp -d)"; R="${T}/r"; git init -q "${R}"; git -C "${R}" commit -q --allow-empty -m a'
+    unheld "${made}; echo \$(date) done"
+    unheld "echo \$(date) done; ${made}"
+    unheld 'T=$(mktemp -d); git init -q "${T}"; ls $(pwd) x; git -C "${T}" commit -q --allow-empty -m a'
+    held 'T="$(mktemp -d)"; T="$(cat list)"; echo $(date) x; git -C "${T}" commit -m a'
+    held 'git -C "$(cat list)" commit -m a; echo $(date) x'
+}
+
 @test "substitution: the line as written stands at the head of what is read, so no reading of it is lost" {
     run python3 - "${GUARD_ROOT}" <<'PY'
 import sys

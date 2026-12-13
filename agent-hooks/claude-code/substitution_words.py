@@ -18,17 +18,23 @@ from shell_commands import _backticks, _closing, _double
 SPLITS = re.compile(r"[\s;&|()<>]")
 #: The command goes on past this place: what stands next, blanks aside, ends no command.
 GOES_ON = re.compile(r"[ \t]*[^ \t;&|)]")
+#: An assignment of what `mktemp` makes, as the copy spells its value.
+MADE = re.compile(r"""(?<![\w$])[A-Za-z_]\w*=(?:"\$\(\s*mktemp\b[^"]*\)"|'(?:\$\(|`)\s*mktemp\b[^']*'"""
+                  r"""|\$\(\s*mktemp\b[^()]*\)|`\s*mktemp\b[^`]*`)""")
 
 
 def with_substitutions_held(line: str) -> str:
     """`line`, comments out and line breaks written as `;` (shell_lines.with_line_breaks), or, where a
     command goes on past an unquoted substitution, `line ; ( line with each such substitution quoted )`.
-    As it is where its quotes and brackets cannot be followed."""
+    As it is where its quotes and brackets cannot be followed.
+
+    The copy sets no name from `mktemp`: it has the value the line as written gave, and a second `mktemp` to a
+    name that holds one is read as a folder not told."""
     try:
         held = _held(line)
     except ValueError:
         return line
-    return line if held is None else f"{line} ; ( {held} )"
+    return line if held is None else f"{line} ; ( {MADE.sub(':', held)} )"
 
 
 def _held(line: str) -> str | None:
