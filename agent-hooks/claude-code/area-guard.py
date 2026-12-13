@@ -4542,7 +4542,7 @@ def area_whole_edit_refusal(tool: str, args: dict, cwd: str, areas) -> str | Non
     if not (lists := area_word_lists([target], areas)):
         return None
     import area_edits   # loaded where it is used: it starts a scan, which most calls never do
-    return (why := area_edits.refusal(tool, args, target, lists)) and f"{why}\n  {WORDS_HINT}"
+    return (why := area_edits.refusal(tool, args, target, lists)) and f"{why}\n  {words_hint()}"
 
 
 def unread_interpreter(words: list[str], here: str, handed_on: bool) -> bool:

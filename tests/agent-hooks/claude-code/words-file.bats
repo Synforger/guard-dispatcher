@@ -225,8 +225,12 @@ denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "d
     local other="${H}/.cache/Word-Tables/client.txt"
     call "${H}/agent" Read "$(jq -n --arg f "${other}" '{file_path: $f}')"
     denied
-    call "${H}/agent" Grep "$(jq -n --arg p "${H}/.cache/WORD-TABLES" '{pattern: "x", path: $p}')"
-    denied
+    # The folder in another case is the tables' only where the file system tells no case apart; where it
+    # does, that folder is not there and a search of it reads nothing.
+    if [ -d "${H}/.cache/WORD-TABLES" ]; then
+        call "${H}/agent" Grep "$(jq -n --arg p "${H}/.cache/WORD-TABLES" '{pattern: "x", path: $p}')"
+        denied
+    fi
     # A file system that tells no case apart writes the table itself by that spelling.
     call "${H}/org/clients/acme/work" Write "$(jq -n --arg f "${other}" '{file_path: $f, content: "x"}')"
     denied; kept_like_marks
