@@ -105,6 +105,7 @@ leaves out the paths it is answered with:
 
 from __future__ import annotations
 
+import collections
 import fnmatch
 import functools
 import glob
@@ -130,6 +131,7 @@ import agent_tooling  # noqa: E402
 import area_marks  # noqa: E402
 import area_roles  # noqa: E402
 import calls  # noqa: E402
+import cdpath  # noqa: E402
 import children  # noqa: E402
 import closed_files  # noqa: E402
 import clone_git  # noqa: E402
@@ -1939,13 +1941,21 @@ class Standing:
     The writes (named), the sends (sends_of) and the recursive reads (recursive_reads) all follow it,
     so a relative name is judged from the same folder by all three. A reader that writes out no variable
     of its own gives the command line or script it steps through (`line`), and a `cd` to a variable goes
-    where the value that line surely holds there says (with_values_held)."""
+    where the value that line surely holds there says (with_values_held).
 
-    def __init__(self, cwd: str, *, line: str = "", unknown_stays: bool = True) -> None:
+    A `cd` to a bare name goes where CDPATH takes it (cdpath.moved), read from `cdpath_line` (`line` where
+    none is given). Where its value cannot be told, the folder moves as without it and `unread_name` holds
+    the name until a `cd` to a folder written out: a send from there is one from a folder not told."""
+
+    def __init__(self, cwd: str, *, line: str = "", unknown_stays: bool = True, cdpath_line: str = "") -> None:
         self.here = self.previous = str(real(cwd))
         self.dirs: list[str] = []
-        self._subshells: list[tuple[str, str, list[str], object]] = []
+        self._subshells: list[tuple[str, str, list[str], list[str | None], str | None, object]] = []
         self._line = line
+        self._cdpath_line = cdpath_line or line
+        self._moves: collections.Counter[str] = collections.Counter()    # the `cd`s to each word so far
+        self._unread_dirs: list[str | None] = []
+        self.unread_name: str | None = None
         self._unknown_stays = unknown_stays
 
     def move(self, tool: str, args: list[str]) -> bool:
@@ -1961,18 +1971,29 @@ class Standing:
                 return True
             if tool == "pushd":
                 self.dirs.append(self.here)
-            new = self.previous if target == "-" else str(real(target or str(Path.home()), self.here))
+                self._unread_dirs.append(self.unread_name)
+            searched = None
+            if target is not None and target != "-":
+                searched = cdpath.moved(target, self.here, self._cdpath_line, self._moves[target])
+                self._moves[target] += 1
+            if searched == cdpath.UNREAD:
+                self.unread_name, searched = target, None
+            elif searched or target is None or target.startswith(("/", "~")):
+                self.unread_name = None
+            new = self.previous if target == "-" else str(real(searched or target or str(Path.home()), self.here))
             self.previous, self.here = self.here, new
             return True
         if tool == "popd":
             if self.dirs:
                 self.previous, self.here = self.here, self.dirs.pop()
+                self.unread_name = self._unread_dirs.pop()
             return True
         return False
 
     def open(self, carried: object = None) -> None:
         """A subshell opens: remember the place, and whatever else the reader keeps per subshell."""
-        self._subshells.append((self.here, self.previous, list(self.dirs), carried))
+        self._subshells.append((self.here, self.previous, list(self.dirs), list(self._unread_dirs),
+                                self.unread_name, carried))
 
     def inside(self) -> bool:
         """Whether a subshell is open."""
@@ -1982,7 +2003,7 @@ class Standing:
         """A subshell closes: the place it opened at comes back, with what was carried (= None when none is open)."""
         if not self._subshells:
             return None
-        self.here, self.previous, self.dirs, carried = self._subshells.pop()
+        self.here, self.previous, self.dirs, self._unread_dirs, self.unread_name, carried = self._subshells.pop()
         return carried
 
 
@@ -4397,7 +4418,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             skipping += skips
             forcing += forces
             git_calls += calls_of_git
-    standing = Standing(cwd, unknown_stays=False)
+    standing = Standing(cwd, unknown_stays=False, cdpath_line=command)
     # What the command that runs this code gave its variables (`X=/a bash s.sh`), unless the code may change it.
     # A shell that reads a file of code first (BASH_ENV, ENV) may change any of them before the script runs.
     starts_elsewhere = any(name in STARTUP_FILES for name, _ in given) or any(os.environ.get(n) for n in STARTUP_FILES)
@@ -4505,7 +4526,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         if chdir is not None:
             # `env -C DIR cmd` runs cmd in DIR and leaves the line where it stood: `( cd DIR; cmd )`.
             standing.open(lost)
-            run(["cd", chdir])
+            # `env -C` is no `cd` of the shell: a bare name is spelled so that CDPATH has no say.
+            run(["cd", chdir if chdir.startswith(("/", "~", "$")) else os.path.join(".", chdir)])
             outside, moved = moved, under
             run(argv)
             moved = outside
@@ -4546,8 +4568,9 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                 new.add_outside(reason)
             if lost and (sends or calls_of_git):
                 new.add_outside(f"git in a folder only known as it runs ({lost})")
-            found.extend([] if lost else sends)
-            unread.extend([lost] * len(sends) if lost else [])
+            stood = lost or standing.unread_name        # the word that leaves where the sends go from untold
+            found.extend([] if stood else sends)
+            unread.extend([stood] * len(sends) if stood else [])
             unread.extend(unreadable)
             skipping.extend(skips)
             forcing.extend([] if lost else forces)
@@ -4571,6 +4594,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             inner(args[args.index("-c") + 1])
         elif name == "git":
             repo, i, place = here, 0, lost
+            unread_at = standing.unread_name        # as `place`, for the sends alone
             hooks_off = None
             git_dirs: list[Path] = []
             settings: list[str] = []
@@ -4591,6 +4615,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                         moving += [flag, value]
                     elif PUSH_MOVING_KEYS.fullmatch(key) or INCLUDE_KEYS.fullmatch(key):
                         untold = f"git {flag} {key}"
+                if flag in ("-C", "--work-tree", "--git-dir") and value:
+                    unread_at = unknown(value, unread_at)
                 if flag == "-C" and value:
                     repo, place = real(value, str(repo)), unknown(value, place)
                 elif flag == "--work-tree" and value:
@@ -4625,8 +4651,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             if sub in ("commit", "push"):
                 held_as_moved(under, (repo,))
             in_fresh = any(str(repo) == f or str(repo).startswith(f + "/") for f in fresh)
-            if sub in ("commit", "push") and place:
-                unread.append(place)
+            if sub in ("commit", "push") and (place or unread_at):
+                unread.append(place or unread_at)
             elif sub == "push" and in_fresh:
                 fresh_pushes.append(repo)
             elif sub == "commit":
@@ -4649,8 +4675,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                 sends = len(rest) >= 2 and rest[0] != "search" and rest[1] not in reading
             if sends:
                 new.add_outside("a gh call that sends")
-            if sends and lost:
-                unread.append(lost)
+            if sends and (lost or standing.unread_name):
+                unread.append(lost or standing.unread_name)
             elif sends:
                 found.append((here, ["--gh-argv-inline", *args]))
 
@@ -6441,6 +6467,7 @@ def main() -> int:
     if tool == "Bash" and "command" in args:
         args = {**args, "command": syntax_checks.as_reads(args["command"])}
         HINTS.extend(refusal_hints.for_syntax_check(split_heredocs(args["command"])[0]))
+    cdpath.judging(split_heredocs(monitor_calls.as_shell(tool, args)[1].get("command", ""))[0])
     # A closed file stays closed whatever the session read, and on a machine with no areas.
     if why := closed_refusal(*monitor_calls.as_shell(tool, args), cwd):
         deny(why)
