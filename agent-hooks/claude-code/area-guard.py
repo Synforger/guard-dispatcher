@@ -5557,7 +5557,7 @@ def names_new_temporary_places(command: str, cwd: str) -> bool:
     fills such a variable another way. Where the environment's TMPDIR lies inside an area, the place
     is a path in it (fresh_folder reads TMPDIR as the call has it), so it is judged as one."""
     codes = {source.text for source, _ in ran_scripts_with_arguments(command, cwd)}
-    return not re.search(r"\bTMPDIR\b", command) and not any(refills_temporary(text) for text in [command, *codes])
+    return not any(re.search(r"\bTMPDIR\b", text) or refills_temporary(text) for text in [command, *codes])
 
 
 def holding_fresh(target: Path) -> Path:
