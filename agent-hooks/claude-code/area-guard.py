@@ -4112,18 +4112,32 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             distinct(list(new.outside)))
 
 
+#: A remote no repository has: given a URL on the call, git shows what a push of that word would send to.
+PROBE_REMOTE = "guard-push-probe"
+
+
 def push_url(repo: Path, named: str | None) -> str:
-    """Where `git push` sends: a named remote's push URL, else the upstream, else origin."""
-    if named and (":" in named or "/" in named):
-        return named
+    """Where `git push` sends, chosen as git chooses: the repository its words name, else the branch's pushRemote,
+    remote.pushDefault, the branch's remote, the only remote, then origin. A remote gives its push URL; any other word
+    is a URL or a path, rewritten as `url.*.insteadOf` and `pushInsteadOf` say. Empty for a word that is no remote, no
+    URL and no folder, and that nothing rewrites."""
     import subprocess
 
     def git(*args: str) -> str:
         return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True).stdout.strip()
+    remotes = git("remote").splitlines()
     branch = "" if named else git("branch", "--show-current")
     name = named or git("config", f"branch.{branch}.pushRemote") or git("config", "remote.pushDefault") \
-        or git("config", f"branch.{branch}.remote") or "origin"
-    return git("remote", "get-url", "--push", name)
+        or git("config", f"branch.{branch}.remote") or (remotes[0] if len(remotes) == 1 else "origin")
+    if name in remotes:
+        return git("remote", "get-url", "--push", name)
+    shown = git("-c", f"remote.{PROBE_REMOTE}.url={name}", "remote", "-v").splitlines()
+    url = next((line.partition("\t")[2].removesuffix(" (push)") for line in shown
+                if line.startswith(f"{PROBE_REMOTE}\t") and line.endswith(" (push)")), name)
+    if url != name or ":" in name or "/" in name:
+        return url
+    top = repo_root(repo) or repo
+    return name if any((top / f"{name}{end}").exists() for end in ("", ".git")) else ""
 
 
 def destination(target: Path, dest_args: list[str]) -> tuple[Path | None, str | None]:
