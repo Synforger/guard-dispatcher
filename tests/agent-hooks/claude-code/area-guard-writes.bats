@@ -648,7 +648,13 @@ held_as() {
     held_as passed "find ${l} -type f -exec cat {} +" "find ${l} ! -type l -exec cat {} +" \
         "find ${l} -name '*.py' -exec cat {} +" "find ${l} -maxdepth 1 -exec cat {} +" "find ${l} -exec ls -l {} +" \
         "find ${l} -exec echo {} +" "find ${l} -exec stat {} +" "find ${l} -exec tar -cf ${PERSONAL}/a.tar {} +" \
-        "find ${l} | xargs ls -l" "find ${w} -exec cat {} +" "find ${H}/plain -exec cat {} +"
+        "find ${l} | xargs ls -l" "find ${w} -exec cat {} +" "find ${H}/plain -exec cat {} +" \
+        "find ${l} -name sub -prune -o -exec cat {} +" "find ${l} -maxdepth 0 -exec cat {} +"
+    # no option of these says to follow links: a tree deeper than is looked through is not refused
+    local deep="${H}/plain" i
+    for i in $(seq 70); do deep="${deep}/d"; done
+    mkdir -p "${deep}"
+    held_as passed "find ${H}/plain -exec cat {} +"
 }
 
 # find holds -path against the path it spells, letter for letter: a pattern it never matches, or a

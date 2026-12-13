@@ -3516,7 +3516,7 @@ def _name_patterns(term: tuple) -> list[tuple[str, bool]] | None:
 
 
 def _handed_links(readers: list[list[str]], expression: list[list[tuple]], starts: list[str],
-                  cwd: str) -> list[Path]:
+                  cwd: str, pruned: list[str]) -> list[Path]:
     """What the symlinks a find hands to `readers` lead to. Without `-L` it goes through none, but it
     passes a link's own path on, and a program that opens that path reads what the link points at."""
     opened = {_opens_through(words) for words in readers} - {None}
@@ -3532,12 +3532,18 @@ def _handed_links(readers: list[list[str]], expression: list[list[tuple]], start
         one = next(filter(None, map(_name_patterns, terms)), None)
         names = None if one is None or names is None else names + one
 
-    def takes(name: str) -> bool:
-        return names is None or any(fnmatch.fnmatchcase(name.lower() if fold else name,
-                                                        pattern.lower() if fold else pattern)
-                                    for pattern, fold in names)
+    def takes(name: str, path: str) -> bool:
+        if any(path == entry[1:] if entry.startswith(PRUNED_PATH) else fnmatch.fnmatchcase(name, entry)
+               for entry in pruned):
+            return False        # find hands on nothing it prunes, nor anything below
+        if names is None or not os.path.islink(path):
+            return True
+        return any(fnmatch.fnmatchcase(name.lower() if fold else name, pattern.lower() if fold else pattern)
+                   for pattern, fold in names)
 
     depth = next((value for kind, value in _terms(expression) if kind == "-maxdepth"), "")
+    if depth == "0":
+        return []
     levels = int(depth) - 1 if depth.isdigit() else None
     found = []
     for start in starts:
@@ -3688,7 +3694,8 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
             given = starts      # what it finds and hands on is read
             if not _follows_links(tool, words):
                 readers = program_words([rest[0], *words])[2] + ([steps[end + 1][0]] if piped else [])
-                through = _handed_links(readers, expression, starts or ["."], cwd)
+                through = _handed_links(readers, expression, starts or ["."], cwd,
+                                        _pruned(words, expression, starts, cwd))
         elif not (_one_level(words, {"-maxdepth"}) or _narrowed(expression)):
             # Names alone tell an area's where they are not picked.
             written, pruned = starts, _pruned(words, expression, starts, cwd)
@@ -3705,7 +3712,7 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
             given = starts
             if not _follows_links(tool, args[:at]):
                 reader = args[at + 1:] if at is not None else steps[index + 1][0]
-                through = _handed_links([reader], [[]], starts, cwd)
+                through = _handed_links([reader], [[]], starts, cwd, [])
         elif not operands or operands[0] in registry.words_of(tool, "walks", "all_patterns"):
             written = starts
     elif tool in registry.names_with("walks", recursive_when="copy") and _copy_recursive(tool, args):
@@ -3890,6 +3897,8 @@ def _keeps_out(folder: Path, root: Path, excluded: list[str]) -> bool:
     """Whether a walk of `folder` leaves `root` out. An excluded name is held against each name on the
     way as written for the area and as the disk holds it: find and grep tell names apart by case, so
     one that only areas.txt spells keeps nothing out."""
+    if not excluded:
+        return False
     way = []
     for part in root.parts[len(folder.parts):]:
         way.append((part, _as_held(folder, part)))

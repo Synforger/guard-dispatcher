@@ -1001,8 +1001,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   program it runs or pipes to, and one that opens that path reads what it leads
   to (`find <dir> -exec cat {} +`): counted unless the expression passes no link
   (`-type f`, a `-name` the link does not match) or the program only looks at
-  the name or keeps the link (`ls`, `rm`, `echo`, `tar`). Past 400,000 entries
-  or 64 folders deep the links are not looked through and the call is refused.
+  the name or keeps the link (`ls`, `rm`, `echo`, `tar`). A folder `find` is sure
+  to prune is left out, and the links handed on are looked for nearest first, up
+  to 50,000 entries; past that the rest is left, and nothing is refused.
   A walk that writes out names without picking by one (`find` with no name or
   path test that spells a name, `ls -R`, `tree`, `du`, `rg --files`, `rsync`
   given one folder) reads the areas below the folder too, though not the
