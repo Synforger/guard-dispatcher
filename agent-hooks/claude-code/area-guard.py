@@ -166,7 +166,7 @@ import syntax_checks  # noqa: E402
 import ticket_places  # noqa: E402
 import work_reads  # noqa: E402
 import words_file  # noqa: E402
-from shell_commands import _tokens as shell_tokens, env_split, find_runs, program_of, with_inner_first  # noqa: E402
+from shell_commands import _tokens as shell_tokens, env_split, find_runs, program_of, runner_option, with_inner_first  # noqa: E402
 from shell_lines import CONTINUES, with_line_breaks  # noqa: E402
 
 CONFIG = guard_places.settings_folder()
@@ -4455,10 +4455,10 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                     and (wrapper == "env" or not registry.words_of(wrapper, "code", "option")):
                 argv = argv[1:]        # one that hands on a line (`script -c`) is read by program_words
                 while argv and argv[0].startswith("-") and argv[0] != "-":
-                    flag, eq, value = argv[0].partition("=")
-                    valued = registry.runner_options_with_value(wrapper)
-                    if flag in valued and not eq and len(argv) > 1:
+                    flag, value = runner_option(wrapper, argv[0])
+                    if flag in registry.runner_options_with_value(wrapper) and value is None and len(argv) > 1:
                         value, argv = argv[1], argv[1:]
+                    value = value or ""
                     if wrapper == "env":
                         under = config_home.after_env_option(under, flag, value)
                     if wrapper == "env" and flag in registry.words_of("env", "runs_rest", "chdir_options") and value:

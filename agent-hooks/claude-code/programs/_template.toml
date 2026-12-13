@@ -34,12 +34,12 @@ replace_options = ["-I"]          # options that name the string replaced by wha
 chdir_options = ["-C"]            # options that run the command in another folder (`env -C`; a row of any kind may carry it: `git -C`, `make -C`)
 form = "subcommand"               # absent: the words after the options. "subcommand": the words after a subcommand of
                                   # `subcommands` (`npm exec`); "package": the program of a package (`npx`); "leading": a
-                                  # fixed number of words (`words_taken`) after an optional `verb` (`direnv exec DIR cmd`)
+                                  # fixed number of words (`words_taken`) after a `verb` (`direnv exec DIR cmd`)
 subcommands = ["exec"]            # the subcommands of `form = "subcommand"`
 runner = true                     # the subcommand runs a program of a package or a project (credentials.py reads this)
 container = true                  # the command runs inside a container (`docker exec`)
 words_taken = 1                   # `form = "leading"`: the words that stand before the command
-verb = "exec"                     # `form = "leading"`: the word before them, when there is one
+verb = "exec"                     # `form = "leading"`: the word before them
 in_this_shell = true              # what it runs, it runs in this shell (`exec`, `eval`, `source`)
 reads_text = true                 # it may turn the text it is fed into commands
 hands_input = true               # what it reads is handed on to the command (`xargs`)

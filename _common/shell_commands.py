@@ -54,6 +54,23 @@ def _runs_next() -> dict[str, tuple[frozenset[str], int]]:
 
 
 @functools.cache
+def _verb_runners() -> dict[str, tuple[str, int]]:
+    """The programs that run the words after a verb of theirs (`direnv exec DIR cmd`): (the verb, how
+    many words after it are theirs before the command), from the program table."""
+    return {name: (entry["verb"], entry["words_taken"])
+            for name in registry.names_with("runs_rest", form="leading")
+            for entry in registry.entries(name, "runs_rest") if entry.get("form") == "leading"}
+
+
+def verb_words(words: list[str]) -> int:
+    """How many words from the start of `words` stand before the command a program runs after its verb
+    (see _verb_runners); 0 where it runs none."""
+    verb, taken = _verb_runners().get(os.path.basename(words[0]), (None, 0))
+    before = 2 + taken
+    return before if words[1:2] == [verb] and len(words) > before else 0
+
+
+@functools.cache
 def _joins() -> dict[str, tuple[frozenset[str], frozenset[str], frozenset[str]]]:
     """The programs that join the words after their options into one command line for a shell: (options
     that take a value, the options that run the words as they are instead, the words that end the
@@ -538,11 +555,24 @@ def _input(operator: str, target: tuple) -> tuple[str, str] | None:
 
 def _short_option(option: str, takes: frozenset[str]) -> tuple[str, str | None]:
     """(the option, the value glued to it) of one word of short options, as getopt takes it: the
-    first letter that takes a value has the rest of the word."""
+    first letter that takes a value has the rest of the word. Only flags stand before it, letters or
+    `0` (`-arm64e` is no bundle)."""
     for at in range(1, len(option)):
         if f"-{option[at]}" in takes:
             return f"-{option[at]}", option[at + 1:] or None
+        if not (option[at].isalpha() or option[at] == "0"):
+            break
     return option, None
+
+
+def runner_option(name: str, word: str) -> tuple[str, str | None]:
+    """(the option, the value glued to it) of one option word of a program that runs other words:
+    `--user=root`, `-uroot`, and a bundle that ends in the option taking the value (`-Eu root`)."""
+    if word.startswith("--"):
+        flag, equals, value = word.partition("=")
+        return flag, value if equals else None
+    takes = registry.words_of(name, "runs_rest", "options_with_value") | _line_options(name)
+    return (word, None) if word in takes else _short_option(word, takes)
 
 
 def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word]]]:
@@ -563,6 +593,8 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
             at += 2   # `function f { ...; }`: the name, then what the function runs
         elif word == "coproc":
             at += 2 if at + 2 < len(words) and words[at + 2] == "{" else 1   # `coproc NAME { ...; }`
+        elif name in _verb_runners() and (before := verb_words(words[at:])):
+            at += before
         elif name in _runs_next():
             valued, positional = _runs_next()[name]
             handing = _line_options(name)
@@ -574,13 +606,7 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
                     at += 1
                     if option == "--":
                         break
-                    flag, value = option, None
-                    if option.startswith("--") and "=" in option:
-                        flag, _, value = option.partition("=")
-                    elif not option.startswith("--") and handing:
-                        flag, value = _short_option(option, takes)   # `-qc`: the letters before are flags
-                    elif not option.startswith("--") and option[:2] in takes and len(option) > 2:
-                        flag, value = option[:2], option[2:]   # `-I{}`, `-n1`: the value glued to it
+                    flag, value = runner_option(name, option)
                     if flag in takes and value is None and at < len(words) and words[at] not in handing:
                         value = words[at]
                         at += 1
