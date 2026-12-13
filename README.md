@@ -1875,10 +1875,12 @@ removes it or hands it to a program. So is a call that takes a whole folder
 holding one without naming it: a recursive search or copy, an archive, code that
 walks the folder, `ln`, `mv`, `rm -r`, and a `Grep` of the folder; the folder is
 read from where the call stands and, for that call alone, from the folder
-`git -C` or `env -C` moves it to. `git grep` reads only what git tracks, so it is
-refused only where git tracks a listed file under what it searches (or cannot say
-what it tracks, or is told to look at untracked files: `--untracked`,
-`--no-index`); a listed file git does not track is not read by it. The
+`git -C` or `env -C` moves it to; `git grep` under `git -C` is read from that
+folder alone, as git runs only there. `git grep` reads only what git tracks, so it
+is refused only where git tracks a listed file under what it searches (or cannot
+say what it tracks, or is told to look at untracked files: `--untracked`,
+`--no-index`); a listed file git does not track is not read by it, and in a folder
+that is no repository it reads nothing (unless `--no-index`). The
 other files beside a listed one are used as before, and listing the folder's
 names passes (`ls`, `Glob`). The refusal names the table and nothing of the
 file. A line that cannot be read refuses every call but one on the table.

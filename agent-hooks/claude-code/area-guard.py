@@ -3820,8 +3820,44 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
         return []
     if standing.move(os.path.basename(rest[0]), rest[1:]):
         return []
-    return [read for place in standing.of_call(steps[index][0], line)
+    places = standing.of_call(steps[index][0], line)
+    if os.path.basename(rest[0]) in registry.names_with("walks", recursive_when="subcommand"):
+        words = steps[index][0]
+        places = _git_runs_in(rest, standing.of_call(words[:len(words) - len(rest)], line) if words[:-len(rest)]
+                              else [standing.here], line) or places
+    return [read for place in places
             for read in _program_walked_from(rest, steps, index, place, depth, line, listings, made)]
+
+
+def _git_runs_in(rest: list[str], standing_in: list[str], line: str) -> list[str]:
+    """The folders a program that searches as a subcommand (`git grep`) runs in when an option before the
+    subcommand moves it (`git -C DIR grep`, an option of its table's `global` position): each of `standing_in`, the
+    folders the words ahead of the program stand in, moved by the option, each from the one before it. Nothing when
+    no such option moves it: the search is read as any call is (Standing.of_call). Such a call runs only where it
+    is moved to, so what stands before the option is no folder it reads."""
+    name = os.path.basename(rest[0])
+    moves = registry.chdir_options(name) & registry.words_of(name, "reads", "chdir_options", position="global")
+    valued = registry.words_of(name, "reads", "option", position="global") | registry.value_arguments(name)
+    places: list[str] = []
+    for start in standing_in:
+        folder, moved, at = start, False, 1
+        while at < len(rest) and rest[at].startswith("-"):
+            flag, eq, value = rest[at].partition("=")
+            if flag in moves and not eq:
+                value, at = (rest[at + 1] if at + 1 < len(rest) else ""), at + 1
+            elif re.fullmatch(r"-[A-Za-z].+", rest[at]) and rest[at][:2] in moves:
+                value = rest[at][2:]
+            else:
+                at += 1 + (flag in valued and not eq)
+                continue
+            if UNKNOWN.search(value):
+                value = with_values_held(value, line)
+            if value and not UNKNOWN.search(value):
+                folder, moved = str(real(value, folder)), True
+            at += 1
+        if moved:
+            places.append(folder)
+    return places
 
 
 def _program_walked_from(rest: list[str], steps: list, index: int, cwd: str, depth: int,
@@ -4082,26 +4118,32 @@ class TrackedOnly(list):
 GIT_TRACKED_TIMEOUT_S = 5.0
 
 
+#: What git says, in the C locale, of a folder that lies in no repository: `git grep` there reads nothing.
+NO_REPOSITORY = b"not a git repository"
+
+
 @functools.lru_cache(maxsize=None)
 def tracked_files(folder: str) -> tuple[Path, ...] | None:
-    """The files the repository of `folder` tracks under it, each as a whole path, or None when git cannot say (the
-    folder is in no repository, git fails or takes too long): then what lies there counts, as it does for any walk."""
+    """The files the repository of `folder` tracks under it, each as a whole path; none when the folder lies in no
+    repository (`git grep` reads nothing there); None when git cannot say (it fails otherwise or takes too long):
+    then what lies there counts, as it does for any walk."""
     import subprocess
 
     try:
         done = subprocess.run(["git", "-C", folder, "ls-files", "-z", "--", "."], capture_output=True,
-                              stdin=subprocess.DEVNULL, timeout=GIT_TRACKED_TIMEOUT_S, check=False)
+                              stdin=subprocess.DEVNULL, timeout=GIT_TRACKED_TIMEOUT_S, check=False,
+                              env={**os.environ, "LC_ALL": "C"})
     except (OSError, subprocess.SubprocessError):
         return None
     if done.returncode != 0:
-        return None
+        return () if NO_REPOSITORY in done.stderr else None
     return tuple(Path(folder, name) for name in done.stdout.decode(errors="surrogateescape").split("\0") if name)
 
 
 def tracked_under(folder: str | Path, excluded: list[str], reaches: Callable[[Path], bool]) -> bool:
     """Whether a walk that reached something under `folder` (`reaches` says whether a file is that) reads it. A walk
     of every file counts it; a walk that reads only what git tracks (TrackedOnly) counts it when git tracks a file
-    that is, or cannot say what it tracks. git is asked only here, once a walk has met what it looks for."""
+    that is, or cannot say what it tracks (a folder in no repository tracks none). git is asked only here, once a walk has met what it looks for."""
     if not isinstance(excluded, TrackedOnly):
         return True
     tracked = tracked_files(str(folder))
