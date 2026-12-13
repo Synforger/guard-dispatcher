@@ -345,9 +345,10 @@ def held(transcript: str | None) -> bool:
     return False
 
 
-def last_typed(transcript: str | None) -> str | None:
-    """The last message the operator typed in the session, or None when there is none or the transcript
-    cannot be read. A message a client relayed, a hook's text and a tool's result are not the operator's."""
+def last_typed_at(transcript: str | None) -> tuple[str, str | None] | None:
+    """(the last message the operator typed in the session, when the transcript says it came), or None when there
+    is none or the transcript cannot be read. A message a client relayed, a hook's text and a tool's result are
+    not the operator's."""
     for raw in lines_from_the_end(transcript):
         if b'"user"' not in raw and b"queued_command" not in raw:
             continue
@@ -357,8 +358,15 @@ def last_typed(transcript: str | None) -> str | None:
             continue
         text = typed(row) if isinstance(row, dict) and not row.get("isSidechain") else None
         if text is not None and text.strip():
-            return text
+            at = row.get("timestamp")
+            return text, at if isinstance(at, str) else None
     return None
+
+
+def last_typed(transcript: str | None) -> str | None:
+    """The last message the operator typed in the session (see last_typed_at), or None."""
+    found = last_typed_at(transcript)
+    return found[0] if found else None
 
 
 def blocks(content) -> list[dict]:

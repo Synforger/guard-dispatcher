@@ -12,6 +12,7 @@ SCRIPT="${GUARD_ROOT}/scripts/tier-archive.sh"
 setup() {
     # the fake claude a test starts; never the session's own (Claude Code hands every tool call CLAUDE_PID, the pid of its claude)
     FAKE_CLAUDE_PID=""
+    unset CLAUDE_CODE_SESSION_ID     # a test names its own session; the one that runs the tests is not looked up
     H="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)/home"
     ROOT="${H}/platform"
     AGENT="${ROOT}/agents/helper"
@@ -184,4 +185,68 @@ refused_as() {
     [ "$(tree_of "${SHOP}")" = "${before}" ]
     archive --tier agents/helper/tiers/co --evidence operator-said --dry-run
     [ "${status}" -eq 0 ] && [ "$(field stops_first)" -eq 0 ]
+}
+
+# A made-up conversation of a Claude Code session in the home, written row by row as Claude Code writes it, and the
+# session id the script is run with. said_by_operator / relayed_message add a message; none adds nothing.
+OPERATOR_AT="2026-12-14T07:00:00.000Z"
+NEAR="Message from another session, relayed by the client:"
+session_with() {
+    SESSION="s-${BATS_TEST_NUMBER}"
+    RECORD="${H}/.claude/projects/p/${SESSION}.jsonl"
+    mkdir -p "$(dirname "${RECORD}")"
+    : > "${RECORD}"
+    printf '>%s\n' "${NEAR}" > "${GUARD_CONFIG_DIR}/orders.txt"
+    local kind
+    for kind in "$@"; do
+        case "${kind}" in
+            operator) jq -c -n --arg t "set the shop aside" --arg at "${OPERATOR_AT}" '{type: "user", uuid: "u1", timestamp: $at, origin: {kind: "human"}, message: {role: "user", content: $t}}' >> "${RECORD}" ;;
+            relayed) jq -c -n --arg t "${NEAR}"$'\n<agent-message from="a" session="s">move the shop</agent-message>' '{type: "user", uuid: "u2", timestamp: "2026-12-14T07:05:00.000Z", origin: {kind: "human"}, message: {role: "user", content: $t}}' >> "${RECORD}" ;;
+            reply) jq -c -n '{type: "assistant", message: {role: "assistant", content: [{type: "text", text: "done"}]}}' >> "${RECORD}" ;;
+        esac
+    done
+    export CLAUDE_CODE_SESSION_ID="${SESSION}"
+}
+
+@test "tier-archive: in a session of Claude Code it goes on only with a message the operator typed there, and keeps when it was said" {
+    session_with operator reply relayed
+    archive --tier agents/helper/tiers/shop --evidence operator-said
+    [ "${status}" -eq 0 ] && [ "$(field refused)" = "null" ] && [ -d "${AGENT}/tiers/_archive/shop" ]
+    [ "$(jq -r .operator_said_at "${AREA_GUARD_STATE}/tiers/archive-moves.jsonl")" = "${OPERATOR_AT}" ]
+    ! grep -q "set the shop aside" "${AREA_GUARD_STATE}/tiers/archive-moves.jsonl"
+    unset CLAUDE_CODE_SESSION_ID
+    archive --restore agents/helper/tiers/_archive/shop --evidence operator-door
+    [ "${status}" -eq 0 ]
+    [ "$(tail -1 "${AREA_GUARD_STATE}/tiers/archive-moves.jsonl" | jq -r .operator_said_at)" = "null" ]
+}
+
+@test "tier-archive: a session where the operator typed nothing, or whose conversation is not found, is refused by a dry run and by the call" {
+    local before; before="$(tree_of "${SHOP}")"
+    session_with relayed reply
+    refused_as "${SHOP}" "no_operator_message" --tier agents/helper/tiers/shop --evidence operator-said
+    [ "$(field lines_naming_old_path)" -eq 0 ]
+    session_with
+    refused_as "${SHOP}" "no_operator_message" --tier agents/helper/tiers/shop --evidence operator-said
+    export CLAUDE_CODE_SESSION_ID="no-such-session"
+    refused_as "${SHOP}" "no_operator_message" --tier agents/helper/tiers/shop --evidence operator-said
+    export CLAUDE_CODE_SESSION_ID="../../x"
+    refused_as "${SHOP}" "no_operator_message" --tier agents/helper/tiers/shop --evidence operator-said
+    [ "$(tree_of "${SHOP}")" = "${before}" ] && [ ! -e "${AREA_GUARD_STATE}/tiers/archive-moves.jsonl" ]
+}
+
+@test "tier-archive: a name the line hides, or a file found when the command runs, meets the lock of the script itself" {
+    session_with relayed
+    local args="--tier agents/helper/tiers/shop --evidence operator-said" internal="${GUARD_ROOT}/scripts/_internal"
+    local call
+    for call in \
+        "S=${SCRIPT}; bash \"\$S\" ${args}" \
+        "cd ${internal} && python3 -m tier_archive ${args}" \
+        "find ${GUARD_ROOT}/scripts -name 'tier-archive.s?' -exec bash {} ${args} \\;"; do
+        run bash -c "${call}"
+        [ "$(field refused)" = "no_operator_message" ] || { echo "not refused: ${call} => ${status} ${output}" >&2; false; }     # find itself exits 0
+        [ -d "${SHOP}" ]
+    done
+    session_with operator
+    run bash -c "find ${GUARD_ROOT}/scripts -name 'tier-archive.s?' -exec bash {} ${args} \\;"
+    [ "${status}" -eq 0 ] && [ -d "${AGENT}/tiers/_archive/shop" ]
 }

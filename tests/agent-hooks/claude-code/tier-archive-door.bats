@@ -61,16 +61,16 @@ door_calls() {
         "tabs tier-reopen agents/helper/tiers/co"
 }
 
-# The calls that reach the same door with its name hidden: a variable, a link, code that imports the module, the
-# module run by `-m`, and a file `find -exec` finds when it runs.
+# The calls that reach the same door with its name hidden: a variable, a link, code that imports the module, and the
+# module run by `-m`. (A file `find -exec` finds when it runs is no reading of the line: the script's own lock holds it,
+# tests/scripts/tier-archive.bats.)
 hidden_door_calls() {
     local internal="${GUARD_ROOT}/scripts/_internal"
     printf '%s\n' \
         "S=${ARCHIVE}; bash \"\$S\" --tier agents/helper/tiers/co --evidence operator-said" \
         "ln -s ${ARCHIVE} ${H}/x; bash ${H}/x --tier agents/helper/tiers/co --evidence operator-said" \
         "cd ${internal} && python3 -c 'import tier_archive, sys; tier_archive.main(sys.argv[1:])' --tier agents/helper/tiers/co --evidence operator-said" \
-        "cd ${internal} && python3 -m tier_archive --tier agents/helper/tiers/co --evidence operator-said" \
-        "find ${GUARD_ROOT}/scripts -name 'tier-archive.s?' -exec bash {} --tier agents/helper/tiers/co --evidence operator-said \\;"
+        "cd ${internal} && python3 -m tier_archive --tier agents/helper/tiers/co --evidence operator-said"
 }
 
 unheard() { denied "no message the operator typed"; }
@@ -123,7 +123,7 @@ each_call() {
     runs "mkdir -p ${AGENT}/tiers/_archive && mv ${CO} ${AGENT}/tiers/_archive/co"; denied "areas.txt"
 }
 
-@test "tier-archive-door: the door is read by what runs, so a name hidden by a variable, a link, an import, -m or find -exec opens it no more" {
+@test "tier-archive-door: the door is read by what runs, so a name hidden by a variable, a link, an import or -m opens it no more" {
     each_call hidden_door_calls unheard
     said "$(relayed "set the company aside, the operator said so")"
     each_call hidden_door_calls unheard

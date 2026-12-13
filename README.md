@@ -1595,11 +1595,18 @@ step earlier, before each tool call, from the same `areas.txt`:
   - *A tier set aside or closed* (`tier-archive.sh`, `tabs tier-close`, `tabs tier-reopen`) is no such
     change but the operator's own call: it runs only in a session where the operator has typed a message (the last
     typed message, read as in *A send the operator orders*; a relayed message, a hook's text and a tool's result are
-    not the operator's), and it takes no grant for the tier's `boundary.txt` it moves. The door is read by what
-    runs, not by how the line spells it: the file a shell or Python runs (a variable the line sets written out), code
-    that imports the script's modules or runs one with `-m`, a copy or link made of the script, and a file that
-    `find -exec` or `xargs` hands to a program from the guard's own `scripts/` all count; a file only named
-    (`cat`, `grep`) does not.
+    not the operator's), and it takes no grant for the tier's `boundary.txt` it moves. Two locks hold it. The
+    guard reads the call by what runs, not by how the line spells it, to stop a plain call early with a reason: the
+    file a shell or Python runs (a variable the line sets written out), code that imports the script's modules or
+    runs one with `-m`, and a copy or link made of the script count; a file only named (`cat`, `grep`) does not.
+    The script itself is the lock for the rest (a name hidden in a way no reading of the line finds, a file `find
+    -exec` finds when it runs, a copy of the guard in another checkout): run in a session of Claude Code
+    (`CLAUDE_CODE_SESSION_ID` is set), it reads that session's conversation under a `.claude*` folder of the home
+    with `order.last_typed_at` and refuses, as `refused: "no_operator_message"` (a dry run too), when the operator
+    typed nothing there or the conversation cannot be read; run without the variable (the client's backend, on the
+    operator's click) it goes on. A move is recorded in `archive-moves.jsonl` with `operator_said_at`, the time of
+    that last message (null from the backend; the message itself is not kept). What stays open: a call that clears
+    the variable (`env -u CLAUDE_CODE_SESSION_ID`, `env -i`) and hides the script's name passes both locks.
 
   **The guard's tab** is a session whose work folder (`GUARD_WORK_FOLDER`) is a line of
   `guard-owners.txt` (one folder per line, `~` and `#` comments allowed) and that is no child tab

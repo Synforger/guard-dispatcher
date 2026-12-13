@@ -55,8 +55,10 @@ def run(arguments: argparse.Namespace) -> tuple[dict[str, object], int]:
     relative = arguments.restore if restoring else arguments.tier
     plan = (tier_archive_plan.plan_restore if restoring else tier_archive_plan.plan_archive)(relative, arguments.evidence)
     root = guard_places.platform_root()
-    reason = "no platform root: AGENT_PLATFORM_ROOT is not set" if root is None else None
+    reason, said_at = tier_archive_checks.operator_word()
     stops_first = 0
+    if reason is None and root is None:
+        reason = "no platform root: AGENT_PLATFORM_ROOT is not set"
     if reason is None:
         assert root is not None
         reason = refusal(root, plan, restoring)
@@ -74,7 +76,8 @@ def run(arguments: argparse.Namespace) -> tuple[dict[str, object], int]:
         "to": plan.destination.as_posix() if plan.destination else None,
         "refused": reason,
         "stops_first": stops_first,
-        "lines_naming_old_path": tier_archive_checks.lines_naming(root / plan.source) if root and plan.source else 0,
+        "lines_naming_old_path": tier_archive_checks.lines_naming(root / plan.source)
+        if root and plan.source and reason != tier_archive_checks.NO_OPERATOR_MESSAGE else 0,
     }
     if reason is not None:
         return result, REFUSED_EXIT
@@ -82,7 +85,7 @@ def run(arguments: argparse.Namespace) -> tuple[dict[str, object], int]:
     if not arguments.dry_run:
         (root / plan.destination).parent.mkdir(parents=True, exist_ok=True)
         os.rename(root / plan.source, root / plan.destination)
-        tier_archive_checks.record(arguments.evidence, plan.source, plan.destination, restoring)
+        tier_archive_checks.record(arguments.evidence, plan.source, plan.destination, restoring, said_at)
     return result, 0
 
 

@@ -15,7 +15,9 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "agent-hooks" / "claude-code"))
 import guard_places  # noqa: E402
+import order  # noqa: E402
 
 #: How long a git or lsof call may take before the tier is refused as unread.
 CALL_TIMEOUT_S = 30
@@ -23,6 +25,30 @@ CALL_TIMEOUT_S = 30
 NOT_ENTERED = frozenset({".git", "node_modules"})
 #: Where the moves are recorded, under the guard's marks.
 RECORD = ("tiers", "archive-moves.jsonl")
+#: The variable Claude Code gives each call of a tool: the id of the session the call is made in. A call without
+#: it does not come from Claude Code (the client's backend calls the script on the operator's click).
+SESSION_VARIABLE = "CLAUDE_CODE_SESSION_ID"
+#: Why a call made in a session is refused when the operator has typed nothing there that can be read.
+NO_OPERATOR_MESSAGE = "no_operator_message"
+#: What an id of a session is made of: it names a file, so nothing else is let into a pattern.
+SESSION_NAME = re.compile(r"[A-Za-z0-9_-]{1,100}")
+
+
+def operator_word() -> tuple[str | None, str | None]:
+    """(why the call is refused, when the operator said it). A call made in a session of Claude Code (its id is in
+    the environment) goes on only when that session's conversation, kept under a `.claude*` folder of the home,
+    holds a message the operator typed (order.last_typed_at); the time of the last one is what the record keeps.
+    A call without the id is the backend's, and is let through."""
+    session = os.environ.get(SESSION_VARIABLE)
+    if not session:
+        return None, None
+    records = list(Path.home().glob(f".claude*/projects/*/{session}.jsonl")) if SESSION_NAME.fullmatch(session) else []
+    try:
+        newest = max(records, key=lambda path: path.stat().st_mtime, default=None)
+    except OSError:
+        newest = None
+    found = order.last_typed_at(str(newest)) if newest is not None else None
+    return (None, found[1]) if found else (NO_OPERATOR_MESSAGE, None)
 
 
 def unsaved_work(tier: Path) -> str | None:
@@ -70,12 +96,13 @@ def lines_naming(tier: Path) -> int:
     return sum(1 for file in _setting_files() for line in _lines(file) if pattern.search(line))
 
 
-def record(evidence: str, source: Path, destination: Path, restored: bool) -> None:
-    """Keep that the move was made, on what ground, beside the guard's marks. A record that cannot be kept
-    is not a reason to undo the move."""
+def record(evidence: str, source: Path, destination: Path, restored: bool, said_at: str | None) -> None:
+    """Keep that the move was made, on what ground, and when the operator's last message of the session said it
+    (`operator_said_at`, null for a call outside Claude Code; the message itself is not kept), beside the
+    guard's marks. A record that cannot be kept is not a reason to undo the move."""
     place = guard_places.marks_folder().joinpath(*RECORD)
     row = {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "evidence": evidence, "from": source.as_posix(),
-           "to": destination.as_posix(), "restored": restored}
+           "to": destination.as_posix(), "restored": restored, "operator_said_at": said_at}
     try:
         place.parent.mkdir(parents=True, exist_ok=True)
         with place.open("a", encoding="utf-8") as file:
