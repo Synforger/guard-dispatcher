@@ -19,6 +19,7 @@ from typing import Callable, Iterable
 
 from programs import registry
 from shell_lines import with_line_breaks
+from substitution_words import with_substitutions_held
 
 AREA_KIND = "area"
 TOOL_KIND = "tool"
@@ -30,7 +31,7 @@ BREAKS = set(";&|()")
 def commands(command: str) -> list[list[str]]:
     """The simple commands of a command line, as words. A line that cannot be split is one command
     split on spaces. A line break that ends a command is a `;`."""
-    lexer = shlex.shlex(with_line_breaks(command), posix=True, punctuation_chars=True)
+    lexer = shlex.shlex(with_substitutions_held(with_line_breaks(command)), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     try:
         tokens = list(lexer)

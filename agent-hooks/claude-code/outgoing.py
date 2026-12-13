@@ -113,6 +113,7 @@ from service_reads import rclone_reads  # noqa: E402
 from path_forms import resolved  # noqa: E402
 from shell_commands import NESTED, expands, globs, simple_commands  # noqa: E402
 from shell_lines import with_line_breaks  # noqa: E402
+from substitution_words import with_substitutions_held  # noqa: E402
 
 # The words of a tool's own name (`mcp__server__slack_read_channel` -> slack, read, channel), however
 # they are joined: `_`, `-` (`notion-get-users`) or case (`getUsers`). The first word that is a verb
@@ -296,7 +297,7 @@ def shell_words(command: str) -> list[str]:
     and each redirection (`> f`, `2>&1`, `< f`) left out. `shlex.split` keeps `a;` as one word, so
     a break glued to a word was read as an argument of the command before it. Raises ValueError
     on an unclosed quote, as `shlex.split` does. A line break that ends a command is a `;`."""
-    lexer = shlex.shlex(with_line_breaks(command), posix=True, punctuation_chars=True)
+    lexer = shlex.shlex(with_substitutions_held(with_line_breaks(command)), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = ""      # with_line_breaks left the comments out: a `#` inside a word (`$#`) is no comment
     words: list[str] = []

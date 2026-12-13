@@ -1301,6 +1301,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   keeps one, or a folder that holds one, is refused too. Not read: a shell function defined in the same
   command and called by another name. What the operator types is not judged: the hook sees an agent's
   calls only.
+- An unquoted `$( … )`, backtick or process substitution stands among its command's words: what
+  follows its `)` belongs to the same call (`git -C $(pwd) push`, `X=$(pwd)/x git push`). A line
+  where a command goes on past one is read a second time with the substitution kept in its word
+  (`substitution_words.py`), beside the reading that cuts at its brackets, so that either one may
+  refuse it.
 - On every machine, a `git` commit or push and a sending `gh` call are judged where they run:
   the command is followed through `cd`, `pushd` / `popd`, a subshell and `git -C`, with a
   variable set to a literal earlier in the command (`W=/a/b; cd $W`) or in the session's
@@ -2735,7 +2740,8 @@ agent-hooks/        entry points an AI agent calls before each tool:
                     boundary_keys.py, who may write a tier's boundary.txt,
                     local_doors.py, the endpoints of this machine given to
                     someone, order.py, the operator's order for a send, push_options.py,
-                    how a `git push` is read for a force, new_repositories.py, whether a
+                    how a `git push` is read for a force, substitution_words.py, a substitution
+                    kept in its command's words, new_repositories.py, whether a
                     command's git stays in the repositories it makes, peers.py,
                     another session as a destination, and children/, the
                     register of a session's children and what each may do);
