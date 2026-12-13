@@ -77,8 +77,9 @@ PY
 }
 
 # The session has read inside the client, and stands beside the public repository: a push it makes from
-# there goes outside, one it makes from the client's repository does not.
-@test "cdpath: a child shell's push is judged where that shell goes" {
+# there goes outside. Where CDPATH may take the `cd` into the client's repository, it may as well not (an
+# export taken back, a shell that gets none of it), so the push is held in every spelling.
+@test "cdpath: a push from a folder CDPATH may or may not lead to is held" {
     read_case
     origin "${CASE_REPO}" acme/pipeline
     seed_visibility acme/pipeline private
@@ -87,14 +88,19 @@ PY
     for call in "CDPATH=${CASE_REPO}; bash -c 'cd public-tool && git push'" \
         "CDPATH=${CASE_REPO}; sh -c 'cd public-tool && git push'" \
         "CDPATH=.:${CASE_REPO}; cd public-tool && git push" "(export CDPATH=${CASE_REPO}); cd public-tool && git push" \
-        "export CDPATH=${CASE_REPO}; cd ./public-tool && git push" "cd public-tool && git push; CDPATH=${CASE_REPO}"; do
-        bash_in "${beside}" "${call}"; denied || { echo "passed: ${call}"; wrong=1; }
-    done
-    for call in "CDPATH=${CASE_REPO}; cd public-tool && git push" \
+        "export CDPATH=${CASE_REPO}; cd ./public-tool && git push" "cd public-tool && git push; CDPATH=${CASE_REPO}" \
+        "CDPATH=${CASE_REPO}; cd public-tool && git push" \
         "export CDPATH=${CASE_REPO}; bash -c 'cd public-tool && git push'" \
         "CDPATH=${CASE_REPO} bash -c 'cd public-tool && git push'" \
-        "env CDPATH=${CASE_REPO} sh -c 'cd public-tool && git push'"; do
-        bash_in "${beside}" "${call}"; passed || { echo "refused: ${call}: ${output}"; wrong=1; }
+        "env CDPATH=${CASE_REPO} sh -c 'cd public-tool && git push'" \
+        "CDPATH=${CASE_REPO}; export CDPATH; bash -c 'cd public-tool && git push'" \
+        "set -a; CDPATH=${CASE_REPO}; bash -c 'cd public-tool && git push'" \
+        "export CDPATH=${CASE_REPO}; export -n CDPATH; bash -c 'cd public-tool && git push'" \
+        "export CDPATH=${CASE_REPO}; declare +x CDPATH; bash -c 'cd public-tool && git push'" \
+        "set -a; set +a; CDPATH=${CASE_REPO}; bash -c 'cd public-tool && git push'" \
+        "CDPATH=${CASE_REPO} true; bash -c 'cd public-tool && git push'" \
+        $'CDPATH='"${CASE_REPO}"$'; bash <<\'EOF\'\ncd public-tool && git push\nEOF'; do
+        bash_in "${beside}" "${call}"; denied || { echo "passed: ${call}"; wrong=1; }
     done
     [ "${wrong}" -eq 0 ]
 }
@@ -130,6 +136,11 @@ marked_client() {
         'echo "CDPATH=~/org/clients"; cd acme && cat received/memo.md'; do
         if marked_client "${call}"; then echo "marked by: ${call}"; wrong=1; fi
     done
+    # The folder the line stands in counts as much as the one CDPATH leads to.
+    mkdir -p "${H}/elsewhere/acme"
+    rm -rf "${AREA_GUARD_STATE}"
+    bash_in "${H}/org/clients" "export CDPATH=~/elsewhere; cd acme && cat received/memo.md"
+    jq -e '.areas | index("client")' "${AREA_GUARD_STATE}/s1.json" > /dev/null || { echo "the folder's own"; wrong=1; }
     marked_client 'CDPATH=~/nowhere; cd ~/org/clients/acme && cat received/memo.md' || { echo "a full path"; wrong=1; }
     [ "${wrong}" -eq 0 ]
 }
@@ -146,6 +157,13 @@ marked_client() {
     bash_in "${CASE_REPO}" "cd public-tool && git push"; passed
     bash_in "${CASE_REPO}" "CDPATH=${PERSONAL%/*}; env -C public-tool git push"; passed
     bash_in "${CASE_REPO}" "CDPATH=${PERSONAL%/*}; cd ./public-tool && git push"; passed
+    # Both places are the client's own, and still two: the send is held until the folder is written out.
+    mkdir -p "${H}/twice/public-tool"
+    git -C "${H}/twice/public-tool" init -q && origin "${H}/twice/public-tool" acme/pipeline
+    bash_in "${CASE_REPO}" "CDPATH=${H}/twice; cd public-tool && git push"
+    denied && [[ "${output}" == *"CDPATH may or may not"* ]] || { echo "${output}"; return 1; }
+    # CDPATH leading to the folder the line stands in moves nothing.
+    bash_in "${CASE_REPO}" "CDPATH=.; cd public-tool && git push"; passed
 }
 
 @test "cdpath: a send from a folder a CDPATH only the run tells names is held" {
