@@ -4570,9 +4570,10 @@ def literal_head_folder(value: str) -> str | None:
     spelled to lie in: what stands before the first such part, up to the last `/` of it; so the name the
     value makes is one under that folder, whatever the rest says (as fresh_places reads a new temporary
     folder). None for a value read whole, one that is not absolute (a relative name, one that starts with
-    a variable or a substitution) and one whose folder is only the root."""
+    a variable or a substitution), one whose folder is only the root, and one that goes up by a `..` after the
+    part not read (`/a/${X}/../../b`): where it comes out is not told."""
     unread = UNKNOWN.search(value)
-    if unread is None or not value.startswith("/"):
+    if unread is None or not value.startswith("/") or ".." in value[unread.start():].split("/"):
         return None
     return value[:unread.start()].rpartition("/")[0] or None
 
@@ -4592,20 +4593,46 @@ def kept_roots() -> list[Path]:
 
 def holds_kept_place(folder: str, cache: list[list[Path]]) -> bool:
     """Whether a boundary or a place the guard keeps (kept_roots), or the folder of transcripts, lies strictly
-    below `folder`, in any case it is spelled: a name made there is not told to lie outside them (a new
-    temporary folder has none below it, so what lies under it is told). A broken areas.txt holds the same. `cache`
-    holds kept_roots once read."""
+    below `folder`, in any case it is spelled, or is where a link directly in `folder` leads (the name made
+    there may be that link: the place it leads to, a folder holding one, or one inside one). A name made there is
+    not told to lie outside them (a new temporary folder has none below it, so what lies under it is told). A
+    broken areas.txt holds the same. A link deeper down is not looked for. `cache` holds kept_roots once read."""
     where = real(folder)
-    if holds_transcripts(where, ABOVE_HOME):
-        return True
     try:
         if not cache:
             cache.append(kept_roots())
     except AreasBroken:
         return True
-    above = [part.casefold() for part in where.parts]
+    roots = cache[0]
+    return any(lies_below(place, roots) for place in (where, *linked_from(where))) \
+        or any(lies_in(place, roots) for place in linked_from(where))
+
+
+def linked_from(folder: Path) -> list[Path]:
+    """Where each link directly in `folder` leads, as it is spelled once its links are followed; none for a
+    folder that is not there (a link cannot be in it) or cannot be read."""
+    try:
+        with os.scandir(folder) as entries:
+            return [real(Path(entry.path)) for entry in entries if entry.is_symlink()]
+    except OSError:
+        return []
+
+
+def lies_below(folder: Path, roots: list[Path]) -> bool:
+    """Whether one of `roots`, or the folder of transcripts, lies strictly below `folder` (or the folder holds
+    the transcripts), in any case it is spelled."""
+    if holds_transcripts(folder, ABOVE_HOME):
+        return True
+    above = [part.casefold() for part in folder.parts]
     return any(len(root.parts) > len(above) and [part.casefold() for part in root.parts[:len(above)]] == above
-               for root in cache[0])
+               for root in roots)
+
+
+def lies_in(path: Path, roots: list[Path]) -> bool:
+    """Whether `path` is one of `roots` or inside one, in any case it is spelled."""
+    below = [part.casefold() for part in path.parts]
+    return any(len(below) >= len(root.parts) and below[:len(root.parts)] == [part.casefold() for part in root.parts]
+               for root in roots)
 
 
 #: A redirection among the words of a command (`2>/dev/null`), and one whose file is the word after it.

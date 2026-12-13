@@ -586,3 +586,21 @@ all_denied() {
     bash_in "${COMPANY_REPO}" "D=${H}/platform/\${X}/f; echo handlename > \"\$D\""
     denied
 }
+
+# the folder a value spells may be left again: by a `..` after the part not read, or by a link directly in it
+@test "area-guard: a name made under a folder from which a .. after the unread part, or a link in the folder, leads into an area is read where the line stands" {
+    area_words
+    mkdir -p "${H}/scratch"
+    ln -s "${COMPANY_REPO}" "${H}/scratch/link"
+    local command
+    for command in "D=${H}/scratch/\${X}/../../org; echo handlename > \"\$D/f\"" \
+                   "D=${H}/scratch/\${X}; echo handlename > \"\$D/f\"" \
+                   "D=${H}/scratch/\${X}; cd \"\$D\" && echo handlename > f" \
+                   "D=${H}/scratch/link/\${X}; echo handlename > \"\$D\""; do
+        bash_in "${COMPANY_REPO}" "${command}"
+        denied || { echo "passed: ${command}"; return 1; }
+    done
+    rm "${H}/scratch/link"
+    bash_in "${COMPANY_REPO}" "D=${H}/scratch/\${X}; echo handlename > \"\$D/f\""
+    passed
+}
