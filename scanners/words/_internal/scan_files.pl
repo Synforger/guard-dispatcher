@@ -77,7 +77,8 @@ sub matched {
 # Where the first hit of $re in a run of a binary is, as (begin, end), or () when there is none:
 # a match of more than $SHORT_WORD characters, or a shorter one with no ASCII letter or digit next
 # to it. Every way $re can match is tried, so a short word that stands apart is found even where a
-# longer reading of the pattern at the same place is not.
+# longer reading of the pattern at the same place is not; the search stops at the first such hit, so
+# a long run of printable bytes is not walked to its end once one is found.
 my ($try_begin, @first_hit);
 sub first_hit {
     my ($folded) = @_;
@@ -88,7 +89,7 @@ sub first_hit {
             && ($end - $try_begin > $SHORT_WORD
                 || (($try_begin == 0 || substr($folded, $try_begin - 1, 1) !~ $ALNUM)
                     && substr($folded, $end, 1) !~ $ALNUM));
-    })(*FAIL))/;
+    })(?(?{ !@first_hit })(*FAIL)))/;
     return @first_hit;
 }
 
