@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # agent-hooks/claude-code/outgoing: time-outs, browser tabs and destinations held to an order.
-# The fixtures are in _internal/outgoing.bash, shared with outgoing.bats, outgoing-commands.bats.
+# The fixtures are in _internal/outgoing.bash, shared with outgoing.bats, outgoing-commands.bats, outgoing-files.bats.
 
 load ../../_internal/helpers
 load ../../_internal/transcript
