@@ -17,16 +17,31 @@ def after_setting(moved: frozenset[str], name: str, value: str) -> frozenset[str
     it can be). Setting one to the folder git reads now moves nothing and takes it off."""
     if name not in NAMES:
         return moved
-    now = os.environ.get(name) or (os.path.join(os.path.expanduser("~"), ".config")
-                                   if name == "XDG_CONFIG_HOME" else os.path.expanduser("~"))
-    if os.path.normpath(os.path.expanduser(value) or ".") == os.path.normpath(now):
+    if os.path.normpath(os.path.expanduser(value) or ".") == os.path.normpath(_read_now(name)):
         return moved - {name}
     return moved | {name}
 
 
 def after_removing(moved: frozenset[str], name: str) -> frozenset[str]:
-    """`moved` once the line has taken `name` out of the environment (`unset`, `env -u`)."""
-    return moved | {name} if name in NAMES and os.environ.get(name) else moved
+    """`moved` once the line has taken `name` out of the environment (`unset`, `env -u`). Without
+    `XDG_CONFIG_HOME` git reads `~/.config`, so taking away one that already says that moves nothing
+    (a CI runner sets it so); without `HOME` git reads no settings of the operator's at all."""
+    if name not in NAMES:
+        return moved
+    if name == "XDG_CONFIG_HOME":
+        same = os.path.normpath(_read_now(name)) == os.path.normpath(_default_config())
+        return moved - {name} if same else moved | {name}
+    return moved | {name} if os.environ.get(name) else moved
+
+
+def _default_config() -> str:
+    """Where git reads `XDG_CONFIG_HOME`'s settings when the variable is not set."""
+    return os.path.join(os.path.expanduser("~"), ".config")
+
+
+def _read_now(name: str) -> str:
+    """The folder `name` says to git in the guard's own environment, its default when it is not set."""
+    return os.environ.get(name) or (_default_config() if name == "XDG_CONFIG_HOME" else os.path.expanduser("~"))
 
 
 def after_env_option(moved: frozenset[str], option: str, value: str) -> frozenset[str]:

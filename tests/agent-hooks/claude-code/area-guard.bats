@@ -966,6 +966,7 @@ print(place == m.Path('${CASE_REPO}'), note)
         "HOME=${H}/other bash -c 'git push'" "HOME=${H}/other git commit -m x" "(export HOME=${H}/other; git push)"; do
         bash_in "${CASE_REPO}" "${call}"; denied "moved" || { echo "${call}: ${output}"; return 1; }
     done
+    XDG_CONFIG_HOME="${H}/other" bash_in "${CASE_REPO}" "env -i HOME=\"\$HOME\" PATH=/usr/bin:/bin git push"; denied "moved"
 }
 
 @test "area-guard: a HOME that moves no git of the line leaves it judged as before" {
@@ -976,6 +977,8 @@ print(place == m.Path('${CASE_REPO}'), note)
         "HOME=${H}/other git log -1" "HOME=${H}/other bash -c 'ls'; git push"; do
         bash_in "${CASE_REPO}" "${call}"; passed || { echo "${call}: ${output}"; return 1; }
     done
+    # a CI runner sets XDG_CONFIG_HOME to the folder git reads without it: taking it away moves nothing
+    XDG_CONFIG_HOME="${H}/.config" bash_in "${CASE_REPO}" "env -i HOME=\"\$HOME\" PATH=/usr/bin:/bin git push"; passed
 }
 
 @test "area-guard: a HOME moved for git that stays in a folder of mktemp passes" {
