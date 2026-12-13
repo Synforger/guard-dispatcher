@@ -5,9 +5,10 @@
 
 The folder is renamed with everything in it (its `.git` too) and is never changed inside. One JSON line is
 printed: `from` and `to` (paths from the platform root), `refused` (null, or why nothing was moved: a
-`--dry-run` gives the same reason and moves nothing) and `lines_naming_old_path` (how many lines of the guard's
-boundary settings name the tier's folder, so the caller can have them mended; the lines themselves are not
-printed). Exit 0 when the tier moved or would, 1 when refused, 2 when the call is not understood.
+`--dry-run` gives the same reason and moves nothing, except that sessions working in the tier refuse only the real
+move, as "running_claude"), `stops_first` (how many sessions work in the tier and are to be stopped before it
+moves) and `lines_naming_old_path` (how many lines of the guard's boundary settings name the tier's folder, so the
+caller can have them mended; the lines themselves are not printed). Exit 0 when the tier moved or would, 1 when refused, 2 when the call is not understood.
 `--evidence` says on what the operator's wish rests: it is kept with the move, and the entry guard is what holds
 an agent to the operator's own words before it runs this.
 """
@@ -28,6 +29,9 @@ import tier_archive_plan  # noqa: E402
 
 REFUSED_EXIT = 1
 USAGE_EXIT = 2
+#: Why a real move is refused while a session works in the tier; a dry run says how many (`stops_first`) and is not refused.
+RUNNING = "running_claude"
+UNLISTED = "the sessions working on this machine cannot be listed"
 
 
 def refusal(root: Path, plan: tier_archive_plan.Plan, restoring: bool) -> str | None:
@@ -42,7 +46,7 @@ def refusal(root: Path, plan: tier_archive_plan.Plan, restoring: bool) -> str | 
         return f"{plan.destination} is already there"
     if restoring and not (root / plan.destination.parent).is_dir():
         return f"{plan.destination.parent} is not a folder of this platform"
-    return tier_archive_checks.unsaved_work(source) or tier_archive_checks.working_session(source)
+    return tier_archive_checks.unsaved_work(source)
 
 
 def run(arguments: argparse.Namespace) -> tuple[dict[str, object], int]:
@@ -52,13 +56,24 @@ def run(arguments: argparse.Namespace) -> tuple[dict[str, object], int]:
     plan = (tier_archive_plan.plan_restore if restoring else tier_archive_plan.plan_archive)(relative, arguments.evidence)
     root = guard_places.platform_root()
     reason = "no platform root: AGENT_PLATFORM_ROOT is not set" if root is None else None
+    stops_first = 0
     if reason is None:
         assert root is not None
         reason = refusal(root, plan, restoring)
+        if reason is None:
+            assert plan.source is not None
+            sessions = tier_archive_checks.sessions_in(root / plan.source)
+            if sessions is None:
+                reason = UNLISTED
+            else:
+                stops_first = sessions
+                if sessions and not arguments.dry_run:
+                    reason = RUNNING
     result: dict[str, object] = {
         "from": plan.source.as_posix() if plan.source else None,
         "to": plan.destination.as_posix() if plan.destination else None,
         "refused": reason,
+        "stops_first": stops_first,
         "lines_naming_old_path": tier_archive_checks.lines_naming(root / plan.source) if root and plan.source else 0,
     }
     if reason is not None:

@@ -10,6 +10,8 @@ load ../_internal/helpers
 SCRIPT="${GUARD_ROOT}/scripts/tier-archive.sh"
 
 setup() {
+    # the fake claude a test starts; never the session's own (Claude Code hands every tool call CLAUDE_PID, the pid of its claude)
+    FAKE_CLAUDE_PID=""
     H="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)/home"
     ROOT="${H}/platform"
     AGENT="${ROOT}/agents/helper"
@@ -26,20 +28,23 @@ setup() {
     printf 'lab\n' > "${LAB}/boundary.txt"
     printf 'shop\n' > "${SHOP}/boundary.txt"
     printf 'notes\n' > "${CO}/notes.md"
+    printf 'seed\n' > "${LAB}/repo/seed.md"
+    # the company's repository leaves the nested one to itself, as a checkout of a repository inside another does
+    git init -q "${CO}"
+    printf 'tiers/lab/repo/\n' >> "${CO}/.git/info/exclude"
+    git init -q "${LAB}/repo"
     local repo
     for repo in "${CO}" "${LAB}/repo"; do
-        git init -q "${repo}"
         git -C "${repo}" add -A
         git -C "${repo}" commit -q -m seed
     done
     printf 'co %s\nshop %s\n_carries co lab\n' "${CO}" "${SHOP}" > "${GUARD_CONFIG_DIR}/areas.txt"
     printf 'lab %s\nmore ~/platform/agents/helper/tiers/co/tiers/lab\n' "${LAB}" > "${GUARD_CONFIG_DIR}/areas/co/areas.txt"
     printf 'co-two %s-two\n' "${CO}" > "${GUARD_CONFIG_DIR}/areas/co/destinations.txt"
-    CLAUDE_PID=""
 }
 
 teardown() {
-    [ -z "${CLAUDE_PID}" ] || kill "${CLAUDE_PID}" 2>/dev/null || true
+    [ -z "${FAKE_CLAUDE_PID}" ] || kill "${FAKE_CLAUDE_PID}" 2>/dev/null || true
     record_test_duration
 }
 
@@ -56,6 +61,7 @@ tree_of() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 shasum | sed
     [ "$(field from)" = "agents/helper/tiers/co" ]
     [ "$(field to)" = "agents/helper/tiers/_archive/co" ]
     [ "$(field refused)" = "null" ]
+    [ "$(field stops_first)" -eq 0 ]
     [ "$(field lines_naming_old_path)" -eq 3 ]       # areas.txt, and areas/co/areas.txt twice (written out, and from ~); co-two is another folder
     [ ! -e "${CO}" ]
     [ "$(tree_of "${AGENT}/tiers/_archive/co")" = "${before}" ]
@@ -159,17 +165,23 @@ refused_as() {
     refused_as "${CO}" "has commits its upstream does not" --tier agents/helper/tiers/co --evidence operator-said
 }
 
-@test "tier-archive: a session working in the tier, or below it, refuses it, and one working elsewhere does not" {
+@test "tier-archive: a session working in the tier, or below it, is counted by a dry run and refuses the real move, and one working elsewhere does not" {
     cp "$(command -v sleep)" "${H}/bin/claude"
+    codesign --force --sign - "${H}/bin/claude" 2> /dev/null || true     # a copy of a system program is killed on macOS until it is signed again
     mkdir -p "${SHOP}/pages"
     (cd "${SHOP}/pages" && exec "${H}/bin/claude" 120 > /dev/null 2>&1 3>&-) &
-    CLAUDE_PID=$!
+    FAKE_CLAUDE_PID=$!
     local waited=0
     until lsof -a -d cwd -c claude -Fn 2> /dev/null | grep -q "^n.*/shop/pages$"; do
         waited=$((waited + 1)); [ "${waited}" -lt 50 ] || { echo "the claude did not start" >&2; false; }
         sleep 0.1
     done
-    refused_as "${SHOP}" "a session is working in the tier" --tier agents/helper/tiers/shop --evidence operator-said
+    local before; before="$(tree_of "${SHOP}")"
+    archive --tier agents/helper/tiers/shop --evidence operator-said --dry-run
+    [ "${status}" -eq 0 ] && [ "$(field refused)" = "null" ] && [ "$(field stops_first)" -eq 1 ]
+    archive --tier agents/helper/tiers/shop --evidence operator-said
+    [ "${status}" -eq 1 ] && [ "$(field refused)" = "running_claude" ] && [ "$(field stops_first)" -eq 1 ]
+    [ "$(tree_of "${SHOP}")" = "${before}" ]
     archive --tier agents/helper/tiers/co --evidence operator-said --dry-run
-    [ "${status}" -eq 0 ]
+    [ "${status}" -eq 0 ] && [ "$(field stops_first)" -eq 0 ]
 }

@@ -41,18 +41,23 @@ def unsaved_work(tier: Path) -> str | None:
     return None
 
 
-def working_session(tier: Path) -> str | None:
-    """Why a claude process has the tier, or a folder in it, as its working folder, or None."""
+def sessions_in(tier: Path) -> int | None:
+    """How many claude processes have the tier, or a folder in it, as their working folder, or None when the
+    sessions of the machine cannot be listed."""
     try:
-        found = subprocess.run(["lsof", "-a", "-d", "cwd", "-c", "claude", "-Fn"], capture_output=True, text=True,
+        found = subprocess.run(["lsof", "-a", "-d", "cwd", "-c", "claude", "-Fpn"], capture_output=True, text=True,
                                timeout=CALL_TIMEOUT_S, check=False).stdout
     except (OSError, subprocess.TimeoutExpired):
-        return "the sessions working on this machine cannot be listed"
+        return None
     real = os.path.realpath(tier)
+    process = None
+    inside = set()
     for line in found.splitlines():
-        if line.startswith("n") and _inside(os.path.realpath(line[1:]), real):
-            return "a session is working in the tier"
-    return None
+        if line.startswith("p"):
+            process = line[1:]
+        elif line.startswith("n") and _inside(os.path.realpath(line[1:]), real):
+            inside.add(process)
+    return len(inside)
 
 
 def lines_naming(tier: Path) -> int:
