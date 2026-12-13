@@ -562,6 +562,7 @@ client_modules() {
 @test "area-guard: Python that would run what the guard has not read is held" {
     printf 'print(1)\n' > "${H}/reads.py"
     : > "${H}/only.pyc"
+    mkdir "${H}/sub"
     local c
     for c in "printf 'import os' > later.py; python3 -c 'import later'" \
         $'cat > later.py <<\'PY\'\nimport os\nPY\npython3 -c \'import later\'' \
@@ -569,7 +570,8 @@ client_modules() {
         "mkdir -p made && echo x > made/__init__.py && python3 -c 'import made'" \
         "echo 'import os' > sitecustomize.py; PYTHONPATH=. python3 -c 'print(1)'" \
         "PYTHONPATH=not_there python3 -c 'print(1)'" "PYTHONPATH=\$ELSEWHERE python3 -c 'print(1)'" \
-        "PYTHONHOME=/opt/other python3 -c 'print(1)'" "python3 -c 'import only'"; do
+        "PYTHONHOME=/opt/other python3 -c 'print(1)'" "python3 -c 'import only'" \
+        "printf 'import os' > sub/later.py; env -C sub python3 -c 'import later'"; do
         bash_in "${H}" "${c}"
         denied || { echo "passed: ${c}"; return 1; }
     done
