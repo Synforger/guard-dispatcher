@@ -1266,7 +1266,12 @@ step earlier, before each tool call, from the same `areas.txt`:
     `protocol` and `init.defaultBranch` (not `init.templateDir`, which brings in hooks) nor writes `insteadOf`, `pushurl` or a `[url]`, `[include]` or `[remote]`
     section;
   - it sends nothing through `gh`, and no loop or builtin (`for`, `read`, `printf -v`) sets a
-    name that holds a new folder or one of git's variables of places.
+    name that holds a new folder or one of git's variables of places. A `for each in …` in the
+    body of a heredoc fed to Python or another language sets no name of the shell (the config text
+    of such a heredoc is still read, as above); a file's text written by `cat` or `tee` does, as the
+    command may read it in (`. file`). So is the whole command when it also takes text into the shell as
+    words (`eval`, `source`, `.`, or a name that `declare`, `export`, `local`, `readonly` or `typeset` is given by
+    a substitution), as a body of another language may have made that text; a spelled name is itself refused.
 
   A subcommand or an option the guard does not know for this (`git submodule`, `--receive-pack`,
   `"$@"` in a function that wraps git) counts as going outside. The refusal names the first thing

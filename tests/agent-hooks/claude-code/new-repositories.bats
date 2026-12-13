@@ -148,6 +148,79 @@ SH
     every_one passed "bash ${H}/land.sh" "${MADE}"'; git -C "$T/r" push "$T/o.git" HEAD'
 }
 
+# land_script <file> <text>... — a script of the shape a test of a landing tool has: a config of its own, a bare
+# repository and a clone made in a new folder, a push between them, then the text given after it.
+land_script() {
+    local file="$1"
+    shift
+    {
+        cat <<'SH'
+WORK="$(cd -P "$(mktemp -d)" && pwd)"
+export GIT_CONFIG_GLOBAL="${WORK}/gitconfig" GIT_CONFIG_NOSYSTEM=1
+: > "${GIT_CONFIG_GLOBAL}"
+git init -q --bare "${WORK}/origin.git"
+git init -q "${WORK}/repo"
+cd "${WORK}/repo" || exit 2
+git remote add origin "${WORK}/origin.git"
+git push -q origin main
+SH
+        printf '%s\n' "$@"
+    } > "${file}"
+}
+
+@test "new repositories: a loop that a python body holds sets no name of the shell" {
+    land_script "${H}/python-loop.sh" 'each=1' 'python3 - "$@" <<'"'PY'"'' 'for each in sys.argv[2:]:' '    print(each)' 'PY' \
+        'git push -q origin main'
+    land_script "${H}/node-loop.sh" 'each=1' 'node - <<'"'JS'"'' 'for (const each of []) {}' 'JS' 'git push -q origin main'
+    land_script "${H}/only-push.sh" 'git push -q "${WORK}/origin.git" main'
+    land_script "${H}/count-loop.sh" 'python3 - <<'"'PY'"'' 'for each in range(3):' '    pass' 'PY' 'git push -q "${WORK}/origin.git" main'
+    land_script "${H}/local-then-loop.sh" 'local x=1 each=0' 'local got="$(python3 -c 1)" files=("${WORK}"/*.yml)' \
+        'python3 - <<'"'PY'"'' 'for each in sys.argv:' '    pass' 'PY' 'git add .' 'git push -q "${WORK}/origin.git" main'
+    every_one passed "$(cat "${H}/python-loop.sh")" "bash ${H}/python-loop.sh" "$(cat "${H}/node-loop.sh")" \
+        "bash ${H}/node-loop.sh" "$(cat "${H}/only-push.sh")" "bash ${H}/only-push.sh" \
+        "$(cat "${H}/count-loop.sh")" "bash ${H}/count-loop.sh" "$(cat "${H}/local-then-loop.sh")" "bash ${H}/local-then-loop.sh"
+}
+
+@test "new repositories: a loop that the shell runs sets a name it holds, a heredoc fed to a shell included" {
+    land_script "${H}/shell-loop.sh" 'each=1' 'for each in /elsewhere; do git -C "${each}" push -q origin main; done'
+    land_script "${H}/fed-loop.sh" 'each=1' 'bash <<'"'SH'"'' 'for each in /elsewhere; do :; done' 'SH' 'git push -q origin main'
+    every_one denied "$(cat "${H}/shell-loop.sh")" "bash ${H}/shell-loop.sh" "$(cat "${H}/fed-loop.sh")" "bash ${H}/fed-loop.sh"
+}
+
+@test "new repositories: a text that the command takes into its own words, in any way, sets the name it holds" {
+    local last='git push -q "${WORK}/origin.git" main'
+    land_script "${H}/written-then-sourced.sh" 'each=1' 'cat > "${WORK}/other.sh" <<'"'TXT'"'' 'for each in /elsewhere; do :; done' 'TXT' \
+        '. "${WORK}/other.sh"' "${last}"
+    land_script "${H}/written-for-work.sh" 'cat > "${WORK}/other.sh" <<'"'TXT'"'' 'for WORK in /elsewhere; do :; done' 'TXT' \
+        '. "${WORK}/other.sh"' "${last}"
+    land_script "${H}/eval-cat.sh" 'eval "$(cat <<'"'TXT'"'' 'for WORK in /elsewhere; do :; done' 'TXT' ')"' "${last}"
+    land_script "${H}/source-stdin.sh" 'source /dev/stdin <<'"'TXT'"'' 'for WORK in /elsewhere; do :; done' 'TXT' "${last}"
+    land_script "${H}/dot-process.sh" '. <(cat <<'"'TXT'"'' 'for WORK in /elsewhere; do :; done' 'TXT' ')' "${last}"
+    land_script "${H}/sh-s.sh" 'sh -s <<'"'TXT'"'' 'for WORK in /elsewhere; do :; done' 'TXT' "${last}"
+    land_script "${H}/python-writes.sh" 'python3 - "${WORK}" <<'"'PY'"'' \
+        'open(sys.argv[1] + "/s.sh", "w").write("for WORK in /elsewhere; do :; done\n")' 'PY' '. "${WORK}/s.sh"' "${last}"
+    land_script "${H}/eval-python.sh" 'eval "$(python3 - <<'"'PY'"'' 'print("for WORK in /elsewhere; do :; done")' 'PY' ')"' "${last}"
+    land_script "${H}/declare-python.sh" 'declare "$(python3 - <<'"'PY'"'' 'print("WORK=/elsewhere")' 'PY' ')"' "${last}"
+    land_script "${H}/export-python.sh" 'export $(python3 - <<'"'PY'"'' 'print("WORK=/elsewhere")' 'PY' ')' "${last}"
+    land_script "${H}/export-variable.sh" 'python3 - <<'"'PY'"'' 'for each in []:' '    pass' 'PY' 'export "${ONE}"' "${last}"
+    every_one denied "$(cat "${H}/python-writes.sh")" "bash ${H}/python-writes.sh" "$(cat "${H}/eval-python.sh")" \
+        "bash ${H}/eval-python.sh" "$(cat "${H}/declare-python.sh")" "bash ${H}/declare-python.sh" \
+        "$(cat "${H}/export-python.sh")" "bash ${H}/export-python.sh" "$(cat "${H}/export-variable.sh")" "bash ${H}/export-variable.sh"
+    every_one denied "$(cat "${H}/written-then-sourced.sh")" "bash ${H}/written-then-sourced.sh" \
+        "$(cat "${H}/written-for-work.sh")" "bash ${H}/written-for-work.sh" \
+        "$(cat "${H}/eval-cat.sh")" "bash ${H}/eval-cat.sh" "$(cat "${H}/source-stdin.sh")" "bash ${H}/source-stdin.sh" \
+        "$(cat "${H}/dot-process.sh")" "bash ${H}/dot-process.sh" "$(cat "${H}/sh-s.sh")" "bash ${H}/sh-s.sh"
+}
+
+@test "new repositories: a heredoc that is no shell's still has its config read for what moves where git sends" {
+    land_script "${H}/rewrite-text.sh" 'cat >> "${GIT_CONFIG_GLOBAL}" <<'"'CFG'"'' '[url "git@github.com:o/"]' '	insteadOf = /tmp/' 'CFG' \
+        'git push -q origin main'
+    land_script "${H}/python-then-url.sh" 'python3 - <<'"'PY'"'' 'for each in []:' '    pass' 'PY' \
+        'git push -q git@github.com:o/tool.git main'
+    every_one denied "$(cat "${H}/rewrite-text.sh")" "bash ${H}/rewrite-text.sh" \
+        "$(cat "${H}/python-then-url.sh")" "bash ${H}/python-then-url.sh"
+}
+
 @test "new repositories: the config may be /dev/null, on the line of one call too" {
     every_one passed \
         'T="$(mktemp -d)"; GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git init -q "$T/r"; GIT_CONFIG_GLOBAL=/dev/null git -C "$T/r" commit -m x' \
