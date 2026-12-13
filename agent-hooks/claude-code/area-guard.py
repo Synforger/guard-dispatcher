@@ -4957,6 +4957,110 @@ def has_remote(repo: Path) -> bool:
     return r.returncode != 0 or bool(r.stdout.strip())
 
 
+def may_send(repo: Path) -> bool:
+    """Whether a `git push` that resolves to no URL may still go somewhere from the repository: it has a remote, or its
+    settings rewrite URLs (`url.*`) or name the remote of a push by a URL or a path."""
+    top = repo_root(repo)
+    if top is None or has_remote(top):
+        return True
+    named = git_config(top, "--get-regexp", r"^(url\.|branch\..*\.(push)?remote$|remote\.pushdefault$)")
+    for line in named.splitlines():
+        key, _, value = line.partition(" ")
+        if key.startswith("url.") or ":" in value or "/" in value or (top / value).exists():
+            return True
+    return False
+
+
+#: Subcommands that give a repository nowhere new to send: they read it, change its working tree, index and HEAD,
+#: send, or fetch (keeps_remotes holds the words of `fetch` and `rebase` that do more). One in none of these (`remote`,
+#: `config`, `clone`, `bisect`, which runs a command, an alias) may.
+KEEPS_REMOTES = (clone_git.GIT_READS | clone_git.GIT_CHANGES_TREE | {"fetch", "push"}) - {"bisect"}
+#: What may give git somewhere to send past the words of its own calls: a variable it takes its settings or repository
+#: from, a file of its settings or remotes that the command names, a `gh repo` or `gh pr` call (which adds remotes), and
+#: a program that runs git with what it reads added to its words.
+MOVES_SETTINGS = re.compile(r"(?<![\w-])(?:GIT_[A-Z_]+|HOME|XDG_CONFIG_HOME)=|git/config|\.gitconfig"
+                            r"|\.git/(?:remotes|branches)|(?<![\w.-])gh\s+(?:repo|pr)\s|\b(?:xargs|parallel)\b.*\bgit\b")
+
+
+def keeps_remotes(command: str, cwd: str, depth: int = 0) -> bool:
+    """Whether nothing a command runs may give a repository somewhere to send before its `git push`: every git call of
+    the command, its shell scripts and its Python code runs in a folder that is told, with no setting of its own, is one
+    of KEEPS_REMOTES, and pushes to nothing but a plain remote name that is no folder."""
+    if any(MOVES_SETTINGS.search(text) for text in command_texts(command)):
+        return False
+    *_, git_calls, outside = send_places(command, cwd)
+    # send_places' own words for a git in a folder not told, and for a config the command writes
+    if any("only known as it runs" in reason or "may move where git sends" in reason for reason in outside):
+        return False
+    for repos, sub, args, configured in git_calls:
+        if configured or len(repos) > 1 or sub not in KEEPS_REMOTES:
+            return False
+        if sub == "fetch" and any(UNKNOWN.search(word) or word.startswith("--set-u") for word in args):
+            return False
+        if sub == "rebase" and any(word.startswith(("-x", "--ex")) for word in args):
+            return False
+        if sub == "push":
+            top = repo_root(repos[0]) or repos[0]
+            for kind, word in push_options.words_of(list(args)):
+                if word == "--repo":
+                    return False
+                # A word the shell fills in may be a URL. git reads a word that is no remote as a folder, and finds
+                # `<word>.git` for it too.
+                if kind == "repository" and (not new_repositories.REMOTE_NAME.fullmatch(word)
+                                             or any((top / f"{word}{end}").exists() for end in ("", ".git"))):
+                    return False
+    if depth >= NESTED:
+        return True
+    lines = [("\n".join(line for line in code.splitlines() if not line.lstrip().startswith("#")), here)
+             for program, code, here in ran_scripts(command, cwd) if SHELL_CODE.fullmatch(program)]
+    lines += [(line, here) for program, code, here in handed_code(command, cwd)
+              if calls.language_of(program) == "python" for line in code_writes.python.commands_run(code)]
+    return all(keeps_remotes(line, here, depth + 1) for line, here in lines)
+
+
+#: Programs a typed line may run beside a push that goes nowhere: they print, filter, test or set up the shell. One
+#: belongs here only when no word of it runs another command or writes a file of its own (a redirection is the shell's,
+#: and keeps_remotes reads where it leads), so `awk`, `sed`, `sort` and `uniq` do not.
+HARMLESS_PROGRAMS = frozenset({
+    "[", "[[", ":", "basename", "cat", "cd", "cut", "date", "dirname", "echo", "exit", "export", "false", "grep", "head",
+    "local", "printf", "pwd", "read", "return", "set", "shift", "tail", "test", "tr", "true", "wc"})
+
+
+def runs_only_known(command: str, cwd: str, depth: int = 0) -> bool:
+    """Whether the guard can answer for every program a typed line runs: git, a shell or Python file it reads, a shell's
+    or Python's code on the line, or one of HARMLESS_PROGRAMS. The code on the line is held to the same; what a script
+    file runs is not."""
+    written = spell_home(in_run_order(command))
+    line, fed = split_heredocs(written)
+    standing = Standing(cwd, line=line)
+    lines = [(body, cwd) for program, body in fed if SHELL_CODE.fullmatch(program)]
+    python_fed = any(calls.language_of(program) == "python" for program, _ in fed)
+    for words, _, here_string, ended_by in read_steps(line, written=written):
+        rest, handed, nested = program_words(words)
+        lines += [(code, standing.here) for code in [*handed, *map(shlex.join, nested)]]
+        if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
+            name, here = rest[0], standing.here
+            language = calls.language_of(os.path.basename(name))
+            sources = calls.read(Call(tuple(rest), here)).sources
+            if language == "shell" and "-c" in rest[1:-1]:
+                lines.append((rest[rest.index("-c") + 1], here))
+            elif language == "shell" and here_string is not None:
+                lines.append((here_string, here))
+            elif not (name == "git" or name in HARMLESS_PROGRAMS
+                      or sources and all(calls.language_of(each.program) in ("shell", "python") for each in sources)
+                      or language == "python" and ("-c" in rest[1:] or python_fed or here_string is not None)):
+                return False
+        if ended_by == "(":
+            standing.open()
+        elif ended_by == ")":
+            standing.close()
+    files = ran_scripts(command, cwd)
+    lines += [(each, here) for program, code, here in handed_code(command, cwd)
+              if calls.language_of(program) == "python" and (program, code, here) not in files
+              for each in code_writes.python.commands_run(code)]
+    return depth >= NESTED or all(runs_only_known(each, here, depth + 1) for each, here in lines)
+
+
 def marks_names() -> set[str]:
     """How a path to the folder of marks may be spelled: the usual tails, and this machine's folder itself."""
     return {".cache/area-guard", "state/guard/marks", str(STATE), str(real(STATE))}
@@ -5115,22 +5219,25 @@ def skip_variable(command: str, outside: tuple[str, ...]) -> str | None:
     return None
 
 
-def bypass(command: str, cwd: str, areas, depth: int = 0) -> Refused | None:
+def bypass(command: str, cwd: str, areas, depth: int = 0,
+           outermost: tuple[str, str] | None = None) -> Refused | None:
     """Why a command switches the guards off or around, or None, and whose it is to do (Refused.operators):
     the hooks' own settings, a skip, a repository the hooks do not reach and the marks are the operator's
     own; the switch, the installed hooks and the trust in a repository's own hooks are the guard's tab's.
     A shell script the command runs from a file (ran_scripts) is
     held to the same lines, its comment lines left out: they are matched as text here. So is a
     command line Python code runs (code_writes.python.commands_run); another language's code that
-    names git and a way to switch its hooks off is held as it stands."""
+    names git and a way to switch its hooks off is held as it stands. `outermost` is the command and folder of the
+    whole call, which the lines read inside it are judged with (keeps_remotes, runs_only_known)."""
+    outermost = outermost or (command, cwd)
     for program, code, here in ran_scripts(command, cwd) if depth < NESTED else []:
         lines = "\n".join(line for line in code.splitlines() if not line.lstrip().startswith("#"))
-        if SHELL_CODE.fullmatch(program) and (reason := bypass(lines, here, areas, depth + 1)):
+        if SHELL_CODE.fullmatch(program) and (reason := bypass(lines, here, areas, depth + 1, outermost)):
             return reason
     for program, code, here in handed_code(command, cwd) if depth < NESTED else []:
         if calls.language_of(program) == "python":
             for line in code_writes.python.commands_run(code):
-                if reason := bypass(line, here, areas, depth + 1):
+                if reason := bypass(line, here, areas, depth + 1, outermost):
                     return reason._replace(reason=f"{reason.reason}, in a command the Python code runs")
             if found := code_writes.python.git_skip(code):
                 return Refused(f"Python code that runs git with {found}", operators=True)
@@ -5165,9 +5272,12 @@ def bypass(command: str, cwd: str, areas, depth: int = 0) -> Refused | None:
         # A machine with no areas still has the hooks' word scan to keep, so it is held to them too.
         if dest_args[:1] == ["--gh-argv-inline"] or (areas and area_of(target, areas) == EXEMPT):
             continue
-        # A commit stays in its repository; with no remote there is nowhere for it to go. A push
-        # (to a remote or a URL typed out) is still held to the hooks.
+        # A commit stays in its repository; with no remote there is nowhere for it to go. So is there for a push
+        # that resolves to no URL where nothing gives it one; every other push is held to the hooks.
         if not dest_args and not has_remote(target):
+            continue
+        if (dest_args == ["--dest", ""] and not may_send(target) and keeps_remotes(*outermost)
+                and runs_only_known(*outermost)):
             continue
         if reason := unguarded(target, scope=bool(areas)):
             return Refused(f"{repo_root(target)}: {reason}", operators=True)
