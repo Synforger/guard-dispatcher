@@ -2,11 +2,11 @@
 names = ["zip"]
 
 [[walks]]
-follows = true
-keep_options = ["y", "--symlinks"]
 operand = "all"
 recursive_when = "copy"
 recursive_options = ["r", "R", "--recurse-paths", "--recurse-patterns"]
+follows = true
+keep_options = ["y", "--symlinks"]
 options_with_value = [
   "--exclude", "--include", "--password", "--suffixes", "--temp-path", "-P", "-Z", "-b", "-i", "-n", "-t", "-tt", "-x",
 ]

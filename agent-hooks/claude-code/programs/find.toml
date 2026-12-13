@@ -8,6 +8,6 @@ ends = [";", "+"]
 
 # Every name under the folders it starts at, where its expression picks by no name.
 [[walks]]
-follow_options = ["L", "-follow"]
 operand = "all"
 recursive_when = "names"
+follow_options = ["L", "-follow"]

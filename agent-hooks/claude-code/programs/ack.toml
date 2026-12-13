@@ -2,9 +2,9 @@
 names = ["ack"]
 
 [[walks]]
-follow_options = ["--follow"]
 operand = "all"
 recursive_when = "always"
+follow_options = ["--follow"]
 options_with_value = [
   "--encoding", "--file", "--glob", "--iglob", "--max-count", "--regexp", "--threads", "--type",
   "--type-not", "-A", "-B", "-C", "-E", "-M", "-T", "-e", "-f", "-g", "-j", "-m", "-t",

@@ -3473,7 +3473,7 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
     written: list[str] | None = None    # the folders it writes out every name of (`listings`)
     pruned: list[str] = []              # what `find -prune` keeps out of those names
     linked: list[str] | None = None     # where links are looked for, when not every folder it walks
-    piped =ended_by == "|" and index + 1 < len(steps) and takes_piped_names(steps[index + 1][0])
+    piped = ended_by == "|" and index + 1 < len(steps) and takes_piped_names(steps[index + 1][0])
     if tool in registry.names_with("walks", recursive_when="option") and _grep_recursive(args):
         operands = _operands(args, registry.words_of(tool, "walks", "options_with_value"))
         pattern_given = any(w in ("-e", "-f", "--regexp", "--file") or w.startswith(("--regexp=", "--file="))
