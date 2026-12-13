@@ -560,6 +560,32 @@ marks_code() {
     [ "${wrong}" -eq 0 ]
 }
 
+# What a find hands on is read under its starting points: a `-prune` keeps nothing out of that reading.
+@test "area-guard: a find that hands on what it finds reads under its starts, pruned or not" {
+    mkdir -p "${H}/data/held" "${H}/walk"
+    printf 'held ~/data/held\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    ln -s "${H}/data" "${H}/walk/lnk"
+    ln -s "${H}/data" "${H}/alias"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    local c wrong=0
+    for c in "find . -name held -prune -o -type f -exec cat {} +" \
+             "find . -path ./held/ -prune -o -type f -exec cat {} +" \
+             "find . -path ./HELD -prune -o -type f -exec cat {} +" \
+             "find -d . -name held -prune -o -type f -exec cat {} +" \
+             "find . -name held -prune -o -type d -exec grep -r M {} +"; do
+        bash_in "${H}/data" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    for c in "find data alias/ -path data/held -prune -o -type f -exec cat {} +" \
+             "find -L walk data -path data/held -prune -o -type f -exec cat {} +"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    bash_in "${PERSONAL}" "find ${H}/data -name held -prune | xargs grep -r M"
+    denied || { echo "passed: piped"; wrong=1; }
+    [ "${wrong}" -eq 0 ]
+}
+
 # What a listing writes out is names: it reads no closed file and no conversation record.
 @test "area-guard: a listing over a closed file or a conversation record reads neither" {
     local id="0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d"
@@ -576,19 +602,24 @@ marks_code() {
     bash_in "${PERSONAL}" "grep -r someword ${H}/vault"; denied
     bash_in "${PERSONAL}" "find ${H}/vault -type f -exec cat {} +"; denied
     bash_in "${PERSONAL}" "grep -r someword ${H}/.claude/projects"; denied
-    # a source rsync is given beside a destination is read, listed or not
-    bash_in "${PERSONAL}" "rsync --list-only ${H}/vault/ /tmp/x"; denied
+    # `--list-only` writes out the names of its source, destination or not
+    bash_in "${PERSONAL}" "rsync --list-only ${H}/vault/ /tmp/x"; passed
 }
 
-# What was read before the listings were counted is still read: a walk only adds folders.
-@test "area-guard: a command that lists or walks a folder still reads the folder it stands in as before" {
+# What a command is handed is what it reads: not the folder it happens to stand in.
+@test "area-guard: a command that lists or walks only the folder it is given reads nothing of the one it stands in" {
     export GUARD_WORK_FOLDER="${PERSONAL}"
     local c wrong=0
     # Run from the home, which holds the company: the command is handed a folder without areas.
     for c in "rg --files ${PERSONAL}" "rsync --list-only ${PERSONAL}/" \
-             "find -L ${PERSONAL} -type f -exec cat {} +" "find ${H} -name org -prune -o -type f -exec cat {} +"; do
+             "find -L ${PERSONAL} -type f -exec cat {} +"; do
         bash_in "${H}" "${c}"
-        denied || { echo "passed: ${c}"; wrong=1; }
+        passed || { echo "refused: ${c}"; wrong=1; }
     done
     [ "${wrong}" -eq 0 ]
+    # handed the folder that holds them, they still read it
+    bash_in "${PERSONAL}" "rg --files ${H}"; denied
+    bash_in "${PERSONAL}" "find -L ${H} -type f -exec cat {} +"; denied
+    # a copy given one word is no listing: it keeps reading the folder it stands in
+    bash_in "${H}" "cp -R ${PERSONAL}"; denied
 }
