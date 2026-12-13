@@ -113,6 +113,7 @@ scanners/corpus/corpus-scan.py              | tests/scanners/corpus/corpus-scan-
 scanners/corpus/corpus-scan.py              | tests/scanners/corpus/corpus-scan-tables.bats               | The tables the scan judges with are the current ones: a walk, a build or a lock never lets a new document's or area's text pass unchecked.
 scanners/corpus/corpus-scan.py              | tests/scanners/corpus/catch-up-stat.bats                    | When Spotlight cannot answer, a private document added, removed or rewritten since the last look, or moved with its folder, is still found.
 scanners/corpus/corpus-scan.py              | tests/scanners/corpus/public-delta.bats                     | When a published repository moves, only the text it made public since is added to the table of public text and taken out of the areas' tables, nothing an area holds is let out, and text that stops being published stays public until the next full build.
+scanners/corpus/_internal/own_conversations.py | tests/scanners/corpus/own-conversation-ids.bats | The id of a conversation record of this machine's Claude Code, written in a line, is no area's text, and an id with no record there, or the text around one, is still compared.
 scanners/words                              | tests/scanners/words/scanners.bats                          | The word-list scan and the deep audit find a flagged word however it is written, in files, history and GitHub's metadata.
 
 # --- the scripts ---
