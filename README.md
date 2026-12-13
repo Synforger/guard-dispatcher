@@ -986,8 +986,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   or a send: `cd`, `pushd` / `popd` move it and a `( … )` subshell gives the
   place back (`cd /b && grep -r x .` walks `/b`). A folder that
   `grep --exclude-dir` keeps out of the walk is not read.
-  A walk that follows symlinks reads where the links below its folders lead,
-  and where the links below those lead (`find -L` / `-follow`, `grep -R` / `-S`,
+  A walk that follows symlinks reads what the links below its folders lead to,
+  folders and files, and what the links below those folders lead to (`find -L` / `-follow`, `grep -R` / `-S`,
   `rg -L`, `cp -r` / `-L`, `rsync -L` / `-k`, `tar -h`, `zip -r` without `-y`,
   `diff -r`, `ls -LR`, `du -L`, `tree -l`; each declares it in its program's
   table). Past 400,000 entries or 64 folders deep it is not looked through and

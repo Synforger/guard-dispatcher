@@ -82,6 +82,31 @@ all() {
     all denied "grep -R someword ${D}/plain" "find -L ${D}/plain -type f -exec cat {} +"
 }
 
+@test "followed links: a link to a file is followed as a link to a folder is" {
+    links
+    mkdir -p "${D}/filed/sub" "${D}/out-file"
+    ln -s "${CASE}/received/memo.md" "${D}/filed/sub/note"
+    ln -s "${D}/plain/sub/note.txt" "${D}/out-file/note"
+    all denied "find -L ${D}/filed -type f -exec cat {} +" "find -L ${D}/filed -type f" \
+        "grep -R someword ${D}/filed" "cp -r ${D}/filed /tmp/copy"
+    all passed "find ${D}/filed -type f -exec cat {} +" "grep -r someword ${D}/filed" \
+        "cp -R ${D}/filed /tmp/copy" "find -L ${D}/out-file -type f -exec cat {} +"
+}
+
+@test "followed links: a closed file and a conversation record are reached by a link to the file itself" {
+    links
+    mkdir -p "${H}/vault" "${D}/to-closed" "${D}/to-record"
+    printf 'key\n' > "${H}/vault/key"
+    printf '%s\n' "${H}/vault/key" > "${GUARD_CONFIG_DIR}/closed.txt"
+    record_of 0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d client
+    ln -s "${H}/vault/key" "${D}/to-closed/held"
+    ln -s "${H}/.claude/projects/-work/0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d.jsonl" "${D}/to-record/said"
+    all denied "find -L ${D}/to-closed -type f -exec cat {} +" "grep -R someword ${D}/to-closed" \
+        "find -L ${D}/to-record -type f -exec cat {} +" "grep -R someword ${D}/to-record"
+    # a listing writes out names: it reads no closed file and no record
+    all passed "find -L ${D}/to-closed -type f" "find -L ${D}/to-record -type f"
+}
+
 @test "followed links: a walk too deep to look through is refused, naming no folder" {
     links
     local deep="${D}/plain" level

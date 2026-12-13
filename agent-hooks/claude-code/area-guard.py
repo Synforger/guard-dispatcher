@@ -1613,6 +1613,8 @@ def record_areas(tool: str, args: dict, cwd: str) -> set[str]:
     for folder in folders:
         if os.path.isdir(folder):
             sessions |= records.sessions_under(folder, homes)
+        elif session := records.session_of(folder, homes):      # a walk that follows links names files too
+            sessions.add(session)
     return set().union(*(children.registry.marks_of(s, set(load_state(s)["areas"])) for s in sessions)) \
         if sessions else set()
 
@@ -3415,7 +3417,7 @@ def recursive_reads(command: str, cwd: str, depth: int = 0, *,
     when it is given nothing (but for a program that may take its names from a pipe). With `listings`,
     also the folders whose every name it writes out without picking by a name (`find` unnarrowed,
     `ls -R`, `tree`, `du`, `rg --files`): what an area's names are told by, and nothing of what a
-    file holds.
+    file holds. A walk that follows symlinks adds what they lead to, folders and files.
     A shell's `-c` string, and a shell script the command runs from a file (calls.read), is
     followed the same way. A relative folder is the one the command stands
     in when it reaches it (= `cd /b && grep -r x .` reads /b; see Standing)."""
@@ -3750,7 +3752,9 @@ def command_reaches_closed(command: str, cwd: str, closed: closed_files.ClosedFi
             return True
         folders = [*recursive_reads(line, cwd), *walked.folders, *overflowing_globs(line, cwd),
                    *((folder, []) for folder in [*removed, *taken])]
-        if any(closed.held_under(folder, excluded) for folder, excluded in folders):
+        # A walk that follows links names the files they lead to beside its folders.
+        if any(closed.held_under(folder, excluded) or os.path.isfile(folder) and closed.closes(folder)
+               for folder, excluded in folders):
             return True
     return False
 

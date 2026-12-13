@@ -26,8 +26,8 @@ class TooMuchToFollow(path_checks.Unjudged):
 
 @functools.lru_cache(maxsize=None)
 def targets(folder: Path) -> tuple[str, ...]:
-    """The real paths of the folders that the symlinks below `folder` lead to, and of those that the
-    links below them lead to; TooMuchToFollow when there is more than is looked through."""
+    """The real paths of the folders and files that the symlinks below `folder` lead to, and of those
+    that the links below those folders lead to; TooMuchToFollow when there is more than is looked through."""
     pending = [(os.path.realpath(folder), 0)]
     seen: set[str] = set()
     found: list[str] = []
@@ -46,10 +46,12 @@ def targets(folder: Path) -> tuple[str, ...]:
                     if entries > ENTRIES_LOOKED_AT:
                         raise TooMuchToFollow
                     if entry.is_symlink():
-                        if os.path.isdir(entry.path):
-                            target = os.path.realpath(entry.path)
+                        target = os.path.realpath(entry.path)
+                        if os.path.isdir(target):
                             found.append(target)
                             pending.append((target, 0))
+                        elif os.path.isfile(target):
+                            found.append(target)
                     elif entry.is_dir(follow_symlinks=False):
                         pending.append((entry.path, level + 1))
         except OSError:     # a folder that may not be listed is one the command cannot walk either
