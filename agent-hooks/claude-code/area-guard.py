@@ -6475,6 +6475,11 @@ def main() -> int:
     # settings and the ways round a scan are no tab's to change, and the rest is the guard's tab's.
     if tool == "Bash" and (reason := bypass(args.get("command", ""), cwd, areas)):
         if why := (OPERATORS_OWN if reason.operators else owner_refusal()):
+            # Held by the spelling of the marks alone: no path of the command leads to them.
+            if reason.reason == MARKS_REWRITE and guards_reached(args["command"], cwd) != MARKS_REWRITE:
+                HINTS.extend(refusal_hints.for_python_file(
+                    [body for program, body in split_heredocs(args["command"])[1]
+                     if calls.language_of(program) == "python"]))
             deny(f"area-guard: an agent does not switch the guards off or around ({reason.reason}): {why}")
             return 0
     # A push that rewrites the history of a repository whose destination line says `order` is the
