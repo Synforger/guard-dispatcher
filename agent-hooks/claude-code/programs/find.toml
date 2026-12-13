@@ -10,3 +10,4 @@ ends = [";", "+"]
 [[walks]]
 operand = "all"
 recursive_when = "names"
+follow_options = ["L", "-follow"]

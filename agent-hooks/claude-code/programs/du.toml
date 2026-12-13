@@ -11,4 +11,5 @@ operand = "all"
 recursive_when = "names"
 depth_options = ["-d", "--max-depth"]
 total_options = ["s", "--summarize"]
+follow_options = ["L", "--dereference"]
 options_with_value = ["--exclude", "-B", "-I", "-d", "-t"]

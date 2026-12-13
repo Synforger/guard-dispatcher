@@ -10,3 +10,5 @@ only = true
 operand = "all"
 recursive_when = "copy"
 recursive_options = ["r", "--recursive"]
+follows = true
+keep_options = ["--no-dereference"]

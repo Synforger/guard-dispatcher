@@ -6,5 +6,6 @@ names = ["pax"]
 operand = "all"
 recursive_when = "copy"
 recursive_options = ["w"]
+follow_options = ["L"]
 options_with_value = ["-B", "-E", "-G", "-T", "-U", "-b", "-f", "-o", "-p", "-s", "-x"]
 reads_piped_names = true     # `find dir | pax -w`
