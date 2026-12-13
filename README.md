@@ -1583,8 +1583,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   exists, the entry guard passes every call. Installing or updating the guard
   leaves it alone, so a guard switched off stays off until the file is
   removed; `doctor.sh` reports it.
-  A commit in a repository with no remote is the one send let through there:
-  it stays in the repository and has nowhere to go. Its push is still refused.
+  A commit in a repository with no remote is let through there: it stays in the
+  repository and has nowhere to go. So is a push of one that resolves to no URL,
+  unless something may give it one first (a setting that names a URL or a path,
+  or a call in the same command that may add a remote); a push to a URL or a
+  path is still refused.
 - **A handoff folder lets a marked session close.** A session that read in two
   areas that do not overlap may write inside neither, so it cannot even leave a
   note for the session that redoes its work. `handoff.txt` names, one per line,
