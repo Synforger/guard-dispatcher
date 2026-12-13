@@ -171,6 +171,7 @@ from service_reads import search_exclude  # noqa: E402
 import session_state  # noqa: E402
 import syntax_checks  # noqa: E402
 import ticket_places  # noqa: E402
+import tier_door_code  # noqa: E402
 import work_reads  # noqa: E402
 import words_file  # noqa: E402
 from shell_commands import _tokens as shell_tokens, env_split, find_runs, option_runs, program_of, runner_option, with_inner_first, xargs_replace  # noqa: E402
@@ -3127,9 +3128,8 @@ def tier_door_call(command: str, cwd: str, depth: int = 0) -> bool:
     if any(source.file is not None and os.path.basename(os.path.realpath(source.file)) in TIER_DOOR_FILES
            for source, _ in ran_scripts_with_arguments(command, cwd)):
         return True
-    if any(TIER_DOOR_MODULES.search(code) for _, code, _ in handed_code(command, cwd)):
-        return True
-    return False
+    return any(tier_door_code.loads_door(code, python=calls.language_of(program) == "python")
+               for program, code, _ in handed_code(command, cwd))
 
 
 def changes_session_names(words: list[str]) -> bool:

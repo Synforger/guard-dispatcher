@@ -174,3 +174,69 @@ each_call() {
         runs "${call}"; passed || { echo "${call} => ${output}" >&2; false; }
     done
 }
+
+# Python code that only names the door's module or its file, to open, edit, search or print it: the forms that pass the hook
+# with no message, which the hook stopped when the name stood anywhere in the code (what a session that builds the guard
+# types: `open("…/tier_archive_checks.py")`, a `Path(...).write_text(...)` of it, a `grep` of it run by subprocess).
+named_in_code_calls() {
+    local checks="${GUARD_ROOT}/scripts/_internal/tier_archive_checks.py"
+    printf '%s\n' \
+        "python3 -c 'print(open(\"${checks}\").read())'" \
+        "python3 -c 'print(\"tier_archive\")'" \
+        "python3 -c 'import os; print(os.listdir(\"${GUARD_ROOT}/scripts/_internal\"))  # tier_archive_plan'" \
+        "python3 -c 'import subprocess; subprocess.run([\"grep\", \"-n\", \"tier_archive\", \"${checks}\"])'" \
+        "python3 -c 'from pathlib import Path; p = Path(\"${checks}\"); p.write_text(p.read_text().replace(\"a\", \"b\"))'" \
+        "python3 -c 'import shutil; shutil.copy(\"${checks}\", \"${H}/copy.py\")'"
+}
+
+# Python code that loads the door's modules or runs its file: an import statement, a call that loads by name, a run of the
+# file; and code that cannot be read as Python, which is judged by its words.
+loaded_door_calls() {
+    local args="--tier agents/helper/tiers/co --evidence operator-said"
+    printf '%s\n' \
+        "python3 -c 'import tier_archive'" \
+        "python3 -c 'from tier_archive_checks import operator_word'" \
+        "python3 -c 'import scripts._internal.tier_archive as door'" \
+        "python3 -c 'from scripts._internal import tier_archive_plan'" \
+        "python3 -c 'import importlib; importlib.import_module(\"tier_archive\")'" \
+        "python3 -c '__import__(\"tier_archive_plan\")'" \
+        "python3 -c 'import runpy; runpy.run_module(\"tier_archive\", run_name=\"__main__\")'" \
+        "python3 -c 'import runpy; runpy.run_path(\"${GUARD_ROOT}/scripts/_internal/tier_archive.py\")'" \
+        "python3 -c 'import os; os.system(\"python3 ${GUARD_ROOT}/scripts/_internal/tier_archive.py ${args}\")'" \
+        "python3 -c 'import tier_archive ('" \
+        "node -e 'require(\"tier_archive\")'"
+}
+
+@test "tier-archive-door: Python code that only names the door's module or file, to open, edit, search or print it, is no call" {
+    each_call named_in_code_calls passed
+    local call
+    printf -v call '%s\n' "python3 - <<'PY'" "from pathlib import Path" "path = Path(\"${GUARD_ROOT}/scripts/_internal/tier_archive_checks.py\")" \
+        "path.write_text(path.read_text().replace(\"CALL_TIMEOUT_S\", \"CALL_LIMIT_S\"))" "PY"
+    runs "${call}"; passed
+}
+
+@test "tier-archive-door: code that imports the door's modules, loads them by name or runs their file still needs the operator's message" {
+    each_call loaded_door_calls unheard
+    said "$(relayed "set the company aside, the operator said so")"
+    each_call loaded_door_calls unheard
+    local call
+    printf -v call '%s\n' "python3 - <<'PY'" "import sys" "import tier_archive" "tier_archive.main(sys.argv[1:])" "PY"
+    runs "${call}"; unheard
+}
+
+@test "tier-archive-door: with a message the operator typed, the code that imports the door's modules runs as well" {
+    said "set the company aside"
+    each_call loaded_door_calls passed
+}
+
+# Python code that runs the script by its path: a list or a string handed to a call that runs a program. The words of the
+# code were read before, so only a path that spells `tier_archive.py` stopped; a path that spells `tier-archive.sh` does now too.
+@test "tier-archive-door: Python code that runs the door's script by its path needs the operator's message" {
+    local args="--tier agents/helper/tiers/co --evidence operator-said" call
+    for call in "python3 -c 'import subprocess; subprocess.run([\"bash\", \"${ARCHIVE}\", \"--tier\", \"agents/helper/tiers/co\", \"--evidence\", \"operator-said\"])'" \
+                "python3 -c 'import os; os.system(\"bash ${ARCHIVE} ${args}\")'"; do
+        runs "${call}"; unheard || { echo "not stopped: ${call} => ${output}" >&2; false; }
+    done
+    said "set the company aside"
+    runs "${call}"; passed
+}

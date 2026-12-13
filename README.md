@@ -1597,8 +1597,10 @@ step earlier, before each tool call, from the same `areas.txt`:
     typed message, read as in *A send the operator orders*; a relayed message, a hook's text and a tool's result are
     not the operator's), and it takes no grant for the tier's `boundary.txt` it moves. Two locks hold it. The
     guard reads the call by what runs, not by how the line spells it, to stop a plain call early with a reason: the
-    file a shell or Python runs (a variable the line sets written out), code that imports the script's modules or
-    runs one with `-m`, and a copy or link made of the script count; a file only named (`cat`, `grep`) does not.
+    file a shell or Python runs (a variable the line sets written out), Python code that imports the script's
+    modules, loads them by name (`import_module`, `__import__`, `run_module`, `run_path`) or runs its file, a
+    `-m` run of one, and a copy or link made of the script count; a file only named (`cat`, `grep`), and a name
+    that stands in a string or a path of Python code only to be opened, edited, searched for or printed, do not.
     The script itself is the lock for the rest (a name hidden in a way no reading of the line finds, a file `find
     -exec` finds when it runs, a copy of the guard in another checkout): run in a session of Claude Code
     (`CLAUDE_CODE_SESSION_ID` is set), it reads the conversation the client's table of tabs confirms for the tab in
@@ -2914,7 +2916,8 @@ agent-hooks/        entry points an AI agent calls before each tool:
                     someone, order.py, the operator's order for a send, push_options.py,
                     how a `git push` is read for a force, substitution_words.py, a substitution
                     kept in its command's words, new_repositories.py, whether a
-                    command's git stays in the repositories it makes, config_home.py,
+                    command's git stays in the repositories it makes, tier_door_code.py, whether
+                    code handed to an interpreter loads what sets a tier aside, config_home.py,
                     whether a command moves where git reads the operator's settings, peers.py,
                     another session as a destination, and children/, the
                     register of a session's children and what each may do);
