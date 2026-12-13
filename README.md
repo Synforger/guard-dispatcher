@@ -341,6 +341,11 @@ clone's root); a place that an area holds inside such a folder (a tier declared 
 `boundary.txt`, a folder an `areas.txt` line opens) is still compared. What follows the path in a line is still
 compared, and an identifier shape inside the path is still the area's.
 
+An id that names a conversation record of this machine's Claude Code (a `<id>.jsonl` file under `~/.claude*/projects/*/`,
+one `.claude*` folder for each account) is fine to send anywhere: a session that closes writes the id of its own
+conversation into the records its tier keeps, and the notes of an area copy them. Only the names of the files are read;
+an id with no record there (one a client's document holds) and the text around an id are still compared.
+
 #### A boundary declared in a tier
 
 Under a platform root, an agent's folder is a tree of tiers, and a tier that is a boundary can

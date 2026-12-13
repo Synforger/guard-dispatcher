@@ -156,6 +156,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_internal"))
 import guard_places  # noqa: E402
 from path_forms import composed, holds, holds_below, line_holds, named_by, resolved  # noqa: E402
+from own_conversations import own_conversation_ids, without_own_conversation_ids  # noqa: E402
 from own_paths import without_own_paths  # noqa: E402
 from ref_files import remote_head as head_in_files  # noqa: E402
 from sorted_prints import inserted, new_to, without  # noqa: E402
@@ -3161,13 +3162,17 @@ def main(argv: list[str] | None = None) -> int:
     allowed = shared_places(areas) + [normalize(p) for p in read_lines(guard_places.setting("allow.txt"))]
     public = background_prints()
     own_roots = [root for n in own if n not in UNSCANNED for root in areas.get(n, [])]
-    shaped = [without_own_paths(line, written_from(group, sender), own_roots) for group, _, line in lines]
+    # The id of a conversation of this machine's Claude Code is the machine's own record, whoever the line goes to.
+    own_ids = own_conversation_ids([line for _, _, line in lines], Path.home())
+    shaped = [without_own_conversation_ids(without_own_paths(line, written_from(group, sender), own_roots), own_ids)
+              for group, _, line in lines]
     # A place of an `_exempt` folder or of a public clone that no area holds is nobody's text, whoever the
     # line goes to: its path is no copy of an area's documents. An identifier shape in it is still an
     # area's identifier.
     left_out = areas.get(EXEMPT, []) + public_roots(guard_places.setting("background.txt"))
     area_roots = [root for n, rs in areas.items() if n not in UNSCANNED for root in rs]
-    compared = [without_own_paths(line, written_from(group, sender), own_roots, left_out, area_roots)
+    compared = [without_own_conversation_ids(
+                    without_own_paths(line, written_from(group, sender), own_roots, left_out, area_roots), own_ids)
                 for group, _, line in lines]
     found = []
     for name in checked:
