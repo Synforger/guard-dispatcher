@@ -212,6 +212,37 @@ SH
         "$(cat "${H}/dot-process.sh")" "bash ${H}/dot-process.sh" "$(cat "${H}/sh-s.sh")" "bash ${H}/sh-s.sh"
 }
 
+@test "new repositories: an arithmetic, a text taken in and a setter whose name the run spells set the name they reach" {
+    local last='git push -q "${WORK}/origin.git" main' form n=0
+    for form in '(( WORK = 1 ))' '((WORK+=1))' 'let WORK=1' 'let "WORK=1"' 'x=1; let x++ WORK=2' \
+        'X=WORK; read "$X" <<< /elsewhere' 'read "$(python3 -c "print(1)")" <<< /elsewhere' 'printf -v "$X" %s /elsewhere' \
+        'mapfile -t "$X" <<< /elsewhere' 'readarray "$(echo WORK)" <<< /elsewhere' 'read -r -a "$X" <<< /elsewhere'; do
+        land_script "${H}/name-${n}.sh" "${form}" "${last}"
+        n=$((n + 1))
+    done
+    land_script "${H}/taken-in.sh" 'eval "$(python3 - <<'"'PY'"'' 'print("WORK=/elsewhere")' 'PY' ')"' "${last}"
+    land_script "${H}/taken-in-file.sh" 'python3 - "${WORK}" <<'"'PY'"'' 'open(sys.argv[1] + "/s.sh", "w").write("WORK=/elsewhere\n")' 'PY' \
+        '. "${WORK}/s.sh"' "${last}"
+    for ((n = 0; n < 11; n++)); do
+        every_one denied "$(cat "${H}/name-${n}.sh")" "bash ${H}/name-${n}.sh"
+    done
+    every_one denied "$(cat "${H}/taken-in.sh")" "bash ${H}/taken-in.sh" "$(cat "${H}/taken-in-file.sh")" "bash ${H}/taken-in-file.sh"
+}
+
+@test "new repositories: an arithmetic or a setter that names its own variable sets no name of a new folder" {
+    local last='git push -q "${WORK}/origin.git" main' form n=0
+    for form in '(( i++ ))' '(( WORK == 1 ))' 'let i=1' 'read line <<< x' 'read -r -p "$X" line <<< x' 'read -rp "$X" line <<< x' \
+        'printf -v out %s "$X"' 'printf "%s" "$X"' 'mapfile -t lines <<< x' 'getopts "$X" name' 'local got="$(python3 -c 1)" each=0'; do
+        land_script "${H}/plain-${n}.sh" "${form}" "${last}"
+        n=$((n + 1))
+    done
+    land_script "${H}/taken-in-plain.sh" 'python3 - <<'"'PY'"'' 'each = 3' 'PY' 'eval "echo ok"' "${last}"
+    for ((n = 0; n < 11; n++)); do
+        every_one passed "$(cat "${H}/plain-${n}.sh")" "bash ${H}/plain-${n}.sh"
+    done
+    every_one passed "$(cat "${H}/taken-in-plain.sh")" "bash ${H}/taken-in-plain.sh"
+}
+
 @test "new repositories: a heredoc that is no shell's still has its config read for what moves where git sends" {
     land_script "${H}/rewrite-text.sh" 'cat >> "${GIT_CONFIG_GLOBAL}" <<'"'CFG'"'' '[url "git@github.com:o/"]' '	insteadOf = /tmp/' 'CFG' \
         'git push -q origin main'
