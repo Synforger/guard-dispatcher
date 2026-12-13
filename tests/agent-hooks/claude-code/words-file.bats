@@ -220,12 +220,18 @@ denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "d
     passed
 }
 
-@test "words file: a table spelled in another case lies in its area too" {
+@test "words file: a table spelled in another case lies in its area too, and is written by no agent" {
     export_words
-    call "${H}/agent" Read "$(jq -n --arg f "${H}/.cache/Word-Tables/client.txt" '{file_path: $f}')"
+    local other="${H}/.cache/Word-Tables/client.txt"
+    call "${H}/agent" Read "$(jq -n --arg f "${other}" '{file_path: $f}')"
     denied
     call "${H}/agent" Grep "$(jq -n --arg p "${H}/.cache/WORD-TABLES" '{pattern: "x", path: $p}')"
     denied
+    # A file system that tells no case apart writes the table itself by that spelling.
+    call "${H}/org/clients/acme/work" Write "$(jq -n --arg f "${other}" '{file_path: $f, content: "x"}')"
+    denied; kept_like_marks
+    bash_call "${H}/org/clients/acme/work" "rm ${other}"
+    denied; kept_like_marks
 }
 
 @test "words file: a refusal places its session as the entry guard does, through a linked area folder and a work folder in another case" {
