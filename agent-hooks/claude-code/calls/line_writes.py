@@ -32,11 +32,13 @@ cannot read) is listed as unread, with how it writes: those files run as the dis
 
 from __future__ import annotations
 
+import collections
 import os
 import re
 from pathlib import Path
 from typing import NamedTuple
 
+import cdpath
 from programs import registry
 from shell_commands import ASSIGNMENT, PIPES, RUNTIME, VARIABLE, WRITES, Word, _tokens
 from shell_lines import HEREDOC
@@ -76,7 +78,7 @@ def of(command: str, cwd: str, home: str | None = None) -> Writes:
         tokens = _tokens(command)
     except ValueError:
         return out
-    place = _Place(cwd)
+    place = _Place(cwd, command)
     values = {"HOME": home or str(Path.home())}
     saved: list[dict[str, str]] = []
     piped: list[str] | None = None          # what the command before a pipe prints
@@ -336,8 +338,10 @@ class _Place:
     A `cd` to a word that is only known as the command runs leaves the place where it was, as the
     other readers do."""
 
-    def __init__(self, cwd: str) -> None:
+    def __init__(self, cwd: str, line: str) -> None:
         self.here = self.previous = os.path.realpath(cwd)
+        self._line = line
+        self._moves: collections.Counter[str] = collections.Counter()    # the `cd`s to each word so far
         self._dirs: list[str] = []
         self._subshells: list[tuple[str, str, list[str]]] = []
 
@@ -352,7 +356,11 @@ class _Place:
             if target == "-":
                 new = self.previous
             else:
-                new = os.path.realpath(os.path.join(self.here, os.path.expanduser(target or "~")))
+                searched = cdpath.moved(str(target or ""), self.here, self._line, self._moves[str(target)])
+                self._moves[str(target)] += 1
+                if searched == cdpath.UNREAD:
+                    searched = None
+                new = os.path.realpath(os.path.join(self.here, os.path.expanduser(searched or target or "~")))
             self.previous, self.here = self.here, new
             return True
         if program == "popd":
