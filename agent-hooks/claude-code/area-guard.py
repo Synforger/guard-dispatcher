@@ -3448,7 +3448,7 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
         return found
     given: list[str] | None = None      # the folders it reads every file under
     written: list[str] | None = None    # the folders it writes out every name of (`listings`)
-    pruned: list[str] = []              # what `find -prune` keeps out of those names
+    pruned: list[str] = []              # what `find -prune` keeps out of either
     piped = ended_by == "|" and index + 1 < len(steps) and takes_piped_names(steps[index + 1][0])
     if tool in registry.names_with("walks", recursive_when="option") and _grep_recursive(args):
         operands = _operands(args, registry.words_of(tool, "walks", "options_with_value"))
@@ -3457,22 +3457,20 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
         given = operands if pattern_given else operands[1:]
     elif tool in registry.names_with("walks", recursive_when="always"):
         operands = _operands(args, registry.words_of(tool, "walks", "options_with_value"))
-        pattern_given = any(w in ("-e", "-f", "--regexp", "--file") for w in args)
-        given = operands if pattern_given else operands[1:]
         if "--files" in args:       # rg --files takes no pattern: it lists what it is given
             written = operands
+        else:
+            pattern_given = any(w in ("-e", "-f", "--regexp", "--file") for w in args)
+            given = operands if pattern_given else operands[1:]
     elif tool == "find":
         words, end = _find_words(args, steps, index)
         starts, expression = _find_parts(words)
         piped = steps[end][3] == "|" and end + 1 < len(steps) and takes_piped_names(steps[end + 1][0])
+        pruned = _pruned(expression, starts, cwd)
         if piped or any(w in find_runs() for w in words):
-            # What it finds and hands on is read: under the words before its expression, and under its
-            # starting points where an option or a `\(` stands among them.
-            read = list(itertools.takewhile(lambda w: not w.startswith(("-", "(", "!")), args))
-            given = [*(read or ["."]), *starts]
+            given = starts      # what it finds and hands on is read
         elif not (_one_level(words, {"-maxdepth"}) or _narrowed(expression)):
-            # Names alone tell an area's where they are not picked.
-            written, pruned = starts, _pruned(expression, starts, cwd)
+            written = starts    # names alone tell an area's where they are not picked
     elif tool in registry.names_with("walks", recursive_when="names"):
         written = _listed(tool, args)
     elif tool in registry.names_with("walks", recursive_when="copy") and _copy_recursive(tool, args):
@@ -3484,14 +3482,16 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
             operands = [each for word in _operands(args, registry.words_of(tool, "walks", "options_with_value"))
                         for each in brace_expanded(word)]
             # The last word of cp / rsync / scp / ditto is where it copies to. An archive's name is no
-            # folder, so the folders among zip's words are what it reads.
+            # folder, so the folders among zip's words are what it reads. rsync given one word, or
+            # `--list-only`, lists where it reads.
             copies = tool in registry.names_with("walks", operand="all_but_last")
-            given = operands[:-1] if copies else operands
-            if copies and len(operands) == 1:       # one word alone is listed, not copied to
-                written = operands
+            if tool == "rsync" and (len(operands) == 1 or "--list-only" in args):
+                written = operands[:-1] if len(operands) > 1 else operands
+            else:
+                given = operands[:-1] if copies else operands
     walks = []
     if given is not None and (given or tool not in registry.names_with("walks", reads_piped_names=True)):
-        excluded = _excluded_dirs(args)
+        excluded = [*_excluded_dirs(args), *pruned]
         walks += [(name, excluded) for name in given or ["."]]
     if written is not None and (listings or piped):
         walks += [(name, pruned) for name in written or ["."]]

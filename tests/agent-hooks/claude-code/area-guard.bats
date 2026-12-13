@@ -2757,8 +2757,7 @@ ODD=$'echo $\'don\\\'t\'; '
     bash_in "${PERSONAL}" "find ${H}/data -type f"; denied
     bash_in "${PERSONAL}" "find ${H}/data -path ${H}/data/outer -prune -o -type f -print"; passed
     bash_in "${PERSONAL}" "find ${H}/data -type d -path ${H}/data/outer -prune -o -print"; passed
-    # what a find hands on is read under its starts, pruned or not
-    bash_in "${PERSONAL}" "find ${H}/data -path ${H}/data/outer -prune -o -type f -exec cat {} +"; denied
+    bash_in "${PERSONAL}" "find ${H}/data -path ${H}/data/outer -prune -o -type f -exec cat {} +"; passed
     # a path written to grep's --exclude-dir, which matches names alone, keeps nothing out
     bash_in "${PERSONAL}" "grep -r someword ${H}/data --exclude-dir=${H}/data/outer"; denied
     # a pattern find never matches, as it spells each path from its start, prunes nothing
@@ -2782,19 +2781,25 @@ ODD=$'echo $\'don\\\'t\'; '
     bash_in "${PERSONAL}" "grep -r someword ${H}/vault"; denied
     bash_in "${PERSONAL}" "find ${H}/vault -type f -exec cat {} +"; denied
     bash_in "${PERSONAL}" "grep -r someword ${H}/.claude/projects"; denied
-    # a source rsync is given beside a destination is read, listed or not
-    bash_in "${PERSONAL}" "rsync --list-only ${H}/vault/ /tmp/x"; denied
+    # `--list-only` writes out the names of its source, destination or not
+    bash_in "${PERSONAL}" "rsync --list-only ${H}/vault/ /tmp/x"; passed
 }
 
-# What was read before the listings were counted is still read: a walk only adds folders.
-@test "area-guard: a command that lists or walks a folder still reads the folder it stands in as before" {
+# What a command is handed is what it reads: not the folder it happens to stand in.
+@test "area-guard: a command that lists or walks only the folder it is given reads nothing of the one it stands in" {
     export GUARD_WORK_FOLDER="${PERSONAL}"
     local c wrong=0
-    # Run from the home, which holds the company: the command is handed a folder without areas.
+    # Run from the home, which holds the company: the command is handed a folder without areas, or
+    # keeps the company out.
     for c in "rg --files ${PERSONAL}" "rsync --list-only ${PERSONAL}/" \
              "find -L ${PERSONAL} -type f -exec cat {} +" "find ${H} -name org -prune -o -type f -exec cat {} +"; do
         bash_in "${H}" "${c}"
-        denied || { echo "passed: ${c}"; wrong=1; }
+        passed || { echo "refused: ${c}"; wrong=1; }
     done
     [ "${wrong}" -eq 0 ]
+    # handed the folder that holds them, they still read it
+    bash_in "${PERSONAL}" "rg --files ${H}"; denied
+    bash_in "${PERSONAL}" "find -L ${H} -type f -exec cat {} +"; denied
+    # a copy given one word is no listing: it keeps reading the folder it stands in
+    bash_in "${H}" "cp -R ${PERSONAL}"; denied
 }
