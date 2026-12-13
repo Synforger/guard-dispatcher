@@ -1,5 +1,5 @@
 # ls: lists files and folders
-names = ["ls"]
+names = ["ls", "gls"]
 
 [[reads]]
 operand = "all"

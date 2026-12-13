@@ -1,5 +1,5 @@
 # du: tells how much disk space files and folders use
-names = ["du"]
+names = ["du", "gdu"]
 
 [[reads]]
 operand = "all"

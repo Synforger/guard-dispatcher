@@ -985,13 +985,25 @@ step earlier, before each tool call, from the same `areas.txt`:
   folder is the one the command stands in when it reaches it, as for a write
   or a send: `cd`, `pushd` / `popd` move it and a `( … )` subshell gives the
   place back (`cd /b && grep -r x .` walks `/b`). A folder that
-  `grep --exclude-dir` keeps out of the walk is not read.
+  `grep --exclude-dir` keeps out of the walk is not read. That, and a folder
+  `find -name` prunes, counts only where the pattern takes the name as the disk
+  holds it: a case only areas.txt writes keeps nothing out.
   A walk that follows symlinks reads what the links below its folders lead to,
   folders and files, and what the links below those folders lead to (`find -L` / `-follow`, `grep -R` / `-S`,
   `rg -L`, `cp -r` / `-L`, `rsync -L` / `-k`, `tar -h`, `zip -r` without `-y`,
-  `diff -r`, `ls -LR`, `du -L`, `tree -l`; each declares it in its program's
-  table). Past 400,000 entries or 64 folders deep it is not looked through and
-  the call is refused.
+  `diff -r`, `ls -LR`, `du -L`, `tree -l`, `eza -R --follow-symlinks`, `fd -L`,
+  `cpio -L`; each declares it in its program's table, under every name it goes
+  by, such as `gfind`, `gls` and `gdu`), so do `aws s3 cp --recursive` /
+  `aws s3 sync` without `--no-follow-symlinks` and `rclone copy -L`, and so does
+  Python code that asks for it (`os.walk(followlinks=True)`,
+  `Path.walk(follow_symlinks=True)`, `shutil.copytree` without `symlinks=True`).
+  A `find` that does not follow links still hands a link's own path to the
+  program it runs or pipes to, and one that opens that path reads what it leads
+  to (`find <dir> -exec cat {} +`): counted unless the expression passes no link
+  (`-type f`, a `-name` the link does not match) or the program only looks at
+  the name or keeps the link (`ls`, `rm`, `echo`, `tar`). A folder `find` is sure
+  to prune is left out, and the links handed on are looked for nearest first, up
+  to 50,000 entries; past that the rest is left, and nothing is refused.
   A walk that writes out names without picking by one (`find` with no name or
   path test that spells a name, `ls -R`, `tree`, `du`, `rg --files`, `rsync`
   given one folder) reads the areas below the folder too, though not the
@@ -1127,7 +1139,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   stands before the command:
   a variable, and every program that runs the next words, read past its options
   as a send is (`sudo -u USER`, `timeout 5`, `nice -n 10`, `ionice`, `stdbuf`,
-  `xargs`, …). A command line handed on (`eval`, `trap`, `env -S`, `watch`, the
+  `script <file>`, `xargs`, …). A command line handed on (`eval`, `trap`, `env -S`, `script -c`, `watch`, the
   command after `find -exec`) is read as one standing alone, and the words an
   `echo` or a `printf` pipes into `xargs` are words of the command it runs.
   So is a command line code of another language hands to a shell: the ones
@@ -1264,7 +1276,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   is read.
   A command that runs the next one (`env`, `sudo`, `nice`, `xargs`, …) is read past its options,
   and an option that takes a value takes the next word (`env -u NAME`, `sudo -u USER`,
-  `nice -n 10`), so the send after it is still seen. `env -S '…'` is read as the words it splits,
+  `nice -n 10`), so the send after it is still seen. `env -S '…'` is read as the words it splits, `script -c '…'` as the line it runs,
   and `env -C DIR cmd` as `( cd DIR; cmd )`.
   Taking a repository's own `core.hooksPath` away (`--unset` in the repository's config) is not
   refused at all: it puts the repository back under the machine's hooks. The same unset in the
@@ -1306,12 +1318,21 @@ step earlier, before each tool call, from the same `areas.txt`:
   where a command goes on past one is read a second time with the substitution kept in its word
   (`substitution_words.py`), beside the reading that cuts at its brackets, so that either one may
   refuse it.
+- A commit or a push under a `HOME` or `XDG_CONFIG_HOME` the command moves (`HOME=… git push`,
+  `export HOME=…`, `unset HOME`, `env -i`, `env -u HOME`, the same before a shell or a script that
+  commits or pushes) is refused as a switch of the guards, unless it runs in a folder the command
+  makes with `mktemp -d` (`config_home.py`). git reads the operator's settings from there: under
+  another one the guard's hooks are not armed, and the push may be rewritten by settings the command
+  writes just before it, which the guard cannot read ahead. Setting one to what it already is
+  (`HOME="$HOME"`) moves nothing.
 - On every machine, a `git` commit or push and a sending `gh` call are judged where they run:
   the command is followed through `cd`, `pushd` / `popd`, a subshell and `git -C`, with a
   variable set to a literal earlier in the command (`W=/a/b; cd $W`) or in the session's
   environment (`$HOME`) written out. A folder still only known as the command runs
   (`cd $W` with `W` set elsewhere, `git -C "$(…)"`) is refused, with the reason asking for the
   folder written out: the guard cannot tell which repository's hooks and areas the send meets.
+  So is a push whose remote or URL is still a variable or a substitution at that point
+  (`git push "$URL" main`, a loop's `$remote`): the reason asks for it written out.
   A variable set to a folder `mktemp -d` makes (`T="$(mktemp -d)"`, and the same folder spelled
   with its links followed, `T="$(cd -P "$(mktemp -d)" && pwd)"`) is known as that new folder, and a
   commit there is judged where it lies. A push from it is refused as one from a folder not known,
@@ -2742,7 +2763,8 @@ agent-hooks/        entry points an AI agent calls before each tool:
                     someone, order.py, the operator's order for a send, push_options.py,
                     how a `git push` is read for a force, substitution_words.py, a substitution
                     kept in its command's words, new_repositories.py, whether a
-                    command's git stays in the repositories it makes, peers.py,
+                    command's git stays in the repositories it makes, config_home.py,
+                    whether a command moves where git reads the operator's settings, peers.py,
                     another session as a destination, and children/, the
                     register of a session's children and what each may do);
                     claude-code/programs/, the table of what each program does
