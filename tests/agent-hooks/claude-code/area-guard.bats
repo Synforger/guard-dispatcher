@@ -2607,3 +2607,14 @@ ODD=$'echo $\'don\\\'t\'; '
     # The switch is a setting, which is kept in any case already.
     agent Write file_path "${GUARD_CONFIG_DIR}/Agent-Off"; denied
 }
+
+@test "area-guard: the installed hooks are not removed under another case of their names" {
+    local c passed_through=0
+    for c in "rm -rf ~/.Git-Hooks" "rm ~/.GIT-HOOKS/agent-hooks"; do
+        bash_in "${H}" "${c}"
+        { denied && [[ "${output}" == *"hooks"* ]]; } || { echo "passed through: ${c}"; passed_through=1; }
+    done
+    [ "${passed_through}" -eq 0 ]
+    # A folder beside them whose name only begins alike is the session's own.
+    bash_in "${H}" "rm -rf ~/.git-hooks-old"; passed
+}

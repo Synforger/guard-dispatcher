@@ -4985,7 +4985,9 @@ def guards_reached(command: str, cwd: str) -> str | None:
     for path in written:
         if any(same_file(path, switch) for switch in switches):
             return "switches the entry guard off"
-    return HOOKS_REMOVED if any(path in hooks for path in removed) else None
+    # The folder itself in whatever case either is written: as deep as the place, and held by it.
+    return HOOKS_REMOVED if any(len(path.parts) == len(hook.parts) and holds(hook, path)
+                                for path in removed for hook in hooks) else None
 
 
 def setting_area(path: Path) -> str | None:
