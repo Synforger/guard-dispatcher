@@ -155,6 +155,7 @@ from calls import Call  # noqa: E402
 from programs import registry  # noqa: E402
 import push_options  # noqa: E402
 import records  # noqa: E402
+import refusal_hints  # noqa: E402
 import search_call  # noqa: E402
 from path_forms import holds, holds_as_written, holds_below, line_holds, resolved  # noqa: E402
 import boundary_keys  # noqa: E402
@@ -6384,10 +6385,14 @@ def written_ticket_place(tool: str, args: dict, cwd: str, written: str, areas) -
     return next((place for place in places for target in targets if ticket_places.holds(place, target)), None)
 
 
+#: What a refusal of this call ends with (refusal_hints), filled by main.
+HINTS: list[str] = []
+
+
 def deny(reason: str) -> None:
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse", "permissionDecision": "deny",
-        "permissionDecisionReason": reason}}, ensure_ascii=False))
+        "permissionDecisionReason": " ".join([reason, *HINTS])}}, ensure_ascii=False))
 
 
 def replace_input(arguments: dict) -> None:
@@ -6435,6 +6440,7 @@ def main() -> int:
     shown = monitor_calls.as_shell(tool, args)[1]       # the call as the operator sees it: a send's order is held against it
     if tool == "Bash" and "command" in args:
         args = {**args, "command": syntax_checks.as_reads(args["command"])}
+        HINTS.extend(refusal_hints.for_syntax_check(split_heredocs(args["command"])[0]))
     # A closed file stays closed whatever the session read, and on a machine with no areas.
     if why := closed_refusal(*monitor_calls.as_shell(tool, args), cwd):
         deny(why)
@@ -6491,6 +6497,11 @@ def main() -> int:
     # settings and the ways round a scan are no tab's to change, and the rest is the guard's tab's.
     if tool == "Bash" and (reason := bypass(args.get("command", ""), cwd, areas)):
         if why := (OPERATORS_OWN if reason.operators else owner_refusal()):
+            # Held by the spelling of the marks alone: no path of the command leads to them.
+            if reason.reason == MARKS_REWRITE and guards_reached(args["command"], cwd) != MARKS_REWRITE:
+                HINTS.extend(refusal_hints.for_python_file(
+                    [body for program, body in split_heredocs(args["command"])[1]
+                     if calls.language_of(program) == "python"]))
             deny(f"area-guard: an agent does not switch the guards off or around ({reason.reason}): {why}")
             return 0
     # A push that rewrites the history of a repository whose destination line says `order` is the
