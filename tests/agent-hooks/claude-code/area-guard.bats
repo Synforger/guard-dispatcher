@@ -270,6 +270,53 @@ client_with_origin() {
     bash_in "${CASE_REPO}" "git push"; passed
 }
 
+@test "area-guard: a push is judged by every push URL of its remote" {
+    client_with_origin
+    local origin=git@github.com:acme/pipeline.git
+    git -C "${CASE_REPO}" config --add remote.origin.pushurl "${origin}"
+    git -C "${CASE_REPO}" config --add remote.origin.pushurl "${PUBLIC}"
+    bash_in "${CASE_REPO}" "git push"; denied
+    git -C "${CASE_REPO}" config --unset-all remote.origin.pushurl
+    bash_in "${CASE_REPO}" "git push"; passed
+    git -C "${CASE_REPO}" config --add remote.origin.url "${PUBLIC}"
+    bash_in "${CASE_REPO}" "git push origin ${BRANCH}"; denied
+}
+
+@test "area-guard: a push is judged with the settings its own call gives that move it" {
+    client_with_origin
+    local origin=git@github.com:acme/pipeline.git call
+    for call in "-c remote.origin.pushurl=${PUBLIC} push" "-cremote.origin.pushurl=${PUBLIC} push" \
+        "-c remote.origin.url=${PUBLIC} push" "-c remote.evil.url=${PUBLIC} push evil ${BRANCH}" \
+        "-c branch.${BRANCH}.remote=${PUBLIC} push" "-c branch.${BRANCH}.pushRemote=${PUBLIC} push" \
+        "-c remote.pushDefault=${PUBLIC} push" "-c url.${PUBLIC}.insteadOf=${origin} push" \
+        "-c URL.${PUBLIC}.PushInsteadOf=${origin} push"; do
+        bash_in "${CASE_REPO}" "git ${call}"; denied
+    done
+    bash_in "${CASE_REPO}" "git -C ${CASE_REPO} -c remote.origin.pushurl=${PUBLIC} push origin ${BRANCH}"; denied
+    bash_in "${CASE_REPO}" "bash -c 'git -c remote.origin.pushurl=${PUBLIC} push'"; denied
+}
+
+@test "area-guard: a push whose settings cannot be followed is held" {
+    client_with_origin
+    local call
+    for call in "-c include.path=${H}/more.cfg push" "-c includeIf.onbranch:${BRANCH}.path=${H}/more.cfg push" \
+        "--config-env=remote.origin.pushurl=ELSEWHERE push" "--config-env remote.origin.pushurl=ELSEWHERE push" \
+        "-c remote.origin.pushurl=\$ELSEWHERE push" "-c \"remote.origin.pushurl=\$(cat url)\" push"; do
+        bash_in "${CASE_REPO}" "git ${call}"; denied
+    done
+    bash_in "${CASE_REPO}" "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.pushurl GIT_CONFIG_VALUE_0=${PUBLIC} git push"
+    denied
+}
+
+@test "area-guard: a setting that moves no push leaves the push judged as before" {
+    client_with_origin
+    local call
+    for call in "-c user.name=x push origin ${BRANCH}" "-c credential.helper= push" "-c push.default=current push" \
+        "-c include.path=${H}/more.cfg commit -m x" "-c remote.origin.pushurl=${PUBLIC} commit -m x"; do
+        bash_in "${CASE_REPO}" "git ${call}"; passed
+    done
+}
+
 # --- each git runs where the command stands at that point -------------------
 
 @test "area-guard: a push after a cd elsewhere is judged by the repository it runs in" {

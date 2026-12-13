@@ -3837,7 +3837,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     `( ... )` subshell move it, and each git runs where the command stands at that point, moved
     again by its own `-C`. So `cd a; cd b && git push` pushes from b, and `(cd a); git commit`
     commits where it started. A shell's -c string, and a shell script the command runs from a file
-    (calls.read), is read the same way from where it runs.
+    (calls.read), is read the same way from where it runs. A push to a remote of several push URLs is a send for each.
 
     A variable the command line set to a literal before (`W=/a/b; cd $W`) is written out, and one
     of the session's environment (`$HOME`) too. A folder still spelled with a variable or a
@@ -4025,6 +4025,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             hooks_off = None
             git_dirs: list[Path] = []
             settings: list[str] = []
+            moving: list[str] = []          # the call's settings that move a push, as git takes them
+            untold = None                   # a setting that leaves where a push goes not told
             while i < len(args) and args[i].startswith("-"):
                 flag, eq, value = args[i].partition("=")
                 if flag in git_valued() and not eq:
@@ -4035,6 +4037,11 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                     settings.append(value if flag == "-c" else flag)
                     if value.lower().startswith(ONE_CALL_KEYS):
                         hooks_off = f"git {flag} {value.split('=', 1)[0]}"
+                    key = value.partition("=")[0]
+                    if flag == "-c" and PUSH_MOVING_KEYS.fullmatch(key) and not UNKNOWN.search(value):
+                        moving += [flag, value]
+                    elif PUSH_MOVING_KEYS.fullmatch(key) or INCLUDE_KEYS.fullmatch(key):
+                        untold = f"git {flag} {key}"
                 if flag == "-C" and value:
                     repo, place = real(value, str(repo)), unknown(value, place)
                 elif flag == "--work-tree" and value:
@@ -4060,6 +4067,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                 new.add_outside(f"git {sub} in a folder only known as it runs ({place})")
             if sub in ("commit", "push") and hooks_off:
                 skipping.append(hooks_off)
+            if sub == "push" and untold:
+                skipping.append(untold)
             if sub == "commit" and commit_options.skips_hooks(rest):
                 skipping.append("git commit -n (= --no-verify)")
             if sub == "push" and push_options.skips_hooks(rest):
@@ -4072,12 +4081,12 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             elif sub == "commit":
                 found.append((repo, []))
             elif sub == "push":
-                url = push_url(repo, push_options.remote(rest))
-                found.append((repo, ["--dest", url]))
-                if form := push_options.forces(rest):
-                    forcing.append((repo, url, form, push_options.forced_branches(rest)))
-                if deleted := push_options.deletes(rest):
-                    forcing.append((repo, url, *deleted))
+                for url in push_urls(repo, push_options.remote(rest), moving):
+                    found.append((repo, ["--dest", url]))
+                    if form := push_options.forces(rest):
+                        forcing.append((repo, url, form, push_options.forced_branches(rest)))
+                    if deleted := push_options.deletes(rest):
+                        forcing.append((repo, url, *deleted))
         elif name == "gh":
             rest = [a for a in args if not a.startswith("-")]
             if rest[:1] == ["api"]:   # GET by default; it sends only with a body or a method
@@ -4135,30 +4144,40 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
 
 #: A remote no repository has: given a URL on the call, git shows what a push of that word would send to.
 PROBE_REMOTE = "guard-push-probe"
+#: Settings of one call that move where a push goes. The guard's own git is given these of a call's settings and no
+#: other: some settings make git run a program.
+PUSH_MOVING_KEYS = re.compile(r"remote\.(?:.+\.(?:push)?url|pushdefault)|branch\..+\.(?:push)?remote"
+                              r"|url\..+\.(?:push)?insteadof", re.I)
+#: Settings of one call that bring in a file of more settings, any of the above among them.
+INCLUDE_KEYS = re.compile(r"include(?:if\..+)?\.path", re.I)
 
 
-def push_url(repo: Path, named: str | None) -> str:
-    """Where `git push` sends, chosen as git chooses: the repository its words name, else the branch's pushRemote,
-    remote.pushDefault, the branch's remote, the only remote, then origin. A remote gives its push URL; any other word
-    is a URL or a path, rewritten as `url.*.insteadOf` and `pushInsteadOf` say. Empty for a word that is no remote, no
+def push_urls(repo: Path, named: str | None, settings: Sequence[str] = ()) -> list[str]:
+    """Every address a `git push` sends to, chosen as git chooses: the repository its words name, else the branch's
+    pushRemote, remote.pushDefault, the branch's remote, the only remote, then origin. A remote gives each of its push
+    URLs; any other word is a URL or a path, rewritten as `url.*.insteadOf` and `pushInsteadOf` say. `settings` are the
+    call's own `-c` words that move a push (PUSH_MOVING_KEYS), as git takes them. [""] for a word that is no remote, no
     URL and no folder, and that nothing rewrites."""
     import subprocess
 
     def git(*args: str) -> str:
-        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True).stdout.strip()
+        return subprocess.run(["git", "-C", str(repo), *settings, *args], capture_output=True, text=True).stdout.strip()
+
+    def pushed_to(remote: str, *more: str) -> list[str]:
+        """The push URLs `remote -v` shows for a remote: every one git sends to."""
+        return [line.partition("\t")[2].removesuffix(" (push)") for line in git(*more, "remote", "-v").splitlines()
+                if line.startswith(f"{remote}\t") and line.endswith(" (push)")]
     remotes = git("remote").splitlines()
     branch = "" if named else git("branch", "--show-current")
     name = named or git("config", f"branch.{branch}.pushRemote") or git("config", "remote.pushDefault") \
         or git("config", f"branch.{branch}.remote") or (remotes[0] if len(remotes) == 1 else "origin")
     if name in remotes:
-        return git("remote", "get-url", "--push", name)
-    shown = git("-c", f"remote.{PROBE_REMOTE}.url={name}", "remote", "-v").splitlines()
-    url = next((line.partition("\t")[2].removesuffix(" (push)") for line in shown
-                if line.startswith(f"{PROBE_REMOTE}\t") and line.endswith(" (push)")), name)
+        return pushed_to(name) or [""]
+    url = next(iter(pushed_to(PROBE_REMOTE, "-c", f"remote.{PROBE_REMOTE}.url={name}")), name)
     if url != name or ":" in name or "/" in name:
-        return url
+        return [url]
     top = repo_root(repo) or repo
-    return name if any((top / f"{name}{end}").exists() for end in ("", ".git")) else ""
+    return [name if any((top / f"{name}{end}").exists() for end in ("", ".git")) else ""]
 
 
 def destination(target: Path, dest_args: list[str]) -> tuple[Path | None, str | None]:
@@ -4797,8 +4816,7 @@ def publishes_outside(place: Path, areas) -> bool:
     root = repo_root(place)
     if root is None or area_as_written(place, areas) is not None:
         return False
-    url = push_url(root, None)
-    return bool(url) and destination(root, ["--dest", url])[0] is None
+    return any(url and destination(root, ["--dest", url])[0] is None for url in push_urls(root, None))
 
 
 def may_write(target: Path, marks: set[str], areas) -> bool:
