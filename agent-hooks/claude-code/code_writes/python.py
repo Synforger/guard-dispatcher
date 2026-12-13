@@ -13,7 +13,9 @@ gives the source of `p` and of `Path("a")`. Code that does not parse gives itsel
 Calls that only make a value or run code of the file are no target either: making a value of a class the
 file defines whose making runs no code of its own (a dataclass), calling a parameter that every call of
 its function hands a function of the file (what that function writes is in its own body), and a
-`replace` of a string or a date (a path's `replace` writes the file it names).
+`replace` of a string or a date (a path's `replace` writes the file it names). Nor is a call that runs a
+lambda whose body only reads (called where it is written, by the one name it is given, or by `map` or
+`filter`): each call in the body is pure, a pure method or an `open` that reads.
 
 A name is read by what it stands for only while nothing rebinds it: a name the code loops over, takes
 as a parameter or binds twice is a call this module does not know. A name one plain assignment alone
@@ -156,6 +158,8 @@ READ_IN_METHODS = frozenset({"read", "read_text", "read_bytes", "readline", "rea
 #: bring in or run code by a name the code builds: what they do is not in the code that was read.
 BEYOND_THE_CODE_CALLS = frozenset({"os.open", "os.write", "__import__", "importlib.import_module",
                                    "runpy.run_path", "runpy.run_module", "exec", "eval"})
+#: Builtins that call the function they are handed first, on what follows it, and write nothing of their own.
+APPLIERS = frozenset({"map", "filter"})
 #: Methods that write no file: a string's, a mapping's or a sequence's, a path's that read, a match's,
 #: an open file's (what it writes was opened for writing, which the `open` already gives).
 PURE_METHODS = frozenset({
@@ -914,7 +918,7 @@ class _Reader:
             if method in PURE_METHODS or method in GROWS or method.startswith("is_") or known_writes_only:
                 return []
             return args
-        if self._defined_call(call):
+        if self._defined_call(call) or self._runs_reading_lambda(call):
             return []
         if name in _opens():
             return [*call.args[:1], *(k.value for k in call.keywords if k.arg == "file")] if _writes(call, 1) else []
@@ -928,6 +932,44 @@ class _Reader:
         if known_writes_only and name not in _local_writes() | FOLDER_MOVES:
             return []
         return args
+
+    def _runs_reading_lambda(self, call: ast.Call) -> bool:
+        """Whether `call` runs a lambda whose body only reads, on values that are no function: the lambda
+        itself (`(lambda d: d.get("a"))(x)`), the one name it is given, or APPLIERS handed either."""
+        function, handed = call.func, [*call.args, *(k.value for k in call.keywords)]
+        if self._dotted(function) in APPLIERS and handed:
+            function, *handed = handed
+        if (function := self._lambda(function)) is None:
+            return False
+        if any(self._lambda(each) is not None or self._function(each) is not None for each in handed):
+            return False        # what the body does with a function it is handed is not in the body
+        return not any(isinstance(node, ast.NamedExpr)      # a name it binds carries a value out unseen
+                       or isinstance(node, ast.Call) and not self._only_reads(node)
+                       for node in ast.walk(function.body))
+
+    def _lambda(self, node: ast.AST) -> ast.Lambda | None:
+        """The lambda `node` is, or the one a name stands for that is bound once and given only that."""
+        if isinstance(node, ast.Name) and self._counts.get(node.id) == 1:
+            given = self._values.get(node.id, [])
+            node = given[0] if len(given) == 1 else node
+        return node if isinstance(node, ast.Lambda) else None
+
+    def _only_reads(self, call: ast.Call) -> bool:
+        """Whether `call` is known to write no file and run nothing it is handed: a pure function, a pure
+        method (`replace` only as a string's or a date's) or an `open` that reads."""
+        name = self._dotted(call.func)
+        if name is None:
+            if not isinstance(call.func, ast.Attribute):
+                return False
+            method = call.func.attr
+            if method == "open":
+                return not _writes(call, 0)
+            if method == "replace" and not self._replaces_by_arguments(call):
+                return False
+            return method in PURE_METHODS or method in GROWS or method.startswith("is_")
+        if name in _opens():
+            return not _writes(call, 1)
+        return name not in self._functions and _pure(name)
 
     def asking_lists(self) -> list[ast.List | ast.Tuple]:
         """The lists of words that call the guard's hook with `may-read` (ASKS_THE_HOOK): one handed to a call that

@@ -163,6 +163,7 @@ import session_state  # noqa: E402
 import syntax_checks  # noqa: E402
 import ticket_places  # noqa: E402
 import work_reads  # noqa: E402
+import words_file  # noqa: E402
 from shell_commands import _tokens as shell_tokens, env_split, find_runs, program_of, with_inner_first  # noqa: E402
 from shell_lines import CONTINUES, with_line_breaks  # noqa: E402
 
@@ -170,6 +171,10 @@ CONFIG = guard_places.settings_folder()
 AREAS = guard_places.setting("areas.txt")
 HANDOFF = guard_places.setting("handoff.txt")
 STATE = guard_places.marks_folder()
+# The tables of which words may go where, one per area (words_file.py): `<area>.txt` is read as a file
+# inside that area, and kept like the marks, beside them: an agent that wrote one could show itself
+# another area's words.
+WORD_TABLES = resolved(guard_places.word_tables_folder())
 # The operator's switch: while this file exists the entry guard passes every call. Installing or
 # updating the guard leaves it as it is, so switching off holds until the operator removes it.
 OFF = guard_places.setting("agent-off")
@@ -189,8 +194,6 @@ CORPUS = Path(__file__).resolve().parents[2] / "scanners/corpus/corpus-scan.py"
 HANDOFF_SCAN_SECONDS = 180
 SEND_SCAN = Path(__file__).resolve().parents[2] / "scanners/destinations/send-scan.py"
 ANON_SCAN = Path(__file__).resolve().parents[2] / "scanners/words/anon-scan.sh"
-#: The line a word-list refusal ends with: the command that prints which words may go where.
-WORDS_HINT = "which words may go where: python3 ~/.git-hooks/agent-hooks/claude-code/area-guard.py words"
 # How many word-list hits a refusal of a write shows; the rest are counted.
 SHOWN_WORD_HITS = 5
 EXEMPT = area_roles.EXEMPT
@@ -549,6 +552,14 @@ def load_carries() -> dict[str, list[str]]:
 
 
 def area_of(path: Path, areas) -> str | None:
+    """The innermost area holding path, or None. A file among WORD_TABLES lies in the area its name
+    begins with (`<area>.txt`, and `.<area>.txt.<pid>` while it is written), wherever the folder is
+    and in whatever case it is spelled (`holds`), and `_none.txt` in none: the table of an area that is
+    gone names no area a session may read."""
+    if len(path.parts) == len(WORD_TABLES.parts) + 1 and holds(WORD_TABLES, path):
+        if path.name == f"{words_file.NONE}.txt":
+            return None
+        return path.name.lstrip(".").partition(".txt")[0] or path.name
     for name, root in areas:
         if line_holds(name, root, path):
             return None if name == NO_AREA else name
@@ -3629,10 +3640,14 @@ def python_runs(command: str, cwd: str, depth: int = 0,
 
 def roots_under(folders: list[tuple[Path, list[str]]], areas) -> list[Path]:
     """The roots of the areas that lie inside the folders given, past the folder names each walk
-    leaves out (an area the folder itself is inside is named by the folder already)."""
+    leaves out (an area the folder itself is inside is named by the folder already), and the word
+    table of each area when the folder holds WORD_TABLES (area_of places each file there in its area)."""
+    tables = []
+    if WORD_TABLES.is_dir() and any(holds(folder, WORD_TABLES) for folder, _ in folders):
+        tables = [table for table in WORD_TABLES.iterdir() if table.name != f"{words_file.NONE}.txt"]
     found = []
     for folder, excluded in folders:
-        for name, root in areas:
+        for name, root in [*areas, *((None, table) for table in tables)]:
             if name in (EXEMPT, NO_AREA) or not holds_below(folder, root):
                 continue
             between = root.parts[len(folder.parts):]
@@ -3825,10 +3840,11 @@ def sends_of(command: str, cwd: str) -> list[tuple[Path, list[str]]]:
     return list(send_places(command, cwd)[0])
 
 
-def clone_of_worktree(place: Path) -> Path | None:
-    """The deployed clone of the guard a folder lies in a worktree of, or None: the `.git` file at the top of
-    the worktree leads into the clone's `.git/worktrees` (a worktree shares the clone's refs and settings)."""
-    clones = deployed_clones(str(Path.home()))
+def clone_of_worktree(place: Path, clones: tuple[Path, ...] | None = None) -> Path | None:
+    """The deployed clone of the guard (or of `clones`) a folder lies in a worktree of, or None: the `.git` file
+    at the top of the worktree leads into the clone's `.git/worktrees` (a worktree shares the clone's refs and
+    settings)."""
+    clones = deployed_clones(str(Path.home())) if clones is None else clones
     for folder in (place, *place.parents):
         marker = folder / ".git"
         if marker.is_dir():
@@ -3854,7 +3870,8 @@ def clone_git_refusal(command: str, cwd: str) -> str | None:
     clones = deployed_clones(str(Path.home()))
     if not clones:
         return None
-    for places, sub, rest, configured in send_places(command, cwd)[4]:
+    for places, sub, rest, settings in send_places(command, cwd)[4]:
+        configured = bool(settings)
         folders = [real(place) for place in places]
         if any(in_guard_clone(folder) for folder in folders):
             where, what = "the guard's clone", clone_git.clone_git_change(sub, rest, configured=configured)
@@ -3869,6 +3886,51 @@ def clone_git_refusal(command: str, cwd: str) -> str | None:
     for target, arguments in sends_of(command, cwd):
         if (place := clone_push_destination(target, arguments)) is not None:
             return f"git push into the guard's clone ({place})"
+    return None
+
+
+#: Seconds `ssh -G` may take: it reads ssh's settings and connects nowhere.
+SSH_SETTINGS_TIMEOUT_S = 1.0
+#: A host name that can be handed to ssh: not read as an option, and nothing a `Match exec` of its settings,
+#: which puts the name into a shell's line, would run.
+SSH_HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def ssh_hostname(host: str) -> str:
+    """The host ssh connects to for a name (`Host gh-work` / `HostName github.com`), as `ssh -G` reads it out of
+    ssh's settings, or the name as it is when ssh does not say."""
+    import subprocess
+
+    if not SSH_HOST.fullmatch(host):
+        return host
+    try:
+        done = subprocess.run(["ssh", "-G", "--", host], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                              timeout=SSH_SETTINGS_TIMEOUT_S)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return host
+    names = [line.split(None, 1)[1] for line in done.stdout.splitlines() if line.startswith("hostname ")]
+    return names[0] if done.returncode == 0 and names else host
+
+
+def public_ref_refusal(command: str, cwd: str) -> str | None:
+    """Why a command's git moves by hand a ref the table of public text is read at, or None: a git that writes
+    `refs/remotes/origin/*` (clone_git.public_ref_change) in a folder the table is read from (background.txt,
+    corpus-scan.py public_roots) or in a worktree of a repository there. A fetch of the URL the repository
+    there has for origin is a fetch of origin. The folders are read only for such a git."""
+    roots: tuple[Path, ...] | None = None
+    for places, sub, rest, settings in send_places(command, cwd)[4]:
+        if not clone_git.public_ref_change(sub, rest):
+            continue
+        if roots is None:
+            roots = tuple(map(real, corpus_module().public_roots(guard_places.setting("background.txt"))))
+        for folder in map(real, places):
+            if not (any(root == folder or root in folder.parents for root in roots)
+                    or clone_of_worktree(folder, roots)):
+                continue
+            origin = git_config(folder, "--get", "remote.origin.url")
+            if what := clone_git.public_ref_change(sub, rest, origin=origin, settings=settings,
+                                                   ssh_hostname=ssh_hostname):
+                return f"git {sub} in a repository the table of public text is read from (it changes {what})"
     return None
 
 
@@ -3982,14 +4044,14 @@ def mktemp_parent(words: list[str]) -> str:
 @functools.lru_cache(maxsize=None)
 def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, str], ...] = ()) -> tuple[
         tuple[tuple[Path, list[str]], ...], tuple[str, ...], tuple[str, ...], tuple[tuple[Path, str, str], ...],
-        tuple[tuple[tuple[Path, ...], str, tuple[str, ...], bool], ...], tuple[str, ...]]:
+        tuple[tuple[tuple[Path, ...], str, tuple[str, ...], tuple[str, ...]], ...], tuple[str, ...]]:
     """(every send in a command -- git commit / push, a sending gh call -- as (repository it runs
     in, arguments naming its destination for corpus-scan), the words that leave a send's folder
     to be known only as the command runs, the commits whose options switch their hooks off
     (commit_options), the pushes that force their refs (push_options) as (repository it runs in,
     the URL it sends to, the form that forces it), wherever they stand, and every git call whose folder
     can be read as (the folders it works in: where it runs, `--git-dir`, `GIT_DIR`, `GIT_WORK_TREE`; its
-    subcommand; the words after it; whether a setting is given for the call, `-c` or `--config-env`), for what
+    subcommand; the words after it; the settings given for the call, `-c k=v` or `--config-env`), for what
     it does to a repository (clone_git_refusal), and what of its git reaches past the repositories the
     command makes in new folders (new_repositories)). A commit
     stays local, so its arguments are empty. So are those of a push from a new folder when the command
@@ -4186,7 +4248,6 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         elif name == "git":
             repo, i, place = here, 0, lost
             hooks_off = None
-            configured = False
             git_dirs: list[Path] = []
             settings: list[str] = []
             while i < len(args) and args[i].startswith("-"):
@@ -4196,7 +4257,6 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                 elif flag.startswith("-c") and not flag.startswith("--") and len(flag) > 2:
                     flag, value = "-c", args[i][2:]
                 if flag in ("-c", "--config-env"):
-                    configured = True
                     settings.append(value if flag == "-c" else flag)
                     if value.lower().startswith(ONE_CALL_KEYS):
                         hooks_off = f"git {flag} {value.split('=', 1)[0]}"
@@ -4219,7 +4279,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                         git_dirs.append(real(given_to, str(here)))
                         place = unknown(given_to, place)
             if sub and not place:
-                git_calls.append(((repo, *git_dirs), sub, tuple(rest), configured))
+                git_calls.append(((repo, *git_dirs), sub, tuple(rest), tuple(settings)))
                 new.add_call((repo, *git_dirs), settings, sub, rest)
             elif sub:
                 new.add_outside(f"git {sub} in a folder only known as it runs ({place})")
@@ -4298,18 +4358,32 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             distinct(list(new.outside)))
 
 
+#: A remote no repository has: given a URL on the call, git shows what a push of that word would send to.
+PROBE_REMOTE = "guard-push-probe"
+
+
 def push_url(repo: Path, named: str | None) -> str:
-    """Where `git push` sends: a named remote's push URL, else the upstream, else origin."""
-    if named and (":" in named or "/" in named):
-        return named
+    """Where `git push` sends, chosen as git chooses: the repository its words name, else the branch's pushRemote,
+    remote.pushDefault, the branch's remote, the only remote, then origin. A remote gives its push URL; any other word
+    is a URL or a path, rewritten as `url.*.insteadOf` and `pushInsteadOf` say. Empty for a word that is no remote, no
+    URL and no folder, and that nothing rewrites."""
     import subprocess
 
     def git(*args: str) -> str:
         return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True).stdout.strip()
+    remotes = git("remote").splitlines()
     branch = "" if named else git("branch", "--show-current")
     name = named or git("config", f"branch.{branch}.pushRemote") or git("config", "remote.pushDefault") \
-        or git("config", f"branch.{branch}.remote") or "origin"
-    return git("remote", "get-url", "--push", name)
+        or git("config", f"branch.{branch}.remote") or (remotes[0] if len(remotes) == 1 else "origin")
+    if name in remotes:
+        return git("remote", "get-url", "--push", name)
+    shown = git("-c", f"remote.{PROBE_REMOTE}.url={name}", "remote", "-v").splitlines()
+    url = next((line.partition("\t")[2].removesuffix(" (push)") for line in shown
+                if line.startswith(f"{PROBE_REMOTE}\t") and line.endswith(" (push)")), name)
+    if url != name or ":" in name or "/" in name:
+        return url
+    top = repo_root(repo) or repo
+    return name if any((top / f"{name}{end}").exists() for end in ("", ".git")) else ""
 
 
 def destination(target: Path, dest_args: list[str]) -> tuple[Path | None, str | None]:
@@ -4714,7 +4788,7 @@ def area_words_refusal(tool: str, args: dict, cwd: str, areas) -> str | None:
                                               if len(hits) > SHOWN_WORD_HITS else [])
             return (f"area-guard: this call writes into {target}, in {area}, a word {area}'s readers must not "
                     f"meet ({words.name}): rewrite it" + "".join(f"\n    {hit}" for hit in shown)
-                    + f"\n  {WORDS_HINT}")
+                    + f"\n  {words_hint()}")
     finally:
         os.unlink(fh.name)
     return None
@@ -4728,7 +4802,7 @@ def area_whole_edit_refusal(tool: str, args: dict, cwd: str, areas) -> str | Non
     if not (lists := area_word_lists([target], areas)):
         return None
     import area_edits   # loaded where it is used: it starts a scan, which most calls never do
-    return (why := area_edits.refusal(tool, args, target, lists)) and f"{why}\n  {WORDS_HINT}"
+    return (why := area_edits.refusal(tool, args, target, lists)) and f"{why}\n  {words_hint()}"
 
 
 def unread_interpreter(words: list[str], here: str, handed_on: bool) -> bool:
@@ -5263,8 +5337,11 @@ def runs_only_known(command: str, cwd: str, depth: int = 0) -> bool:
 
 
 def marks_names() -> set[str]:
-    """How a path to the folder of marks may be spelled: the usual tails, and this machine's folder itself."""
-    return {".cache/area-guard", "state/guard/marks", str(STATE), str(real(STATE))}
+    """How a path to the folder of marks, or to the one of word tables beside it, may be spelled: the
+    usual tails, and this machine's folders themselves."""
+    return {".cache/area-guard", "state/guard/marks", str(STATE), str(real(STATE)),
+            f".cache/{guard_places.WORD_TABLES}", f"state/guard/{guard_places.WORD_TABLES}",
+            str(guard_places.word_tables_folder()), str(WORD_TABLES)}
 
 
 MARKS_REWRITE = "removes or rewrites the entry guard's marks"
@@ -5281,7 +5358,8 @@ def guards_reached(command: str, cwd: str) -> str | None:
     the spellings are: every Bash call is judged so, and reading the code of each file a line runs costs
     seconds for a large one."""
     written, removed, _ = named_with_folders(command, cwd, NESTED)
-    folders = {Path(os.path.abspath(STATE)), real(STATE)}
+    folders = {*(Path(os.path.abspath(p)) for p in (STATE, guard_places.word_tables_folder())),
+               real(STATE), WORD_TABLES}
     switches = {Path(os.path.abspath(OFF)), real(OFF)}
     hooks = {real(Path.home() / ".git-hooks"), real(Path.home() / ".git-hooks" / "agent-hooks")}
     for path in [*written, *removed]:
@@ -5574,6 +5652,9 @@ def ask(argv: list[str]) -> int:
     `words`: the table of the words the word lists hold and where each may go, for the areas a
     session of `GUARD_WORK_FOLDER` may read (words_table). Exit 0.
 
+    `export-words`: write that table for each area, and for no area, into the folder of word tables
+    (export_words), where a session a word list stopped is pointed to read it. Exit 0.
+
     `reach`: the areas a session of `GUARD_WORK_FOLDER` may read inside, one name per line in name
     order; nothing when no work folder is named. Exit 0.
 
@@ -5592,7 +5673,11 @@ def ask(argv: list[str]) -> int:
             print(path, file=sys.stderr)
         return 1 if refused else 0
     if argv[:1] == ["words"]:
-        print(words_table(), end="")
+        print(words_table(reach(load_areas())), end="")
+        return 0
+    if argv[:1] == ["export-words"]:
+        written = export_words()
+        print(f"area-guard: wrote {len(written)} word tables into {WORD_TABLES}")
         return 0
     if argv[:1] == ["reach"]:
         names = reach(load_areas()) or set()
@@ -5600,8 +5685,8 @@ def ask(argv: list[str]) -> int:
             print("\n".join(sorted(names)))
         return 0
     if len(argv) < 3 or argv[0] != "may-write" or not argv[1]:
-        print("usage: area-guard.py may-write <session_id> <path>... | may-read <path>... | reach | words",
-              file=sys.stderr)
+        print("usage: area-guard.py may-write <session_id> <path>... | may-read <path>... | reach | words"
+              " | export-words", file=sys.stderr)
         return 2
     if OFF.exists():
         return 0
@@ -5632,37 +5717,95 @@ def ask(argv: list[str]) -> int:
     return 1 if refused or kept_here else 0
 
 
-def words_table() -> str:
-    """The table of the words the machine's lists hold and where each may go (word_table), for the
-    areas a session of `GUARD_WORK_FOLDER` may read: the lists, the destination lines and the area
-    names of the others are left out."""
+class WordSettings(NamedTuple):
+    """What the tables of which words may go where are built from, read once for every table a call writes."""
+
+    named: dict[str, list[Path]]                # areas.txt's areas by name, as corpus-scan.py reads them
+    machine: list[tuple[str, str, bool, tuple[str, ...]]]  # the machine's own destination lines
+    lists: dict[str, list[str]]                 # each word list's patterns: master's and each area's
+    enclosing: dict[str, set[str]]              # area -> the areas whose folders hold its folders
+
+
+@functools.cache
+def word_settings() -> WordSettings:
+    """The word lists, the destination lines and the areas, as the tables read them."""
     spec = importlib.util.spec_from_file_location("send_scan", SEND_SCAN)
     send = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(send)
     corpus = corpus_module()
     named = corpus.load_areas(AREAS)
-    visible = reach(load_areas())
-    shown = {name: roots for name, roots in named.items() if visible is None or name in visible}
     every = send.rules()
-    # rules() puts the lines each area keeps after the machine's own: those of the areas the
-    # session may read are taken again on their own.
+    # rules() puts the lines each area keeps after the machine's own: a table takes again only those
+    # of the areas it shows.
     kept_all = corpus.kept_destinations(named) if corpus.area_folders() else []
-    machine = every[:len(every) - len(kept_all)]
-    kept = corpus.kept_destinations(shown) if corpus.area_folders() else []
-    destinations = [(pattern, where) for pattern, where, *_ in [*machine, *kept]
-                    if where in (word_table.OUTSIDE, word_table.BLOCK) or where in shown]
     folder = guard_places.words_folder()
     lists = {}
     if (master := guard_places.master_words()).is_file():
         lists[word_table.MASTER] = word_table.words_of(master.read_text(encoding="utf-8").splitlines())
-    for name in shown:
+    for name in named:
         if (path := folder / f"{name}.txt").is_file():
             lists[name] = word_table.words_of(path.read_text(encoding="utf-8").splitlines())
     names = sorted(set(named) - corpus.UNSCANNED)
     roots = {name: [real(root) for root in named[name]] for name in names}
     enclosing = {inner: {outer for outer in names if outer != inner and all(
         any(holds(o, r) for o in roots[outer]) for r in roots[inner])} for inner in names}
-    return word_table.table(lists, destinations, names, visible, enclosing)
+    return WordSettings(named, every[:len(every) - len(kept_all)], lists, enclosing)
+
+
+def words_table(visible: set[str] | None) -> str:
+    """The table of the words the machine's lists hold and where each may go (word_table), for a
+    session that may read inside `visible` (None: every area): the lists, the destination lines and
+    the area names of the others are left out. `area-guard.py words` and the word tables
+    (export_words) both print it."""
+    settings = word_settings()
+    corpus = corpus_module()
+    shown = {name: roots for name, roots in settings.named.items() if visible is None or name in visible}
+    kept = corpus.kept_destinations(shown) if corpus.area_folders() else []
+    destinations = [(pattern, where) for pattern, where, *_ in [*settings.machine, *kept]
+                    if where in (word_table.OUTSIDE, word_table.BLOCK) or where in shown]
+    lists = {name: words for name, words in settings.lists.items() if name == word_table.MASTER or name in shown}
+    names = sorted(set(settings.named) - corpus.UNSCANNED)
+    return word_table.table(lists, destinations, names, visible, settings.enclosing)
+
+
+def table_reach(name: str, areas) -> set[str]:
+    """The areas a session working anywhere inside the area `name` may read whatever folder it works
+    in: those holding each folder of the area and those around them. What a work folder's own reads
+    file names is left out, as a session elsewhere in the area does not read there."""
+    roots = [root for area, root in areas if area == name]
+    return set.intersection(*(area_roles.reach_from(root, areas, ()) for root in roots)) if roots else {name}
+
+
+def export_words() -> list[Path]:
+    """Write the word table of every area (`<area>.txt`, what a session inside it may read) and of no
+    area (`_none.txt`) into WORD_TABLES, and remove the tables of areas that are gone; the tables written."""
+    areas = load_areas()
+    WORD_TABLES.mkdir(parents=True, exist_ok=True)
+    written = []
+    for name in sorted({area for area, _ in areas} - {EXEMPT, NO_AREA}):
+        written.append(save_table(WORD_TABLES / f"{name}.txt", words_table(table_reach(name, areas))))
+    written.append(save_table(WORD_TABLES / f"{words_file.NONE}.txt", words_table(set())))
+    for old in WORD_TABLES.glob("*.txt"):
+        if old not in written:
+            old.unlink()
+    return written
+
+
+def save_table(path: Path, text: str) -> Path:
+    """Write one table whole: a reader never meets half of it."""
+    partial = path.with_name(f".{path.name}.{os.getpid()}")
+    partial.write_text(text, encoding="utf-8")
+    os.replace(partial, path)
+    return path
+
+
+def words_hint() -> str:
+    """The line a word-list refusal ends with (words_file.hint), for the area the session works in."""
+    try:
+        named = corpus_module().load_areas(AREAS)
+    except Exception:  # noqa: BLE001 — areas that cannot be read place no session; the line names the folder
+        named = None
+    return words_file.hint(named)
 
 
 def child_guard() -> children.command.Guard:
@@ -5838,6 +5981,10 @@ def main() -> int:
         return 0
     if tool == "Bash" and (why := clone_git_refusal(args.get("command", ""), cwd)):
         deny(f"area-guard: an agent does not write {why}: {CLONE_WHY}")
+        return 0
+    if tool == "Bash" and (why := public_ref_refusal(args.get("command", ""), cwd)):
+        deny(f"area-guard: an agent does not run {why}: what that ref holds counts as public text, so it is "
+             f"moved by a fetch of origin alone")
         return 0
     # Switching the guards off or around is refused even on a machine with no areas: the hooks' own
     # settings and the ways round a scan are no tab's to change, and the rest is the guard's tab's.
