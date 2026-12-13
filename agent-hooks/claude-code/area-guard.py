@@ -5018,12 +5018,12 @@ def keeps_remotes(command: str, cwd: str, depth: int = 0) -> bool:
     return all(keeps_remotes(line, here, depth + 1) for line, here in lines)
 
 
-#: Programs a typed line may run beside a push that goes nowhere: they print, filter, test or set up the shell, and
-#: reach a repository's settings only by a path or a text that keeps_remotes reads.
+#: Programs a typed line may run beside a push that goes nowhere: they print, filter, test or set up the shell. One
+#: belongs here only when no word of it runs another command or writes a file of its own (a redirection is the shell's,
+#: and keeps_remotes reads where it leads), so `awk`, `sed`, `sort` and `uniq` do not.
 HARMLESS_PROGRAMS = frozenset({
-    "[", "[[", ":", "awk", "basename", "cat", "cd", "cut", "date", "dirname", "echo", "exit", "export", "false", "grep",
-    "head", "local", "printf", "pwd", "read", "return", "sed", "set", "shift", "sort", "tail", "test", "tr", "true",
-    "uniq", "wc"})
+    "[", "[[", ":", "basename", "cat", "cd", "cut", "date", "dirname", "echo", "exit", "export", "false", "grep", "head",
+    "local", "printf", "pwd", "read", "return", "set", "shift", "tail", "test", "tr", "true", "wc"})
 
 
 def runs_only_known(command: str, cwd: str, depth: int = 0) -> bool:

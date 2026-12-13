@@ -749,7 +749,10 @@ SCRIPT
     local line
     for line in "make setup && git push origin master" "npm run x && git push" "./build && git push" \
         "make setup && bash close.sh notes.md" "echo \$(make setup) && git push" \
-        "python3 -c 'import subprocess; subprocess.run([\"make\"])' && git push"; do
+        "python3 -c 'import subprocess; subprocess.run([\"make\"])' && git push" \
+        "awk 'BEGIN{system(\"make setup\")}' && git push origin master" \
+        "sed -n 'e make setup' notes.md && git push origin master" \
+        "sort --compress-program=make notes.md && git push" "uniq notes.md copy.md && git push"; do
         bash_in "${COMPANY_REPO}" "${line}"; denied
     done
 }
