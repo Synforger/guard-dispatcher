@@ -4445,6 +4445,9 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     starts_elsewhere = any(name in STARTUP_FILES for name, _ in given) or any(os.environ.get(n) for n in STARTUP_FILES)
     head = {} if starts_elsewhere else {name: value for name, value in given if not rebinds(command, name)}
     redefined = bool(REDEFINES_TEST.search(command))
+    # A line that names BASH_ENV or ENV anywhere (`export BASH_ENV=…; X=… bash s.sh`) may have the
+    # shell read a file of code first: the script is then not all it runs, and gets no value.
+    startup_named = bool(STARTUP_NAMED.search(command))
     values: dict[str, str] = dict(head)
     # Names once given a value not known: a branch read before may have left it there, so a fresh
     # folder given later does not stand for it. Nor does it for a name that holds a value already.
@@ -4575,9 +4578,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             return
         here = Path(standing.here)
 
-        # A line that names BASH_ENV or ENV anywhere (`export BASH_ENV=…; X=… bash s.sh`) may have the
-        # shell read a file of code first: the script is then not all it runs, and gets no value.
-        handed = () if STARTUP_NAMED.search(command) else tuple(sorted(gives.items()))
+        handed = () if startup_named else tuple(sorted(gives.items()))
 
         def inner(code: str, environment: tuple[tuple[str, str], ...] = handed) -> None:
             if depth >= NESTED:
