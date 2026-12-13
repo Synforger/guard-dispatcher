@@ -10,6 +10,8 @@ judged: that depends on the machine's settings.
 It fails too when the checkout's order.py leaves out a line of the machine's openings: a
 relayed message that opens with that line would count as the operator's.
 
+The forms are judged WORKER_COUNT at a time and told in the order of the table.
+
 The settings are the machine's own. The session is a made-up one with no tab and no transcript, its
 marks go to a temporary folder, and a scan starts no walk of the private documents for the age of
 its tables.
@@ -33,6 +35,7 @@ import sys
 import tempfile
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import ModuleType
 
@@ -49,6 +52,11 @@ UNREAD_LINE = "not read: "
 OPENINGS_LABEL = "the openings of relayed messages"
 #: The seconds one form is given.
 TIMEOUT_S = 20.0
+#: How many forms are judged at once. A form is a process of its own that shares nothing with the
+#: others but the session's marks, which sessions that call the guard at the same time share too; the
+#: forms take the same CPU time one after another, so this shortens the wall time, most on a loaded
+#: machine, where each process gets its turn.
+WORKER_COUNT = 4
 #: Shortens that time (the tests); it never lengthens it.
 TIMEOUT_VARIABLE = "SELF_TEST_TIMEOUT_S"
 #: What area-guard.py says in a refusal when its send check raised and it went on.
@@ -244,8 +252,10 @@ def main(argv: list[str]) -> int:
         runs = [(name, [sys.executable, str(Path(__file__).resolve()), "--judge", str(HOOK)], name)
                 for name in CALL_FORMS]
         runs.append(("the settings entry (fail_closed.py)", [sys.executable, str(WRAPPER), str(HOOK)], WRAPPER_FORM))
-        for label, command, name in runs:
-            if fault := fault_of(command, event_of(name), environment, scratch):
+        with ThreadPoolExecutor(max_workers=WORKER_COUNT) as pool:
+            faults = list(pool.map(lambda run: fault_of(run[1], event_of(run[2]), environment, scratch), runs))
+        for (label, _, _), fault in zip(runs, faults):
+            if fault:
                 failed.append(label)
                 print(f"self-test: {label}: {fault}", flush=True)
         if fault := unread_openings(environment):
