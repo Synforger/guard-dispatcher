@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from programs import registry
-from shell_commands import runner_option, verb_words
+from shell_commands import runner_option, subcommand_words, verb_words
 from shell_lines import with_line_breaks
 
 AREA_KIND = "area"
@@ -54,7 +54,10 @@ def program_index(words: list[str]) -> int | None:
     runner, valued = "", frozenset()
     own = 0
     value_next = False
+    past = 0                # the words before this place are those of a runner's subcommand
     for index, word in enumerate(words):
+        if index < past:
+            continue
         is_assignment = "=" in word and not word.startswith("-") and "/" not in word.split("=", 1)[0]
         if value_next:
             value_next = False
@@ -71,6 +74,8 @@ def program_index(words: list[str]) -> int | None:
             valued, own = registry.runner_options_with_value(runner), registry.runner_words_before(runner)
         elif before := verb_words(words[index:]):
             runner, valued, own = "", frozenset(), before - 1
+        elif before := subcommand_words(words[index:])[0]:
+            runner, valued, past = "", frozenset(), index + before
         else:
             return index
     return None

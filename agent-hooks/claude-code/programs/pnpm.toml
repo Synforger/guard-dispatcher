@@ -7,4 +7,5 @@ service = true
 [[runs_rest]]
 form = "subcommand"
 subcommands = ["dlx", "exec"]
-runner = true
+options_with_value = ["--dir", "--filter", "--package", "--reporter", "-C", "-F"]
+chdir_options = ["--dir", "-C"]

@@ -1277,7 +1277,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   A command that runs the next one (`env`, `sudo`, `nice`, `xargs`, …) is read past its options,
   and an option that takes a value takes the next word (`env -u NAME`, `sudo -u USER`,
   `nice -n 10`, also at the end of a bundle: `sudo -Eu USER`), so the send after it is still seen.
-  `direnv exec DIR` and `launchctl asuser UID` run the words after theirs, and are read the same way. `env -S '…'` is read as the words it splits, `script -c '…'` as the line it runs,
+  `direnv exec DIR` and `launchctl asuser UID` run the words after theirs, and are read the same way.
+  So is what runs after a runner's subcommand or as the program of a package (`uv run`, `npm exec`,
+  `pnpm dlx`, `yarn exec`, `mise exec`, `poetry run`, `pipx run`, `bundle exec`, `op run`, `npx`,
+  `uvx`, `bunx`, `pnpx`), and the line `su -c` or `npm exec -c` hands on. `uv run x.py` stays `uv`
+  running that file. What runs in a container (`docker exec`) is not read this way. `env -S '…'` is read as the words it splits, `script -c '…'` as the line it runs,
   and `env -C DIR cmd` as `( cd DIR; cmd )`.
   Taking a repository's own `core.hooksPath` away (`--unset` in the repository's config) is not
   refused at all: it puts the repository back under the machine's hooks. The same unset in the

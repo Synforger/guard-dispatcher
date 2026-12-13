@@ -546,6 +546,51 @@ marks_code() {
     [ "${wrong}" -eq 0 ]
 }
 
+# What runs after a runner's subcommand, as the program of a package, or as the line of `su -c` is read
+# as the command typed by itself.
+@test "area-guard: a command a package runner or su runs is read as typed" {
+    mkdir -p "${H}/data/held"
+    printf 'held ~/data/held\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    printf 'print(open("%s").read())\n' "${H}/data/held/notes.md" > "${PERSONAL}/reads.py"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    local before c wrong=0 walk="grep -r someword ${H}/data" own="grep -r someword ${PERSONAL}"
+    for before in "uv run" "uv run --with x -qp 3.12" "uv --directory ${H} run" "npm exec --" "npm x" "npx -y" \
+                  "npx -p pkg" "pnpm exec" "pnpm -C ${H} dlx" "yarn dlx" "bunx" "uvx --from pkg" "pnpx" \
+                  "mise exec node@20 --" "mise x" "poetry run" "pipx run" "bundle exec" "op run --env-file f --" \
+                  "direnv exec ${H} uv run"; do
+        bash_in "${PERSONAL}" "${before} ${walk}"
+        denied || { echo "passed: ${before} grep"; wrong=1; }
+        bash_in "${PERSONAL}" "${before} ${own}"
+        passed || { echo "refused: ${before} grep of its own folder: ${output}"; wrong=1; }
+    done
+    for c in "su me -c '${walk}'" "su - me -lc '${walk}'" "npm exec -c '${walk}'" "npx -c '${walk}'" \
+             "mise x node@20 -c '${walk}'" "uv run python3 reads.py" "uv run reads.py" "uv run -- reads.py"; do
+        bash_in "${PERSONAL}" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    # another subcommand, and a command run in a container, stay the program's own
+    for c in "su me -c '${own}'" "npm run build" "uv sync" "op item get x" "docker exec box ${walk}" \
+             "uv run" "npx" "su me"; do
+        bash_in "${PERSONAL}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+@test "area-guard: a write a package runner or su makes is held as typed" {
+    read_case
+    local c wrong=0
+    for c in "uv run touch" "npx touch" "mise exec -- touch" "poetry run touch" "bundle exec touch"; do
+        bash_in "${H}" "${c} ${PERSONAL}/a.txt"
+        denied || { echo "passed: ${c}"; wrong=1; }
+        bash_in "${H}" "${c} ${CASE}/received/a.txt"
+        passed || { echo "refused: ${c} of its own: ${output}"; wrong=1; }
+    done
+    bash_in "${H}" "su me -c 'echo x > ${PERSONAL}/a.txt'"
+    denied || { echo "passed: su -c"; wrong=1; }
+    [ "${wrong}" -eq 0 ]
+}
+
 # A command behind a program that runs the next words is held as the command typed by itself.
 @test "area-guard: a command behind direnv, arch, launchctl or a bundle of sudo's options is read as typed" {
     mkdir -p "${H}/data/held"

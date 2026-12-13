@@ -7,5 +7,8 @@ global_options_with_value = ["--prefix", "--userconfig", "-C"]
 
 [[runs_rest]]
 form = "subcommand"
-subcommands = ["exec"]
-runner = true
+subcommands = ["exec", "x"]
+options_with_value = ["--package", "--prefix", "--userconfig", "--workspace", "-C", "-p", "-w"]
+
+[[code]]
+option = ["--call", "-c"]
