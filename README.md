@@ -2702,6 +2702,38 @@ contract:
   innermost area holding it, `-` for one outside every area, so its findings
   reach the sessions that read there. `area-guard.py reach` prints the areas a
   session of `GUARD_WORK_FOLDER` may read inside, one per line, to match against.
+- **A finding a fixed scanner no longer reports is looked at again with
+  `scripts/weekly-audit.sh --recheck [<repo>...]`.** A weekly log is the record
+  of one run and is never rewritten, so the finding stays in it until the next
+  run. `--recheck` audits again, with today's guard, the repositories the
+  newest weekly run that reached its `=== done:` line reported
+  (`scripts/_internal/audit_recheck.py` reads it), or only the ones named; a
+  repository the weekly audit does not cover is refused. Each is scanned as the
+  weekly run scans it: the same settings, the same known record (`ACCEPT_BEFORE`
+  included, made in a scratch folder when the weekly run would make it) and the
+  same area. It changes nothing the weekly run keeps: no weekly log, known
+  record, incremental state or `MESSAGE_DIR` report, and it takes no decision as
+  the operator's (that is `--accept`). With `ACCEPT_REPORTED=1` the known record
+  already holds what the weekly run reported, so a recheck shows what the next
+  weekly run would report. Exit: 0 all clean, 1 findings remain, 2 no settings,
+  no finished weekly run, or a repository named that the audit does not cover.
+  The result is a log of its own, `recheck-<UTC time>.log` (`2026-12-14T03-10-00Z`),
+  in the folder of the weekly logs; `weekly-audit-*.log` does not match it, so it is
+  never taken for a run:
+
+  ```
+  recheck of weekly-audit-2026-12-13.log at 2026-12-14T03:10:00Z
+  left out: <repo> (not audited now)
+  --- <repo> (<sweep>[, known findings accepted[ before <time>]], area <name>) ---
+  <what the scan printed>
+  --- <repo>: clean ---                  (or `--- <repo>: FINDINGS ---`)
+  === done: <n> repo(s) with findings ===
+  ```
+
+  The first line names the log the run came from; a `left out:` line is a
+  repository of that run the audit no longer covers; each repository opens and
+  ends as in a weekly log. A log with no `=== done:` line stopped half way and is
+  not a result. Pinned in `tests/scripts/weekly-recheck.bats`.
 - **A GitHub source that cannot be fetched is reported as a finding, never
   as clean.** The audit settles reachability once before scanning and falls
   back to the keyring credential when an environment token cannot see the

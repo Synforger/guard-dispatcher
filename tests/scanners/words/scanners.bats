@@ -170,34 +170,6 @@ CASE_SENTINEL='XCaseX7q3z'
 
 # --- anon-audit-deep.sh: comment threads --------------------------------------
 
-# Install a fake `gh` on PATH. Every GitHub call is clean except the
-# issue-comments endpoint, which echoes $STUB_SENTINEL — this proves the
-# audit actually queries and scans repos/<r>/issues/comments.
-setup_gh_stub() {
-    local bindir="${BATS_TEST_TMPDIR}/stub-bin"
-    mkdir -p "${bindir}"
-    cat > "${bindir}/gh" <<'STUB'
-#!/usr/bin/env bash
-if [ "$1" = "auth" ] && [ "$2" = "status" ]; then exit 0; fi
-if [ "$1" = "repo" ] && [ "$2" = "view" ]; then echo '{}'; exit 0; fi
-if [ "$1" = "api" ]; then
-    for arg in "$@"; do
-        case "$arg" in
-            */issues/comments*) printf '%s\n' "${STUB_SENTINEL}"; exit 0 ;;
-            */pulls/comments*)  exit 0 ;;
-            */issues*)          exit 0 ;;
-            */releases*)        exit 0 ;;
-            */actions/runs*)    exit 0 ;;
-        esac
-    done
-    exit 0
-fi
-exit 0
-STUB
-    chmod +x "${bindir}/gh"
-    export PATH="${bindir}:${PATH}"
-}
-
 @test "deep audit: a leaking PR/Issue comment is caught (issues/comments endpoint)" {
     mk_repo synforger
     export STUB_SENTINEL="${SENTINEL}"
@@ -579,12 +551,6 @@ PY
 
 known_file() { echo "${BATS_TEST_TMPDIR}/known/repo.known"; }
 audit() { run bash "${GUARD_ROOT}/scanners/words/anon-audit-deep.sh" "$@"; }
-# leak_in_history <name> — a commit that adds the sentinel and one that removes it again.
-leak_in_history() {
-    echo "text ${SENTINEL}" > "$1.txt" && git add "$1.txt" && commit_bypassing_hooks "feat: $1"
-    git rm -q "$1.txt" && commit_bypassing_hooks "chore: drop $1"
-}
-
 @test "deep audit: history recorded as known is not red again; a new commit with the same word is" {
     mk_repo synforger
     export STUB_SENTINEL=""
