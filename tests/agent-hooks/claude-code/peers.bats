@@ -137,6 +137,30 @@ tell() { call SendMessage "$(jq -n --arg to "$1" --arg m "$2" '{to: $to, message
     run python3 "${PEERS}" --to plain --covers "${ID_PLAIN}"; [ "${status}" -eq 0 ]
 }
 
+@test "peers: --folder counts the areas holding the receiver's working folder as read, and no others" {
+    # a tier of the platform: `tiers/company/tiers/client-x` is the folder of the boundary `client-x`
+    mkdir -p "${H}/org/tiers/company/tiers/client-x" "${H}/org/tiers/company/tiers/other"
+    printf '%s\n' 'company ~/org' 'client-x ~/org/tiers/company/tiers/client-x' > "${GUARD_CONFIG_DIR}/areas.txt"
+    printf '%s\n' 'tier=tiers/company/tiers/client-x' > "${H}/message.txt"
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/message.txt"; [ "${status}" -eq 1 ]
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/message.txt" --folder "${H}/org/tiers/company/tiers/client-x"
+    [ "${status}" -eq 0 ]
+    [ -z "${output}" ]
+    # the company around the client does not reach the client
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/message.txt" --folder "${H}/org"; [ "${status}" -eq 1 ]
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/message.txt" --folder "${H}/org/tiers/company/tiers/other"
+    [ "${status}" -eq 1 ]
+    # a folder outside every boundary reaches none
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/message.txt" --folder "${H}/repos/tool"; [ "${status}" -eq 1 ]
+    # the names a reads file gives do not count
+    printf '%s\n' 'client-x' > "${H}/repos/tool/guard-reads.txt"
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/message.txt" --folder "${H}/repos/tool"; [ "${status}" -eq 1 ]
+    # --covers takes the folder the same way
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --covers "${ID_BOTH}"; [ "${status}" -eq 1 ]
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --covers "${ID_BOTH}" --folder "${H}/org/tiers/company/tiers/client-x"
+    [ "${status}" -eq 0 ]
+}
+
 @test "peers: no word list applies to a session: only the operator's agents read the message" {
     tell plain "ask ${SENTINEL} about the build"
     passed
