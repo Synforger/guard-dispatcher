@@ -688,10 +688,13 @@ print(place == m.Path('${CASE_REPO}'), note)
     bash_in "${H}" "bash -c 'grep -R someword .'"; denied
     bash_in "${H}" "cp -R . /tmp/copy"; denied
     agent Grep path "${H}"; denied
-    # a walk that leaves the areas out, a listing of names, and a folder without areas read nothing
+    # a listing of every name below the folder tells the names the areas hold, so it reads them too
+    bash_in "${H}" "ls -R ."; denied
+    # a walk that leaves the areas out, a search by a name, a listing of one level, and a folder without areas
+    # read nothing
     bash_in "${H}" "grep -rn someword --exclude-dir=org ."; passed
     bash_in "${H}" "find . -name '*.md'"; passed
-    bash_in "${H}" "ls -R ."; passed
+    bash_in "${H}" "ls ."; passed
     bash_in "${H}" "grep -rn someword ${PERSONAL}"; passed
     bash_in "${H}" "grep -n someword ${PERSONAL}/README.md"; passed
 }

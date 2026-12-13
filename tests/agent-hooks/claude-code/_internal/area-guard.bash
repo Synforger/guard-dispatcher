@@ -82,6 +82,16 @@ call() {
     run python3 "${HOOK}" <<< "${event}"
 }
 
+# record_of <session> [area ...] — a conversation record of a session that read inside the areas.
+record_of() {
+    local session="$1"
+    shift
+    mkdir -p "${H}/.claude/projects/-work"
+    printf '{"type": "user", "message": {"content": "notes of the session"}}\n' > "${H}/.claude/projects/-work/${session}.jsonl"
+    mkdir -p "${AREA_GUARD_STATE}"
+    jq -n '{areas: $ARGS.positional, tabs: {}}' --args "$@" > "${AREA_GUARD_STATE}/${session}.json"
+}
+
 # write_text <path> <text> — a Write call with its content.
 write_text() {
     local event
