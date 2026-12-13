@@ -2421,6 +2421,9 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
                         (place for place in fresh_places if value.startswith(f"{place}/")), None)):
                     # a name made under that folder (`f="$D/${n}.yml"`) lies in it, whatever the rest says
                     values[name] = f"{place}/{FRESH_FOLDER_NAME}"
+                elif fresh_temporary and not leaves_fresh_folder(value) and (head := literal_head_folder(value)) is not None:
+                    # a name made under a folder the line spells out (`L=/a/b/${TICKET}.log`) lies in that folder
+                    values[name] = head if head.endswith(f"/{FRESH_FOLDER_NAME}") else f"{head}/{FRESH_FOLDER_NAME}"
                 elif UNKNOWN.search(value):
                     values.pop(name, None)
                 else:
@@ -4557,6 +4560,18 @@ def leaves_fresh_folder(path: str) -> bool:
     names = path.split("/")
     at = next((at for at, name in enumerate(names) if name == FRESH_FOLDER_NAME), len(names))
     return ".." in names[at + 1:]
+
+
+def literal_head_folder(value: str) -> str | None:
+    """The folder an absolute value that holds a part not read (`/a/b/${TICKET}.log`, `/a/b/$(date)`) is
+    spelled to lie in: what stands before the first such part, up to the last `/` of it; so the name the
+    value makes is one under that folder, whatever the rest says (as fresh_places reads a new temporary
+    folder). None for a value read whole, one that is not absolute (a relative name, one that starts with
+    a variable or a substitution) and one whose folder is only the root."""
+    unread = UNKNOWN.search(value)
+    if unread is None or not value.startswith("/"):
+        return None
+    return value[:unread.start()].rpartition("/")[0] or None
 
 
 #: A redirection among the words of a command (`2>/dev/null`), and one whose file is the word after it.

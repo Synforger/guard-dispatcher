@@ -1398,7 +1398,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   `$(mktemp …)` names is a new temporary place, outside the area, so what is written there (`> "$file"`
   after `file="$folder/${#files[@]}.yml"`, however the name is made) is not read for the list, unless
   the command or a script it runs names `TMPDIR` or fills that variable another way (`read`, a `for`
-  loop, `+=`); where the environment's `TMPDIR` lies in the area, it is a place in it. An Edit, a MultiEdit or a
+  loop, `+=`); where the environment's `TMPDIR` lies in the area, it is a place in it. A variable the
+  command sets to an absolute value whose tail it cannot read (`L=/scratch/x/${TICKET}.log`, `f="$D/${n}.yml"`
+  after `D=/scratch`) names a file under the folder that value spells before the unread part (`/scratch/x`),
+  by the same rule (a value with no such head, a relative or a `$X`-first one, is read where the command stands). An Edit, a MultiEdit or a
   NotebookEdit is held to it as the whole file it leaves as well, not the text it writes alone: the
   file as it is and as it will be are both read, and the call is refused when a word of the list
   stands in more places in the second than in the first (a word the file holds already, and keeps, is
