@@ -62,7 +62,7 @@ import warnings
 from collections.abc import Iterator
 
 from programs import registry
-from syntax_trees import parsed, walked
+from syntax_trees import parsed, walked, walked_of
 
 #: Standard modules whose import runs nothing but the module itself. Importing one names no function as
 #: known: a module is not pure as a whole, since a function that runs a command
@@ -492,7 +492,7 @@ class _Reader:
         self._aliases: dict[str, ast.expr] = {}  # a name one plain assignment alone binds -> what it is given
         self._resolving: set[str] = set()        # the aliases being followed, so a cycle stops
         self._nodes = walked(tree)               # the tree, walked once for every reading of it
-        self._calls = [node for node in self._nodes if isinstance(node, ast.Call)]
+        self._calls = walked_of(tree, ast.Call)
         self._read_bindings()
         self._called = {id(node.func) for node in self._calls}
 
@@ -539,7 +539,7 @@ class _Reader:
         functions write is in a file that was not read), or calls what writes through a file
         descriptor or runs code it builds (BEYOND_THE_CODE_CALLS). Code that uses the standard library
         alone and names where it writes is not."""
-        for node in self._nodes:
+        for node in walked_of(self._tree, ast.Import, ast.ImportFrom, ast.Call):
             if isinstance(node, ast.Import) and any(_outside_standard_library(alias.name) for alias in node.names):
                 return True
             if isinstance(node, ast.ImportFrom) and (node.level or _outside_standard_library(node.module or "")):
@@ -630,7 +630,7 @@ class _Reader:
     def reaches_out(self) -> str | None:
         if (handed := self._hands_on_unknown()) is not None:
             return f"it hands on `{self._source(handed)}` without calling it"
-        for node in self._nodes:
+        for node in walked_of(self._tree, ast.Import, ast.ImportFrom, ast.Name, ast.Attribute, ast.Call):
             if isinstance(node, ast.Import):
                 if names := [alias.name for alias in node.names if not _local_module(alias.name)]:
                     return f"it imports `{names[0]}`"
@@ -671,7 +671,7 @@ class _Reader:
         pure nor data (`key=p.write_text`); None when there is none."""
         called: set[int] = set()
         inner: set[int] = set()
-        for node in self._nodes:
+        for node in walked_of(self._tree, ast.Call, ast.Attribute):
             if isinstance(node, ast.Call):
                 function = node.func
                 while isinstance(function, ast.Attribute):
@@ -682,7 +682,7 @@ class _Reader:
                 inner.add(id(node.value))
         handed_nowhere = self._never_handed()
         data = self._data_fields()
-        for node in self._nodes:
+        for node in walked_of(self._tree, ast.Name, ast.Attribute):
             if id(node) in called or id(node) in inner or id(node) in handed_nowhere \
                     or not isinstance(getattr(node, "ctx", None), ast.Load):
                 continue
@@ -709,7 +709,7 @@ class _Reader:
         """The nodes that name something without handing it to anything that could call it: a type annotation,
         and a decorator that only wraps (WRAPPING_DECORATORS)."""
         found: list[ast.AST] = []
-        for node in self._nodes:
+        for node in walked_of(self._tree, ast.arg, ast.AnnAssign, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef):
             if isinstance(node, (ast.arg, ast.AnnAssign)) and node.annotation is not None:
                 found.append(node.annotation)
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -724,9 +724,7 @@ class _Reader:
         is data."""
         fields: set[str] = set()
         methods: set[str] = set()
-        for node in self._nodes:
-            if not isinstance(node, ast.ClassDef):
-                continue
+        for node in walked_of(self._tree, ast.ClassDef):
             for each in node.body:
                 if isinstance(each, ast.AnnAssign) and isinstance(each.target, ast.Name):
                     fields.add(each.target.id)
@@ -735,10 +733,14 @@ class _Reader:
         return fields - methods
 
     def _read_bindings(self) -> None:
-        self._rebound = _rebound_names(self._nodes)
-        self._counts = _binding_counts(self._nodes)
-        self._aliases = _aliases(self._nodes, self._counts)
-        for node in self._nodes:
+        bound = walked_of(self._tree, ast.Name, ast.arg, ast.Global, ast.Nonlocal, ast.ExceptHandler, ast.MatchAs, ast.MatchStar,
+                        ast.MatchMapping, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef, ast.Import, ast.ImportFrom)
+        self._rebound = _rebound_names(bound)
+        self._counts = _binding_counts(bound)
+        self._aliases = _aliases(walked_of(self._tree, ast.Assign), self._counts)
+        for node in walked_of(self._tree, ast.Import, ast.ImportFrom, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef,
+                              ast.Assign, ast.AugAssign, ast.AnnAssign, ast.NamedExpr, ast.For, ast.AsyncFor,
+                              ast.comprehension, ast.With, ast.AsyncWith):
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     bound = alias.asname or alias.name.split(".")[0]
@@ -820,8 +822,8 @@ class _Reader:
             return None
         if self._bodies is None:
             self._bodies = sorted((((each.body[0].lineno, each.body[0].col_offset), (each.end_lineno, each.end_col_offset),
-                                    each) for each in self._nodes
-                                   if isinstance(each, (ast.FunctionDef, ast.AsyncFunctionDef))), key=lambda b: b[0])
+                                    each) for each in walked_of(self._tree, ast.FunctionDef, ast.AsyncFunctionDef)),
+                                  key=lambda b: b[0])
         at = (line, node.col_offset)
         return next((function for first, last, function in reversed(self._bodies) if first <= at < last), None)
 

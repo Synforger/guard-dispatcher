@@ -13,7 +13,7 @@ from __future__ import annotations
 import ast
 from collections.abc import Callable
 
-from syntax_trees import walked
+from syntax_trees import walked_of
 
 #: Methods that put what they are handed into what they are called on.
 GROWING = frozenset({"add", "append", "appendleft", "extend", "extendleft", "insert", "put", "update"})
@@ -26,18 +26,19 @@ Functions = dict[str, list[ast.arguments]]
 def goes_down(tree: ast.Module, lists: Callable[[ast.AST], bool]) -> bool:
     """Whether a listing call of the code is pointed at what a listing gave. `lists` tells whether a
     name or an attribute stands for a call that lists folders."""
-    nodes = walked(tree)
-    defined = [node for node in nodes if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    defined = walked_of(tree, ast.FunctionDef, ast.AsyncFunctionDef)
     functions: Functions = {}
     for node in defined:
         functions.setdefault(node.name, []).append(node.args)
-    flows = [flow for node in nodes for flow in _flows(node, functions)]
-    flows += [(returned.value, {node.name + GIVEN_BACK}) for node in defined for returned in ast.walk(node)
-              if isinstance(returned, (ast.Return, ast.Yield, ast.YieldFrom)) and returned.value is not None]
+    flowing = walked_of(tree, ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr, ast.For, ast.AsyncFor,
+                        ast.comprehension, ast.withitem, ast.Call)
+    flows = [flow for node in flowing for flow in _flows(node, functions)]
+    flows += [(returned.value, {node.name + GIVEN_BACK}) for node in defined
+              for returned in walked_of(node, ast.Return, ast.Yield, ast.YieldFrom) if returned.value is not None]
 
     def listed(expression: ast.expr) -> bool:
         """Whether a listing call stands in the expression."""
-        return any(isinstance(node, ast.Call) and lists(node.func) for node in ast.walk(expression))
+        return any(lists(node.func) for node in walked_of(expression, ast.Call))
 
     given: set[str] = set()                        # the names that hold what a listing gave
     followed: dict[str, set[str]] = {}             # a name -> the names given what is made of it
@@ -55,7 +56,7 @@ def goes_down(tree: ast.Module, lists: Callable[[ast.AST], bool]) -> bool:
     def from_listing(expression: ast.expr) -> bool:
         return listed(expression) or bool(_sources(expression, functions) & given)
 
-    for call in (node for node in nodes if isinstance(node, ast.Call)):
+    for call in walked_of(tree, ast.Call):
         handed = [*call.args, *(keyword.value for keyword in call.keywords)]
         if lists(call.func):
             receiver = [call.func.value] if isinstance(call.func, ast.Attribute) else []
@@ -70,7 +71,7 @@ def goes_down(tree: ast.Module, lists: Callable[[ast.AST], bool]) -> bool:
 def _sources(expression: ast.expr, functions: Functions) -> set[str]:
     """The names an expression is made of: those it reads, and the values of the code's functions it calls."""
     found: set[str] = set()
-    for node in ast.walk(expression):
+    for node in walked_of(expression, ast.Name, ast.Call):
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
             found.add(node.id)
         if isinstance(node, ast.Call):

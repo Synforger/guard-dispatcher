@@ -34,7 +34,7 @@ import os
 from collections.abc import Callable
 from typing import NamedTuple
 
-from syntax_trees import walked
+from syntax_trees import walked_of
 
 #: The most paths one expression is followed to, and the most parts of the code read to get there:
 #: more is taken for what cannot be composed. Names given paths made of one another could otherwise
@@ -341,7 +341,8 @@ class PathValues:
 
     def _read_assignments(self, tree: ast.Module) -> None:
         told: set[int] = set()       # the names whose value the loop below reads
-        for node in walked(tree):
+        for node in walked_of(tree, ast.Assign, ast.AnnAssign, ast.NamedExpr, ast.comprehension, ast.For,
+                              ast.AsyncFor, ast.With, ast.AsyncWith):
             pairs: list[tuple[ast.expr, ast.expr | Element]] = []
             if isinstance(node, ast.Assign):
                 pairs = [(target, node.value) for target in node.targets]
@@ -360,7 +361,9 @@ class PathValues:
                 if isinstance(target, ast.Name):
                     told.add(id(target))
                     self._values.setdefault(target.id, []).append(value)
-        for node in walked(tree):
+        for node in walked_of(tree, ast.Name, ast.Import, ast.ImportFrom, ast.Global, ast.Nonlocal, ast.FunctionDef,
+                              ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler, ast.MatchAs, ast.MatchStar,
+                              ast.Call, ast.Subscript):
             untold: list[str] = []
             if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)) and id(node) not in told:
                 untold = [node.id]
@@ -384,9 +387,7 @@ class PathValues:
     def _read_comprehensions(self, tree: ast.Module) -> None:
         """Give the names each comprehension binds their values, where the comprehension reads them."""
         # `ast.walk` comes to a comprehension before the ones inside it, so an inner one's names win.
-        for node in walked(tree):
-            if not isinstance(node, (*COMPREHENSIONS, ast.DictComp)):
-                continue
+        for node in walked_of(tree, *COMPREHENSIONS, ast.DictComp):
             own: dict[str, Given] = {}
             for generator in node.generators:
                 if isinstance(generator.target, ast.Name):
@@ -404,20 +405,23 @@ class PathValues:
     def _read_parameters(self, tree: ast.Module) -> None:
         """Give each parameter what the calls of its function hand it. A function the code also hands
         on as a value, decorates, keeps in a class or never calls is handed what cannot be told."""
-        nodes = walked(tree)
-        calls = [node for node in nodes if isinstance(node, ast.Call)]
+        calls = walked_of(tree, ast.Call)
         called = {id(call.func) for call in calls}
-        handed_on = {node.id for node in nodes
-                     if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and id(node) not in called}
-        methods = {id(each) for node in nodes if isinstance(node, ast.ClassDef) for each in node.body}
-        for node in nodes:
+        handed_on = {node.id for node in walked_of(tree, ast.Name)
+                     if isinstance(node.ctx, ast.Load) and id(node) not in called}
+        methods = {id(each) for node in walked_of(tree, ast.ClassDef) for each in node.body}
+        named: dict[str, list[ast.Call]] = {}       # a name -> the calls of it
+        for call in calls:
+            if isinstance(call.func, ast.Name):
+                named.setdefault(call.func.id, []).append(call)
+        for node in walked_of(tree, ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef):
             if isinstance(node, ast.Lambda):
                 for parameter in ast.walk(node.args):
                     if isinstance(parameter, ast.arg):
                         self._values.setdefault(parameter.arg, []).append(None)
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
-            own = [call for call in calls if isinstance(call.func, ast.Name) and call.func.id == node.name]
+            own = named.get(node.name, [])
             open_ended = not own or node.name in handed_on or node.decorator_list or id(node) in methods \
                 or any(isinstance(arg, ast.Starred) for call in own for arg in call.args) \
                 or any(keyword.arg is None for call in own for keyword in call.keywords)
@@ -450,7 +454,8 @@ class _Rewrites:
         self._dotted = dotted
         self._bases: set[str] = set()
         self._variables: set[str] = set()      # names of the environment the code writes, or EVERY_VARIABLE
-        for node in walked(tree):
+        for node in walked_of(tree, ast.Attribute, ast.Name, ast.Subscript, ast.FunctionDef, ast.AsyncFunctionDef,
+                              ast.ClassDef, ast.Call):
             if isinstance(node, (ast.Attribute, ast.Name, ast.Subscript)) \
                     and isinstance(node.ctx, (ast.Store, ast.Del)):
                 self._read_target(node)

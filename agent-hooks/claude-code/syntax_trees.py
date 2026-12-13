@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import functools
+import heapq
 import warnings
 
 
@@ -21,6 +22,24 @@ def own_tree(code: str) -> ast.Module:
 
 #: The tree of `code` that every reader is given: parsed once, and changed by none.
 parsed = functools.lru_cache(maxsize=None)(own_tree)
+
+
+def walked_of(node: ast.AST, *kinds: type[ast.AST]) -> tuple[ast.AST, ...]:
+    """The nodes of `walked(node)` that are of one of `kinds`, in the same order. The nodes are sorted by their
+    type once, so a reader of a few types looks at no other node."""
+    asked = getattr(node, "_asked", None)
+    if asked is None:
+        places: dict[type, list[int]] = {}
+        for at, each in enumerate(walked(node)):
+            places.setdefault(type(each), []).append(at)
+        node._places = places       # type: ignore[attr-defined]
+        asked = node._asked = {}    # type: ignore[attr-defined]
+    found = asked.get(kinds)
+    if found is None:
+        nodes = walked(node)
+        where = heapq.merge(*(ats for kind, ats in node._places.items() if issubclass(kind, kinds)))
+        found = asked[kinds] = tuple(nodes[at] for at in where)
+    return found
 
 
 def walked(node: ast.AST) -> tuple[ast.AST, ...]:

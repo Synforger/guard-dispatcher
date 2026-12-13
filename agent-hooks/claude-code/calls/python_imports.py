@@ -23,7 +23,7 @@ from typing import NamedTuple
 
 from calls import texts
 from calls.languages import language_of
-from syntax_trees import parsed, walked
+from syntax_trees import parsed, walked_of
 
 #: How many imported files a call of the hook judges within five seconds, as measured on real command lines.
 FILES_JUDGED_IN_FIVE_SECONDS = 175
@@ -125,7 +125,7 @@ def imported_names(code: str) -> tuple[list[tuple[int, str]], list[str]]:
         return names, []
     names: list[tuple[int, str]] = []
     paths: list[str] = []
-    for node in walked(tree):
+    for node in walked_of(tree, ast.Import, ast.ImportFrom, ast.Call):
         if isinstance(node, ast.Import):
             names += [(0, alias.name) for alias in node.names]
         elif isinstance(node, ast.ImportFrom):
@@ -133,13 +133,17 @@ def imported_names(code: str) -> tuple[list[tuple[int, str]], list[str]]:
             names += [(node.level, base), *((node.level, f"{base}.{alias.name}".strip(".")) for alias in node.names)]
         elif isinstance(node, ast.Call):
             called = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
-            literals = [each.value for argument in node.args for each in ast.walk(argument)
-                        if isinstance(each, ast.Constant) and isinstance(each.value, str)]
-            if called in IMPORTING_CALLS and literals:
-                names.append((0, literals[0]))
+            if called in IMPORTING_CALLS:
+                names += [(0, literal) for literal in _literals(node)[:1]]
             elif called in ("insert", "append", "extend") and ast.unparse(node.func).startswith("sys.path."):
-                paths += literals
+                paths += _literals(node)
     return names, paths
+
+
+def _literals(call: ast.Call) -> list[str]:
+    """The strings written anywhere in a call's arguments."""
+    return [each.value for argument in call.args for each in ast.walk(argument)
+            if isinstance(each, ast.Constant) and isinstance(each.value, str)]
 
 
 def candidates_of(name: str, folder: Path) -> Iterator[Path]:

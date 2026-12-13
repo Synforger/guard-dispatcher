@@ -34,7 +34,7 @@ from typing import NamedTuple
 import nested_listings
 import path_values
 from programs import registry
-from syntax_trees import own_tree, parsed, walked
+from syntax_trees import own_tree, parsed, walked_of
 
 PYTHON = "python"
 
@@ -127,11 +127,11 @@ def walk_of(code: str) -> Walk | None:
         return Walk((), (), False) if walks else None
     imported = _imports(tree)
     values = path_values.PathValues(tree, imported)
-    calls = [node for node in walked(tree) if isinstance(node, ast.Call)]
+    calls = walked_of(tree, ast.Call)
     functions: set[str] = set()
     methods: set[str] = set()
     named: list[tuple[ast.AST, str | None, str | None]] = []      # (the node, a function's name, a method's)
-    for node in walked(tree):
+    for node in walked_of(tree, ast.Name, ast.Attribute):
         function = method = None
         if isinstance(node, ast.Name):
             function = imported.get(node.id, node.id)
@@ -238,7 +238,7 @@ def home_pieces(code: str) -> frozenset[str]:
     if tree is None:
         return frozenset()
     pieces: set[str] = set()
-    for node in walked(tree):
+    for node in walked_of(tree, ast.Constant):
         if not (isinstance(node, ast.Constant) and isinstance(node.value, str)) or "\\" in node.value:
             continue
         if "/" not in node.value:
@@ -356,7 +356,7 @@ def _parsed(code: str) -> ast.Module | None:
 def _imports(tree: ast.Module) -> dict[str, str]:
     """The dotted name each name an import binds stands for."""
     imported: dict[str, str] = {}
-    for node in walked(tree):
+    for node in walked_of(tree, ast.Import, ast.ImportFrom):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 top = alias.name.split(".")[0]
