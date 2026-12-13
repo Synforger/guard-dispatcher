@@ -5574,7 +5574,7 @@ def may_remove(target: Path, marks: set[str], areas) -> bool:
     if root is not None and area_as_written(target, areas) is None and publishes_outside(target, areas):
         return False
     held = {n for n, _ in areas if n not in (EXEMPT, NO_AREA) and inside(target, n, areas)}
-    innermost_marks = {m for m in marks if not any(outer(m, other, areas) for other in marks)}
+    innermost_marks = {m for m in marks if not any(area_roles.holds_around(m, other, areas) for other in marks)}
     return all(h in marks or any(outer(h, m, areas) for m in marks) or any(outer(m, h, areas) for m in innermost_marks)
                for h in held)
 

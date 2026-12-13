@@ -302,7 +302,7 @@ def place_for(session: str, typed: str | None, work_folder: Path | None = None) 
     would leave every ticket of the tab in no one place."""
     try:
         read = marks_of(session) | (marks_of(typed) if typed else set()) | \
-            (reached(work_folder, with_reads_file=False) if work_folder else set())
+            (reached_in(work_folder) if work_folder else set())
         return 0, str(ticket_places.place_for(read, area_pairs(corpus_module().load_areas())))
     except ticket_places.PlaceError as error:
         return error.status, error.why
