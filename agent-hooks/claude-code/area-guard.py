@@ -3733,6 +3733,7 @@ def _program_walked_from(rest: list[str], steps: list, index: int, cwd: str, dep
     pruned: list[str] = []              # what `find -prune` keeps out of those names
     linked: list[str] | None = None     # where links are looked for, when not every folder it walks
     through: list[Path] = []            # what the links it hands on by their own paths lead to
+    tracked_only = False                # it reads only the files git tracks (`git grep`)
     piped = ended_by == "|" and index + 1 < len(steps) and takes_piped_names(steps[index + 1][0])
     if tool in registry.names_with("walks", recursive_when="option") and _grep_recursive(args):
         operands = _operands(args, registry.words_of(tool, "walks", "options_with_value"))
@@ -3762,6 +3763,7 @@ def _program_walked_from(rest: list[str], steps: list, index: int, cwd: str, dep
             written, pruned = starts, _pruned(words, expression, starts, cwd)
     elif tool in registry.names_with("walks", recursive_when="subcommand"):
         given = _searched_by_subcommand(tool, args)
+        tracked_only = not {"--untracked", "--no-index"}.intersection(args)
     elif tool in registry.names_with("walks", recursive_when="names"):
         written = _listed(tool, args)
     elif tool in registry.names_with("walks", recursive_when="send"):
@@ -3794,7 +3796,7 @@ def _program_walked_from(rest: list[str], steps: list, index: int, cwd: str, dep
                 given = operands[:-1] if copies else operands
     walks = []
     if given is not None and (given or tool not in registry.names_with("walks", reads_piped_names=True)):
-        excluded = _excluded_dirs(args)
+        excluded = TrackedOnly(_excluded_dirs(args)) if tracked_only else _excluded_dirs(args)
         walks += [(name, excluded) for name in given or ["."]]
     if written is not None and (listings or piped):
         walks += [(name, pruned) for name in written or ["."]]
@@ -3954,6 +3956,42 @@ def _as_held(folder: Path, name: str) -> str:
     return name
 
 
+class TrackedOnly(list):
+    """The folder names a walk leaves out (like any such list), for a walk that reads only the files git tracks
+    under its folder (`git grep` without `--untracked` and `--no-index`): what it meets there counts only where git
+    tracks it (tracked_under)."""
+
+
+#: Seconds `git ls-files` may take to tell what a folder tracks.
+GIT_TRACKED_TIMEOUT_S = 5.0
+
+
+@functools.lru_cache(maxsize=None)
+def tracked_files(folder: str) -> tuple[Path, ...] | None:
+    """The files the repository of `folder` tracks under it, each as a whole path, or None when git cannot say (the
+    folder is in no repository, git fails or takes too long): then what lies there counts, as it does for any walk."""
+    import subprocess
+
+    try:
+        done = subprocess.run(["git", "-C", folder, "ls-files", "-z", "--", "."], capture_output=True,
+                              stdin=subprocess.DEVNULL, timeout=GIT_TRACKED_TIMEOUT_S, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0:
+        return None
+    return tuple(Path(folder, name) for name in done.stdout.decode(errors="surrogateescape").split("\0") if name)
+
+
+def tracked_under(folder: str | Path, excluded: list[str], reaches: Callable[[Path], bool]) -> bool:
+    """Whether a walk that reached something under `folder` (`reaches` says whether a file is that) reads it. A walk
+    of every file counts it; a walk that reads only what git tracks (TrackedOnly) counts it when git tracks a file
+    that is, or cannot say what it tracks. git is asked only here, once a walk has met what it looks for."""
+    if not isinstance(excluded, TrackedOnly):
+        return True
+    tracked = tracked_files(str(folder))
+    return tracked is None or any(reaches(real(each)) for each in tracked)
+
+
 def _keeps_out(folder: Path, root: Path, excluded: list[str]) -> bool:
     """Whether a walk of `folder` leaves `root` out. An excluded name is held against each name on the
     way as written for the area and as the disk holds it: find and grep tell names apart by case, so
@@ -3979,16 +4017,22 @@ def roots_under(folders: list[tuple[Path, list[str]]], areas, *,
     holds WORD_TABLES (area_of places each file there in its area). A walk that only writes out names
     reads no words: the name of a table is its area's."""
     tables = []
-    if WORD_TABLES.is_dir() and any(holds(folder, WORD_TABLES) for folder, _ in (folders if read is None else read)):
+    if WORD_TABLES.is_dir() and any(holds(folder, WORD_TABLES) and tracked_under(folder, excluded, tracks_word_table)
+                                    for folder, excluded in (folders if read is None else read)):
         tables = [table for table in WORD_TABLES.iterdir() if table.name != f"{words_file.NONE}.txt"]
     found = []
     for folder, excluded in folders:
         for name, root in [*areas, *((None, table) for table in tables)]:
             if name in (EXEMPT, NO_AREA) or not holds_below(folder, root):
                 continue
-            if not _keeps_out(folder, root, excluded):
+            if not _keeps_out(folder, root, excluded) and tracked_under(folder, excluded, lambda each: holds(root, each)):
                 found.append(root)
     return found
+
+
+def tracks_word_table(path: Path) -> bool:
+    """Whether a file is one the word tables of the areas hold (WORD_TABLES)."""
+    return holds(WORD_TABLES, path)
 
 
 def read_places(tool: str, args: dict, cwd: str, areas) -> list[Path]:
@@ -4063,7 +4107,8 @@ def command_reaches_closed(command: str, cwd: str, closed: closed_files.ClosedFi
         folders = [*recursive_reads(line, cwd), *walked.folders, *overflowing_globs(line, cwd),
                    *((folder, []) for folder in [*removed, *taken])]
         # A walk that follows links names the files they lead to beside its folders.
-        if any(closed.held_under(folder, excluded) or os.path.isfile(folder) and closed.closes(folder)
+        if any(closed.held_under(folder, excluded) and tracked_under(folder, excluded, closed.closes)
+               or os.path.isfile(folder) and closed.closes(folder)
                for folder, excluded in folders):
             return True
     return False

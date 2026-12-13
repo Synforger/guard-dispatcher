@@ -183,6 +183,20 @@ all_pass() {
     all_pass "env -C ${H}/board bash hello.sh" "env -C ${H}/board xargs cat <<< run/service.log" "env -C ${H}/board cat < run/service.log"
 }
 
+@test "closed: git grep reads what git tracks, so a closed file counts only where git tracks it, or is told to look at untracked files" {
+    all_closed "git grep key -- ${RUN}" "git -C ${H}/board grep key run"       # no repository: git cannot say what it tracks
+    git -C "${H}/board" init -q
+    printf 'key\n' > "${H}/board/notes.md"
+    git -C "${H}/board" add notes.md
+    all_pass "git -C ${H}/board grep key" "git -C ${H}/board grep key -- run" "cd ${H}/board && git grep -n key -- ." \
+        "git -C ${H}/board grep -r key run" "git -C ${H}/board grep -e key -- run"
+    all_closed "git -C ${H}/board grep --untracked key -- run" "git -C ${H}/board grep --no-index key run" \
+        "cd ${H}/board && git grep --untracked key"
+    git -C "${H}/board" add -f run/config.yml
+    all_closed "git -C ${H}/board grep key" "git -C ${H}/board grep key -- run" "cd ${H}/board && git grep -n key -- ."
+    all_pass "git -C ${H}/board grep key -- notes.md" "git -C ${H}/board grep key -- run/service.log"
+}
+
 @test "closed: a folder with no listed file in it is taken from where -C moves a call as before, and the next call stands where it did" {
     mkdir -p "${H}/board/docs"
     all_pass "env -C ${H}/board grep -r key docs" "git -C ${H}/board grep -r key docs" "env -C ${H}/board cp -R docs x" \
