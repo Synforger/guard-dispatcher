@@ -3688,6 +3688,29 @@ def clone_git_refusal(command: str, cwd: str) -> str | None:
     return None
 
 
+#: Seconds `ssh -G` may take: it reads ssh's settings and connects nowhere.
+SSH_SETTINGS_TIMEOUT_S = 1.0
+#: A host name that can be handed to ssh: not read as an option, and nothing a `Match exec` of its settings,
+#: which puts the name into a shell's line, would run.
+SSH_HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def ssh_hostname(host: str) -> str:
+    """The host ssh connects to for a name (`Host gh-work` / `HostName github.com`), as `ssh -G` reads it out of
+    ssh's settings, or the name as it is when ssh does not say."""
+    import subprocess
+
+    if not SSH_HOST.fullmatch(host):
+        return host
+    try:
+        done = subprocess.run(["ssh", "-G", "--", host], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                              timeout=SSH_SETTINGS_TIMEOUT_S)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return host
+    names = [line.split(None, 1)[1] for line in done.stdout.splitlines() if line.startswith("hostname ")]
+    return names[0] if done.returncode == 0 and names else host
+
+
 def public_ref_refusal(command: str, cwd: str) -> str | None:
     """Why a command's git moves by hand a ref the table of public text is read at, or None: a git that writes
     `refs/remotes/origin/*` (clone_git.public_ref_change) in a folder the table is read from (background.txt,
@@ -3704,7 +3727,8 @@ def public_ref_refusal(command: str, cwd: str) -> str | None:
                     or clone_of_worktree(folder, roots)):
                 continue
             origin = git_config(folder, "--get", "remote.origin.url")
-            if what := clone_git.public_ref_change(sub, rest, origin=origin, settings=settings):
+            if what := clone_git.public_ref_change(sub, rest, origin=origin, settings=settings,
+                                                   ssh_hostname=ssh_hostname):
                 return f"git {sub} in a repository the table of public text is read from (it changes {what})"
     return None
 

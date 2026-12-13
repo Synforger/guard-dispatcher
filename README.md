@@ -1466,7 +1466,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   another remote), and a fetch with `--refmap` or `--upload-pack`. A commit never pushed would otherwise count
   as published, and the words of an area in it would be cleared. A fetch or pull of origin, and every other
   ref, pass. So does one of the URL the repository has for origin, however it is spelled (`https://`, `ssh://`,
-  `git@host:`), with no `-c` but an empty `credential.helper`.
+  `git@host:`, a host name of ssh's settings, read with `ssh -G`), with no `-c` but an empty `credential.helper`.
 - **A transcript holds what its session read.** Every session's transcript sits under the
   same folders, wherever the session worked, and holds the words of each file it read. A
   call that reads one (`Read`, `Grep`, a command that names it, or a recursive read of a
@@ -2556,8 +2556,9 @@ contract:
   write a repository outside the areas it read, and does not commit, push or
   send through `gh` outside them; with or without areas, it does not run a
   command that switches the guards off or around. Pinned in
-  `tests/agent-hooks/claude-code/area-guard.bats` and `approval.bats`; installing and registering it in
-  `tests/scripts/install.bats`.
+  `tests/agent-hooks/claude-code/area-guard.bats`, `area-guard-writes.bats`,
+  `area-guard-switch-off.bats` and `approval.bats`; installing and registering
+  it in `tests/scripts/install.bats`.
 - After the fact, `anon-audit-deep` sweeps 11 sources — tracked files,
   every history blob, commit messages, branch names, tag names +
   annotations, author/committer fields, GitHub PR + Issue title/body +
