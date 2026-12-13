@@ -938,6 +938,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   - a line of a heredoc or here-string fed to anything else, which may list
     files (`xargs cat`, `while read f`).
 
+  The address of a URL that names a host is no path, though it opens with
+  `//` (`https://…`, `s3://bucket/…`, `git+https://…`; `"https://**/*"` is no
+  glob from the root). A `file:` URL and a URL with no host
+  (`sqlite:////a/b.db`, `unix:///run/x.sock`) name a path on this machine, as
+  does what follows a `=`, `:`, `,` or `@` further into a URL (`?path=/a/b`).
+
   A relative name counts as the absolute one does, read from the folder the
   command stands in when it reaches the word (`cd`, `pushd` / `popd` move it;
   a `( … )` subshell gives the place back): a word, what follows an option, a

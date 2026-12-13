@@ -738,20 +738,28 @@ def with_braces(word: str) -> list[str]:
 # not told, and `..` after it, go up to wherever the value lies: what follows is a path from the root
 # for as many `..` as the folder is deep (`"$T/../../../../a/b"`), so it is named as one.
 STANDS = re.compile(r"(?:^|[=:,@]|^-\w|^[<>|+]+|^file://|(?:^|[=:,@])\$\{?[A-Za-z_]\w*\}?(?:/\.\.)+)(?=/)")
+# The scheme of a URL that names a host (`https://host`, `s3://bucket`, `git+https://host`): what follows
+# its `:` is an address on the network, no path of this machine, though it opens with `//` (`https://**/*`
+# is no glob from the root). `file:` names a path here, and so does a URL with no host
+# (`sqlite:////a`, `unix:///a`): both are read as paths.
+URL_WITH_HOST = re.compile(r"(?<![A-Za-z0-9+.-])(?!file:)[A-Za-z][A-Za-z0-9+.-]*:(?=//[^/])", re.IGNORECASE)
 
 
 def standing(stretch: str) -> list[str]:
     """The paths a stretch of a command names standing by themselves (STANDS), home already written
     out (spell_home). Each is given twice: as far as the stretch runs (a path may hold spaces) and as
     far as its first word, cut at a list separator. A path further inside -- after other words, in the
-    middle of a sentence -- is text: nothing opens it, so it is not a name."""
+    middle of a sentence -- is text: nothing opens it, so it is not a name. Nor is the address of a
+    URL (URL_WITH_HOST); what such a URL carries after a `=`, `:`, `,` or `@` further in is read."""
     stretch = stretch.strip()
     if "/" not in stretch:
         return []
     head = stretch.split(None, 1)[0]
+    addresses = {m.end() for m in URL_WITH_HOST.finditer(head)}
     found = []
     for m in STANDS.finditer(head):
-        found += [stretch[m.end():], re.split(r"[:,]", head[m.end():], maxsplit=1)[0]]
+        if m.end() not in addresses:
+            found += [stretch[m.end():], re.split(r"[:,]", head[m.end():], maxsplit=1)[0]]
     return found
 
 

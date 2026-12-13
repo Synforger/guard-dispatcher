@@ -983,3 +983,26 @@ PY
     GUARD_ROOT="${GUARD_ROOT}" ROOT= run env -u ROOT python3 "${WORK}/compare.py"
     [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
 }
+
+# --- a URL is an address, no path --------------------------------------------
+
+@test "code walks: the address of a URL in code is no path, however much of the disk it would match" {
+    local url
+    for url in 'https://**/*' 'http://127.0.0.1:8000/**' 's3://bucket/**/*.json' 's3://**/*' \
+               'git+https://example.com/a.git' 'git+https://**/*' "https:/${CASE}/received/memo.md"; do
+        printf 'ctx.route("%s", handler)\n' "${url}" > "${WORK}/s.py"
+        bash_in "python3 s.py"; passed || { echo "counted: ${url}"; return 1; }
+        bash_in "python3 -c 'ctx.route(\"${url}\", handler)'"; passed || { echo "counted inline: ${url}"; return 1; }
+    done
+}
+
+@test "code walks: a path a URL holds on this machine, and a path opened by two slashes, are read as before" {
+    local name
+    # CASE opens with `/`: `sqlite:///${CASE}` is a URL with no host, `/${CASE}` a path opened by two slashes.
+    for name in "file://${CASE}/received/memo.md" "file://${CASE}/**" "sqlite:///${CASE}/received/memo.md" \
+                "unix://${CASE}/received/memo.md" "git+file://${CASE}/received/memo.md" \
+                "http://127.0.0.1:8000/open?path=${CASE}/received/memo.md" "/${CASE}/**" '//**/*'; do
+        printf 'load("%s")\n' "${name}" > "${WORK}/s.py"
+        bash_in "python3 s.py"; refused || { echo "not counted: ${name}"; return 1; }
+    done
+}
