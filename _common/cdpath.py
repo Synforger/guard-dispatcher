@@ -1,19 +1,26 @@
 """Where `cd` / `pushd` to a bare name goes under CDPATH, as bash reads it. The readers that follow where
-a command line stands (area-guard.py's Standing, calls/line_writes.py, command_folder.py) ask `moved`; the
-hook tells the line of the call it judges with `judging`, since the value may be set there while the reader
+a command line stands (area-guard.py's Standing, calls/line_writes.py, command_folder.py) ask `moved`.
+
+No reading of a value is trusted to clear a call: where a `cd` was read to go elsewhere (`took`), the hook
+judges the call again with CDPATH given no say (`without`, `OFF`), and either judgement refuses. The hook
+tells the line of the call it judges with `judging`, since the value may be set there while the reader
 steps through the code of one of its parts. Such code may be a child shell's, so of the values the judged
 line sets it is given only those a child gets: an exported one, and one set for the shell that runs it."""
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
+from collections.abc import Iterator
 from typing import NamedTuple
 
 from shell_lines import HEREDOC
 
 #: What `moved` answers when CDPATH holds a value that only the run of the line tells.
 UNREAD = "\0unread"
+#: The variable of the environment that gives CDPATH no say: every `cd` is read under the folder it stands in.
+OFF = "GUARD_CDPATH_NO_SAY"
 
 #: Quoted text and escaped characters: nothing in them sets a variable of the line that holds them.
 QUOTED = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.""", re.DOTALL)
@@ -39,6 +46,7 @@ ASSIGNMENTS = re.compile(rf"(?:[ \t]*\w+\+?={VALUE.pattern})*[ \t]*")
 VARIABLE = re.compile(r"\$\{(\w+)\}|\$(\w+)")
 
 _judged = ""
+_took = False
 
 
 class Setting(NamedTuple):
@@ -52,8 +60,24 @@ class Setting(NamedTuple):
 
 def judging(line: str) -> None:
     """The command line of the call the hook judges, its heredoc bodies taken out."""
-    global _judged
-    _judged = line
+    global _judged, _took
+    _judged, _took = line, False
+
+
+def took() -> bool:
+    """Whether a `cd` of the judged call was read to go to another folder than without CDPATH."""
+    return _took
+
+
+@contextlib.contextmanager
+def without() -> Iterator[None]:
+    """Give CDPATH no say for as long as the block runs."""
+    before = os.environ.get(OFF)
+    os.environ[OFF] = "1"
+    try:
+        yield
+    finally:
+        os.environ.pop(OFF) if before is None else os.environ.update({OFF: before})
 
 
 def judged_line() -> str:
@@ -66,7 +90,8 @@ def moved(target: str, here: str, line: str = "", occurrence: int = -1) -> str |
     that name now. None where CDPATH says nothing: the `cd` goes under `here`. UNREAD where its value cannot
     be told. `line` is the code the reader steps through, and `occurrence` which of its `cd target`s this is
     (-1: the last)."""
-    if not target or target == "-" or target.startswith("/") or target.split("/", 1)[0] in (".", ".."):
+    global _took
+    if os.environ.get(OFF) or not target or target == "-" or target.startswith("/") or target.split("/", 1)[0] in (".", ".."):
         return None
     value = _value(target, line, occurrence)
     if value is None:
@@ -80,6 +105,7 @@ def moved(target: str, here: str, line: str = "", occurrence: int = -1) -> str |
     for entry in value.split(":"):
         found = os.path.join(here, os.path.expanduser(entry), target)
         if os.path.isdir(found):
+            _took = _took or os.path.realpath(found) != os.path.realpath(os.path.join(here, target))
             return found
     return None
 

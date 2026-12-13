@@ -106,16 +106,19 @@ leaves out the paths it is answered with:
 from __future__ import annotations
 
 import collections
+import contextlib
 import fnmatch
 import functools
 import glob
 import importlib.util
+import io
 import itertools
 import json
 import os
 import re
 import shlex
 import string
+import subprocess
 import sys
 import unicodedata
 import urllib.parse
@@ -6433,6 +6436,52 @@ UNJUDGED = ("area-guard: this call names a place the file system cannot answer f
             "folder that may not be looked into), so where it writes cannot be told: name a place that can be read")
 
 
+def sends_apart(command: str, cwd: str) -> bool:
+    """Whether a commit, a push or a gh send of the command goes from another place as CDPATH is read than
+    without it: which of the two the shell takes is not for the guard to settle."""
+    def read() -> tuple:
+        # Every reading the module keeps may hold a folder the other way of reading gave.
+        for kept in list(globals().values()):
+            getattr(kept, "cache_clear", lambda: None)()
+        return send_places(command, cwd)[:2]
+
+    send_places(command, cwd)
+    if not cdpath.took():
+        return False
+    taken = read()
+    with cdpath.without():
+        plain = read()
+    read()
+    return taken != plain
+
+
+def judged_without_cdpath_too(judge: Callable[[], int]) -> Callable[[], int]:
+    """`judge`, with a call it let pass after reading a `cd` to where CDPATH takes it judged once more as
+    without CDPATH, in a process of its own: what that judgement refuses is refused."""
+    @functools.wraps(judge)
+    def both() -> int:
+        if len(sys.argv) > 1 or os.environ.get(cdpath.OFF):
+            return judge()
+        call = sys.stdin.read()
+        sys.stdin = io.StringIO(call)
+        printed = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(printed):
+                status = judge()
+        except BaseException:
+            sys.stdout.write(printed.getvalue())    # what was already refused stands
+            raise
+        answer = printed.getvalue()
+        if status == 0 and cdpath.took() and '"deny"' not in answer:
+            plain = subprocess.run([sys.executable, str(Path(__file__).resolve())], input=call, text=True,
+                                   capture_output=True, env={**os.environ, cdpath.OFF: "1"}, check=True)
+            if '"deny"' in plain.stdout:
+                answer = plain.stdout
+        sys.stdout.write(answer)
+        return status
+    return both
+
+
 def refusing_unjudged(judge: Callable[[], int]) -> Callable[[], int]:
     """`judge`, the hook's own judgement, with a call whose places cannot be told refused."""
     @functools.wraps(judge)
@@ -6445,6 +6494,7 @@ def refusing_unjudged(judge: Callable[[], int]) -> Callable[[], int]:
     return refusing
 
 
+@judged_without_cdpath_too
 @refusing_unjudged
 def main() -> int:
     if len(sys.argv) > 1:
@@ -6512,6 +6562,11 @@ def main() -> int:
         deny(f"area-guard: this command sends from a folder only known as it runs ({unread[0]}): write the "
              f"folder out (`cd /path/to/repo && git ...` or `git -C /path/to/repo ...`), or set the variable "
              f"to it earlier in the same command (`W=/path/to/repo; cd $W`)")
+        return 0
+    if tool == "Bash" and sends_apart(args.get("command", ""), cwd):
+        deny("area-guard: this command sends from a folder that CDPATH may or may not take its `cd` to, so which "
+             "repository's hooks and areas it meets cannot be told: write the folder out "
+             "(`cd /path/to/repo && git ...` or `git -C /path/to/repo ...`)")
         return 0
     if tool == "Bash" and (why := clone_git_refusal(args.get("command", ""), cwd)):
         deny(f"area-guard: an agent does not write {why}: {CLONE_WHY}")
