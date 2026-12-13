@@ -19,6 +19,10 @@ a sequence's unless its receiver can be read as a path: a path's `copy`, `copy_i
 lambda whose body only reads (called where it is written, by the one name it is given, or by `map` or
 `filter`): each call in the body is pure, a pure method or an `open` that reads.
 
+A call runs a lambda or a function of the file handed to it on values the reading does not bind to its
+parameters (`sorted(files, key=lambda p: os.remove(p))`, `functools.reduce`, `list.sort`): when that one
+makes a call known to write, what else the call is handed, and the receiver of a method, are targets too.
+
 A name is read by what it stands for only while nothing rebinds it: a name the code loops over, takes
 as a parameter or binds twice is a call this module does not know. A name one plain assignment alone
 binds stands for what it is given (`esc = html.escape` is `html.escape`; `print = shutil.copy` is
@@ -969,8 +973,13 @@ class _Reader:
             for keyword in call.keywords)
 
     def _targets(self, call: ast.Call, *, known_writes_only: bool = False) -> list[ast.AST]:
-        """What `call` writes (see the module's docstring); with `known_writes_only`, nothing for a
-        call this module does not know as one that writes."""
+        """What `call` writes (see the module's docstring): what it writes itself, and what a function handed
+        to it may write when the call runs it."""
+        return [*self._own_targets(call, known_writes_only=known_writes_only), *self._run_on(call)]
+
+    def _own_targets(self, call: ast.Call, *, known_writes_only: bool) -> list[ast.AST]:
+        """What `call` writes itself; with `known_writes_only`, nothing for a call this module does not know
+        as one that writes."""
         args = [*call.args, *(k.value for k in call.keywords)]
         name = self._dotted(call.func)
         if name is None and isinstance(call.func, ast.Attribute):
@@ -1005,6 +1014,47 @@ class _Reader:
                 and not (owner in PATH_CLASSES and method in PATH_TRANSFERS):
             return []
         return args
+
+    def _run_on(self, call: ast.Call) -> list[ast.AST]:
+        """What a writing function handed to `call` may be run on: the other arguments and a method's receiver.
+        Nothing for a call of a function of the code, which binds its parameters to the arguments."""
+        if self._function(call.func) is not None or self._handed_functions(call.func):
+            return []
+        handed = [*call.args, *(k.value for k in call.keywords)]
+        rest = [each for each in handed if not self._writes_when_run(each)]
+        if len(rest) == len(handed):
+            return []
+        method = isinstance(call.func, ast.Attribute) and self._dotted(call.func) is None
+        return [*([call.func.value] if method else []), *rest]
+
+    def _writes_when_run(self, node: ast.AST) -> bool:
+        """Whether `node` is a lambda or a function of the code that writes when it is run: written where it is
+        handed, by a name, picked by a condition or wrapped by `functools.cmp_to_key`. It writes when its body
+        makes a call known to write (what `known_writes_only` counts, and a write method called off a path's
+        class), itself or in a function of the code it calls or hands on. A call this module does not know
+        makes it no writer: a key or a replacement function calls many that write nothing. The parts are read
+        with a stack of this function's own, each function once."""
+        pending = [node]
+        met: set[int] = set()
+        while pending:
+            part = pending.pop()
+            if isinstance(part, ast.IfExp):
+                pending.extend((part.body, part.orelse))
+            elif isinstance(part, ast.BoolOp):
+                pending.extend(part.values)
+            elif isinstance(part, ast.Call) and self._dotted(part.func) == "functools.cmp_to_key":
+                pending.extend(part.args)
+            elif (function := self._lambda(part) or self._function(part)) is not None and id(function) not in met:
+                met.add(id(function))
+                for inner in ast.walk(function):
+                    if not isinstance(inner, ast.Call):
+                        continue
+                    owner, _, method = (self._dotted(inner.func) or "").rpartition(".")
+                    if (self._own_targets(inner, known_writes_only=True)
+                            or owner in PATH_CLASSES and method in _receiver_writes()):
+                        return True
+                    pending.extend(each for each in (inner.func, *inner.args) if self._function(each) is not None)
+        return False
 
     def _runs_reading_lambda(self, call: ast.Call) -> bool:
         """Whether `call` runs a lambda whose body only reads, on values that are no function: the lambda

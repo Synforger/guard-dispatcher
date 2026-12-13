@@ -4,3 +4,10 @@ names = ["ls"]
 [[reads]]
 operand = "all"
 only = true
+
+# With -R, every name under the folders given.
+[[walks]]
+operand = "all"
+recursive_when = "names"
+recursive_options = ["R", "--recursive"]
+follow_options = ["L", "--dereference"]

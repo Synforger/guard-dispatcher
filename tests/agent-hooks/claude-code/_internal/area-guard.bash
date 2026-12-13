@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# The fixtures the area-guard test files share: area-guard.bats, area-guard-handoff.bats, area-guard-switch-off.bats, area-guard-writes.bats.
+# The fixtures the area-guard test files share: area-guard.bats, area-guard-handoff.bats, area-guard-switch-off.bats, area-guard-writes.bats, followed-links.bats.
 # Each of them loads this file after _internal/helpers.
 
 # agent-hooks/claude-code/area-guard.py — the agent-side entry guard.
@@ -80,6 +80,16 @@ call() {
     event="$(jq -n --arg tool "$1" --argjson input "$2" --arg cwd "${3:-${H}}" \
         '{session_id: "s1", tool_name: $tool, tool_input: $input, cwd: $cwd, hook_event_name: "PreToolUse"}')"
     run python3 "${HOOK}" <<< "${event}"
+}
+
+# record_of <session> [area ...] — a conversation record of a session that read inside the areas.
+record_of() {
+    local session="$1"
+    shift
+    mkdir -p "${H}/.claude/projects/-work"
+    printf '{"type": "user", "message": {"content": "notes of the session"}}\n' > "${H}/.claude/projects/-work/${session}.jsonl"
+    mkdir -p "${AREA_GUARD_STATE}"
+    jq -n '{areas: $ARGS.positional, tabs: {}}' --args "$@" > "${AREA_GUARD_STATE}/${session}.json"
 }
 
 # write_text <path> <text> — a Write call with its content.

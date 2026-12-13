@@ -985,8 +985,22 @@ step earlier, before each tool call, from the same `areas.txt`:
   folder is the one the command stands in when it reaches it, as for a write
   or a send: `cd`, `pushd` / `popd` move it and a `( … )` subshell gives the
   place back (`cd /b && grep -r x .` walks `/b`). A folder that
-  `grep --exclude-dir` keeps out of the walk is not read, and a listing of
-  names (`ls -R`, `tree`, a `find` that runs nothing) reads no area.
+  `grep --exclude-dir` keeps out of the walk is not read.
+  A walk that follows symlinks reads what the links below its folders lead to,
+  folders and files, and what the links below those folders lead to (`find -L` / `-follow`, `grep -R` / `-S`,
+  `rg -L`, `cp -r` / `-L`, `rsync -L` / `-k`, `tar -h`, `zip -r` without `-y`,
+  `diff -r`, `ls -LR`, `du -L`, `tree -l`; each declares it in its program's
+  table). Past 400,000 entries or 64 folders deep it is not looked through and
+  the call is refused.
+  A walk that writes out names without picking by one (`find` with no name or
+  path test that spells a name, `ls -R`, `tree`, `du`, `rg --files`, `rsync`
+  given one folder) reads the areas below the folder too, though not the
+  conversation records or the closed files under it; one level or totals
+  alone (`ls`, `find -maxdepth 1`, `du -s`, `tree -L 1`) reads nothing more,
+  and a folder `find -prune` leaves out of such a listing is not read, where
+  find is sure to make that prune: `-path` written letter for letter as find
+  spells the folder (no trailing `/`, the folder's own case) under a single
+  starting point, no `-d` / `-depth`, and no other branch acting before it.
   A command line written as one string inside other code
   (`os.system("cat <path>")`) is a sentence too and is not read. A file of
   code the command hands to a program is read as that code written into the
@@ -1984,7 +1998,11 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   holds the session's `GUARD_WORK_FOLDER`, or `_none.txt`. The scan of a commit, which does not read
   the areas, names the folder and how the file in it is picked. A session opens a table as a file
   inside its area, so it reads only the tables of the areas it may read, and writes or removes none
-  of them, as with the marks. The install writes the tables (`area-guard.py export-words`), and a
+  of them, as with the marks. A walk that only writes out names (`find`, `ls -R`) over the folder
+  reads none of them, a table's name being its area's, while nothing but the screen, or a program
+  that passes on or counts lines (`head`, `tail`, `wc`, `sort`, `uniq`, `grep` without `-r`), can
+  take those names: with a redirection, a substitution, a loop or any other program on the line,
+  the tables count as read. The install writes the tables (`area-guard.py export-words`), and a
   refusal writes them again when a word list, an areas file, a destinations file or a tier's
   `boundary.txt` is newer than the table it names. `area-guard.py words` prints the table for the areas the shell's
   `GUARD_WORK_FOLDER` may read, all of them with none named: it is the operator's to run, as an

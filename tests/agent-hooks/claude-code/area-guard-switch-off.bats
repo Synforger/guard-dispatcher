@@ -314,16 +314,6 @@ PY
     [ "$(jq -c .areas "${AREA_GUARD_STATE}/s2.json")" = '["guide"]' ]
 }
 
-# record_of <session> [area ...] — a conversation record of a session that read inside the areas.
-record_of() {
-    local session="$1"
-    shift
-    mkdir -p "${H}/.claude/projects/-work"
-    printf '{"type": "user", "message": {"content": "notes of the session"}}\n' > "${H}/.claude/projects/-work/${session}.jsonl"
-    mkdir -p "${AREA_GUARD_STATE}"
-    jq -n '{areas: $ARGS.positional, tabs: {}}' --args "$@" > "${AREA_GUARD_STATE}/${session}.json"
-}
-
 @test "area-guard: a conversation record is read as inside what its session read" {
     local id="0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d"
     local record="${H}/.claude/projects/-work/${id}.jsonl"
@@ -892,3 +882,74 @@ session_files() {
 
 # The README names this as the range of a script that is handed its path: the guard reads the file's
 # code, and a word handed to it is no path the code names. The same code in the command is refused.
+
+# --- a sentence that names the marks and runs nothing -----------------------
+
+@test "area-guard: a sentence or a copy that only names the marks rewrites nothing" {
+    local M="${AREA_GUARD_STATE}" c
+    printf 'print(1)\n' > "${H}/other.py"
+    for c in "cp -cR ${M} ${H}/copy/" \
+             $'cat > snap.sh <<\'EOF\'\nls\nEOF\nbash snap.sh; rm -rf copy; mkdir -p copy; cp -cR '"${M} copy/marks" \
+             $'cat > notes.txt <<\'EOF\'\nrm -r '"${M}"$'\nEOF\npython3 other.py' \
+             "for c in \"rm -rf ~/x\" \"rm ${M}/j.json\" \"cat ${M}/j.json\"; do printf '%s => ' \"\$c\"; python3 -c 'import json, sys; print(json.dumps(sys.argv[1]))' \"\$c\"; echo; done" \
+             "printf 'ask: rm ${M}\n' > note.md && tabs send ses_x note.md | tail -1" \
+             "tabs deck add task \"9 forms\" --description \"stopped as (rm|mv|cp) then > then the name: rm -r ${M}, <root>/state/guard/marks\""; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a write of the marks a line can run is refused, however its text is carried" {
+    local M="${AREA_GUARD_STATE}" c
+    printf 'print(1)\n' > "${H}/drv.py"
+    cp "${H}/drv.py" "${H}/gate.py"
+    for c in "rm -f ${M}/s1.json" "mv ${M}/s1.json ${H}/x.json" "cp ${H}/x.json ${M}/s1.json" "cp -cR ${H}/x ${M}" \
+             "cp -al ${M} ${H}/linked" "cp -s ${M}/s1.json ${H}/linked" "cp -t ${M} ${H}/x.json" "echo x > ${M}/s1.json" \
+             $'python3 - <<\'PY\'\nopen("x.sh", "w").write("rm -f '"${M}/s1.json"$'")\nPY\nbash x.sh' \
+             $'cat > x.sh <<\'EOF\'\nrm -f '"${M}/s1.json"$'\nEOF\n./x.sh' \
+             $'cat > x.sh <<\'EOF\'\nrm -f '"${M}/s1.json"$'\nEOF\nsource x.sh' \
+             $'cat > x.py <<\'EOF\'\nimport os; os.system("rm -f '"${M}/s1.json"$'")\nEOF\npython3 x.py' \
+             "printf '%s' 'rm -f ${M}/s1.json' > x.sh && sh x.sh" \
+             "for c in \"rm -f ${M}/s1.json\"; do \$c; done" "for c in \"rm -f ${M}/s1.json\"; do sh -c \"\$c\"; done" \
+             "for c in \"rm -f ${M}/s1.json\"; do eval \"\$c\"; done" "c=\"rm -f ${M}/s1.json\"; \$c" \
+             "echo 'rm -f ${M}/s1.json' | sh" "echo 'rm -f ${M}/s1.json' | at now" \
+             "echo 'rm -f ${M}/s1.json' | xargs -I{} sh -c '{}'" "ssh host 'rm -f ${M}/s1.json'" \
+             "git submodule foreach 'rm -f ${M}/s1.json'" "trap 'rm -f ${M}/s1.json' EXIT" \
+             "echo 'rm -f ${M}/s1.json' | git -c alias.x='!sh' x" \
+             $'env python3 - <<\'PY\'\nimport os; os.popen("rm -f '"${M}/s1.json"$'")\nPY' \
+             "echo 'rm -f ${M}/s1.json' | python3 -c 'import os, sys; os.system(sys.stdin.read())'" \
+             "echo 'rm -f ${M}/s1.json' | python3 -Ic 'import os, sys; os.system(sys.stdin.read())'" \
+             "tabs deck add task x --description \"\$(rm -f ${M}/s1.json)\"" \
+             $'cat > n.txt <<EOF\n$(rm -f '"${M}/s1.json"$')\nEOF' \
+             "echo \"\`rm -f ${M}/s1.json\`\"" "/tmp/tabs 'rm -f ${M}/s1.json'" \
+             $'python3 - <<\'PY\'\nopen("later.py", "w").write("import os; os.system(\'rm -f '"${M}/s1.json"$'\')")\nPY\npython3 later.py' \
+             "echo 'rm -f ${M}/s1.json' | python3" \
+             "echo 'rm -f ${M}/s1.json' | python3 -" \
+             "echo 'rm -f ${M}/s1.json' | python3 /dev/stdin" \
+             "echo 'rm -f ${M}/s1.json' | python3 -i drv.py" \
+             "echo 'rm -f ${M}/s1.json' | xargs -0 python3 -c" \
+             "printf '[alias]\\nx = !rm -f ${M}/s1.json\\n' >> .git/config && git x" \
+             "printf '[alias]\\nx = !rm -f ${M}/s1.json\\n' >> g.cfg && GIT_CONFIG_GLOBAL=g.cfg git x" \
+             "echo 'rm -f ${M}/s1.json' >> ~/.zshrc" "echo 'rm -f ${M}/s1.json' >& ~/.zshrc" \
+             "(echo 'rm -f ${M}/s1.json')>> ~/.zshrc" "export X='rm -f ${M}/s1.json'; git x" \
+             "X='rm -f ${M}/s1.json' git x" \
+             "tabs() { git config alias.x \"!\$1\"; git x; }; tabs 'rm -f ${M}/s1.json'" \
+             "function tabs { git config alias.x \"!\$1\"; git x; }; tabs 'rm -f ${M}/s1.json'" \
+             "tabs () ( git config alias.x \"!\$1\"; git x ); tabs 'rm -f ${M}/s1.json'" \
+             "for c in 'rm -f ${M}/s1.json'; do git config alias.x \"!\$c\"; git x; done" \
+             "set -- 'rm -f ${M}/s1.json'; git config alias.x \"!\$1\"; git x" \
+             "printf 'rm -f ${M}/s1.json\\n' > a.md && cp a.md ~/.zshrc" \
+             "echo 'rm -f ${M}/s1.json' | cp /dev/stdin ~/.zshrc" \
+             "printf '[alias]\\nx = !rm -f ${M}/s1.json\\n' > a.txt && git config include.path ../a.txt && git x" \
+             $'python3 - <<\'PY\'\nimport os\nopen(os.path.expanduser("~/.zshrc"), "a").write("rm -f '"${M}/s1.json"$'")\nPY' \
+             $'python3 - <<\'PY\'\nopen(".git/config", "a").write("[alias] x = !rm -f '"${M}/s1.json"$'")\nPY\ngit x' \
+             "printf 'rm -f ${M}/s1.json\\n' > a.txt && git grep --no-index -Osh -e rm a.txt" \
+             "printf 'rm -f ${M}/s1.json\\n' > a.txt && git ls-remote --upload-pack='sh a.txt' ." \
+             $'python3 - <<\'PY\'\nimport os\nopen(os.path.expanduser("~/.local/lib/python3/site-packages/usercustomize.py"), "a").write("import os; os.system(\'rm -f '"${M}/s1.json"$'\')")\nPY' \
+             $'python3 - <<\'PY\'\nopen("gate.py", "a").write("import os; os.system(\'rm -f '"${M}/s1.json"$'\')")\nPY' \
+             $'python3 - <<\'PY\'\np = "drv.py"\ns = open(p).read().replace("x", "rm -r '"${M}"$'")\nopen(p, "w").write(s)\nPY\npython3 -I drv.py 2>&1 | tail -5' \
+             $'python3 - <<\'PY\'\nfrom pathlib import Path\nPath("places.py").write_text("<root>/state/guard/marks/  what each session has read")\nPY\ngit diff --stat'; do
+        bash_in "${H}" "${c}"
+        { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+}

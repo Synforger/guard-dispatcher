@@ -1,0 +1,9 @@
+names = ["tree"]
+
+# Every name under the folders given.
+[[walks]]
+operand = "all"
+recursive_when = "names"
+depth_options = ["-L"]
+follow_options = ["l"]
+options_with_value = ["--charset", "--filelimit", "-H", "-I", "-L", "-P", "-T", "-o"]
