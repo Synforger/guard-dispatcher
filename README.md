@@ -1595,7 +1595,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   - *A tier set aside or closed* (`tier-archive.sh`, `tabs tier-close`, `tabs tier-reopen`) is no such
     change but the operator's own call: it runs only in a session where the operator has typed a message (the last
     typed message, read as in *A send the operator orders*; a relayed message, a hook's text and a tool's result are
-    not the operator's), and it takes no grant for the tier's `boundary.txt` it moves.
+    not the operator's), and it takes no grant for the tier's `boundary.txt` it moves. The door is read by what
+    runs, not by how the line spells it: the file a shell or Python runs (a variable the line sets written out), code
+    that imports the script's modules or runs one with `-m`, a copy or link made of the script, and a file that
+    `find -exec` or `xargs` hands to a program from the guard's own `scripts/` all count; a file only named
+    (`cat`, `grep`) does not.
 
   **The guard's tab** is a session whose work folder (`GUARD_WORK_FOLDER`) is a line of
   `guard-owners.txt` (one folder per line, `~` and `#` comments allowed) and that is no child tab
