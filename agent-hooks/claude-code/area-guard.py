@@ -1334,6 +1334,32 @@ class Said(NamedTuple):
     kind: str | None = None     # how it may name a file by a relative name; None: it names none that way
 
 
+def moved_by_options(words: list[str], here: str, line: str) -> list[str]:
+    """The folders the options of a call run it in (`git -C DIR`, `make -C DIR`, `env -C DIR`; registry.chdir_options),
+    each from the one before it, the folder `here` the command stands in left out. The option may stand anywhere
+    among the call's words (`make -f x -C DIR`), so the whole call is read from each of them as well as from
+    `here`. A folder spelled from a variable that `line` does not settle is none."""
+    folders: list[str] = []
+    for at, program in enumerate(words):
+        options = registry.chdir_options(os.path.basename(program))
+        folder = here
+        words_after = words[at + 1:]
+        for place, word in enumerate(words_after):
+            flag, eq, value = word.partition("=")
+            if flag in options:
+                value = value if eq else (words_after[place + 1] if place + 1 < len(words_after) else "")
+            elif re.fullmatch(r"-[A-Za-z].+", word) and word[:2] in options:
+                value = word[2:]
+            else:
+                continue
+            if UNKNOWN.search(value):
+                value = with_values_held(value, line)
+            if value and not UNKNOWN.search(value):
+                folder = str(real(value, folder))
+                folders.append(folder)
+    return [folder for folder in dict.fromkeys(folders) if folder != here]
+
+
 def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
     """Each stretch of a Bash command that can name a file by itself, home written out, with the
     folder the command stands in when it reaches it (Standing):
@@ -1391,13 +1417,16 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
         tiers = len(rest) > 1 and any(entry.get("subcommand") == rest[1] and entry.get("operands_are_values")
                                       for entry in registry.entries(tool, "reads"))
         moved = {first + place: folder for place, folder in packed_from(tool, rest[1:], here, line)}
+        stands = [here, *moved_by_options(words, here, line)]
         for at, word in enumerate(words):
             if code:                            # the code after `-c` / `-e`: read as what it is
-                yield from handed(tool, word, here)
+                for stood in stands:
+                    yield from handed(tool, word, stood)
             else:
                 pattern = word.split("=", 1)[0] in matched or (at > 0 and words[at - 1] in matched)
                 kind = None if pattern or at >= labels or (tiers and at >= first) else WORD
-                yield from (Said(each, moved.get(at, here), kind) for each in with_braces(word))
+                for stood in [moved[at]] if at in moved else stands:
+                    yield from (Said(each, stood, kind) for each in with_braces(word))
                 for m in SUBSTITUTION.finditer(word) if depth < NESTED else []:
                     yield from said(m.group(1) or m.group(2) or "", here, depth + 1)
             code = not code and at >= first and (word in flags or (shell and bool(re.fullmatch(r"-[A-Za-z]*c", word))))
@@ -1459,6 +1488,8 @@ def from_folder(name: str, stood: str) -> str:
     return name if os.path.isabs(name) else os.path.join(stood, name)
 
 
+# The path a `file:` URI holds: what stands between its head and its `?` or `#`.
+FILE_URI = re.compile(r"file:(?://)?([^?#]+)(?:[?#].*)?")
 # Where a relative path begins inside a word: where STANDS lets an absolute one begin.
 JOINED = re.compile(r"[=:,@]|^-\w|^[<>|+]+|^file://")
 #: The most of those places a word is followed from (a word of data with no blank in it holds hundreds),
@@ -1482,6 +1513,8 @@ def relative_standing(stretch: Said) -> list[str]:
         for m in itertools.islice(JOINED.finditer(text), JOINS_FOLLOWED):
             rest = text[m.end():]
             parts += [rest, re.split(r"[:,]", rest, maxsplit=1)[0]]
+    # A `file:` URI (sqlite3, `sqlite3.connect(..., uri=True)`) names the path between its head and its `?`.
+    parts += [m.group(1) for part in parts if (m := FILE_URI.fullmatch(part.strip()))]
     found = []
     for part in dict.fromkeys(parts):
         if not part or part.startswith("/") or len(part) > NAME_LIMIT:      # an absolute path is standing's

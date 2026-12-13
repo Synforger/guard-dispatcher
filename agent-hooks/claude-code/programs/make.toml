@@ -1,0 +1,5 @@
+# make: runs the rules of a makefile; `-C` moves it to a folder before it reads anything, wherever the option stands
+names = ["make", "gmake"]
+
+[[reads]]
+chdir_options = ["-C", "--directory"]

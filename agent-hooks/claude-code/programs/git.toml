@@ -5,6 +5,7 @@ values = ["-c", "--namespace", "--config-env", "--exec-path"]
 [[reads]]
 option = ["-C", "--git-dir", "--work-tree"]
 position = "global"
+chdir_options = ["-C"]
 
 [[writes]]
 subcommand = "config"
