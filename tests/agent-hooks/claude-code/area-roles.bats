@@ -8,6 +8,7 @@
 # its work folder.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 PEERS="${GUARD_ROOT}/agent-hooks/claude-code/peers.py"
@@ -43,7 +44,6 @@ call() {
         '{session_id: $s, tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: "PreToolUse"}')"
     run python3 "${HOOK}" <<< "${event}"
 }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 
 @test "area roles: a read refused in the company names the role that reads it, and how to ask it" {
     as "${TEAM}"

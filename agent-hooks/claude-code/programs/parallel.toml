@@ -10,6 +10,7 @@ options_with_value = [
 ]
 ends = [":::", "::::", ":::+", "::::+"]
 replace_options = ["-I"]
+appends_input = true
 
 [[code]]
 reads_text = true

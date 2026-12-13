@@ -9,6 +9,7 @@
 # behind for the next form.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 
@@ -53,7 +54,6 @@ mark() {
 }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 
 # The forms of a write into a folder, one per way the guard reads a write.
 FORMS=(cp redirect tee sed python Edit Write)
