@@ -41,25 +41,28 @@ platform_with() {
     done
 }
 
-@test "doctor: names each boundary.txt under an old name of the folders of tiers" {
-    platform_with projects/x/boundary.txt tiers/a/subprojects/b/boundary.txt
+# A tier's folder may be named after a client, so the line names the agent's folder, the old name and a count only.
+@test "doctor: counts the boundary.txt under an old name of the folders of tiers, naming no tier" {
+    platform_with projects/acme-co/boundary.txt projects/acme-two/boundary.txt tiers/acme-three/subprojects/b/boundary.txt
     run bash "${DOCTOR}"
-    [[ "$output" == *"${AGENT}/projects/x/boundary.txt is not read"*"move it under tiers/"* ]]
-    [[ "$output" == *"${AGENT}/tiers/a/subprojects/b/boundary.txt is not read"* ]]
+    [[ "$output" == *"~/platform/agents/one: 2 boundary.txt under projects/ are not read, so their tiers stand outside every boundary: move them under tiers/"* ]]
+    [[ "$output" == *"~/platform/agents/one: 1 boundary.txt under subprojects/ is not read, so its tier stands outside every boundary: move it under tiers/"* ]]
+    [[ "$output" == *"find ~/platform/agents/one -name boundary.txt -path '*/projects/*'"* ]]
+    [[ "$output" != *"acme-"* ]]
 }
 
 @test "doctor: says nothing of a boundary.txt under tiers/" {
     platform_with tiers/x/boundary.txt tiers/x/tiers/y/boundary.txt
     run bash "${DOCTOR}"
     [[ "$output" == *"global hooks dispatcher status"* ]]
-    [[ "$output" != *"move it under tiers/"* ]]
+    [[ "$output" != *"under tiers/"* ]]
 }
 
 @test "doctor: says nothing of tiers where there is no boundary.txt" {
     platform_with
     run bash "${DOCTOR}"
     [[ "$output" == *"global hooks dispatcher status"* ]]
-    [[ "$output" != *"move it under tiers/"* ]]
+    [[ "$output" != *"under tiers/"* ]]
 }
 
 @test "doctor --machine: names each repository the guard does not check, and why" {
