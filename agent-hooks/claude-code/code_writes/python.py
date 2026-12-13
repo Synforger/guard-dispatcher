@@ -285,6 +285,18 @@ def _not_the_guard_hook(source: str) -> bool:
 #: Whether the source of a word (the code that makes it, as `_sources` gives it) names the guard's hook as the
 #: deployment placed it. area-guard.py sets it once, as it is loaded.
 is_the_guard_hook = _not_the_guard_hook
+
+
+def _may_write(words: list[str]) -> bool:
+    """The check the guard replaces: any command may write what it is handed."""
+    return False
+
+
+#: Whether the words of a command the code runs as a list, its program first, only read (a `git config` of one
+#: key): its words then name no file it writes. area-guard.py sets it once, as it is loaded.
+only_reads = _may_write
+#: Decorators that hand a function on to be called as it is, and write nothing of their own.
+WRAPPING_DECORATORS = frozenset({"functools.cache", "functools.lru_cache", "functools.cached_property"})
 #: Attributes of the values known calls give (a path, a match, a date, a stat, an open file, a number,
 #: what a command that ran gave back)
 #: that hold data and run nothing: handed on as a value, they are not a method a known call may call.
@@ -453,6 +465,9 @@ class _Reader:
         self._tree = tree
         self._modules: dict[str, str] = {}       # a name bound by an import -> the dotted name it stands for
         self._values: dict[str, list[ast.AST]] = {}
+        self._kept: dict[int, ast.FunctionDef | ast.AsyncFunctionDef] = {}   # a node -> the function reading it
+        self._own_names: dict[int, set[str]] = {}                           # a function -> names it alone holds
+        self._own_values: dict[tuple[int, str], list[ast.AST]] = {}          # (function, name) -> values given there
         self._functions: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
         self._classes: dict[str, ast.ClassDef] = {}
         self._counts: dict[str, int] = {}        # name -> how many bindings it has (_binding_counts)
@@ -651,8 +666,11 @@ class _Reader:
                 called.add(id(function))
             elif isinstance(node, ast.Attribute):
                 inner.add(id(node.value))
+        handed_nowhere = self._never_handed()
+        data = self._data_fields()
         for node in self._nodes:
-            if id(node) in called or id(node) in inner or not isinstance(getattr(node, "ctx", None), ast.Load):
+            if id(node) in called or id(node) in inner or id(node) in handed_nowhere \
+                    or not isinstance(getattr(node, "ctx", None), ast.Load):
                 continue
             if (isinstance(node, ast.Name) and node.id not in self._rebound
                     and (node.id in self._modules or node.id in _opens())):
@@ -662,7 +680,7 @@ class _Reader:
                 if name is None:
                     if node.attr in _receiver_writes() or node.attr == "open" or self._transfers_path(node) or not (
                             node.attr in PURE_METHODS or node.attr in GROWS or node.attr.startswith("is_")
-                            or _data_attribute(node.attr)):
+                            or node.attr in data or _data_attribute(node.attr)):
                         return node
                     continue
             else:
@@ -673,10 +691,40 @@ class _Reader:
                 return node
         return None
 
+    def _never_handed(self) -> set[int]:
+        """The nodes that name something without handing it to anything that could call it: a type annotation,
+        and a decorator that only wraps (WRAPPING_DECORATORS)."""
+        found: list[ast.AST] = []
+        for node in self._nodes:
+            if isinstance(node, (ast.arg, ast.AnnAssign)) and node.annotation is not None:
+                found.append(node.annotation)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                found += [node.returns] if node.returns is not None else []
+                found += [each for each in node.decorator_list if self._dotted(each) in WRAPPING_DECORATORS]
+            elif isinstance(node, ast.ClassDef):
+                found += [each for each in node.decorator_list if self._dotted(each) in WRAPPING_DECORATORS]
+        return {id(each) for part in found for each in ast.walk(part)}
+
+    def _data_fields(self) -> set[str]:
+        """The names the code's own classes declare as fields and define no method of: an attribute of that name
+        is data."""
+        fields: set[str] = set()
+        methods: set[str] = set()
+        for node in self._nodes:
+            if not isinstance(node, ast.ClassDef):
+                continue
+            for each in node.body:
+                if isinstance(each, ast.AnnAssign) and isinstance(each.target, ast.Name):
+                    fields.add(each.target.id)
+                elif isinstance(each, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    methods.add(each.name)
+        return fields - methods
+
     def _read_bindings(self) -> None:
         self._rebound = _rebound_names(self._nodes)
         self._counts = _binding_counts(self._nodes)
         self._aliases = _aliases(self._nodes, self._counts)
+        self._read_scopes()
         for node in self._nodes:
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -736,6 +784,8 @@ class _Reader:
             self._bind(target.value, value)
         elif (key := self._key(target)) is not None:
             self._values.setdefault(key, []).append(value)
+            if (function := self._kept.get(id(target))) is not None:
+                self._own_values.setdefault((id(function), key), []).append(value)
 
     def _bind_parameters(self, function: ast.FunctionDef | ast.AsyncFunctionDef, call: ast.Call) -> None:
         parameters = [*function.args.posonlyargs, *function.args.args]
@@ -750,6 +800,23 @@ class _Reader:
         for parameter in rest:
             for arg in [*call.args[len(parameters):], *(k.value for k in call.keywords if k.arg not in names)]:
                 self._values.setdefault(parameter.arg, []).append(arg)
+
+    def _read_scopes(self) -> None:
+        """Which names each function alone holds, and the nodes of its body (see _values_at)."""
+        for function in self._nodes:
+            if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                self._own_names[id(function)] = _held_alone(function)
+                for node in _body_nodes(function):
+                    self._kept[id(node)] = function
+
+    def _values_at(self, node: ast.AST, key: str) -> list[ast.AST] | None:
+        """The values the name `key`, read at `node`, may hold: in a function that alone holds it, those given
+        there, as Python finds the name; elsewhere every value the code gives a name of that spelling."""
+        function = self._kept.get(id(node))
+        if function is not None and key in self._own_names[id(function)] \
+                and (own := self._own_values.get((id(function), key))):
+            return own
+        return self._values.get(key)
 
     def _key(self, node: ast.AST) -> str | None:
         """`name` or `name.attr...` for a name and the attributes read off it, else None."""
@@ -1007,6 +1074,11 @@ class _Reader:
             first = call.args[0] if call.args else None
             words = first.elts[1:] if isinstance(first, (ast.List, ast.Tuple)) and first.elts \
                 else [first] if first is not None else []
+            if known_writes_only and isinstance(first, (ast.List, ast.Tuple)) \
+                    and not any(isinstance(each, ast.Starred) for each in first.elts) \
+                    and not any(k.arg in ("shell", None) for k in call.keywords) \
+                    and only_reads([self._word(each) for each in first.elts]):
+                return []
             return [*words, *call.args[1:], *(k.value for k in call.keywords if k.arg != "env")]
         # `Path.copy(source, target)`, called off the class, writes as the path's own method does
         owner, _, method = (name or "").rpartition(".")
@@ -1160,7 +1232,7 @@ class _Reader:
             elif (isinstance(part, ast.BinOp) and isinstance(part.op, ast.Div)
                   and isinstance(part.right, ast.Constant) and isinstance(part.right.value, str)):
                 return iter([part.left]), [], part.right.value, into
-            elif isinstance(part, ast.Name) and (values := self._values.get(part.id)) and id(values) not in seen:
+            elif isinstance(part, ast.Name) and (values := self._values_at(part, part.id)) and id(values) not in seen:
                 return read_whole(values), into, None, into
             return None
 
@@ -1329,14 +1401,15 @@ class _Reader:
             if isinstance(part, ast.Call):
                 name = self._dotted(part.func)
                 if name is None and isinstance(part.func, ast.Attribute) and part.func.attr in PURE_METHODS:
-                    return handed(part, part.func.value)
+                    # what `with_suffix` is handed is the end of a name, never a file of its own
+                    return iter([part.func.value]) if part.func.attr == "with_suffix" else handed(part, part.func.value)
                 if name is None or name in self._functions or not (name in PATH_MAKERS or _pure(name)):
                     return None
                 return handed(part)
             return iter(list(ast.iter_child_nodes(part)))
 
         def given(name: ast.Name) -> Iterator[ast.AST] | None:
-            values = self._values.get(name.id)
+            values = self._values_at(name, name.id)
             if not values or id(values) in seen:
                 return None
             return read_whole(values)
@@ -1402,7 +1475,7 @@ class _Reader:
         def follow(part: ast.AST) -> Iterator[tuple[ast.AST, str | None]]:
             for inner in ast.walk(part):
                 key = self._key(inner) if isinstance(inner, (ast.Name, ast.Attribute)) else None
-                if key and (values := self._values.get(key)) and id(values) not in seen:
+                if key and (values := self._values_at(inner, key)) and id(values) not in seen:
                     if id(values) not in unread:
                         unread[id(values)] = iter([(value, key) for value in values])
                     yield from unread[id(values)]
@@ -1945,6 +2018,39 @@ def _string_annotations(function: ast.FunctionDef | ast.AsyncFunctionDef) -> lis
                                           *([arguments.kwarg] if arguments.kwarg else []))]
     return [a.value for a in (*annotations, function.returns)
             if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+
+
+def _body_nodes(function: ast.FunctionDef | ast.AsyncFunctionDef) -> Iterator[ast.AST]:
+    """The nodes of a function's body that read and give names as the function does: a function, class or lambda
+    inside it is given as it stands, its body left out."""
+    pending: list[ast.AST] = list(function.body)
+    while pending:
+        node = pending.pop()
+        yield node
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            pending.extend(ast.iter_child_nodes(node))
+
+
+def _held_alone(function: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    """The names a function's body gives values to that nothing outside the body reaches: not a parameter (a
+    caller the reading does not follow may hand one anything), not `global` or `nonlocal`, not named by a
+    function, class or lambda inside it, and not bound by a comprehension."""
+    given: set[str] = set()
+    shared = {each.arg for each in ast.walk(function.args) if isinstance(each, ast.arg)}
+    for node in _body_nodes(function):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            given.add(node.id)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            shared.update(node.names)
+        elif isinstance(node, ast.comprehension):
+            shared.update(each.id for each in ast.walk(node.target) if isinstance(each, ast.Name))
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            for inner in ast.walk(node):
+                if isinstance(inner, ast.Name):
+                    shared.add(inner.id)
+                elif isinstance(inner, ast.Nonlocal):
+                    shared.update(inner.names)
+    return given - shared
 
 
 def _binding_counts(nodes: list[ast.AST]) -> dict[str, int]:

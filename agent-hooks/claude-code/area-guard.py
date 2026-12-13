@@ -5514,28 +5514,48 @@ def guard_key_writes(command: str) -> list[tuple[list[str], set[str], list[str]]
         args = upto_break(words[i + 1:])
         if not any(GUARD_KEYS.search(a) for a in args):
             continue
-        flags, positional, skip = set(), [], False
-        for a in args:
-            if skip:
-                skip = False
-            elif a in config_words("options_with_value"):
-                flags.add(a)
-                skip = True
-            elif a.startswith("-"):
-                flags.add(a.split("=", 1)[0])
-            else:
-                positional.append(a)
-        verb = positional[:1]
-        if returns_to_global_hooks(flags, positional):
-            continue
-        if flags & config_words("write_words") or set(verb) & config_words("write_words"):
-            found.append((words[start:i], flags, positional))
-            continue
-        if flags & config_words("read_words") or set(verb) & config_words("read_words"):
-            continue
-        if len(positional) >= 2:
+        flags, positional = config_arguments(args)
+        if not returns_to_global_hooks(flags, positional) and config_writes(flags, positional):
             found.append((words[start:i], flags, positional))
     return found
+
+
+def config_arguments(args: list[str]) -> tuple[set[str], list[str]]:
+    """(the options, the other words) of the words after `config` in a `git config`."""
+    flags, positional, skip = set(), [], False
+    for a in args:
+        if skip:
+            skip = False
+        elif a in config_words("options_with_value"):
+            flags.add(a)
+            skip = True
+        elif a.startswith("-"):
+            flags.add(a.split("=", 1)[0])
+        else:
+            positional.append(a)
+    return flags, positional
+
+
+def config_writes(flags: set[str], positional: list[str]) -> bool:
+    """Whether a `git config` of these options and words writes: by an option or a verb that does, or a key and
+    a value with none that reads (config_words)."""
+    verb = set(positional[:1])
+    if flags & config_words("write_words") or verb & config_words("write_words"):
+        return True
+    return not (flags & config_words("read_words") or verb & config_words("read_words")) and len(positional) >= 2
+
+
+def reads_git_config(words: list[str]) -> bool:
+    """Whether the words of one command, its program first, are a `git config` that only reads."""
+    if words[:1] != ["git"]:
+        return False
+    at = 1
+    while at < len(words) and words[at].startswith("-"):
+        at += 2 if words[at] in git_valued() else 1
+    return words[at:at + 1] == ["config"] and not config_writes(*config_arguments(words[at + 1:]))
+
+
+code_writes.python.only_reads = reads_git_config
 
 
 def git_config(repo: Path, *args: str) -> str:
@@ -6101,7 +6121,9 @@ def credential_change(command: str, cwd: str, depth: int = 0) -> Refused | None:
                 return Refused(f"{tool} {word} takes away, moves or opens up what keeps a password, a key or a token",
                                credentials.holds_credentials(kept, home, own=True))
     home = real(str(Path.home()))
-    for target in write_targets(command, cwd):
+    # What one of the guard's own programs names as it runs is the guard at work (deployed_program): its tables
+    # of the paths that keep a sign-in are no write of the agent's.
+    for target in named_with_folders(command, cwd, deployed_code=False)[0]:
         if credentials.credential_file(real(target), home):
             return Refused(f"writes {target}, which keeps a password, a key or a token",
                            credentials.credential_file(real(target), home, own=True))
