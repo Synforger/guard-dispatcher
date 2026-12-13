@@ -22,9 +22,24 @@ Areas = list[tuple[str, Path]]
 Role = tuple[str, Path, str]
 
 
-def outer(name: str, inner: str, areas: Areas) -> bool:
-    """A root of `name` holds a root of `inner` (the company around one of its clients)."""
+def holds_around(name: str, inner: str, areas: Areas) -> bool:
+    """A root of `name` holds a root of `inner`, whatever `_outside` folder lies between them. For a
+    caller that asks the negation (`not holds_around(...)`): there a narrower answer would let more through."""
     return any(n == name and m == inner and holds_below(r, i) for n, r in areas for m, i in areas)
+
+
+def outer(name: str, inner: str, areas: Areas) -> bool:
+    """A root of `name` holds a root of `inner` and no `_outside` folder cuts the two apart (the company
+    around one of its clients, not around a client's folder the company has cut out of itself). The cut is
+    the one `innermost` makes: an `_outside` folder that holds the inner root and is no shallower than the
+    root of `name`."""
+    return any(n == name and m == inner and holds_below(r, i) and not _cut_between(r, i, areas)
+               for n, r in areas for m, i in areas)
+
+
+def _cut_between(root: Path, inner_root: Path, areas: Areas) -> bool:
+    """An `_outside` folder holds `inner_root` and lies no shallower than `root`, which holds it too."""
+    return any(n == NO_AREA and len(r.parts) >= len(root.parts) and line_holds(n, r, inner_root) for n, r in areas)
 
 
 def innermost(place: Path, areas: Areas) -> set[str]:
