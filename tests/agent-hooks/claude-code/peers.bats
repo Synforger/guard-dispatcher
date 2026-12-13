@@ -181,6 +181,20 @@ tell() { call SendMessage "$(jq -n --arg to "$1" --arg m "$2" '{to: $to, message
     run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/message.txt" --folder "${tier}/client-x/pub"; [ "${status}" -eq 1 ]
 }
 
+@test "peers: --folder in a client the platform cut out of the company reaches the client, not the company around it" {
+    local z_text="the harbour crane logs forty at noon"
+    mkdir -p "${H}/org/pub/z/w"
+    printf '%s\n' "${z_text}" > "${H}/org/pub/z/notes.md"
+    printf '%s\n' 'company ~/org' '_outside ~/org/pub' 'client-z ~/org/pub/z' > "${GUARD_CONFIG_DIR}/areas.txt"
+    printf '%s\n' "${z_text}" > "${H}/z.txt"
+    printf '%s\n' "${COMPANY_TEXT}" > "${H}/company.txt"
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/z.txt" --folder "${H}/org/pub/z/w"; [ "${status}" -eq 0 ]
+    # the company is no area around a folder it has cut out of itself: its text is not read there
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/company.txt" --folder "${H}/org/pub/z/w"; [ "${status}" -eq 1 ]
+    # a folder of the company itself reads the company
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/company.txt" --folder "${H}/org"; [ "${status}" -eq 0 ]
+}
+
 @test "peers: no word list applies to a session: only the operator's agents read the message" {
     tell plain "ask ${SENTINEL} about the build"
     passed

@@ -183,3 +183,14 @@ says_tabs() { [[ "${output}" == *'a ticket is written with `tabs ticket`'* ]]; }
     run python3 "${PEERS}" --to-place "${OUTSIDE_PLACE}" --text "${H}/message.txt"
     [ "${status}" -eq 0 ]; [ -z "${output}" ]
 }
+
+@test "tickets: two areas that hold a root of each other, one cut by an _outside folder, still have no area around them both" {
+    run python3 -c "
+import sys; sys.path[:0] = ['${GUARD_ROOT}/agent-hooks/claude-code', '${GUARD_ROOT}/_common']
+from pathlib import Path
+import ticket_places
+org = Path('/org')
+areas = [('company', org), ('company', org / 'pub/z/c'), ('_outside', org / 'pub'), ('client-z', org / 'pub/z')]
+print(ticket_places._innermost_of({'company', 'client-z'}, areas))"
+    [ "${output}" = "None" ]
+}

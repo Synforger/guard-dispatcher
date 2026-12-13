@@ -2206,7 +2206,9 @@ inside a client can tell the session that owns the tool, in its own words.
   own process starts at the platform's root, so the client passes the tier's
   folder with `--folder`: the area holding that folder most closely and the areas
   around it count as read, but not the names its reads file gives; a folder
-  cut out of an area by an `_outside` line is in none of them. Without
+  cut out of an area by an `_outside` line is in none of them, and an area
+  does not lie around a client whose folder is inside such a cut (the company
+  is not around a client kept in a folder it has cut out). Without
   `--folder` only the areas the session has read inside count. The same
   `--folder` goes with `--covers`.
 
