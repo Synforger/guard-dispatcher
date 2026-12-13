@@ -18,11 +18,19 @@ Claude Code keeps one file per running session under each config directory
 receiver by that name; a client that relays messages between sessions (it types them into the
 receiver's terminal, or hands them over some other way) names it by the session's id.
 
-    peers.py --to SESSION --text FILE     judge FILE as a message to SESSION (an id or a name)
+    peers.py --to SESSION --text FILE [--folder WORKING_FOLDER]
+                                          judge FILE as a message to SESSION (an id or a name)
                                           exit 0 passes, 1 refuses (one line why), 2 cannot judge
-    peers.py --to SESSION --covers SENDER exit 0 when SESSION knows every area SENDER has read
+    peers.py --to SESSION --covers SENDER [--folder WORKING_FOLDER]
+                                          exit 0 when SESSION knows every area SENDER has read
                                           inside, 1 when not: a relaying client shows the sender's
                                           name (which says where it works) only on 0
+
+A receiver that works in a folder (a tier of the platform) is not known by its marks alone: with
+`--folder` the area holding that folder most closely and the areas around it count as read (a
+folder an `_outside` line cuts out of an area is in none of them), but not the names its reads
+file gives. The folder is the client's to pass: the
+receiver's own process starts at the platform's root.
 
 A relaying client runs this before it delivers, so every way into it is judged at one place.
 
@@ -185,12 +193,32 @@ def judge_for(name: str, payload: Path, area_sets: list[list[str]], takes: list[
     return 0, ""
 
 
-def judge(to: str, payload: Path) -> tuple[int, str]:
-    """(exit status, the line why) for a message to `to`. A name no session here carries is a
-    session elsewhere (another machine, the cloud) as far as this machine can tell: it is judged
-    as one that has read nothing. Several sessions of one name must each take the message."""
+def reached_in(work_folder: Path) -> set[str]:
+    """The areas a receiver working in `work_folder` is in: the area that holds the folder most
+    closely (an `_outside` folder cut out of an area holds none) and the areas around it, not the
+    names its reads file gives."""
+    areas = area_pairs(corpus_module().load_areas())
+    inner = area_roles.innermost(resolved(work_folder), areas)
+    around = {name for name, _ in areas if any(area_roles.outer(name, one, areas) for one in inner)}
+    return reached(work_folder, with_reads_file=False) & (inner | around)
+
+
+def marks_at(session: str, work_folder: Path | None) -> list[str]:
+    """The areas `session` is held to as a receiver: its marks, and with `work_folder` the areas
+    the folder it works in is in."""
+    if work_folder is None:
+        return marks(session)
+    return sorted(set(marks(session)) | reached_in(work_folder))
+
+
+def judge(to: str, payload: Path, work_folder: Path | None = None) -> tuple[int, str]:
+    """(exit status, the line why) for a message to `to`, whose sessions work in `work_folder` when
+    it is given. A name no session here carries is a session elsewhere (another machine, the cloud)
+    as far as this machine can tell: it is judged as one that has read nothing. Several sessions of
+    one name must each take the message."""
     found = receivers(to)
-    status, why = judge_for(f"session:{REF.sub('', to.strip())}", payload, [marks(s) for s in found] or [[]])
+    status, why = judge_for(f"session:{REF.sub('', to.strip())}", payload,
+                            [marks_at(s, work_folder) for s in found] or [[]])
     if status and not found:
         why += (". No session running on this machine has that name, so it is taken to be one "
                 "elsewhere; this session's own subagent is named by its agent id")
@@ -206,15 +234,16 @@ def corpus_module():
     return module
 
 
-def covers(to: str, sender: str) -> bool:
+def covers(to: str, sender: str, work_folder: Path | None = None) -> bool:
     """Whether every session `to` names knows every area the sender has read inside: has read
-    inside it, or works inside it (the company around the client it has read). A relaying client
-    shows the sender's name (which says where it works) only then."""
+    inside it, or works inside it (the company around the client it has read; with `work_folder`,
+    the folder the receivers work in). A relaying client shows the sender's name (which says where
+    it works) only then."""
     module = corpus_module()
     areas = module.load_areas()
     told = marks(REF.sub("", sender.strip()))
     for receiver in receivers(to) or [None]:
-        unknown = set(module.unknown_areas(marks(receiver) if receiver else [], areas))
+        unknown = set(module.unknown_areas(marks_at(receiver, work_folder) if receiver else [], areas))
         if unknown & set(told):
             return False
     return True
@@ -342,6 +371,7 @@ def main() -> int:
     parser.add_argument("--roles", action="store_true", help="print the roles a session working in --folder "
                         "may see, one `<role>\\t<folder>` per line")
     parser.add_argument("--folder", type=Path, help="with --roles: the folder the viewing session works in; "
+                        "with --to --text and --to --covers: the folder the receiving session works in; "
                         "with --covers-place: the folder the receiving session works in; "
                         "with --place-for: the folder the opening session works in")
     parser.add_argument("--session", help="with --roles: the viewing session, whose marks count too; "
@@ -382,10 +412,10 @@ def main() -> int:
     if not args.to:
         parser.error("give --to")
     if args.covers:
-        return 0 if covers(args.to, args.covers) else 1
+        return 0 if covers(args.to, args.covers, args.folder) else 1
     if args.text is None:
         parser.error("give --text, or --covers")
-    status, why = judge(args.to, args.text)
+    status, why = judge(args.to, args.text, args.folder)
     if why:
         print(f"peers: {why}", file=sys.stderr)
     return status
