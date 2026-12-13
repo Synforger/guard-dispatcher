@@ -762,6 +762,7 @@ SCRIPT
         "git -c remote.origin.url=${url} push origin master" \
         "git fetch --set-upstream ${url} master && git push" \
         "git publish && git push" \
+        "cd .git && printf '[remote \"o\"]\\n' >> config && cd .. && git push o" \
         "echo ${url} | xargs git push" \
         "git fetch \$OPTIONS && git push" \
         "git rebase -x 'git remote add o ${url}' HEAD~1 && git push o" \

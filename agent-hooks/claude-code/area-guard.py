@@ -4981,7 +4981,8 @@ def keeps_remotes(command: str, cwd: str, depth: int = 0) -> bool:
     if any(MOVES_SETTINGS.search(text) for text in command_texts(command)):
         return False
     *_, git_calls, outside = send_places(command, cwd)
-    if any("only known as it runs" in reason for reason in outside):
+    # send_places' own words for a git in a folder not told, and for a config the command writes
+    if any("only known as it runs" in reason or "may move where git sends" in reason for reason in outside):
         return False
     for repos, sub, args, configured in git_calls:
         if configured or len(repos) > 1 or sub not in KEEPS_REMOTES:
