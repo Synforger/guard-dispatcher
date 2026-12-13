@@ -167,14 +167,19 @@ refused_as() {
 }
 
 @test "tier-archive: a session working in the tier, or below it, is counted by a dry run and refuses the real move, and one working elsewhere does not" {
-    cp "$(command -v sleep)" "${H}/bin/claude"
+    # A copy of bash named claude, waiting on a pipe that is never written: a process of that name, with no child, that stays.
+    # (Not a copy of sleep: where coreutils is one program that tells what it is by its name, a copy named claude runs nothing.)
+    cp "$(command -v bash)" "${H}/bin/claude"
     codesign --force --sign - "${H}/bin/claude" 2> /dev/null || true     # a copy of a system program is killed on macOS until it is signed again
+    mkfifo "${H}/pipe"
     mkdir -p "${SHOP}/pages"
-    (cd "${SHOP}/pages" && exec "${H}/bin/claude" 120 > /dev/null 2>&1 3>&-) &
+    (cd "${SHOP}/pages" && exec "${H}/bin/claude" -c 'exec 3<> "$0"; read -t 120 -u 3 _' "${H}/pipe" > /dev/null 2>&1 3>&-) &
     FAKE_CLAUDE_PID=$!
+    # The script says when it sees the session: it is what the test is about, on whichever program lists the processes.
     local waited=0
-    until lsof -a -d cwd -c claude -Fn 2> /dev/null | grep -q "^n.*/shop/pages$"; do
-        waited=$((waited + 1)); [ "${waited}" -lt 50 ] || { echo "the claude did not start" >&2; false; }
+    until archive --tier agents/helper/tiers/shop --evidence operator-said --dry-run && [ "$(field stops_first)" -ge 1 ] 2> /dev/null; do
+        waited=$((waited + 1))
+        [ "${waited}" -lt 50 ] || { echo "the claude did not start, or is not seen: ${output}; $(ps -p "${FAKE_CLAUDE_PID}" -o pid=,comm= 2>&1)" >&2; false; }
         sleep 0.1
     done
     local before; before="$(tree_of "${SHOP}")"
