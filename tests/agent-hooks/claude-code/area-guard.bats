@@ -970,6 +970,8 @@ print(place == m.Path('${CASE_REPO}'), note)
 }
 
 @test "area-guard: a HOME that moves no git of the line leaves it judged as before" {
+    # a runner's own XDG_CONFIG_HOME is not this home's default, and env -i would move it
+    unset XDG_CONFIG_HOME
     client_with_origin
     local call
     for call in "HOME=\"\$HOME\" git push" "env -i HOME=\"\$HOME\" PATH=/usr/bin:/bin git push" \
