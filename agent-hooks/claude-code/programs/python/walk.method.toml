@@ -3,3 +3,5 @@ call = ".walk"
 
 [[walks]]
 descends = true
+follow_keyword = "follow_symlinks"
+link_argument = 2

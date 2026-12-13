@@ -1,0 +1,15 @@
+# fd: finds files by a pattern and runs a command on what it finds
+names = ["fd", "fdfind"]
+
+# Its first word is the pattern, the rest the folders: read where it runs a command on what it finds or
+# pipes the names to a reader, listed where the pattern picks no name.
+[[walks]]
+operand = "all"
+recursive_when = "search"
+follow_options = ["L", "--follow"]
+run_options = ["--exec", "--exec-batch", "-X", "-x"]
+all_patterns = ["", ".", ".*", "^"]
+options_with_value = [
+  "--changed-before", "--changed-within", "--color", "--exclude", "--extension", "--max-depth", "--max-results",
+  "--min-depth", "--size", "--threads", "--type", "-E", "-S", "-d", "-e", "-j", "-t",
+]

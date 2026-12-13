@@ -63,6 +63,13 @@ def _joins() -> dict[str, tuple[frozenset[str], frozenset[str], frozenset[str]]]
 
 
 @functools.cache
+def _line_options(name: str) -> frozenset[str]:
+    """The options of a program that runs other words whose value is a command line of its own
+    (`env -S`, `script -c`)."""
+    return registry.words_of(name, "code", "option")
+
+
+@functools.cache
 def env_split() -> frozenset[str]:
     """env's options whose value is a command line of its own."""
     return registry.words_of("env", "code", "option")
@@ -72,6 +79,12 @@ def env_split() -> frozenset[str]:
 def xargs_replace() -> frozenset[str]:
     """xargs's options that name the string it replaces with what it reads."""
     return registry.words_of("xargs", "runs_rest", "replace_options")
+
+
+@functools.cache
+def _find_names() -> frozenset[str]:
+    """The names find goes by (`gfind`)."""
+    return frozenset(registry.row("find").names)
 
 
 @functools.cache
@@ -523,6 +536,15 @@ def _input(operator: str, target: tuple) -> tuple[str, str] | None:
     return None
 
 
+def _short_option(option: str, takes: frozenset[str]) -> tuple[str, str | None]:
+    """(the option, the value glued to it) of one word of short options, as getopt takes it: the
+    first letter that takes a value has the rest of the word."""
+    for at in range(1, len(option)):
+        if f"-{option[at]}" in takes:
+            return f"-{option[at]}", option[at + 1:] or None
+    return option, None
+
+
 def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word]]]:
     """(the words from the program on, the command lines its words hand on to run, the commands
     they hand on as words): past keywords, assignments and the programs that run the next words.
@@ -543,28 +565,37 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
             at += 2 if at + 2 < len(words) and words[at + 2] == "{" else 1   # `coproc NAME { ...; }`
         elif name in _runs_next():
             valued, positional = _runs_next()[name]
+            handing = _line_options(name)
+            takes = valued | handing
             at += 1
-            while at < len(words) and words[at].startswith("-") and words[at] != "-":
-                option = words[at]
-                at += 1
-                if option == "--":
-                    break
-                takes = valued | (env_split() if name == "env" else frozenset())
-                flag, value = option, None
-                if option.startswith("--") and "=" in option:
-                    flag, _, value = option.partition("=")
-                elif not option.startswith("--") and option[:2] in takes and len(option) > 2:
-                    flag, value = option[:2], option[2:]   # `-I{}`, `-n1`: the value glued to it
-                if flag in takes and value is None and at < len(words):
-                    value = words[at]
+            while True:
+                while at < len(words) and words[at].startswith("-") and words[at] != "-":
+                    option = words[at]
                     at += 1
-                if name == "env" and flag in env_split() and value is not None:
-                    lines.append(value)
-                if name == "xargs":
-                    replace = value if flag in xargs_replace() else "{}" if flag == "-i" else replace
-            if name == "env" and at < len(words) and words[at] == "-":
-                at += 1   # `env - cmd`: the same as `env -i cmd`
-            at += positional
+                    if option == "--":
+                        break
+                    flag, value = option, None
+                    if option.startswith("--") and "=" in option:
+                        flag, _, value = option.partition("=")
+                    elif not option.startswith("--") and handing:
+                        flag, value = _short_option(option, takes)   # `-qc`: the letters before are flags
+                    elif not option.startswith("--") and option[:2] in takes and len(option) > 2:
+                        flag, value = option[:2], option[2:]   # `-I{}`, `-n1`: the value glued to it
+                    if flag in takes and value is None and at < len(words) and words[at] not in handing:
+                        value = words[at]
+                        at += 1
+                    if flag in handing and value is not None:
+                        lines.append(value)
+                    if name == "xargs":
+                        replace = value if flag in xargs_replace() else "{}" if flag == "-i" else replace
+                if name == "env" and at < len(words) and words[at] == "-":
+                    at += 1   # `env - cmd`: the same as `env -i cmd`
+                if not positional:
+                    break
+                at, positional = at + positional, 0
+                # One that hands on a line takes its options after its own words too (`script f -c cmd`).
+                if not (handing and at < len(words) and words[at].startswith("-") and words[at] != "-"):
+                    break
             fed |= name == "xargs"
         else:
             break
@@ -583,7 +614,7 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
         # xargs adds what it reads to the words, or writes it where its replace string stands.
         rest = [Word(w, expands=True) if replace and replace in w else w for w in rest]
         rest += [] if replace else [Word("", expands=True)]
-    return rest, lines, _found_runs(rest) if name == "find" else []
+    return rest, lines, _found_runs(rest) if name in _find_names() else []
 
 
 def _trap_action(args: list[Word]) -> list[Word]:
