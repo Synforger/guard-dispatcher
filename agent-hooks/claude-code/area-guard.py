@@ -4963,20 +4963,21 @@ def may_send(repo: Path) -> bool:
     return False
 
 
-#: Subcommands that give a repository nowhere new to send, whatever their words: they read it, change its working
-#: tree, index and HEAD, send, or fetch (without `--set-upstream`). One in none of these (`remote`, `config`, `clone`,
-#: an alias) may.
-KEEPS_REMOTES = clone_git.GIT_READS | clone_git.GIT_CHANGES_TREE | {"fetch", "push"}
-#: What may give git somewhere to send past its own calls: a variable it takes its settings or repository from, a file
-#: of its settings or remotes that the command names, and a `gh` call (which adds remotes).
+#: Subcommands that give a repository nowhere new to send: they read it, change its working tree, index and HEAD,
+#: send, or fetch (keeps_remotes holds the words of `fetch` and `rebase` that do more). One in none of these (`remote`,
+#: `config`, `clone`, `bisect`, which runs a command, an alias) may.
+KEEPS_REMOTES = (clone_git.GIT_READS | clone_git.GIT_CHANGES_TREE | {"fetch", "push"}) - {"bisect"}
+#: What may give git somewhere to send past the words of its own calls: a variable it takes its settings or repository
+#: from, a file of its settings or remotes that the command names, a `gh` call (which adds remotes), and a program that
+#: adds what it reads to a command's words.
 MOVES_SETTINGS = re.compile(r"(?<![\w-])(?:GIT_[A-Z_]+|HOME|XDG_CONFIG_HOME)=|git/config|\.gitconfig"
-                            r"|\.git/(?:remotes|branches)|^(?:\S*/)?gh\s")
+                            r"|\.git/(?:remotes|branches)|^(?:\S*/)?(?:gh|xargs|parallel)\s")
 
 
 def keeps_remotes(command: str, cwd: str, depth: int = 0) -> bool:
     """Whether nothing a command runs may give a repository somewhere to send before its `git push`: every git call of
     the command, its shell scripts and its Python code runs in a folder that is told, with no setting of its own, is one
-    of KEEPS_REMOTES, and pushes to no folder."""
+    of KEEPS_REMOTES, and pushes to nothing but a plain remote name that is no folder."""
     if any(MOVES_SETTINGS.search(text) for text in command_texts(command)):
         return False
     *_, git_calls, outside = send_places(command, cwd)
@@ -4985,15 +4986,20 @@ def keeps_remotes(command: str, cwd: str, depth: int = 0) -> bool:
     for repos, sub, args, configured in git_calls:
         if configured or len(repos) > 1 or sub not in KEEPS_REMOTES:
             return False
-        if sub == "fetch" and any(word.startswith("--set-u") for word in args):
+        if sub == "fetch" and any(UNKNOWN.search(word) or word.startswith("--set-u") for word in args):
+            return False
+        if sub == "rebase" and any(word.startswith(("-x", "--ex")) for word in args):
             return False
         if sub == "push":
             top = repo_root(repos[0]) or repos[0]
-            # git reads a word that is no remote as a folder, and finds `<word>.git` for it too
-            if any(word == "--repo" or (kind == "repository" and any((top / f"{word}{end}").exists()
-                                                                     for end in ("", ".git")))
-                   for kind, word in push_options.words_of(list(args))):
-                return False
+            for kind, word in push_options.words_of(list(args)):
+                if word == "--repo":
+                    return False
+                # A word the shell fills in may be a URL. git reads a word that is no remote as a folder, and finds
+                # `<word>.git` for it too.
+                if kind == "repository" and (not new_repositories.REMOTE_NAME.fullmatch(word)
+                                             or any((top / f"{word}{end}").exists() for end in ("", ".git"))):
+                    return False
     if depth >= NESTED:
         return True
     lines = [("\n".join(line for line in code.splitlines() if not line.lstrip().startswith("#")), here)

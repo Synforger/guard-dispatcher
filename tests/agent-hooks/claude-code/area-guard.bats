@@ -744,7 +744,8 @@ SCRIPT
     mkdir -p "${COMPANY_REPO}/backup" "${COMPANY_REPO}/mirror.git"
     local where
     for where in git@github.com:o/r.git https://github.com/o/r.git "file://${H}/x.git" "${H}/x.git" \
-        ./backup . backup mirror --repo=git@github.com:o/r.git "--repo git@github.com:o/r.git"; do
+        ./backup . backup mirror --repo=git@github.com:o/r.git "--repo git@github.com:o/r.git" \
+        '"$URL" master' '$(cat url)' '`cat url`' '${1} master'; do
         bash_in "${COMPANY_REPO}" "git push ${where}"; denied
     done
     origin "${COMPANY_REPO}" o/r
@@ -761,6 +762,9 @@ SCRIPT
         "git -c remote.origin.url=${url} push origin master" \
         "git fetch --set-upstream ${url} master && git push" \
         "git publish && git push" \
+        "echo ${url} | xargs git push" \
+        "git fetch \$OPTIONS && git push" \
+        "git rebase -x 'git remote add o ${url}' HEAD~1 && git push o" \
         "gh repo create o/r --private --source=. --remote=origin && git push origin master" \
         "echo url >> ~/.config/git/config && git push" \
         "cd \"\$ELSEWHERE\" && git remote add origin ${url}; cd ${COMPANY_REPO} && git push" \
