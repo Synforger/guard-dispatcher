@@ -1301,12 +1301,21 @@ step earlier, before each tool call, from the same `areas.txt`:
   keeps one, or a folder that holds one, is refused too. Not read: a shell function defined in the same
   command and called by another name. What the operator types is not judged: the hook sees an agent's
   calls only.
+- A commit or a push under a `HOME` or `XDG_CONFIG_HOME` the command moves (`HOME=… git push`,
+  `export HOME=…`, `unset HOME`, `env -i`, `env -u HOME`, the same before a shell or a script that
+  commits or pushes) is refused as a switch of the guards, unless it runs in a folder the command
+  makes with `mktemp -d` (`config_home.py`). git reads the operator's settings from there: under
+  another one the guard's hooks are not armed, and the push may be rewritten by settings the command
+  writes just before it, which the guard cannot read ahead. Setting one to what it already is
+  (`HOME="$HOME"`) moves nothing.
 - On every machine, a `git` commit or push and a sending `gh` call are judged where they run:
   the command is followed through `cd`, `pushd` / `popd`, a subshell and `git -C`, with a
   variable set to a literal earlier in the command (`W=/a/b; cd $W`) or in the session's
   environment (`$HOME`) written out. A folder still only known as the command runs
   (`cd $W` with `W` set elsewhere, `git -C "$(…)"`) is refused, with the reason asking for the
   folder written out: the guard cannot tell which repository's hooks and areas the send meets.
+  So is a push whose remote or URL is still a variable or a substitution at that point
+  (`git push "$URL" main`, a loop's `$remote`): the reason asks for it written out.
   A variable set to a folder `mktemp -d` makes (`T="$(mktemp -d)"`, and the same folder spelled
   with its links followed, `T="$(cd -P "$(mktemp -d)" && pwd)"`) is known as that new folder, and a
   commit there is judged where it lies. A push from it is refused as one from a folder not known,
@@ -2736,7 +2745,8 @@ agent-hooks/        entry points an AI agent calls before each tool:
                     local_doors.py, the endpoints of this machine given to
                     someone, order.py, the operator's order for a send, push_options.py,
                     how a `git push` is read for a force, new_repositories.py, whether a
-                    command's git stays in the repositories it makes, peers.py,
+                    command's git stays in the repositories it makes, config_home.py,
+                    whether a command moves where git reads the operator's settings, peers.py,
                     another session as a destination, and children/, the
                     register of a session's children and what each may do);
                     claude-code/programs/, the table of what each program does
