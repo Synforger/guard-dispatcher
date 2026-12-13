@@ -10,11 +10,15 @@ settings or the remotes, or a ref git may take one of the names the deployment r
 it shares with the clone count there: the settings, the remotes and those refs. The subcommands are judged from
 closed tables: one in none of them (an alias, `fast-import`, one git adds later) is refused, since the guard
 does not know what it changes, and so is any but a reading one given a setting for the call (`-c`).
+
+The same forms keep the refs the table of public text is read at, in the repositories it is read from:
+`public_ref_change` names a git that writes `refs/remotes/origin/*` by hand there.
 """
 
 from __future__ import annotations
 
 import fnmatch
+import re
 from pathlib import Path
 
 #: The reason given for a subcommand in none of the tables below.
@@ -53,6 +57,14 @@ DEPLOYED_REFS = frozenset({"HEAD", *(form.format(name) for name in DEPLOYED_NAME
     "{}", "refs/{}", "refs/tags/{}", "refs/heads/{}", "refs/remotes/{}", "refs/remotes/{}/HEAD"))})
 #: DEPLOYED_REFS as a worktree shares them: its HEAD is its own.
 SHARED_DEPLOYED_REFS = DEPLOYED_REFS - {"HEAD"}
+#: The refs a published repository's text is read at (corpus-scan.py): what its remote carries.
+PUBLIC_REFS = frozenset({"refs/remotes/origin/*"})
+#: The URLs that name a repository on a host: `https://` and `ssh://`, and `user@host:path`. Each gives the host
+#: and the path.
+HOSTED_URLS = (re.compile(r"(?i:https|ssh)://(?:[^/@]*@)?([^/@]+)/(.+)"), re.compile(r"[^/@:]+@([^/:]+):(.+)"))
+#: A setting for one call that leaves where a fetch comes from and what it writes as they are: it asks for no
+#: stored credential.
+NO_CREDENTIAL_HELPER = "credential.helper="
 BRANCH_VALUED = frozenset({"-u", "--set-upstream-to", "--sort", "--format", "--contains", "--no-contains",
                            "--merged", "--no-merged", "--points-at"})
 BRANCH_LISTS = frozenset({"-l", "--list", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at",
@@ -73,6 +85,8 @@ FETCH_VALUED = frozenset({"--depth", "--deepen", "--shallow-since", "--shallow-e
 #: (`-u`), send the fetched refs where the words do not say (`--refmap`), or set the upstream of the branch checked
 #: out (`--set-upstream`).
 FETCH_REFUSED = frozenset({"--upload-pack", "-u", "--update-head-ok", "--refmap", "--set-upstream"})
+#: Those of them that change what a PUBLIC_REFS ref is given: the others write the branch checked out or its settings.
+PUBLIC_FETCH_REFUSED = frozenset({"--upload-pack", "--refmap"})
 #: A pull's options that take a value, beside a fetch's: the merge's strategy and its options.
 PULL_VALUED = FETCH_VALUED | frozenset({"-s", "--strategy", "-X", "--strategy-option", "--cleanup"})
 WORKTREE_VALUED = frozenset({"-b", "-B", "--reason"})
@@ -205,9 +219,12 @@ def git_words(rest: tuple[str, ...], valued: frozenset[str]) -> tuple[dict[str, 
 
 
 def deployed_ref(ref: str, deployed: frozenset[str]) -> bool:
-    """Whether a ref written out in full, or a pattern of refs (`refs/heads/*`), reaches one of `deployed`. Case
-    does not count: on a file system that does not tell `Develop` from `develop`, both are one file."""
-    return any(fnmatch.fnmatchcase(each.casefold(), ref.casefold()) for each in deployed)
+    """Whether a ref written out in full, or a pattern of refs (`refs/heads/*`), reaches one of `deployed`, each
+    a ref or a pattern of refs (PUBLIC_REFS). Case does not count: on a file system that does not tell `Develop`
+    from `develop`, both are one file."""
+    ref = ref.casefold()
+    return any(fnmatch.fnmatchcase(each, ref) or fnmatch.fnmatchcase(ref, each)
+               for each in (each.casefold() for each in deployed))
 
 
 def checkout_change(sub: str, rest: tuple[str, ...], deployed: frozenset[str]) -> str | None:
@@ -266,15 +283,15 @@ def fetched_into(destination: str) -> str:
     return f"refs/heads/{destination}"
 
 
-def fetch_change(rest: tuple[str, ...], deployed: frozenset[str],
-                 valued: frozenset[str] = FETCH_VALUED) -> str | None:
+def fetch_change(rest: tuple[str, ...], deployed: frozenset[str], valued: frozenset[str] = FETCH_VALUED,
+                 refused_options: frozenset[str] = FETCH_REFUSED) -> str | None:
     """What of the clone a `git fetch` (or the fetch of a `git pull`, whose options `valued` names) changes that
     the deployment reads, or None. A fetch writes where its refspecs' right sides say (`src:dst`, `+src:dst`,
     `tag <name>`) and FETCH_HEAD; a source alone, from origin, another remote, a path or a URL, writes what the
-    remote's own settings say, and those an agent does not change in the clone. FETCH_REFUSED are refused
+    remote's own settings say, and those an agent does not change in the clone. `refused_options` are refused
     whatever they write."""
     options, words = git_words(rest, valued)
-    if refused := sorted(options.keys() & FETCH_REFUSED):
+    if refused := sorted(options.keys() & refused_options):
         return f"what {refused[0]} does"
     specs = [] if options.keys() & {"--all", "--multiple", "--stdin"} else words[1:]
     for at, spec in enumerate(specs):
@@ -319,3 +336,36 @@ def named_ref_change(sub: str, rest: tuple[str, ...], deployed: frozenset[str]) 
     touched = names[:2] if sub == "symbolic-ref" else names[:1]
     found = next((name for name in touched if deployed_ref(name, deployed)), None) if writes else None
     return f"the ref {found}" if found else None
+
+
+def hosted_repository(url: str) -> tuple[str, str] | None:
+    """(the host, the path) of the repository a URL names, spelled one way for every scheme: the host in lower
+    case, no `/` or `.git` at the end of the path. None for anything else (a path of this machine, `file://`)."""
+    for form in HOSTED_URLS:
+        if found := form.fullmatch(url):
+            return found[1].lower(), found[2].rstrip("/").removesuffix(".git")
+    return None
+
+
+def public_ref_change(sub: str, rest: tuple[str, ...], *, origin: str = "",
+                      settings: tuple[str, ...] = ()) -> str | None:
+    """What of PUBLIC_REFS a `git <sub> <rest>` writes by hand, or None, run in a repository the table of public
+    text is read from: the table counts what such a ref holds as published, so a commit never pushed is not to
+    reach it. An `update-ref` or `symbolic-ref` that writes one; a fetch, or the fetch of a pull, from anywhere
+    but `origin` (a path, `.`, a `file://` URL, another remote) whose refspec writes one; and a fetch that sends
+    refs where its words do not say (`--refmap`) or runs a program of its own to serve them (`--upload-pack`).
+    A fetch of origin, which brings what the remote holds, passes. So does a fetch of a URL that names the same
+    repository on a host as `origin`, the repository's `remote.origin.url`, with no setting for the call
+    (`settings`) but NO_CREDENTIAL_HELPER: a clone fetched without signing in."""
+    if sub in ("update-ref", "symbolic-ref"):
+        return named_ref_change(sub, rest, PUBLIC_REFS)
+    if sub not in ("fetch", "pull"):
+        return None
+    valued = PULL_VALUED if sub == "pull" else FETCH_VALUED
+    options, words = git_words(rest, valued)
+    named = hosted_repository(words[0]) if words else None
+    of_origin = words[:1] == ["origin"] or (named is not None and named == hosted_repository(origin)
+                                            and all(each.lower() == NO_CREDENTIAL_HELPER for each in settings))
+    if of_origin and "--upload-pack" not in options:
+        return None
+    return fetch_change(rest, PUBLIC_REFS, valued, PUBLIC_FETCH_REFUSED)

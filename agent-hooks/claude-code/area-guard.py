@@ -3639,10 +3639,11 @@ def sends_of(command: str, cwd: str) -> list[tuple[Path, list[str]]]:
     return list(send_places(command, cwd)[0])
 
 
-def clone_of_worktree(place: Path) -> Path | None:
-    """The deployed clone of the guard a folder lies in a worktree of, or None: the `.git` file at the top of
-    the worktree leads into the clone's `.git/worktrees` (a worktree shares the clone's refs and settings)."""
-    clones = deployed_clones(str(Path.home()))
+def clone_of_worktree(place: Path, clones: tuple[Path, ...] | None = None) -> Path | None:
+    """The deployed clone of the guard (or of `clones`) a folder lies in a worktree of, or None: the `.git` file
+    at the top of the worktree leads into the clone's `.git/worktrees` (a worktree shares the clone's refs and
+    settings)."""
+    clones = deployed_clones(str(Path.home())) if clones is None else clones
     for folder in (place, *place.parents):
         marker = folder / ".git"
         if marker.is_dir():
@@ -3668,7 +3669,8 @@ def clone_git_refusal(command: str, cwd: str) -> str | None:
     clones = deployed_clones(str(Path.home()))
     if not clones:
         return None
-    for places, sub, rest, configured in send_places(command, cwd)[4]:
+    for places, sub, rest, settings in send_places(command, cwd)[4]:
+        configured = bool(settings)
         folders = [real(place) for place in places]
         if any(in_guard_clone(folder) for folder in folders):
             where, what = "the guard's clone", clone_git.clone_git_change(sub, rest, configured=configured)
@@ -3683,6 +3685,27 @@ def clone_git_refusal(command: str, cwd: str) -> str | None:
     for target, arguments in sends_of(command, cwd):
         if (place := clone_push_destination(target, arguments)) is not None:
             return f"git push into the guard's clone ({place})"
+    return None
+
+
+def public_ref_refusal(command: str, cwd: str) -> str | None:
+    """Why a command's git moves by hand a ref the table of public text is read at, or None: a git that writes
+    `refs/remotes/origin/*` (clone_git.public_ref_change) in a folder the table is read from (background.txt,
+    corpus-scan.py public_roots) or in a worktree of a repository there. A fetch of the URL the repository
+    there has for origin is a fetch of origin. The folders are read only for such a git."""
+    roots: tuple[Path, ...] | None = None
+    for places, sub, rest, settings in send_places(command, cwd)[4]:
+        if not clone_git.public_ref_change(sub, rest):
+            continue
+        if roots is None:
+            roots = tuple(map(real, corpus_module().public_roots(guard_places.setting("background.txt"))))
+        for folder in map(real, places):
+            if not (any(root == folder or root in folder.parents for root in roots)
+                    or clone_of_worktree(folder, roots)):
+                continue
+            origin = git_config(folder, "--get", "remote.origin.url")
+            if what := clone_git.public_ref_change(sub, rest, origin=origin, settings=settings):
+                return f"git {sub} in a repository the table of public text is read from (it changes {what})"
     return None
 
 
@@ -3796,14 +3819,14 @@ def mktemp_parent(words: list[str]) -> str:
 @functools.lru_cache(maxsize=None)
 def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, str], ...] = ()) -> tuple[
         tuple[tuple[Path, list[str]], ...], tuple[str, ...], tuple[str, ...], tuple[tuple[Path, str, str], ...],
-        tuple[tuple[tuple[Path, ...], str, tuple[str, ...], bool], ...], tuple[str, ...]]:
+        tuple[tuple[tuple[Path, ...], str, tuple[str, ...], tuple[str, ...]], ...], tuple[str, ...]]:
     """(every send in a command -- git commit / push, a sending gh call -- as (repository it runs
     in, arguments naming its destination for corpus-scan), the words that leave a send's folder
     to be known only as the command runs, the commits whose options switch their hooks off
     (commit_options), the pushes that force their refs (push_options) as (repository it runs in,
     the URL it sends to, the form that forces it), wherever they stand, and every git call whose folder
     can be read as (the folders it works in: where it runs, `--git-dir`, `GIT_DIR`, `GIT_WORK_TREE`; its
-    subcommand; the words after it; whether a setting is given for the call, `-c` or `--config-env`), for what
+    subcommand; the words after it; the settings given for the call, `-c k=v` or `--config-env`), for what
     it does to a repository (clone_git_refusal), and what of its git reaches past the repositories the
     command makes in new folders (new_repositories)). A commit
     stays local, so its arguments are empty. So are those of a push from a new folder when the command
@@ -4000,7 +4023,6 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         elif name == "git":
             repo, i, place = here, 0, lost
             hooks_off = None
-            configured = False
             git_dirs: list[Path] = []
             settings: list[str] = []
             while i < len(args) and args[i].startswith("-"):
@@ -4010,7 +4032,6 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                 elif flag.startswith("-c") and not flag.startswith("--") and len(flag) > 2:
                     flag, value = "-c", args[i][2:]
                 if flag in ("-c", "--config-env"):
-                    configured = True
                     settings.append(value if flag == "-c" else flag)
                     if value.lower().startswith(ONE_CALL_KEYS):
                         hooks_off = f"git {flag} {value.split('=', 1)[0]}"
@@ -4033,7 +4054,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                         git_dirs.append(real(given_to, str(here)))
                         place = unknown(given_to, place)
             if sub and not place:
-                git_calls.append(((repo, *git_dirs), sub, tuple(rest), configured))
+                git_calls.append(((repo, *git_dirs), sub, tuple(rest), tuple(settings)))
                 new.add_call((repo, *git_dirs), settings, sub, rest)
             elif sub:
                 new.add_outside(f"git {sub} in a folder only known as it runs ({place})")
@@ -5735,6 +5756,10 @@ def main() -> int:
         return 0
     if tool == "Bash" and (why := clone_git_refusal(args.get("command", ""), cwd)):
         deny(f"area-guard: an agent does not write {why}: {CLONE_WHY}")
+        return 0
+    if tool == "Bash" and (why := public_ref_refusal(args.get("command", ""), cwd)):
+        deny(f"area-guard: an agent does not run {why}: what that ref holds counts as public text, so it is "
+             f"moved by a fetch of origin alone")
         return 0
     # Switching the guards off or around is refused even on a machine with no areas: the hooks' own
     # settings and the ways round a scan are no tab's to change, and the rest is the guard's tab's.
