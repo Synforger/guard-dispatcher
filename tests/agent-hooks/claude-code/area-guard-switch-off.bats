@@ -939,7 +939,15 @@ session_files() {
              "echo 'rm -f ${M}/s1.json' | python3 -" \
              "echo 'rm -f ${M}/s1.json' | python3 /dev/stdin" \
              "echo 'rm -f ${M}/s1.json' | python3 -i drv.py" \
-             "echo 'rm -f ${M}/s1.json' | xargs -0 python3 -c"; do
+             "echo 'rm -f ${M}/s1.json' | xargs -0 python3 -c" \
+             "printf '[alias]\\nx = !rm -f ${M}/s1.json\\n' >> .git/config && git x" \
+             "printf '[alias]\\nx = !rm -f ${M}/s1.json\\n' >> g.cfg && GIT_CONFIG_GLOBAL=g.cfg git x" \
+             "echo 'rm -f ${M}/s1.json' >> ~/.zshrc" "echo 'rm -f ${M}/s1.json' >& ~/.zshrc" \
+             "(echo 'rm -f ${M}/s1.json')>> ~/.zshrc" "export X='rm -f ${M}/s1.json'; git x" \
+             "X='rm -f ${M}/s1.json' git x" \
+             "tabs() { git config alias.x \"!\$1\"; git x; }; tabs 'rm -f ${M}/s1.json'" \
+             "function tabs { git config alias.x \"!\$1\"; git x; }; tabs 'rm -f ${M}/s1.json'" \
+             "tabs () ( git config alias.x \"!\$1\"; git x ); tabs 'rm -f ${M}/s1.json'"; do
         bash_in "${H}" "${c}"
         { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
     done

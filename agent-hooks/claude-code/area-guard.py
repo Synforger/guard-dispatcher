@@ -5306,6 +5306,8 @@ CP_REACHES_BACK = re.compile(r"-[A-Za-z]*[lst][A-Za-z]*|--(?:link|symbolic-link|
 #: An option of Python that names what it runs (`-c`, `-m`), has it run its input afterwards (`-i`) or takes
 #: a value (`-W`, `-X`), with what is written onto it.
 PYTHON_OPTION = re.compile(r"-[^-cimWX]*([cimWX])(.*)", re.S)
+#: Where a line may put a sentence that nothing will run: notes, and nowhere.
+NOTE_TARGET = re.compile(r".*\.(?:md|txt)|/dev/null")
 
 
 def commands_without_sentences(command: str, cwd: str) -> list[str] | None:
@@ -5315,7 +5317,9 @@ def commands_without_sentences(command: str, cwd: str) -> list[str] | None:
     the line that does more than compute and read or write files (stays_here), a heredoc fed to anything else
     than Python and SENTENCE_TAKERS, a file the line redirects into and hands to Python, or Python that runs
     what the guard has not seen: a script that is not there yet (the line may write it), a module (`-m`), code
-    from a pipe, its input after a script (`-i`), or words another program adds (`xargs`)."""
+    from a pipe, its input after a script (`-i`), or words another program adds (`xargs`). Also None where a
+    sentence may be run later or a name may stand for something else: a redirection into anything but notes,
+    a variable set for a command or the line (`X=... git x`, `export`), a function the line defines."""
     line, fed = split_heredocs(spell_home(in_run_order(command)))
     try:
         steps = list(stepped_commands(line))
@@ -5324,6 +5328,16 @@ def commands_without_sentences(command: str, cwd: str) -> list[str] | None:
     if not all(code_writes.python.stays_here(body) if calls.language_of(program) == "python"
                else program in SENTENCE_TAKERS for program, body in fed):
         return None
+    tokens = line_tokens(line)
+    for token, after in zip(tokens, [*tokens[1:], ""]):
+        if not set(token) <= set("<>&|();"):
+            if token == "function":
+                return None
+        elif "()" in token or (token.endswith("(") and after.startswith(")")):
+            return None
+        elif ">" in token and not (token.endswith("&") and re.fullmatch(r"\d+|-", after)) \
+                and not NOTE_TARGET.fullmatch(after):
+            return None
     texts: list[str] = []
     redirected: set[str] = set()        # the names of the files the line redirects into
     handed: set[str] = set()            # the names of the words Python is handed
@@ -5335,7 +5349,8 @@ def commands_without_sentences(command: str, cwd: str) -> list[str] | None:
         tool = os.path.basename(head[0]) if head else ""
         python = calls.language_of(tool) == "python"
         if lines or nested or not (python or not head or (tool in NO_TEXT_RUNNERS and "/" not in head[0])) \
-                or (tool == "git" and "-c" in head):
+                or (tool == "git" and "-c" in head) or tool == "export" \
+                or any(re.match(r"[A-Za-z_]\w*(?:\[[^]]*\])?\+?=", word) for word in words[:len(words) - len(head)]):
             return None
         if python:
             sentences = [code for flag, code in zip(head[1:], head[2:]) if re.fullmatch(r"-[A-Za-z]*c", flag)]
