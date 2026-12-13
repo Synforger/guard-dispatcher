@@ -151,6 +151,7 @@ import force_push  # noqa: E402
 import guard_places  # noqa: E402
 import ide_attachments  # noqa: E402
 import local_doors  # noqa: E402
+import made_walks  # noqa: E402
 import monitor_calls  # noqa: E402
 import narrowed_after  # noqa: E402
 import new_repositories  # noqa: E402
@@ -3676,39 +3677,77 @@ def recursive_reads(command: str, cwd: str, depth: int = 0, *,
     file holds. A walk that follows symlinks adds what they lead to, folders and files.
     A shell's `-c` string, and a shell script the command runs from a file (calls.read), is
     followed the same way. A relative folder is the one the command stands
-    in when it reaches it (= `cd /b && grep -r x .` reads /b; see Standing)."""
+    in when it reaches it (= `cd /b && grep -r x .` reads /b; see Standing).
+
+    What runs inside a word or a `<( ... )` is read a second time, as commands of their own
+    (with_inner_first), and a folder the line makes from another one is read as that one too (made_walks)."""
     written = spell_home(command)
     line, _ = split_heredocs(written)
     line = compared_listings.followed(line, nowhere=NOWHERE, passes_names=passes_names)
+    found = _line_walked(line, written, cwd, depth, listings)
+    if (opened := with_inner_first(line)) != line:
+        found += _line_walked(opened, opened, cwd, depth, listings)
+    return found
+
+
+#: The operators after which the next command runs only as the one before it came out.
+CONDITIONAL = frozenset({"&&", "||"})
+
+
+def _line_walked(line: str, written: str, cwd: str, depth: int, listings: bool) -> list[tuple[Path, list[str]]]:
+    """recursive_reads of one reading of a command line. A `cd` that runs only as the command before it came
+    out may not have run once its list is over: what follows is read from the folder before the list too."""
     steps = read_steps(line, written=written)
     found: list[tuple[Path, list[str]]] = []
     standing = Standing(cwd, line=line)
+    made = made_walks.made_by(line, cwd)
+    apart: list[tuple[int, str]] = []       # (the step to read on from, the folder the line may still stand in)
+    before, conditional, ended = standing.here, False, ""
     for index, (words, _, _, ended_by) in enumerate(steps):
-        found += _walked(words, steps, index, standing, depth, line, listings)
-        if ended_by == "(":
-            standing.open()
-        elif ended_by == ")":
-            standing.close()
+        here = standing.here
+        found += _walked(words, steps, index, standing, depth, line, listings, made)
+        conditional = conditional or (ended in CONDITIONAL and standing.here != here)
+        ended = ended_by
+        if ended_by not in CONDITIONAL | {"|", "|&"}:
+            if conditional and standing.here != before:
+                apart.append((index + 1, before))
+            if ended_by == "(":
+                standing.open()
+            elif ended_by == ")":
+                standing.close()
+            before, conditional = standing.here, False
+    for start, folder in apart:
+        standing = Standing(folder, line=line)
+        for index in range(start, len(steps)):
+            found += _walked(steps[index][0], steps, index, standing, depth, line, listings, made)
+            if steps[index][3] == "(":
+                standing.open()
+            elif steps[index][3] == ")":
+                standing.close()
     return found
 
 
 def _walked(words: list[str], steps: list, index: int, standing: Standing, depth: int,
-            line: str, listings: bool) -> list[tuple[Path, list[str]]]:
+            line: str, listings: bool, made: dict[str, list[str]]) -> list[tuple[Path, list[str]]]:
     """The folders one command of a command line (`line`) reads every file under (see recursive_reads),
     and those of the command lines it hands on (`eval`, `trap`, `env -S`, `watch`). What `find -exec`
     runs is read with the find."""
     rest, lines, _ = program_words(words)
     handed = [read for code in (lines if depth < NESTED else [])
               for read in recursive_reads(code, standing.here, depth + 1, listings=listings)]
-    return handed + _program_walked(rest, steps, index, standing, depth, line, listings)
+    return handed + _program_walked(rest, steps, index, standing, depth, line, listings, made)
 
 
 def _program_walked(rest: list[str], steps: list, index: int, standing: Standing, depth: int,
-                    line: str, listings: bool) -> list[tuple[Path, list[str]]]:
+                    line: str, listings: bool, made: dict[str, list[str]]) -> list[tuple[Path, list[str]]]:
     """The folders a command reads every file under, its words taken from its program on."""
     if not rest:
         return []
     tool, args = os.path.basename(rest[0]), rest[1:]
+    # A `cd` inside a `<( ... )` that a program takes as an option's value (`xargs -a <(cd a && ...)`) is
+    # the substitution's own: the line stays where it stood.
+    if tool in ("cd", "pushd") and {"<(", ">("} & set(steps[index][0][:len(steps[index][0]) - len(rest)]):
+        return []
     if standing.move(tool, args):
         return []
     cwd = standing.here
@@ -3798,10 +3837,10 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
         walks += [(name, pruned) for name in written or ["."]]
     for word, left_out in walks:
         for name in brace_expanded(word):
-            folder = real(name, cwd)
-            # `os.path.isdir` takes a word too long to be a name for no folder, where `Path.is_dir` raises.
-            if os.path.isdir(folder):
-                found.append((folder, left_out))
+            for folder in made_walks.places(real(name, cwd), made):
+                # `os.path.isdir` takes a word too long to be a name for no folder, where `Path.is_dir` raises.
+                if os.path.isdir(folder):
+                    found.append((folder, left_out))
     if walks and _follows_links(tool, args):
         # A link may reach a pruned folder under a path the prune does not spell: only names carry over.
         left_out = [entry for entry in walks[0][1] if not entry.startswith(PRUNED_PATH)]

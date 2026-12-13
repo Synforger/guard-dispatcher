@@ -1000,7 +1000,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   `diff <(cd A && find .) <(cd B && find .)` lists under `A` and `B`: a `cd` inside `<( … )` is followed
   where every `<( … )` of the line is `cd <folder> && find …` (piped at most into commands that pass
   the names on) and `diff`, `comm` or `cmp` only compares them (`compared_listings.py`). Anywhere a
-  listed name may be opened afterwards, the listing is read from the folder of the command as before. That, and a folder
+  listed name may be opened afterwards, the listing is read from the folder of the command as before. What runs
+  inside a word (`"$( … )"`, backticks) or a `<( … )` is also read as commands of its own. A `cd` after
+  `&&` or `||` may not have run once its list is over, so what follows is read from the folder before the
+  list too. A folder the line links, copies or moves and then walks is read as its source too
+  (`ln -s <folder> later; cd later && grep -r x .`, `made_walks.py`). That, and a folder
   `find -name` prunes, counts only where the pattern takes the name as the disk
   holds it: a case only areas.txt writes keeps nothing out.
   A walk that follows symlinks reads what the links below its folders lead to,
