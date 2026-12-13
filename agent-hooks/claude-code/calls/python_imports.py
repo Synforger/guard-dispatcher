@@ -16,20 +16,20 @@ import functools
 import glob
 import os
 import re
-import shlex
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
 from calls import texts
 from calls.languages import language_of
+from calls.shell_assignments import assignments
 from syntax_trees import parsed, walked_of
 
 #: How many imported files a call of the hook judges within five seconds, as measured on real command lines.
 FILES_JUDGED_IN_FIVE_SECONDS = 175
 #: The most local files one call's imports are followed to: a margin of a fifth under that measure.
 MAX_FILES = FILES_JUDGED_IN_FIVE_SECONDS * 4 // 5
-#: A variable of Python's as a word of the command line gives it (`PYTHONPATH=src python3`, `export …`, `env …`).
+#: A variable of Python's as an assignment of the command line sets it (`PYTHONPATH=src python3`, `export …`, `env …`).
 STARTUP_ASSIGNMENT = re.compile(r"(PYTHON(?:PATH|STARTUP|HOME|USERBASE|WARNINGS|BREAKPOINT))=(.*)", re.S)
 #: The modules Python imports by itself as it starts.
 STARTUP_MODULES = ("sitecustomize", "usercustomize")
@@ -100,16 +100,12 @@ def invocation(words: Sequence[str]) -> Invocation | None:
 
 
 def startup_variables(command: str) -> dict[str, list[str]]:
-    """The values the command line gives each variable of Python's startup, in any of its commands."""
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
+    """The values the command line sets each variable of Python's startup to, in any of its commands
+    (shell_assignments: a word the shell takes as an assignment, and no other)."""
     given: dict[str, list[str]] = {}
-    try:
-        for word in lexer:
-            if found := STARTUP_ASSIGNMENT.fullmatch(word):
-                given.setdefault(found[1], []).append(found[2])
-    except ValueError:
-        pass        # an unclosed quote: the shell runs no such line
+    for word in assignments(command):
+        if found := STARTUP_ASSIGNMENT.fullmatch(word):
+            given.setdefault(found[1], []).append(found[2])
     return given
 
 

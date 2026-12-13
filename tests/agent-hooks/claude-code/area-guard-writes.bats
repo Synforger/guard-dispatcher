@@ -529,11 +529,16 @@ client_modules() {
     local c
     for c in "PYTHONPATH=startup python3 -c 'print(1)'" "export PYTHONPATH=startup; python3 -c 'print(1)'" \
         "env PYTHONPATH=startup python3 -c 'print(1)'" "PYTHONSTARTUP=leaks.py python3 -i -c 'print(1)'" \
-        "PYTHONUSERBASE=base python3 -c 'print(1)'" "PYTHONWARNINGS=ignore::leaks.Odd python3 -c 'print(1)'"; do
+        "PYTHONUSERBASE=base python3 -c 'print(1)'" "PYTHONWARNINGS=ignore::leaks.Odd python3 -c 'print(1)'" \
+        "bash -c \"PYTHONPATH=startup python3 -c 'print(1)'\"" "declare -x PYTHONPATH=startup; python3 -c 'print(1)'" \
+        $'cat > s.sh <<\'EOF\'\nPYTHONPATH=startup python3 -c \'print(1)\'\nEOF\nbash s.sh'; do
         bash_in "${WORK}" "${c}"
         denied || { echo "passed: ${c}"; return 1; }
     done
-    for c in "PYTHONPATH=quiet python3 -c 'print(1)'" "PYTHONPATH=startup python3 -I -c 'print(1)'"; do
+    # a word that only stands as an argument, in quoted text or in what another command writes out sets nothing
+    for c in "PYTHONPATH=quiet python3 -c 'print(1)'" "PYTHONPATH=startup python3 -I -c 'print(1)'" \
+        "python3 reads.py PYTHONPATH=startup" "python3 reads.py \"PYTHONPATH=not_there python3 -c pass\"" \
+        "echo PYTHONPATH=startup; python3 -c 'print(1)'" "python3 reads.py a=b"; do
         bash_in "${WORK}" "${c}"
         passed || { echo "held: ${c}"; return 1; }
     done
