@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # agent-hooks/claude-code/area-guard: switching the guards off or around, and what the guard judges from.
-# The fixtures are in _internal/area-guard.bash, shared with area-guard.bats, area-guard-writes.bats.
+# The fixtures are in _internal/area-guard.bash, shared with area-guard.bats, area-guard-handoff.bats, area-guard-writes.bats.
 
 load ../../_internal/helpers
 load _internal/area-guard

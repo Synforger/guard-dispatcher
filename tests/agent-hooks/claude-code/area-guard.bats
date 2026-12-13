@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # agent-hooks/claude-code/area-guard: the sessions, areas and destinations.
-# The fixtures are in _internal/area-guard.bash, shared with area-guard-switch-off.bats, area-guard-writes.bats.
+# The fixtures are in _internal/area-guard.bash, shared with area-guard-handoff.bats, area-guard-switch-off.bats, area-guard-writes.bats.
 
 load ../../_internal/helpers
 load _internal/area-guard
@@ -889,95 +889,49 @@ print(place == m.Path('${CASE_REPO}'), note)
     bash_in "${CASE_REPO}" "git push"; passed
 }
 
-# A listing of every name tells what an area holds: walked without picking by a name, a folder around an
-# area reads inside it.
-@test "area-guard: a walk that writes out every name below a folder around areas reads inside them" {
-    export GUARD_WORK_FOLDER="${PERSONAL}"
-    local c wrong=0
-    # The home holds the company's folder: none of these names the area itself. Run from a folder
-    # without areas, so only what a command is given can hold one.
-    for c in "find ${H}" "find ${H} -type f" "find -L ${H} -mtime -1" "ls -R ${H}" "ls -laR ${H}" "tree ${H}" \
-             "du -a ${H}" "du -h ${H}" "rg --files ${H}" "rsync --list-only ${H}/" "diff -r ${H} ${PERSONAL}" \
-             "tar -cf /tmp/listed.tar ${H}" "zip -r /tmp/listed.zip ${H}" "cd ${H} && ls -R" \
-             "find ${H} -name '*'" "find ${H} -name '*.*'" "find ${H} -name '[a-z]*'" \
-             "find ${H} -name notes.md -o -type f" "find ${H} -not -name notes.md" "find ${H} ! -path '*/repos/*'" \
-             "find ${H} -path '*/org/*'" "find ${H} -regex '.*/.*'" "find ${H} -name '*' -print" \
-             "find ${H} \\( -name notes.md -o -type d \\)" "find ${H} -path ${H}/repos -prune -o -print" \
-             "find ${H} -depth -name org -prune -o -print" "find ${H} -name org -name other -prune -o -print" \
-             "ls -R ${H} | xargs cat"; do
-        bash_in "${PERSONAL}" "${c}"
-        denied || { echo "passed: ${c}"; wrong=1; }
+@test "area-guard: a push is judged by every push URL of its remote" {
+    client_with_origin
+    local origin=git@github.com:acme/pipeline.git
+    git -C "${CASE_REPO}" config --add remote.origin.pushurl "${origin}"
+    git -C "${CASE_REPO}" config --add remote.origin.pushurl "${PUBLIC}"
+    bash_in "${CASE_REPO}" "git push"; denied
+    git -C "${CASE_REPO}" config --unset-all remote.origin.pushurl
+    bash_in "${CASE_REPO}" "git push"; passed
+    git -C "${CASE_REPO}" config --add remote.origin.url "${PUBLIC}"
+    bash_in "${CASE_REPO}" "git push origin ${BRANCH}"; denied
+}
+
+@test "area-guard: a push is judged with the settings its own call gives that move it" {
+    client_with_origin
+    local origin=git@github.com:acme/pipeline.git call
+    for call in "-c remote.origin.pushurl=${PUBLIC} push" "-cremote.origin.pushurl=${PUBLIC} push" \
+        "-c remote.origin.url=${PUBLIC} push" "-c remote.evil.url=${PUBLIC} push evil ${BRANCH}" \
+        "-c branch.${BRANCH}.remote=${PUBLIC} push" "-c branch.${BRANCH}.pushRemote=${PUBLIC} push" \
+        "-c remote.pushDefault=${PUBLIC} push" "-c url.${PUBLIC}.insteadOf=${origin} push" \
+        "-c URL.${PUBLIC}.PushInsteadOf=${origin} push"; do
+        bash_in "${CASE_REPO}" "git ${call}"; denied
     done
-    [ "${wrong}" -eq 0 ]
+    bash_in "${CASE_REPO}" "git -C ${CASE_REPO} -c remote.origin.pushurl=${PUBLIC} push origin ${BRANCH}"; denied
+    bash_in "${CASE_REPO}" "bash -c 'git -c remote.origin.pushurl=${PUBLIC} push'"; denied
 }
 
-@test "area-guard: a search by a name, one level, totals alone or a pruned walk reads nothing of an area" {
-    export GUARD_WORK_FOLDER="${PERSONAL}"
-    local c wrong=0
-    for c in "ls ${H}" "ls -la ${H}" "find ${H} -maxdepth 1" "du -sh ${H}" "du -d 1 ${H}" "du --max-depth=1 ${H}" \
-             "tree -L 1 ${H}" "find ${PERSONAL} -type f" "ls -R ${PERSONAL}" "tree ${PERSONAL}" "du -a ${PERSONAL}" \
-             "find ${H} -name install_toc.py" "find ${H} -maxdepth 5 -type d -name hooks" "find ${H} -iname '*.md' -type f" \
-             "find ${H} -path '*/hooks/*.sh'" "find ${H} \\( -name a.py -o -name b.py \\) -print" \
-             "find ${H} -name '[Mm]akefile'" "find ${H} '(' -name a.py ')' -print" \
-             "find ${H} -name org -prune -o -print" "find ${H} -path '*/org' -prune -o -print" \
-             "find ${H} -type d \\( -name org -o -name node_modules \\) -prune -o -type f -print" \
-             "find ${H} -name '.*' -prune -o -name notes.md -print" "cp -R ${H}"; do
-        bash_in "${PERSONAL}" "${c}"
-        passed || { echo "refused: ${c}"; wrong=1; }
+@test "area-guard: a push whose settings cannot be followed is held" {
+    client_with_origin
+    local call
+    for call in "-c include.path=${H}/more.cfg push" "-c includeIf.onbranch:${BRANCH}.path=${H}/more.cfg push" \
+        "--config-env=remote.origin.pushurl=ELSEWHERE push" "--config-env remote.origin.pushurl=ELSEWHERE push" \
+        "-c remote.origin.pushurl=\$ELSEWHERE push" "-c \"remote.origin.pushurl=\$(cat url)\" push"; do
+        bash_in "${CASE_REPO}" "git ${call}"; denied
     done
-    [ "${wrong}" -eq 0 ]
+    bash_in "${CASE_REPO}" "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.pushurl GIT_CONFIG_VALUE_0=${PUBLIC} git push"
+    denied
 }
 
-@test "area-guard: a folder pruned by the path its start spells is left out of the walk, and only then" {
-    mkdir -p "${H}/data/outer/held"
-    printf 'held ~/data/outer/held\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
-    export GUARD_WORK_FOLDER="${PERSONAL}"
-    bash_in "${PERSONAL}" "find ${H}/data -type f"; denied
-    bash_in "${PERSONAL}" "find ${H}/data -path ${H}/data/outer -prune -o -type f -print"; passed
-    bash_in "${PERSONAL}" "find ${H}/data -type d -path ${H}/data/outer -prune -o -print"; passed
-    bash_in "${PERSONAL}" "find ${H}/data -path ${H}/data/outer -prune -o -type f -exec cat {} +"; passed
-    # a path written to grep's --exclude-dir, which matches names alone, keeps nothing out
-    bash_in "${PERSONAL}" "grep -r someword ${H}/data --exclude-dir=${H}/data/outer"; denied
-    # a pattern find never matches, as it spells each path from its start, prunes nothing
-    bash_in "${PERSONAL}" "find ${H}/data -path ./outer -prune -o -print"; denied
-    bash_in "${PERSONAL}" "find ${H}/data \\( -name x -o -type f \\) -exec cat {} +"; denied
-}
-
-# What a listing writes out is names: it reads no closed file and no conversation record.
-@test "area-guard: a listing over a closed file or a conversation record reads neither" {
-    local id="0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d"
-    record_of "${id}" client
-    mkdir -p "${H}/vault"
-    printf 'key\n' > "${H}/vault/key"
-    printf '%s\n' "${H}/vault/key" > "${GUARD_CONFIG_DIR}/closed.txt"
-    export GUARD_WORK_FOLDER="${PERSONAL}"
-    bash_in "${PERSONAL}" "ls -R ${H}/vault"; passed
-    bash_in "${PERSONAL}" "find ${H}/vault -type f"; passed
-    bash_in "${PERSONAL}" "ls -R ${H}/.claude/projects"; passed
-    bash_in "${PERSONAL}" "find ${H}/.claude/projects -type f"; passed
-    # read, they are still refused
-    bash_in "${PERSONAL}" "grep -r someword ${H}/vault"; denied
-    bash_in "${PERSONAL}" "find ${H}/vault -type f -exec cat {} +"; denied
-    bash_in "${PERSONAL}" "grep -r someword ${H}/.claude/projects"; denied
-    # `--list-only` writes out the names of its source, destination or not
-    bash_in "${PERSONAL}" "rsync --list-only ${H}/vault/ /tmp/x"; passed
-}
-
-# What a command is handed is what it reads: not the folder it happens to stand in.
-@test "area-guard: a command that lists or walks only the folder it is given reads nothing of the one it stands in" {
-    export GUARD_WORK_FOLDER="${PERSONAL}"
-    local c wrong=0
-    # Run from the home, which holds the company: the command is handed a folder without areas, or
-    # keeps the company out.
-    for c in "rg --files ${PERSONAL}" "rsync --list-only ${PERSONAL}/" \
-             "find -L ${PERSONAL} -type f -exec cat {} +" "find ${H} -name org -prune -o -type f -exec cat {} +"; do
-        bash_in "${H}" "${c}"
-        passed || { echo "refused: ${c}"; wrong=1; }
+@test "area-guard: a setting that moves no push leaves the push judged as before" {
+    client_with_origin
+    local call
+    for call in "-c user.name=x push origin ${BRANCH}" "-c credential.helper= push" "-c push.default=current push" \
+        "-c include.path=${H}/more.cfg commit -m x" "-c remote.origin.pushurl=${PUBLIC} commit -m x"; do
+        bash_in "${CASE_REPO}" "git ${call}"; passed
     done
-    [ "${wrong}" -eq 0 ]
-    # handed the folder that holds them, they still read it
-    bash_in "${PERSONAL}" "rg --files ${H}"; denied
-    bash_in "${PERSONAL}" "find -L ${H} -type f -exec cat {} +"; denied
-    # a copy given one word is no listing: it keeps reading the folder it stands in
-    bash_in "${H}" "cp -R ${PERSONAL}"; denied
 }

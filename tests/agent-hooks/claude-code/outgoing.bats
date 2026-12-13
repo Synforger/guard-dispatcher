@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # agent-hooks/claude-code/outgoing: the services a tool sends to, and the web.
-# The fixtures are in _internal/outgoing.bash, shared with outgoing-commands.bats, outgoing-order.bats.
+# The fixtures are in _internal/outgoing.bash, shared with outgoing-commands.bats, outgoing-files.bats, outgoing-order.bats.
 
 load ../../_internal/helpers
 load ../../_internal/transcript

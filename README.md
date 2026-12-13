@@ -2561,8 +2561,8 @@ contract:
   send through `gh` outside them; with or without areas, it does not run a
   command that switches the guards off or around. Pinned in
   `tests/agent-hooks/claude-code/area-guard.bats`, `area-guard-writes.bats`,
-  `area-guard-switch-off.bats` and `approval.bats`; installing and registering
-  it in `tests/scripts/install.bats`.
+  `area-guard-handoff.bats`, `area-guard-switch-off.bats` and `approval.bats`;
+  installing and registering it in `tests/scripts/install.bats`.
 - After the fact, `anon-audit-deep` sweeps 11 sources — tracked files,
   every history blob, commit messages, branch names, tag names +
   annotations, author/committer fields, GitHub PR + Issue title/body +
