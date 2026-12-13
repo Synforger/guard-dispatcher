@@ -148,11 +148,17 @@ every_remote = true               # (rclone) subcommands that read every remote 
 operand = "all_but_last"          # the operands that are folders to read
 recursive_when = "option"         # "option": with a recursive option; "always"; "copy": a recursive copy;
                                   # "names": it writes out names alone (`depth_options`, `total_options`)
+                                  # "send": it sends every file under what follows one of `subcommands` (with
+                                  # `recursive_options`, but for `every_subcommands`);
+                                  # "search": a pattern, then folders (`all_patterns` picks no name; `run_options`
+                                  # run a command on what is found)
 options_with_value = ["-e"]       # its options that take the next word (no folder)
 recursive_options = ["r"]         # "copy": its options that go down into folders, where `r`, `R`, `a` are not they
 follow_options = ["L"]            # its options with which it reads what the symlinks below the folders lead to
 follows = true                    # it does so whatever its options (`diff`, `zip`, `scp`),
 keep_options = ["y"]              # but with one of these
+keeps_links = true                # a link handed to it by its own path is put as a link ("recursive": only in a
+                                  # recursive copy), unless it follows links
 every_copy = true                 # "copy": it goes down into folders whatever its options (`rsync`, `ditto`)
 reads_piped_names = true          # it reads the files whose names are piped to it (`xargs`, `cpio`)
 descends = true                   # (a call of a language) goes down into everything under a folder
@@ -160,6 +166,9 @@ lists = true                      # (a call of a language) lists the names in on
 glob = true                       # (a call of a language) matches a pattern
 argument = 0                      # (a call of a language) where it takes the folder (the place among the arguments),
 keyword = "top"                   # its keyword,
+follow_keyword = "followlinks"    # (a call of a language) the argument that makes it read through symlinks,
+keep_keyword = "symlinks"         # or the one that keeps it from doing so (which it does otherwise),
+link_argument = 3                 # and that argument's place, when it may be handed by place
 default = "."                     # and what it walks when it is handed none
 
 # --- Sending and signing in ------------------------------------------------------------------------------
