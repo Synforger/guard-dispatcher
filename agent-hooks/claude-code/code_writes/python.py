@@ -465,7 +465,9 @@ class _Reader:
         self._tree = tree
         self._modules: dict[str, str] = {}       # a name bound by an import -> the dotted name it stands for
         self._values: dict[str, list[ast.AST]] = {}
-        self._kept: dict[int, ast.FunctionDef | ast.AsyncFunctionDef] = {}   # a node -> the function reading it
+        self._assigned: dict[str, list[tuple[ast.AST, ast.AST]]] = {}        # name -> (the target, the value) given
+        # what _values_at works out, each only for a name it is asked about
+        self._bodies: list[tuple[tuple[int, int], tuple[int, int], ast.FunctionDef | ast.AsyncFunctionDef]] | None = None
         self._own_names: dict[int, set[str]] = {}                           # a function -> names it alone holds
         self._own_values: dict[tuple[int, str], list[ast.AST]] = {}          # (function, name) -> values given there
         self._functions: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
@@ -724,7 +726,6 @@ class _Reader:
         self._rebound = _rebound_names(self._nodes)
         self._counts = _binding_counts(self._nodes)
         self._aliases = _aliases(self._nodes, self._counts)
-        self._read_scopes()
         for node in self._nodes:
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -784,8 +785,7 @@ class _Reader:
             self._bind(target.value, value)
         elif (key := self._key(target)) is not None:
             self._values.setdefault(key, []).append(value)
-            if (function := self._kept.get(id(target))) is not None:
-                self._own_values.setdefault((id(function), key), []).append(value)
+            self._assigned.setdefault(key, []).append((target, value))
 
     def _bind_parameters(self, function: ast.FunctionDef | ast.AsyncFunctionDef, call: ast.Call) -> None:
         parameters = [*function.args.posonlyargs, *function.args.args]
@@ -801,22 +801,32 @@ class _Reader:
             for arg in [*call.args[len(parameters):], *(k.value for k in call.keywords if k.arg not in names)]:
                 self._values.setdefault(parameter.arg, []).append(arg)
 
-    def _read_scopes(self) -> None:
-        """Which names each function alone holds, and the nodes of its body (see _values_at)."""
-        for function in self._nodes:
-            if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                self._own_names[id(function)] = _held_alone(function)
-                for node in _body_nodes(function):
-                    self._kept[id(node)] = function
+    def _function_at(self, node: ast.AST) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
+        """The innermost function in whose body `node` stands, told by where it is written; None outside one."""
+        line = getattr(node, "lineno", None)
+        if line is None:
+            return None
+        if self._bodies is None:
+            self._bodies = sorted((((each.body[0].lineno, each.body[0].col_offset), (each.end_lineno, each.end_col_offset),
+                                    each) for each in self._nodes
+                                   if isinstance(each, (ast.FunctionDef, ast.AsyncFunctionDef))), key=lambda b: b[0])
+        at = (line, node.col_offset)
+        return next((function for first, last, function in reversed(self._bodies) if first <= at < last), None)
 
     def _values_at(self, node: ast.AST, key: str) -> list[ast.AST] | None:
         """The values the name `key`, read at `node`, may hold: in a function that alone holds it, those given
         there, as Python finds the name; elsewhere every value the code gives a name of that spelling."""
-        function = self._kept.get(id(node))
-        if function is not None and key in self._own_names[id(function)] \
-                and (own := self._own_values.get((id(function), key))):
-            return own
-        return self._values.get(key)
+        values = self._values.get(key)
+        if values is None or len(values) < 2 or (function := self._function_at(node)) is None:
+            return values
+        if (names := self._own_names.get(id(function))) is None:
+            names = self._own_names[id(function)] = _held_alone(function)
+        if key not in names:
+            return values
+        if (own := self._own_values.get((id(function), key))) is None:
+            own = self._own_values[id(function), key] = [
+                value for target, value in self._assigned.get(key, ()) if self._function_at(target) is function]
+        return own or values
 
     def _key(self, node: ast.AST) -> str | None:
         """`name` or `name.attr...` for a name and the attributes read off it, else None."""

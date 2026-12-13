@@ -2753,32 +2753,53 @@ def in_guard_clone(path: Path) -> bool:
     return any(clone == path or clone in path.parents for clone in deployed_clones(str(Path.home())))
 
 
-@functools.lru_cache(maxsize=None)
 def deployed_file(path: Path) -> bool:
     """Whether a file is the guard's own as its deployment placed it: it lies in a deployed clone and holds
     what the clone's `refs/remotes/origin/develop` holds at the same path, as git reads both. So does a file the
     clone's HEAD holds while HEAD is in the history of origin/develop: a merge fetched (the startup check
     fetches) and not yet deployed (guard-update.sh) leaves the clone behind, and what it runs is still what
     origin/develop once held. A file changed by hand there, or one origin never held, is not."""
-    import subprocess
-
-    def git(*words: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", "-C", str(clone), *words], capture_output=True, text=True)
-
     path = real(path)
     for clone in deployed_clones(str(Path.home())):
         if clone not in path.parents:
             continue
         relative = path.relative_to(clone).as_posix()
-        held = git("hash-object", "--", relative)
-        if held.returncode != 0:
-            return False
-        placed_in = [f"refs/remotes/origin/develop:{relative}"]
-        if git("merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/develop").returncode == 0:
-            placed_in.append(f"HEAD:{relative}")
-        return any((placed := git("rev-parse", "--verify", "-q", name)).returncode == 0
-                   and placed.stdout.strip() == held.stdout.strip() for name in placed_in)
+        return relative in held_as_origin(clone) or relative in held_as_head(clone)
     return False
+
+
+@functools.lru_cache(maxsize=None)
+def held_as_origin(clone: Path) -> frozenset[str]:
+    """The files of a clone that hold what its `refs/remotes/origin/develop` holds. The clone is asked for all
+    of them at once: a command may run many."""
+    return held_as(clone, "refs/remotes/origin/develop")
+
+
+@functools.lru_cache(maxsize=None)
+def held_as_head(clone: Path) -> frozenset[str]:
+    """The files of a clone that hold what its HEAD holds, while HEAD is in the history of origin/develop."""
+    if clone_git_says(clone, "merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/develop") is None:
+        return frozenset()
+    return held_as(clone, "HEAD")
+
+
+def held_as(clone: Path, commit: str) -> frozenset[str]:
+    """The files of a clone's working tree that hold what `commit` holds at the same path."""
+    listed = clone_git_says(clone, "ls-tree", "-r", "-z", commit) or ""
+    placed = {name: entry.split()[2] for entry, _, name in (row.partition("\t") for row in listed.split("\0"))
+              if entry.split()[1:2] == ["blob"]}
+    # one path a line is what git takes: a name with a line break in it is left unheld
+    there = [name for name in placed if "\n" not in name and os.path.isfile(clone / name)]
+    held = clone_git_says(clone, "hash-object", "--stdin-paths", stdin="".join(f"{name}\n" for name in there))
+    return frozenset(name for name, blob in zip(there, (held or "").split()) if placed[name] == blob)
+
+
+def clone_git_says(clone: Path, *words: str, stdin: str | None = None) -> str | None:
+    """What a git in a clone prints, or None when it does not end well."""
+    import subprocess
+
+    done = subprocess.run(["git", "-C", str(clone), *words], capture_output=True, text=True, input=stdin)
+    return done.stdout if done.returncode == 0 else None
 
 
 def deployed_program(source: calls.Source) -> bool:
