@@ -14,14 +14,10 @@ HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 AFTER="${GUARD_ROOT}/agent-hooks/claude-code/handed.py"
 
 # The time a look is given when it has to hold the first batch of files (SCAN_BATCH_FILES, 100 files, in
-# area_after.py) and then run out of time. Measured at load 21 on 8 cores: a batch of 100 files took 1.0 s and the
-# hook's start and walk 0.8 s, 1.8 s together, longer than the 1 s these tests gave it, so the file a test wanted
-# held first was cut off with the rest (on a quiet machine the two take 0.65 s and 0.3 s). The limit is that 1.8 s
-# times 2.2, rounded to the 4 s that is the hook's own default.
+# area_after.py) and then run out of time (`cut_off_after`). Measured at load 21 on 8 cores: a batch of 100 files took
+# 1.0 s and the hook's start and walk 0.8 s, 1.8 s together. The limit is that 1.8 s times 2.2, rounded to the 4 s
+# that is the hook's own default.
 LOOK_LIMIT_S=4
-# The files a look has to be cut off before reaching: they take 4.5 ms each on a quiet machine, so these take
-# 6.8 s there, more than LOOK_LIMIT_S (and 15 s at load 21).
-UNREACHED_FILES=1500
 
 setup() {
     setup_words
@@ -134,6 +130,28 @@ after() {
         '{session_id: $s, tool_name: "Bash", tool_input: {command: "x"}, tool_response: {},
           tool_use_id: $id, cwd: "/", hook_event_name: "PostToolUse", duration_ms: $d}')"
     run python3 "${AFTER}" <<< "${event}"
+}
+# cut_off_after [call id] [duration ms] — `after`, where only the first scan of the look finishes and each later
+# one outlasts any limit, so that the look is cut off on a machine of any speed. A stand-in `bash` on PATH does it
+# and hands the first scan and every other call to the real one; `${H}/slow/stalled` says a scan was held up.
+cut_off_after() {
+    mkdir -p "${H}/slow"
+    cat > "${H}/slow/bash" <<'SH'
+#!/bin/sh
+case "$1" in
+    */anon-scan.sh)
+        if [ -e "${0%/*}/scanned" ]; then
+            : > "${0%/*}/stalled"
+            exec sleep 600
+        fi
+        : > "${0%/*}/scanned"
+        ;;
+esac
+exec "${REAL_BASH}" "$@"
+SH
+    chmod +x "${H}/slow/bash"
+    rm -f "${H}/slow/scanned" "${H}/slow/stalled"
+    REAL_BASH="$(command -v bash)" PATH="${H}/slow:${PATH}" after "$@"
 }
 # tool_after <tool> <file> [event] — the check after a file tool's call that wrote the file (PostToolUse
 # unless the event is given), as Claude Code hands it: a notebook tool names its file `notebook_path`.
@@ -523,11 +541,10 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
     ran "${command}"
     local start end
     start="$(now_ms)"
-    GUARD_AREA_CHECK_LIMIT_S="${LOOK_LIMIT_S}" after toolu_1 3000
+    GUARD_AREA_CHECK_LIMIT_S="${LOOK_LIMIT_S}" cut_off_after toolu_1 3000
     end="$(now_ms)"
     noted
-    # without a limit the same look takes some nine seconds on a quiet machine; the limit and the hook's start
-    # and last batch come to under twice the limit
+    # the second scan never ends by itself: the limit ends it, and it and the hook's start come to under twice that
     [ "$((end - start))" -lt "$((LOOK_LIMIT_S * 2000))" ]
     [[ "${output}" =~ of\ the\ 2000\ files\ that\ changed\ there\ ([0-9]+)\ were\ held ]]
     [ "${BASH_REMATCH[1]}" -gt 0 ] && [ "${BASH_REMATCH[1]}" -lt 2000 ]
@@ -573,10 +590,10 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
 }
 
 @test "after-call: the file a command names is held to the list first, though the code wrote hundreds of clean files beside it" {
-    many_beside "${H}/org/team/gen/settings.txt" "${UNREACHED_FILES}"
+    many_beside "${H}/org/team/gen/settings.txt" 600
     before "${command}"
     ran "${command}"
-    GUARD_AREA_CHECK_LIMIT_S="${LOOK_LIMIT_S}" after
+    GUARD_AREA_CHECK_LIMIT_S="${LOOK_LIMIT_S}" cut_off_after
     # a word was found, so the call is held to it, cut off or not
     reported
     [[ "${output}" != *"additionalContext"* ]]
@@ -590,7 +607,7 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
     for id in toolu_1 toolu_2; do
         before "${command}" "${id}"
         ran "${command}"
-        GUARD_AREA_CHECK_LIMIT_S=1 after "${id}"
+        GUARD_AREA_CHECK_LIMIT_S=1 cut_off_after "${id}"
         noted
         [[ "${output}" =~ of\ the\ ([0-9]+)\ files\ that\ changed\ there\ ([0-9]+)\ were\ held ]]
         [ "${BASH_REMATCH[2]}" -lt "${BASH_REMATCH[1]}" ]
@@ -603,7 +620,7 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
     before "${command}" toolu_1
     # the oldest file of the call, which the newest-first scan reaches last
     ran "printf 'x %s\n' '${SENTINEL}' > ${H}/org/team/gen/left-behind.txt; ${command}"
-    GUARD_AREA_CHECK_LIMIT_S=1 after toolu_1
+    GUARD_AREA_CHECK_LIMIT_S=1 cut_off_after toolu_1
     noted
     [[ "${output}" == *"the rest were not looked at"* ]]
     [[ "${output}" != *"left-behind.txt"* ]]
@@ -623,10 +640,10 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
 }
 
 @test "after-call: the files an earlier look left are held quietly, and time running out before them is not told" {
-    many_files "${H}/org/team/gen" "${UNREACHED_FILES}"
+    many_files "${H}/org/team/gen" 600
     before "${command}" toolu_1
     ran "${command}"
-    GUARD_AREA_CHECK_LIMIT_S=1 after toolu_1
+    GUARD_AREA_CHECK_LIMIT_S=1 cut_off_after toolu_1
     noted
     [[ "${output}" == *"the rest were not looked at"* ]]
     # a later call writes one clean file, held first in a batch with those left; the time left does not reach
@@ -635,8 +652,9 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
     command="python3 gen.py ${H}/org/team/gen 1"
     before "${command}" toolu_2
     ran "${command}"
-    GUARD_AREA_CHECK_LIMIT_S="${LOOK_LIMIT_S}" after toolu_2 300
+    GUARD_AREA_CHECK_LIMIT_S="${LOOK_LIMIT_S}" cut_off_after toolu_2 300
     passed
+    [ -e "${H}/slow/stalled" ]
 }
 
 @test "after-call: a file a scan did not reach that changes later is still looked at by a call that walks elsewhere" {
@@ -644,7 +662,7 @@ now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
     before "${command}" toolu_1
     # the oldest file of the call, which the newest-first scan reaches last
     ran "printf 'x %s\n' '${SENTINEL}' > ${H}/org/team/gen/left-behind.txt; ${command}"
-    GUARD_AREA_CHECK_LIMIT_S=1 after toolu_1
+    GUARD_AREA_CHECK_LIMIT_S=1 cut_off_after toolu_1
     noted
     [[ "${output}" != *"left-behind.txt"* ]]
     # another hand moves its change time, and the next call writes into another folder of the area
@@ -872,7 +890,8 @@ PY
         media_files "${H}/org/team/${form}" 48 0 "${form}"
         before "${command}" "toolu_${n}"
         ran "${command}"
-        GUARD_AREA_CHECK_LIMIT_S=1 after "toolu_${n}"
+        # a clip held to the list would be a second scan, and the look would be cut off
+        GUARD_AREA_CHECK_LIMIT_S=1 cut_off_after "toolu_${n}"
         reported || { echo "not reported: ${form}: ${output}"; return 1; }
         [[ "${output}" == *"${H}/org/team/${form}/notes.txt"* ]]
         [[ "${output}" != *"clip."* ]]
@@ -886,7 +905,7 @@ PY
     command="${command} && printf 'notes: nothing to hide\n' > ${H}/org/team/media/notes.txt"
     before "${command}"
     ran "${command}"
-    GUARD_AREA_CHECK_LIMIT_S=1 after
+    GUARD_AREA_CHECK_LIMIT_S=1 cut_off_after
     passed
 }
 
@@ -929,13 +948,14 @@ PY
     local n=0 form
     for form in tar raw hdf5 npy_str; do
         n=$((n + 1))
-        media_files "${H}/org/team/${form}" 48 0 "${form}" 0
+        media_files "${H}/org/team/${form}" 9 0 "${form}" 0
         before "${command}" "toolu_${n}"
         ran "${command}"
-        GUARD_AREA_CHECK_LIMIT_S=1 after "toolu_${n}"
+        GUARD_AREA_CHECK_LIMIT_S=1 cut_off_after "toolu_${n}"
         reported || { echo "not reported: ${form}: ${output}"; return 1; }
         [[ "${output}" == *"${H}/org/team/${form}/notes.txt"* ]]
-        # the file written last, which a scan takes first, was not reached in the time: it is told as not looked at
+        # the file written last, which a scan takes first, is held after the text in a scan of its own, which does
+        # not finish here: it is told as not looked at
         [[ "${output}" == *"cut off"* ]]
         [[ "${output}" =~ of\ the\ 2\ files\ that\ changed\ there\ 1\ were\ held ]]
     done
