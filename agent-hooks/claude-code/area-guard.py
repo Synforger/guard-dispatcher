@@ -4626,7 +4626,10 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         if name == "unset":
             for word in args:
                 moved = config_home.after_removing(moved, word)
-        if name in MOVING and in_substitution_of(whole):
+        # Only the words before the command say it stands in a substitution: a `<( ... )` after `cd` is a spare
+        # word of it, and bash 3.2 moves all the same.
+        at = next((i for i, word in enumerate(whole) if os.path.basename(word) == name), 0)
+        if name in MOVING and in_substitution_of(whole[:at]):
             return
         if name in ("cd", "pushd"):
             target = next((a for a in args if not a.startswith("-") or a == "-"), None)

@@ -87,3 +87,18 @@ from() {
         "${listed} true; git commit -m x" "${listed} true; echo y > leak.txt" \
         "${listed} true; cp ${CASE}/received/memo.md leak.md"
 }
+
+# The session has read inside the client and stands in its repository: macOS's /bin/bash takes a `<( ... )`
+# after the folder for a spare word of `cd` and moves, to the public repository, and pushes from there. A later
+# bash refuses the `cd`; the guard reads it as made under either.
+@test "walks inside: a <( ) after the folder of a cd does not keep the line from moving" {
+    read_case
+    origin "${CASE_REPO}" acme/pipeline
+    seed_visibility acme/pipeline private
+    if /bin/bash -c '[ "${BASH_VERSINFO[0]}" -lt 4 ]'; then
+        [ "$(/bin/bash -c "cd '${PERSONAL}' <(true); pwd -P")" = "$(cd "${PERSONAL}" && pwd -P)" ]
+    fi
+    from "${CASE_REPO}" denied "/bin/bash -c \"cd ${PERSONAL} <(true); git push\"" \
+        "/bin/bash -c \"cd ${PERSONAL} >(cat); git push\"" "/bin/bash -c \"pushd ${PERSONAL} <(true); git push\"" \
+        "cd ${PERSONAL} <(true) && git push" "cd ${PERSONAL} <(true); git push"
+}
