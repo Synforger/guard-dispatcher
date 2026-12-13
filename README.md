@@ -985,7 +985,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   folder is the one the command stands in when it reaches it, as for a write
   or a send: `cd`, `pushd` / `popd` move it and a `( … )` subshell gives the
   place back (`cd /b && grep -r x .` walks `/b`). A folder that
-  `grep --exclude-dir` keeps out of the walk is not read. That, and a folder
+  `grep --exclude-dir` keeps out of the walk is not read.
+  `diff <(cd A && find .) <(cd B && find .)` lists under `A` and `B`: a `cd` inside `<( … )` is followed
+  where every `<( … )` of the line is `cd <folder> && find …` (piped at most into commands that pass
+  the names on) and `diff`, `comm` or `cmp` only compares them (`compared_listings.py`). Anywhere a
+  listed name may be opened afterwards, the listing is read from the folder of the command as before. That, and a folder
   `find -name` prunes, counts only where the pattern takes the name as the disk
   holds it: a case only areas.txt writes keeps nothing out.
   A walk that follows symlinks reads what the links below its folders lead to,

@@ -135,6 +135,7 @@ import closed_files  # noqa: E402
 import clone_git  # noqa: E402
 import code_walks  # noqa: E402
 import code_writes  # noqa: E402
+import compared_listings  # noqa: E402
 import credentials  # noqa: E402
 import destination_words  # noqa: E402
 import commit_options  # noqa: E402
@@ -3177,6 +3178,15 @@ def _gives(word: str, option: str) -> bool:
     return word.startswith("-") and not word.startswith("--") and option[1] in word[1:]
 
 
+def passes_names(words: list[str]) -> bool:
+    """Whether a command a listing is piped into (its `words`) only passes the names on: a program of
+    NAME_SINKS, called so as to open none of them and write none to a file."""
+    if not words or (sink := words[0]) not in NAME_SINKS \
+            or any(_gives(w, option) for w in words[1:] for option in NAME_SINKS[sink]):
+        return False
+    return not (sink == "uniq" and any(not w.startswith("-") for w in words[1:]))
+
+
 def names_only_shown(command: str) -> bool:
     """Whether what a command line's walks write out can only be seen: nothing on the line puts output
     into a file or takes it into the line (a redirection, a substitution, a heredoc), groups or loops
@@ -3202,11 +3212,8 @@ def names_only_shown(command: str) -> bool:
                     or SHELL_CODE.fullmatch(name) \
                     or any(word.startswith(option) for word in words[1:] for option in NAMES_TO_FILE.get(name, ())):
                 return False
-            if piped:
-                sink = words[0]
-                if sink not in NAME_SINKS or any(_gives(w, option) for w in words[1:] for option in NAME_SINKS[sink]) \
-                        or (sink == "uniq" and any(not w.startswith("-") for w in words[1:])):
-                    return False
+            if piped and not passes_names(words):
+                return False
         piped = ended_by in ("|", "|&")
     return True
 
@@ -3634,6 +3641,7 @@ def recursive_reads(command: str, cwd: str, depth: int = 0, *,
     in when it reaches it (= `cd /b && grep -r x .` reads /b; see Standing)."""
     written = spell_home(command)
     line, _ = split_heredocs(written)
+    line = compared_listings.followed(line, nowhere=NOWHERE, passes_names=passes_names)
     steps = read_steps(line, written=written)
     found: list[tuple[Path, list[str]]] = []
     standing = Standing(cwd, line=line)
