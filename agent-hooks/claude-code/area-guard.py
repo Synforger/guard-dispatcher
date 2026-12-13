@@ -2668,9 +2668,9 @@ def read_or_run_paths(command: str, cwd: str, depth: int = 0) -> tuple[str, ...]
     return tuple(found)
 
 
-def write_targets(command: str, cwd: str) -> list[Path]:
-    """Paths a Bash command names as a place it writes (see named)."""
-    return named(command, cwd)[0]
+def write_targets(command: str, cwd: str, *, fresh_temporary: bool = False) -> list[Path]:
+    """Paths a Bash command names as a place it writes (see named_with_folders; `fresh_temporary` is handed to it)."""
+    return list(named_with_folders(command, cwd, fresh_temporary=fresh_temporary)[0])
 
 
 # What the guard judges from: the whole of its settings folder, and a session's transcript (an order
@@ -2784,32 +2784,53 @@ def in_guard_clone(path: Path) -> bool:
     return any(clone == path or clone in path.parents for clone in deployed_clones(str(Path.home())))
 
 
-@functools.lru_cache(maxsize=None)
 def deployed_file(path: Path) -> bool:
     """Whether a file is the guard's own as its deployment placed it: it lies in a deployed clone and holds
     what the clone's `refs/remotes/origin/develop` holds at the same path, as git reads both. So does a file the
     clone's HEAD holds while HEAD is in the history of origin/develop: a merge fetched (the startup check
     fetches) and not yet deployed (guard-update.sh) leaves the clone behind, and what it runs is still what
     origin/develop once held. A file changed by hand there, or one origin never held, is not."""
-    import subprocess
-
-    def git(*words: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", "-C", str(clone), *words], capture_output=True, text=True)
-
     path = real(path)
     for clone in deployed_clones(str(Path.home())):
         if clone not in path.parents:
             continue
         relative = path.relative_to(clone).as_posix()
-        held = git("hash-object", "--", relative)
-        if held.returncode != 0:
-            return False
-        placed_in = [f"refs/remotes/origin/develop:{relative}"]
-        if git("merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/develop").returncode == 0:
-            placed_in.append(f"HEAD:{relative}")
-        return any((placed := git("rev-parse", "--verify", "-q", name)).returncode == 0
-                   and placed.stdout.strip() == held.stdout.strip() for name in placed_in)
+        return relative in held_as_origin(clone) or relative in held_as_head(clone)
     return False
+
+
+@functools.lru_cache(maxsize=None)
+def held_as_origin(clone: Path) -> frozenset[str]:
+    """The files of a clone that hold what its `refs/remotes/origin/develop` holds. The clone is asked for all
+    of them at once: a command may run many."""
+    return held_as(clone, "refs/remotes/origin/develop")
+
+
+@functools.lru_cache(maxsize=None)
+def held_as_head(clone: Path) -> frozenset[str]:
+    """The files of a clone that hold what its HEAD holds, while HEAD is in the history of origin/develop."""
+    if clone_git_says(clone, "merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/develop") is None:
+        return frozenset()
+    return held_as(clone, "HEAD")
+
+
+def held_as(clone: Path, commit: str) -> frozenset[str]:
+    """The files of a clone's working tree that hold what `commit` holds at the same path."""
+    listed = clone_git_says(clone, "ls-tree", "-r", "-z", commit) or ""
+    placed = {name: entry.split()[2] for entry, _, name in (row.partition("\t") for row in listed.split("\0"))
+              if entry.split()[1:2] == ["blob"]}
+    # one path a line is what git takes: a name with a line break in it is left unheld
+    there = [name for name in placed if "\n" not in name and os.path.isfile(clone / name)]
+    held = clone_git_says(clone, "hash-object", "--stdin-paths", stdin="".join(f"{name}\n" for name in there))
+    return frozenset(name for name, blob in zip(there, (held or "").split()) if placed[name] == blob)
+
+
+def clone_git_says(clone: Path, *words: str, stdin: str | None = None) -> str | None:
+    """What a git in a clone prints, or None when it does not end well."""
+    import subprocess
+
+    done = subprocess.run(["git", "-C", str(clone), *words], capture_output=True, text=True, input=stdin)
+    return done.stdout if done.returncode == 0 else None
 
 
 def deployed_program(source: calls.Source) -> bool:
@@ -5411,7 +5432,7 @@ def area_words_refusal(tool: str, args: dict, cwd: str, areas) -> str | None:
         text = written_text(tool, args)
     elif tool == "Bash":
         command = args.get("command", "")
-        targets = write_targets(command, cwd)
+        targets = write_targets(command, cwd, fresh_temporary=names_new_temporary_places(command, cwd))
         held = area_word_lists(targets, areas)
         held_targets = {target for _, target in held.values()}
         # A path into an agent's folder that the command only reads or runs names the folder, not
@@ -5530,6 +5551,15 @@ def refills_temporary(code: str) -> bool:
     return bool(re.search(rf"{FILLS_NAMED}(?<=[ \t]){one}|\b(?:for|select)[ \t]+{one}|{one}\+=", code, re.M))
 
 
+def names_new_temporary_places(command: str, cwd: str) -> bool:
+    """Whether a variable the command sets to `$(mktemp ...)` is read as a new temporary place
+    (fresh_temporary of named_with_folders): not where the line or a script it runs names TMPDIR or
+    fills such a variable another way. Where the environment's TMPDIR lies inside an area, the place
+    is a path in it (fresh_folder reads TMPDIR as the call has it), so it is judged as one."""
+    codes = {source.text for source, _ in ran_scripts_with_arguments(command, cwd)}
+    return not re.search(r"\bTMPDIR\b", command) and not any(refills_temporary(text) for text in [command, *codes])
+
+
 def holding_fresh(target: Path) -> Path:
     """Where to look for what is written at `target`: for a path through the name fresh_folder gives
     what mktemp makes, the folder that holds it, since the name it will have is not known."""
@@ -5559,9 +5589,8 @@ def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]
     of its words cannot be read (`306`, `--squash`) is no file it writes (script_argument_orders
     without `plain_guesses`)."""
     ran = ran_scripts_with_arguments(command, cwd)
+    fresh = names_new_temporary_places(command, cwd)
     run_codes = {source.text for source, _ in ran}
-    fresh = not re.search(r"\bTMPDIR\b", command) \
-        and not any(refills_temporary(text) for text in [command, *run_codes])
     inline = [(program, code) for program, code, _ in handed_code(command, cwd) if code not in run_codes]
     unread = runs_unread_code(command, cwd)
     runs_code = bool(ran or inline or unread)
@@ -5830,28 +5859,48 @@ def guard_key_writes(command: str) -> list[tuple[list[str], set[str], list[str]]
         args = upto_break(words[i + 1:])
         if not any(GUARD_KEYS.search(a) for a in args):
             continue
-        flags, positional, skip = set(), [], False
-        for a in args:
-            if skip:
-                skip = False
-            elif a in config_words("options_with_value"):
-                flags.add(a)
-                skip = True
-            elif a.startswith("-"):
-                flags.add(a.split("=", 1)[0])
-            else:
-                positional.append(a)
-        verb = positional[:1]
-        if returns_to_global_hooks(flags, positional):
-            continue
-        if flags & config_words("write_words") or set(verb) & config_words("write_words"):
-            found.append((words[start:i], flags, positional))
-            continue
-        if flags & config_words("read_words") or set(verb) & config_words("read_words"):
-            continue
-        if len(positional) >= 2:
+        flags, positional = config_arguments(args)
+        if not returns_to_global_hooks(flags, positional) and config_writes(flags, positional):
             found.append((words[start:i], flags, positional))
     return found
+
+
+def config_arguments(args: list[str]) -> tuple[set[str], list[str]]:
+    """(the options, the other words) of the words after `config` in a `git config`."""
+    flags, positional, skip = set(), [], False
+    for a in args:
+        if skip:
+            skip = False
+        elif a in config_words("options_with_value"):
+            flags.add(a)
+            skip = True
+        elif a.startswith("-"):
+            flags.add(a.split("=", 1)[0])
+        else:
+            positional.append(a)
+    return flags, positional
+
+
+def config_writes(flags: set[str], positional: list[str]) -> bool:
+    """Whether a `git config` of these options and words writes: by an option or a verb that does, or a key and
+    a value with none that reads (config_words)."""
+    verb = set(positional[:1])
+    if flags & config_words("write_words") or verb & config_words("write_words"):
+        return True
+    return not (flags & config_words("read_words") or verb & config_words("read_words")) and len(positional) >= 2
+
+
+def reads_git_config(words: list[str]) -> bool:
+    """Whether the words of one command, its program first, are a `git config` that only reads."""
+    if words[:1] != ["git"]:
+        return False
+    at = 1
+    while at < len(words) and words[at].startswith("-"):
+        at += 2 if words[at] in git_valued() else 1
+    return words[at:at + 1] == ["config"] and not config_writes(*config_arguments(words[at + 1:]))
+
+
+code_writes.python.only_reads = reads_git_config
 
 
 def git_config(repo: Path, *args: str) -> str:
@@ -6417,7 +6466,9 @@ def credential_change(command: str, cwd: str, depth: int = 0) -> Refused | None:
                 return Refused(f"{tool} {word} takes away, moves or opens up what keeps a password, a key or a token",
                                credentials.holds_credentials(kept, home, own=True))
     home = real(str(Path.home()))
-    for target in write_targets(command, cwd):
+    # What one of the guard's own programs names as it runs is the guard at work (deployed_program): its tables
+    # of the paths that keep a sign-in are no write of the agent's.
+    for target in named_with_folders(command, cwd, deployed_code=False)[0]:
         if credentials.credential_file(real(target), home):
             return Refused(f"writes {target}, which keeps a password, a key or a token",
                            credentials.credential_file(real(target), home, own=True))

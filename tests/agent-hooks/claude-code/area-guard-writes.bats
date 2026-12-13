@@ -289,6 +289,26 @@ load _internal/area-guard
     done
 }
 
+@test "area-guard: a path a match statement binds is a place Python code writes, and one it only reads is not" {
+    mkdir -p "${PERSONAL}/notes"
+    printf 'x\n' > "${PERSONAL}/notes/a.md"
+    read_case
+    local c wrong=0
+    local -a writes=(
+        $'python3 - <<\'EOF\'\nmatch "'"${PERSONAL}"$'/notes/a.md":\n    case str() as path:\n        open(path, "w").write("x")\nEOF'
+        $'python3 - <<\'EOF\'\ndef put():\n    path = "/tmp/safe"\n    match "'"${PERSONAL}"$'/notes/a.md":\n        case str() as path:\n            open(path, "w").write("x")\nput()\nEOF'
+        $'python3 - <<\'EOF\'\nmatch ["'"${PERSONAL}"$'/notes/a.md"]:\n    case [*rest]:\n        open(rest[0], "w").write("x")\nEOF'
+        $'python3 - <<\'EOF\'\nmatch {"p": "'"${PERSONAL}"$'/notes/a.md"}:\n    case {**rest}:\n        open(rest["p"], "w").write("x")\nEOF'
+    )
+    for c in "${writes[@]}"; do
+        bash_in "${CASE_REPO}" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    bash_in "${CASE_REPO}" $'python3 - <<\'EOF\'\nmatch "'"${PERSONAL}"$'/notes/a.md":\n    case str() as path:\n        print(open(path).read())\nEOF'
+    passed || { echo "refused: a match that only reads"; wrong=1; }
+    [ "${wrong}" -eq 0 ]
+}
+
 @test "area-guard: a heredoc's body runs where the command it feeds stands" {
     mkdir -p "${H}/scratch"
     read_case
@@ -963,4 +983,72 @@ two_listings() {
     bash_in "${PERSONAL}" "find -L ${H} -type f -exec cat {} +"; denied
     # a copy given one word is no listing: it keeps reading the folder it stands in
     bash_in "${H}" "cp -R ${PERSONAL}"; denied
+}
+
+# --- what a file of code that only reads is not said to write ------------------
+
+# A session that read the client runs files of code in the public repository. `${1}` is the file's body.
+reader_file() {
+    printf '%s\n' "$1" > "${H}/reader.py"
+    bash_in "${PERSONAL}" "python3 ${H}/reader.py"
+}
+
+@test "area-guard: a file that only reads is not said to write what it reads" {
+    read_case
+    local wrong=0 body
+    for body in \
+        'import subprocess
+subprocess.run(["git", "-C", ".", "config", "--type=bool", "core.filemode"])' \
+        'import os
+from pathlib import Path
+tmp = Path(os.environ["TARGET"]).with_suffix(f".{os.getpid()}.tmp")
+tmp.write_text("x")' \
+        "import functools, subprocess
+@functools.cache
+def run() -> subprocess.CompletedProcess:
+    return open('${PERSONAL}/notes').read()" \
+        "from typing import NamedTuple
+class Lock(NamedTuple):
+    commit: str
+def show(lock):
+    print(lock.commit, open('${PERSONAL}/notes').read())" \
+        "import os, tempfile
+def read():
+    path = '${PERSONAL}/settings.toml'
+    return open(path).read()
+def write():
+    path = tempfile.mktemp()
+    open(path, 'w')"; do
+        reader_file "${body}"
+        passed || { echo "refused: ${body}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+@test "area-guard: a file that writes what it names is still refused" {
+    read_case
+    local wrong=0 body
+    for body in \
+        'import subprocess
+subprocess.run(["cp", "a", "out.txt"])' \
+        'from pathlib import Path
+Path("data").with_suffix(".tmp")
+Path("out.txt").write_text("x")' \
+        "import functools
+functools.reduce(open, ['${PERSONAL}/notes', 'w'])" \
+        "P = '${PERSONAL}/out.txt'
+def write():
+    open(P, 'w')" \
+        "def write(path):
+    open(path, 'w')
+write('${PERSONAL}/out.txt')" \
+        "def outer():
+    path = '${PERSONAL}/out.txt'
+    def write():
+        open(path, 'w')
+    write()"; do
+        reader_file "${body}"
+        denied || { echo "passed: ${body}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
 }

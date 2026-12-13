@@ -2,8 +2,10 @@
 together, and the agent's entry guard asks which file a call writes.
 
 A tier is a folder under an agent's own folder (`<root>/agents/<agent>/`), reached through its
-`tiers/` folders, at any depth. Nothing else is entered, so a `boundary.txt` among the records of a
-tier (`journal/`, `pages/`, `_archive/`) is not one. A link is not followed: what it leads to (a
+`tiers/` folders, at any depth. A tier that was set aside lies in the `_archive/` folder of the
+`tiers/` folder it came from (`tiers/_archive/<tier>`) and is still a tier: its boundary stays.
+Nothing else is entered, so a `boundary.txt` among the records of a tier (`journal/`, `pages/`,
+`_archive/`) is not one, nor is one in another folder that starts with `_`. A link is not followed: what it leads to (a
 repository, a folder of someone else's) is no tier, and read as one its `boundary.txt` would
 declare a boundary no key was asked for.
 
@@ -18,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import guard_places
@@ -27,6 +30,8 @@ from path_forms import holds_below, resolved
 NAME = "boundary.txt"
 #: The folders of a tier that hold the tiers below it.
 TIER_FOLDERS = ("tiers",)
+#: The folder of a folder of tiers that holds the tiers set aside.
+ARCHIVE = "_archive"
 #: A folder changed this shortly before it was listed is listed again next time: a file system that
 #: keeps times coarsely may give a second change the same time.
 RECENT_NS = 1_000_000_000
@@ -56,12 +61,48 @@ def tier_of(path: Path) -> Path | None:
 
 def _names_a_tier(parts: list[str]) -> bool:
     """Whether names below the agents' folder lead to a tier: an agent, then pairs of a folder of
-    tiers and a tier in it."""
-    if len(parts) < 3 or len(parts) % 2 == 0:
+    tiers and a tier in it, the tier set aside in the folder's `_archive/` where it is."""
+    if len(parts) < 3 or parts[0].startswith((".", "_")):
         return False
-    if any(folder.casefold() not in TIER_FOLDERS for folder in parts[1::2]):
-        return False
-    return not any(name.startswith((".", "_")) for name in parts[0::2])
+    rest = parts[1:]
+    while rest:
+        if rest[0].casefold() not in TIER_FOLDERS:
+            return False
+        rest = rest[1:]
+        if len(rest) > 1 and rest[0].casefold() == ARCHIVE:
+            rest = rest[1:]
+        if not rest or not is_tier_name(rest[0]):
+            return False
+        rest = rest[1:]
+    return True
+
+
+def is_tier_name(name: str) -> bool:
+    """Whether a folder of this name may be a tier: not hidden, not set aside with `_`."""
+    return not name.startswith((".", "_"))
+
+
+def scan(folder: Path) -> dict[str, bool]:
+    """name -> whether it is a folder itself (a link to one is not), of what `folder` holds. Empty
+    for one that is not there. OSError for one that cannot be listed."""
+    try:
+        with os.scandir(folder) as entries:
+            return {entry.name: entry.is_dir(follow_symlinks=False) for entry in entries}
+    except (FileNotFoundError, NotADirectoryError):
+        return {}
+
+
+def tiers_in(holder: Path, listing: Callable[[Path], dict[str, bool]] = scan) -> list[Path]:
+    """The tiers a folder of tiers holds: its folders that may be tiers, and the ones set aside in
+    its `_archive/`. `listing` lists a folder as `scan` does."""
+    names = listing(holder)
+    found = [holder / name for name, is_folder in sorted(names.items()) if is_folder and is_tier_name(name)]
+    for name, is_folder in sorted(names.items()):
+        if is_folder and name.casefold() == ARCHIVE:
+            kept = listing(holder / name)
+            found += [holder / name / each for each, is_each_folder in sorted(kept.items())
+                      if is_each_folder and is_tier_name(each)]
+    return found
 
 
 def files() -> list[Path]:
@@ -90,20 +131,15 @@ def walk() -> list[Path]:
     started = time.time_ns()
 
     def listed(folder: Path) -> dict[str, bool]:
-        """name -> whether it is a folder itself (a link to one is not), of what `folder` holds; the
-        folder's time is noted first."""
+        """What `folder` holds as `scan` lists it; the folder's time is noted first."""
         at = _changed_at(str(folder))
         folders[str(folder)] = at if at is None or started - at > RECENT_NS else UNSETTLED
-        try:
-            with os.scandir(folder) as entries:
-                return {entry.name: entry.is_dir(follow_symlinks=False) for entry in entries}
-        except (FileNotFoundError, NotADirectoryError):
-            return {}
+        return scan(folder)
 
-    def below(folder: Path, names: dict[str, bool]) -> list[Path]:
-        """The folders in `folder` that may be agents or tiers: not hidden, not set aside with `_`."""
-        return [folder / name for name, is_folder in sorted(names.items())
-                if is_folder and not name.startswith((".", "_"))]
+    def agents_in(folder: Path) -> list[Path]:
+        """The folders in `folder` that may be agents: not hidden, not set aside with `_`."""
+        return [folder / name for name, is_folder in sorted(listed(folder).items())
+                if is_folder and is_tier_name(name)]
 
     def visit(folder: Path, is_tier: bool) -> None:
         names = listed(folder)
@@ -113,10 +149,10 @@ def walk() -> list[Path]:
         for wanted in TIER_FOLDERS:
             name = by_folded.get(wanted)
             if name is not None and names[name]:
-                for tier in below(folder / name, listed(folder / name)):
+                for tier in tiers_in(folder / name, listed):
                     visit(tier, True)
 
-    for agent in below(agents, listed(agents)):
+    for agent in agents_in(agents):
         visit(agent, False)
     found.sort()
     _keep({"agents": str(agents), "folders": folders, "files": [str(file) for file in found]})
@@ -125,7 +161,7 @@ def walk() -> list[Path]:
 
 def brought_by(folder: Path) -> list[Path]:
     """The `boundary.txt` files a folder would bring along as a tier: its own, and those of the tiers
-    inside it. A link brings none: it would not be followed."""
+    inside it, those set aside too. A link brings none: it would not be followed."""
     found: list[Path] = []
     pending = [] if os.path.islink(folder) else [folder]
     while pending:
@@ -135,10 +171,21 @@ def brought_by(folder: Path) -> list[Path]:
                 found.append(tier / NAME)
             for name in TIER_FOLDERS:
                 if os.path.isdir(tier / name) and not os.path.islink(tier / name):
-                    with os.scandir(tier / name) as entries:
-                        pending += [Path(entry.path) for entry in entries if entry.is_dir(follow_symlinks=False)]
+                    pending += _every_folder_in(tier / name)
         except OSError:
             continue
+    return found
+
+
+def _every_folder_in(holder: Path) -> list[Path]:
+    """Every folder a folder of tiers holds, whatever its name (a copy brings them all, read or not), and
+    those in its `_archive/` too."""
+    found = []
+    for name, is_folder in scan(holder).items():
+        if is_folder:
+            found.append(holder / name)
+            if name.casefold() == ARCHIVE:
+                found += [holder / name / each for each, is_each_folder in scan(holder / name).items() if is_each_folder]
     return found
 
 
