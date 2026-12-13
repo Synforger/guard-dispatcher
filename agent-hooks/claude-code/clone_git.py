@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 #: The reason given for a subcommand in none of the tables below.
@@ -59,9 +60,11 @@ DEPLOYED_REFS = frozenset({"HEAD", *(form.format(name) for name in DEPLOYED_NAME
 SHARED_DEPLOYED_REFS = DEPLOYED_REFS - {"HEAD"}
 #: The refs a published repository's text is read at (corpus-scan.py): what its remote carries.
 PUBLIC_REFS = frozenset({"refs/remotes/origin/*"})
-#: The URLs that name a repository on a host: `https://` and `ssh://`, and `user@host:path`. Each gives the host
-#: and the path.
-HOSTED_URLS = (re.compile(r"(?i:https|ssh)://(?:[^/@]*@)?([^/@]+)/(.+)"), re.compile(r"[^/@:]+@([^/:]+):(.+)"))
+#: The URLs that name a repository on a host: `https://`, and over SSH `ssh://` and `user@host:path`. Each is
+#: (whether it goes over SSH, its form, which gives the host and the path).
+HOSTED_URLS = ((False, re.compile(r"(?i:https)://(?:[^/@]*@)?([^/@]+)/(.+)")),
+               (True, re.compile(r"(?i:ssh)://(?:[^/@]*@)?([^/@]+)/(.+)")),
+               (True, re.compile(r"[^/@:]+@([^/:]+):(.+)")))
 #: A setting for one call that leaves where a fetch comes from and what it writes as they are: it asks for no
 #: stored credential.
 NO_CREDENTIAL_HELPER = "credential.helper="
@@ -338,34 +341,46 @@ def named_ref_change(sub: str, rest: tuple[str, ...], deployed: frozenset[str]) 
     return f"the ref {found}" if found else None
 
 
-def hosted_repository(url: str) -> tuple[str, str] | None:
-    """(the host, the path) of the repository a URL names, spelled one way for every scheme: the host in lower
-    case, no `/` or `.git` at the end of the path. None for anything else (a path of this machine, `file://`)."""
-    for form in HOSTED_URLS:
+def hosted_repository(url: str) -> tuple[str, str, bool] | None:
+    """(the host as written, the path, whether over SSH) of the repository a URL names, the path spelled one way
+    for every scheme: no `/` or `.git` at its end. None for anything else (a path of this machine, `file://`)."""
+    for over_ssh, form in HOSTED_URLS:
         if found := form.fullmatch(url):
-            return found[1].lower(), found[2].rstrip("/").removesuffix(".git")
+            return found[1], found[2].rstrip("/").removesuffix(".git"), over_ssh
     return None
 
 
-def public_ref_change(sub: str, rest: tuple[str, ...], *, origin: str = "",
-                      settings: tuple[str, ...] = ()) -> str | None:
+def same_repository(url: str, other: str, ssh_hostname: Callable[[str], str]) -> bool:
+    """Whether two URLs name one repository on a host: the same path, and the same host in any case. Where the
+    hosts differ, the one an SSH URL writes is read as `ssh_hostname` reads it (a name ssh's settings give)."""
+    named, kept = hosted_repository(url), hosted_repository(other)
+    if named is None or kept is None or named[1] != kept[1]:
+        return False
+    if named[0].lower() == kept[0].lower():
+        return True
+    first, second = ((ssh_hostname(host) if over_ssh else host).lower() for host, _, over_ssh in (named, kept))
+    return first == second
+
+
+def public_ref_change(sub: str, rest: tuple[str, ...], *, origin: str = "", settings: tuple[str, ...] = (),
+                      ssh_hostname: Callable[[str], str] = str) -> str | None:
     """What of PUBLIC_REFS a `git <sub> <rest>` writes by hand, or None, run in a repository the table of public
     text is read from: the table counts what such a ref holds as published, so a commit never pushed is not to
     reach it. An `update-ref` or `symbolic-ref` that writes one; a fetch, or the fetch of a pull, from anywhere
     but `origin` (a path, `.`, a `file://` URL, another remote) whose refspec writes one; and a fetch that sends
     refs where its words do not say (`--refmap`) or runs a program of its own to serve them (`--upload-pack`).
     A fetch of origin, which brings what the remote holds, passes. So does a fetch of a URL that names the same
-    repository on a host as `origin`, the repository's `remote.origin.url`, with no setting for the call
-    (`settings`) but NO_CREDENTIAL_HELPER: a clone fetched without signing in."""
+    repository on a host as `origin`, the repository's `remote.origin.url` (same_repository, `ssh_hostname`), with
+    no setting for the call (`settings`) but NO_CREDENTIAL_HELPER: a clone fetched without signing in."""
     if sub in ("update-ref", "symbolic-ref"):
         return named_ref_change(sub, rest, PUBLIC_REFS)
     if sub not in ("fetch", "pull"):
         return None
     valued = PULL_VALUED if sub == "pull" else FETCH_VALUED
     options, words = git_words(rest, valued)
-    named = hosted_repository(words[0]) if words else None
-    of_origin = words[:1] == ["origin"] or (named is not None and named == hosted_repository(origin)
-                                            and all(each.lower() == NO_CREDENTIAL_HELPER for each in settings))
+    of_origin = words[:1] == ["origin"] or (bool(words) and all(each.lower() == NO_CREDENTIAL_HELPER
+                                                                for each in settings)
+                                            and same_repository(words[0], origin, ssh_hostname))
     if of_origin and "--upload-pack" not in options:
         return None
     return fetch_change(rest, PUBLIC_REFS, valued, PUBLIC_FETCH_REFUSED)

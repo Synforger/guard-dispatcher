@@ -638,3 +638,36 @@ published() {
             || { echo "not refused: ${c}: ${output}"; return 1; }
     done
 }
+
+@test "guard clone: a host name ssh's settings give stands for its host, where origin's URL is fetched" {
+    published
+    mkdir -p "${H}/.ssh" "${H}/bin"
+    printf 'Host gh-alias\n    HostName github.com\nHost gh-elsewhere\n    HostName example.com\n' > "${H}/.ssh/config"
+    # ssh reads the settings of the account, not of HOME: the real ssh, handed the throwaway HOME's file.
+    printf '#!/bin/sh\nexec %s -F "${HOME}/.ssh/config" "$@"\n' "$(command -v ssh)" > "${H}/bin/ssh"
+    chmod +x "${H}/bin/ssh"
+    PATH="${H}/bin:${PATH}"
+    git -C "${SRC}" remote add origin git@gh-alias:o/r.git
+    local url=https://github.com/o/r.git spec="+refs/heads/develop:refs/remotes/origin/develop" c
+    for c in "git -C ${SRC} -c credential.helper= fetch -q ${url} ${spec}" \
+             "git -C ${SRC} -c credential.helper= fetch -q --prune ${url} '+refs/heads/*:refs/remotes/origin/*'" \
+             "git -C ${SRC} fetch ssh://git@github.com/o/r ${spec}"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+    for c in "git -C ${SRC} fetch https://github.com/other/r.git ${spec}" \
+             "git -C ${SRC} fetch git@-oProxyCommand=true:o/r.git ${spec}"; do
+        bash_in "${H}" "${c}"
+        { denied && [[ "${output}" == *"table of public text is read from"* ]]; } \
+            || { echo "not refused: ${c}: ${output}"; return 1; }
+    done
+    git -C "${SRC}" remote set-url origin git@gh-elsewhere:o/r.git
+    bash_in "${H}" "git -C ${SRC} fetch ${url} ${spec}"
+    denied || { echo "not refused under an alias of another host: ${output}"; return 1; }
+    # An alias is a name of ssh's alone: an https URL's host is read as it is written.
+    git -C "${SRC}" remote set-url origin "${url}"
+    bash_in "${H}" "git -C ${SRC} fetch git@gh-alias:o/r.git ${spec}"
+    passed || { echo "refused an SSH alias of an https origin: ${output}"; return 1; }
+    bash_in "${H}" "git -C ${SRC} fetch https://gh-alias/o/r.git ${spec}"
+    denied || { echo "an https host was read as an alias: ${output}"; return 1; }
+}
