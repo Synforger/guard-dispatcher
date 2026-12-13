@@ -1,0 +1,175 @@
+#!/usr/bin/env bats
+# scripts/tier-archive.sh — a tier is set aside in the `_archive/` of its folder of tiers, and brought back, by a
+# rename that changes nothing inside it; every reason to refuse is told by a dry run as well, which moves nothing.
+#
+# A throwaway platform root holds an agent with a company tier (a repository of its own, a team's tier inside it
+# with a repository nested in that), a shop's tier, and the machine's boundary settings that name the company.
+
+load ../_internal/helpers
+
+SCRIPT="${GUARD_ROOT}/scripts/tier-archive.sh"
+
+setup() {
+    H="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)/home"
+    ROOT="${H}/platform"
+    AGENT="${ROOT}/agents/helper"
+    CO="${AGENT}/tiers/co"
+    LAB="${CO}/tiers/lab"
+    SHOP="${AGENT}/tiers/shop"
+    export HOME="${H}"
+    export AGENT_PLATFORM_ROOT="${ROOT}"
+    export GUARD_CONFIG_DIR="${H}/.config/guard"
+    export AREA_GUARD_STATE="${H}/state"
+    export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+    mkdir -p "${LAB}/repo" "${SHOP}" "${GUARD_CONFIG_DIR}/areas/co" "${H}/bin"
+    printf 'co ~/field/co\n' > "${CO}/boundary.txt"
+    printf 'lab\n' > "${LAB}/boundary.txt"
+    printf 'shop\n' > "${SHOP}/boundary.txt"
+    printf 'notes\n' > "${CO}/notes.md"
+    local repo
+    for repo in "${CO}" "${LAB}/repo"; do
+        git init -q "${repo}"
+        git -C "${repo}" add -A
+        git -C "${repo}" commit -q -m seed
+    done
+    printf 'co %s\nshop %s\n_carries co lab\n' "${CO}" "${SHOP}" > "${GUARD_CONFIG_DIR}/areas.txt"
+    printf 'lab %s\nmore ~/platform/agents/helper/tiers/co/tiers/lab\n' "${LAB}" > "${GUARD_CONFIG_DIR}/areas/co/areas.txt"
+    printf 'co-two %s-two\n' "${CO}" > "${GUARD_CONFIG_DIR}/areas/co/destinations.txt"
+    CLAUDE_PID=""
+}
+
+teardown() {
+    [ -z "${CLAUDE_PID}" ] || kill "${CLAUDE_PID}" 2>/dev/null || true
+    record_test_duration
+}
+
+# archive <args...> — the script; the JSON line it prints is in ${output}.
+archive() { run bash "${SCRIPT}" "$@"; }
+field() { jq -r ".$1" <<< "${output}"; }
+# tree_of <folder> — every file's path, mode and content hash, to compare a folder before and after.
+tree_of() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 shasum | sed 's/  / /'; find . -type d | sort); }
+
+@test "tier-archive: a tier is renamed into _archive/ of its folder of tiers, whole, and its boundary lines are counted" {
+    local before; before="$(tree_of "${CO}")"
+    archive --tier agents/helper/tiers/co --evidence operator-said
+    [ "${status}" -eq 0 ]
+    [ "$(field from)" = "agents/helper/tiers/co" ]
+    [ "$(field to)" = "agents/helper/tiers/_archive/co" ]
+    [ "$(field refused)" = "null" ]
+    [ "$(field lines_naming_old_path)" -eq 3 ]       # areas.txt, and areas/co/areas.txt twice (written out, and from ~); co-two is another folder
+    [ ! -e "${CO}" ]
+    [ "$(tree_of "${AGENT}/tiers/_archive/co")" = "${before}" ]
+    [ -d "${AGENT}/tiers/_archive/co/.git" ]
+    [ -f "${AGENT}/tiers/_archive/co/tiers/lab/boundary.txt" ]
+    [ -d "${SHOP}" ]
+}
+
+@test "tier-archive: --restore brings it back as it was, and a dry run moves nothing and says the same" {
+    local before; before="$(tree_of "${CO}")"
+    archive --tier agents/helper/tiers/co --evidence operator-door --dry-run
+    local said="${output}"
+    [ "${status}" -eq 0 ] && [ -d "${CO}" ] && [ ! -e "${AGENT}/tiers/_archive" ]
+    archive --tier agents/helper/tiers/co --evidence operator-door
+    [ "${output}" = "${said}" ]
+    archive --restore agents/helper/tiers/_archive/co --evidence operator-door --dry-run
+    [ "$(field to)" = "agents/helper/tiers/co" ] && [ -d "${AGENT}/tiers/_archive/co" ] && [ ! -e "${CO}" ]
+    archive --restore agents/helper/tiers/_archive/co --evidence operator-door
+    [ "${status}" -eq 0 ] && [ "$(field refused)" = "null" ] && [ "$(field lines_naming_old_path)" -eq 0 ]
+    [ "$(tree_of "${CO}")" = "${before}" ]
+}
+
+@test "tier-archive: a tier inside another goes to the _archive/ of the outer one's folder of tiers" {
+    archive --tier agents/helper/tiers/co/tiers/lab --evidence operator-said
+    [ "${status}" -eq 0 ]
+    [ "$(field to)" = "agents/helper/tiers/co/tiers/_archive/lab" ]
+    [ -f "${CO}/tiers/_archive/lab/boundary.txt" ] && [ ! -e "${LAB}" ]
+}
+
+@test "tier-archive: each move is recorded with its evidence beside the guard's marks, a dry run is not" {
+    archive --tier agents/helper/tiers/shop --evidence operator-said --dry-run
+    [ ! -e "${AREA_GUARD_STATE}/tiers/archive-moves.jsonl" ]
+    archive --tier agents/helper/tiers/shop --evidence operator-door
+    archive --restore agents/helper/tiers/_archive/shop --evidence operator-said
+    [ "$(wc -l < "${AREA_GUARD_STATE}/tiers/archive-moves.jsonl")" -eq 2 ]
+    [ "$(jq -r '[.evidence, .restored] | @tsv' "${AREA_GUARD_STATE}/tiers/archive-moves.jsonl" | paste -sd, -)" = $'operator-door\tfalse,operator-said\ttrue' ]
+}
+
+# refused <path> <reason> — the call is refused with that reason, by the dry run and by the real call alike, and the folder stays.
+refused_as() {
+    local folder="$1" reason="$2"; shift 2
+    local before; before="$(tree_of "${folder}")"
+    archive "$@" --dry-run
+    [ "${status}" -eq 1 ] && [[ "$(field refused)" == *"${reason}"* ]] || { echo "dry run: ${status} ${output}" >&2; return 1; }
+    local said="${output}"
+    archive "$@"
+    [ "${status}" -eq 1 ] && [ "${output}" = "${said}" ] || { echo "real: ${status} ${output}" >&2; return 1; }
+    [ "$(tree_of "${folder}")" = "${before}" ]
+}
+
+@test "tier-archive: what is not a tier of an agent is refused" {
+    mkdir -p "${AGENT}/notes" "${AGENT}/tiers/_template-tier" "${AGENT}/tiers/.hidden"
+    refused_as "${AGENT}/notes" "is not a tier" --tier agents/helper/notes --evidence operator-said
+    refused_as "${AGENT}" "is not a tier" --tier agents/helper --evidence operator-said
+    refused_as "${AGENT}/tiers" "is not a tier" --tier agents/helper/tiers --evidence operator-said
+    refused_as "${AGENT}/tiers" "is not a tier" --tier "${CO}" --evidence operator-said
+    refused_as "${AGENT}/tiers" "is not a tier" --tier agents/helper/tiers/../notes --evidence operator-said
+    refused_as "${AGENT}/tiers/_template-tier" "is no tier" --tier agents/helper/tiers/_template-tier --evidence operator-said
+    refused_as "${AGENT}/tiers/.hidden" "is no tier" --tier agents/helper/tiers/.hidden --evidence operator-said
+    refused_as "${AGENT}/tiers" "is not a tier" --tier agents/helper/tiers/_archive/x --evidence operator-said
+}
+
+@test "tier-archive: a folder that is not there, a link, and a destination already taken are refused" {
+    refused_as "${AGENT}/tiers" "not a folder of this platform" --tier agents/helper/tiers/nothing --evidence operator-said
+    ln -s "${SHOP}" "${AGENT}/tiers/linked"
+    refused_as "${AGENT}/tiers" "not a folder of this platform" --tier agents/helper/tiers/linked --evidence operator-said
+    mkdir -p "${AGENT}/tiers/_archive/shop"
+    refused_as "${SHOP}" "already there" --tier agents/helper/tiers/shop --evidence operator-said
+    refused_as "${AGENT}/tiers/_archive/shop" "already there" --restore agents/helper/tiers/_archive/shop --evidence operator-said
+    refused_as "${AGENT}/tiers" "is not a tier set aside" --restore agents/helper/tiers/shop --evidence operator-said
+}
+
+@test "tier-archive: a word of evidence that is neither operator-door nor operator-said is refused, and none is a usage error" {
+    refused_as "${SHOP}" "evidence must be" --tier agents/helper/tiers/shop --evidence agent-said
+    refused_as "${SHOP}" "evidence must be" --tier agents/helper/tiers/shop --evidence ""
+    archive --tier agents/helper/tiers/shop
+    [ "${status}" -eq 2 ] && [ -d "${SHOP}" ]
+    archive --evidence operator-said
+    [ "${status}" -eq 2 ]
+}
+
+@test "tier-archive: a repository in the tier with a change not committed, or a commit its upstream lacks, is refused" {
+    printf 'new\n' > "${CO}/new.md"
+    refused_as "${CO}" "has changes that are not committed" --tier agents/helper/tiers/co --evidence operator-said
+    git -C "${CO}" add new.md
+    git -C "${CO}" commit -q -m new
+    printf 'edit\n' >> "${LAB}/repo/file.md"
+    refused_as "${CO}" "repo has changes that are not committed" --tier agents/helper/tiers/co --evidence operator-said
+    git -C "${LAB}/repo" add file.md
+    git -C "${LAB}/repo" commit -q -m file
+    archive --tier agents/helper/tiers/co --evidence operator-said --dry-run     # no upstream: nothing to be ahead of
+    [ "${status}" -eq 0 ]
+    git init -q --bare "${H}/remote.git"
+    git -C "${CO}" remote add origin "${H}/remote.git"
+    git -C "${CO}" push -q -u origin HEAD
+    archive --tier agents/helper/tiers/co --evidence operator-said --dry-run
+    [ "${status}" -eq 0 ]
+    printf 'ahead\n' > "${CO}/ahead.md"
+    git -C "${CO}" add ahead.md
+    git -C "${CO}" commit -q -m ahead
+    refused_as "${CO}" "has commits its upstream does not" --tier agents/helper/tiers/co --evidence operator-said
+}
+
+@test "tier-archive: a session working in the tier, or below it, refuses it, and one working elsewhere does not" {
+    cp "$(command -v sleep)" "${H}/bin/claude"
+    mkdir -p "${SHOP}/pages"
+    (cd "${SHOP}/pages" && exec "${H}/bin/claude" 120 > /dev/null 2>&1 3>&-) &
+    CLAUDE_PID=$!
+    local waited=0
+    until lsof -a -d cwd -c claude -Fn 2> /dev/null | grep -q "^n.*/shop/pages$"; do
+        waited=$((waited + 1)); [ "${waited}" -lt 50 ] || { echo "the claude did not start" >&2; false; }
+        sleep 0.1
+    done
+    refused_as "${SHOP}" "a session is working in the tier" --tier agents/helper/tiers/shop --evidence operator-said
+    archive --tier agents/helper/tiers/co --evidence operator-said --dry-run
+    [ "${status}" -eq 0 ]
+}

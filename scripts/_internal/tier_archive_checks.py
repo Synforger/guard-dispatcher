@@ -1,0 +1,120 @@
+"""What of the disk and the machine decides whether a tier may be moved, and what the move leaves behind.
+
+Reads the repositories inside the tier, the sessions working in it and the guard's settings; writes only the
+record of a move. Called by tier_archive.py.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+import guard_places  # noqa: E402
+
+#: How long a git or lsof call may take before the tier is refused as unread.
+CALL_TIMEOUT_S = 30
+#: Folders a walk for repositories does not enter.
+NOT_ENTERED = frozenset({".git", "node_modules"})
+#: Where the moves are recorded, under the guard's marks.
+RECORD = ("tiers", "archive-moves.jsonl")
+
+
+def unsaved_work(tier: Path) -> str | None:
+    """Why a repository in the tier (its own `.git`, or one nested in it) holds work that a move would strand,
+    or None: a change not committed, or a commit ahead of its upstream."""
+    for repository in _repositories(tier):
+        shown = repository.relative_to(tier).as_posix() if repository != tier else "."
+        status = _git(repository, "status", "--porcelain")
+        if status is None:
+            return f"the repository at {shown} cannot be read"
+        if status.strip():
+            return f"the repository at {shown} has changes that are not committed"
+        ahead = _git(repository, "rev-list", "--count", "@{u}..HEAD")
+        if ahead is not None and ahead.strip().isdigit() and int(ahead) > 0:
+            return f"the repository at {shown} has commits its upstream does not"
+    return None
+
+
+def working_session(tier: Path) -> str | None:
+    """Why a claude process has the tier, or a folder in it, as its working folder, or None."""
+    try:
+        found = subprocess.run(["lsof", "-a", "-d", "cwd", "-c", "claude", "-Fn"], capture_output=True, text=True,
+                               timeout=CALL_TIMEOUT_S, check=False).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return "the sessions working on this machine cannot be listed"
+    real = os.path.realpath(tier)
+    for line in found.splitlines():
+        if line.startswith("n") and _inside(os.path.realpath(line[1:]), real):
+            return "a session is working in the tier"
+    return None
+
+
+def lines_naming(tier: Path) -> int:
+    """How many lines of the guard's boundary settings (the machine's areas.txt, and everything under areas/)
+    name the tier's folder, written out or from `~`. The lines are only counted: a path may say what an area holds."""
+    forms = {str(tier), os.path.realpath(tier)}
+    home = str(Path.home())
+    forms |= {"~" + form[len(home):] for form in forms if form.startswith(home + "/")}
+    pattern = re.compile("(?:" + "|".join(re.escape(form) for form in sorted(forms)) + r")(?![\w.\-])")
+    return sum(1 for file in _setting_files() for line in _lines(file) if pattern.search(line))
+
+
+def record(evidence: str, source: Path, destination: Path, restored: bool) -> None:
+    """Keep that the move was made, on what ground, beside the guard's marks. A record that cannot be kept
+    is not a reason to undo the move."""
+    place = guard_places.marks_folder().joinpath(*RECORD)
+    row = {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "evidence": evidence, "from": source.as_posix(),
+           "to": destination.as_posix(), "restored": restored}
+    try:
+        place.parent.mkdir(parents=True, exist_ok=True)
+        with place.open("a", encoding="utf-8") as file:
+            file.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except OSError:
+        pass    # the move stands without its record
+
+
+def _inside(path: str, folder: str) -> bool:
+    return path == folder or path.startswith(folder.rstrip("/") + "/")
+
+
+def _repositories(tier: Path) -> list[Path]:
+    """The folders in the tier that hold a `.git` (a folder, or a file in a worktree), the tier's own included.
+    No link is followed."""
+    found = []
+    for folder, names, files in os.walk(tier, followlinks=False):
+        if ".git" in names or ".git" in files:
+            found.append(Path(folder))
+        names[:] = [name for name in names if name not in NOT_ENTERED]
+    return sorted(found)
+
+
+def _git(repository: Path, *words: str) -> str | None:
+    """What `git <words>` prints in the repository, or None when it fails."""
+    try:
+        done = subprocess.run(["git", "-C", str(repository), *words], capture_output=True, text=True,
+                              timeout=CALL_TIMEOUT_S, check=False, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def _setting_files() -> list[Path]:
+    """The machine's areas.txt and every file of an area's own settings."""
+    found = [guard_places.setting("areas.txt")]
+    folder = guard_places.setting("areas")
+    if folder.is_dir():
+        found += sorted(path for path in folder.rglob("*") if path.is_file())
+    return found
+
+
+def _lines(file: Path) -> list[str]:
+    try:
+        return file.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []

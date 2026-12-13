@@ -345,6 +345,22 @@ def held(transcript: str | None) -> bool:
     return False
 
 
+def last_typed(transcript: str | None) -> str | None:
+    """The last message the operator typed in the session, or None when there is none or the transcript
+    cannot be read. A message a client relayed, a hook's text and a tool's result are not the operator's."""
+    for raw in lines_from_the_end(transcript):
+        if b'"user"' not in raw and b"queued_command" not in raw:
+            continue
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            continue
+        text = typed(row) if isinstance(row, dict) and not row.get("isSidechain") else None
+        if text is not None and text.strip():
+            return text
+    return None
+
+
 def blocks(content) -> list[dict]:
     if isinstance(content, str):
         return [{"type": "text", "text": content}]
