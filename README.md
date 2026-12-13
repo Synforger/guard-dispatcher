@@ -2579,8 +2579,10 @@ contract:
   from it on either side (the bytes of weights and packed data hold three letters
   between letters by chance; a path a build wrote has a symbol around the name),
   and a longer word counts wherever it stands. The matches in a run are taken
-  from the left as the word list's pattern chooses them; a shorter reading of
-  the pattern at the same place is not tried. Pinned in
+  from the left, one place at a time: where the reading the word list's pattern
+  chooses first does not count, the other readings of the pattern at that same
+  place are tried in the pattern's order and the first that counts is the hit;
+  nothing is tried across places. Pinned in
   `tests/scanners/words/scanners.bats`.
 - **No push publishes** matching content: every outgoing commit is
   deep-scanned — all blobs (full diffs), the message, and the
