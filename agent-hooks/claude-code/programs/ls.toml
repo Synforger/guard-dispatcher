@@ -10,3 +10,4 @@ only = true
 operand = "all"
 recursive_when = "names"
 recursive_options = ["R", "--recursive"]
+follow_options = ["L", "--dereference"]
