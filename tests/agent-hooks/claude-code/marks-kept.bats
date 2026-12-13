@@ -7,6 +7,7 @@
 # works in the company's hub, which may read every client.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 READ_CHANNEL="mcp__claude_ai_Slack__slack_read_channel"
@@ -43,7 +44,6 @@ bash_call() { call Bash "$(jq -n --arg c "$1" '{command: $c}')"; }
 marks() { jq -r '.areas | join(",")' "${AREA_GUARD_STATE}/s1.json" 2>/dev/null; }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 
 @test "marks kept: calls that read different areas at the same time all keep their marks" {
     local round value pids

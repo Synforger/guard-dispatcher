@@ -664,6 +664,112 @@ client_modules() {
     [ "${wrong}" -eq 0 ]
 }
 
+# What runs after a runner's subcommand, as the program of a package, or as the line of `su -c` is read
+# as the command typed by itself.
+@test "area-guard: a command a package runner or su runs is read as typed" {
+    mkdir -p "${H}/data/held"
+    printf 'held ~/data/held\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    printf 'print(open("%s").read())\n' "${H}/data/held/notes.md" > "${PERSONAL}/reads.py"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    local before c wrong=0 walk="grep -r someword ${H}/data" own="grep -r someword ${PERSONAL}"
+    for before in "uv run" "uv run --with x -qp 3.12" "uv --directory ${H} run" "npm exec --" "npm x" "npx -y" \
+                  "npx -p pkg" "pnpm exec" "pnpm -C ${H} dlx" "yarn dlx" "bunx" "uvx --from pkg" "pnpx" \
+                  "mise exec node@20 --" "mise x" "poetry run" "pipx run" "bundle exec" "op run --env-file f --" \
+                  "direnv exec ${H} uv run"; do
+        bash_in "${PERSONAL}" "${before} ${walk}"
+        denied || { echo "passed: ${before} grep"; wrong=1; }
+        bash_in "${PERSONAL}" "${before} ${own}"
+        passed || { echo "refused: ${before} grep of its own folder: ${output}"; wrong=1; }
+    done
+    for c in "su me -c '${walk}'" "su - me -lc '${walk}'" "npm exec -c '${walk}'" "npx -c '${walk}'" \
+             "mise x node@20 -c '${walk}'" "uv run python3 reads.py" "uv run reads.py" "uv run -- reads.py"; do
+        bash_in "${PERSONAL}" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    # another subcommand, and a command run in a container, stay the program's own
+    for c in "su me -c '${own}'" "npm run build" "uv sync" "op item get x" "docker exec box ${walk}" \
+             "uv run" "npx" "su me"; do
+        bash_in "${PERSONAL}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+@test "area-guard: a write a package runner or su makes is held as typed" {
+    read_case
+    local c wrong=0
+    for c in "uv run touch" "npx touch" "mise exec -- touch" "poetry run touch" "bundle exec touch"; do
+        bash_in "${H}" "${c} ${PERSONAL}/a.txt"
+        denied || { echo "passed: ${c}"; wrong=1; }
+        bash_in "${H}" "${c} ${CASE}/received/a.txt"
+        passed || { echo "refused: ${c} of its own: ${output}"; wrong=1; }
+    done
+    bash_in "${H}" "su me -c 'echo x > ${PERSONAL}/a.txt'"
+    denied || { echo "passed: su -c"; wrong=1; }
+    [ "${wrong}" -eq 0 ]
+}
+
+# A command behind a program that runs the next words is held as the command typed by itself.
+@test "area-guard: a command behind direnv, arch, launchctl or a bundle of sudo's options is read as typed" {
+    mkdir -p "${H}/data/held"
+    printf 'held ~/data/held\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    local before c wrong=0
+    for before in "direnv exec ${H}" "arch -arm64" "arch -arm64e" "arch -arch x86_64" "launchctl asuser 501" \
+                  "sudo -Eu root" "sudo -nHuroot" "sudo launchctl asuser 501 sudo -Eu me" "env -iu NAME"; do
+        for c in "grep -r someword ${H}/data" "find ${H}/data -exec cat {} +"; do
+            bash_in "${PERSONAL}" "${before} ${c}"
+            denied || { echo "passed: ${before} ${c}"; wrong=1; }
+        done
+        bash_in "${PERSONAL}" "${before} grep -r someword ${PERSONAL}"
+        passed || { echo "refused: ${before} grep of its own folder: ${output}"; wrong=1; }
+    done
+    # no command follows: the program's own words
+    for c in "direnv allow ${H}" "direnv exec ${H}" "launchctl list" "arch"; do
+        bash_in "${PERSONAL}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+@test "area-guard: a write behind direnv, arch, launchctl or a bundle of sudo's options is held as typed" {
+    read_case
+    local before wrong=0
+    for before in "direnv exec ${H}" "arch -arm64" "launchctl asuser 501" "sudo -Eu root"; do
+        bash_in "${H}" "${before} touch ${PERSONAL}/a.txt"
+        denied || { echo "passed: ${before} touch"; wrong=1; }
+        bash_in "${H}" "${before} touch ${CASE}/received/a.txt"
+        passed || { echo "refused: ${before} touch of its own: ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+# What `fd -x` runs is read as what `find -exec` runs: each command gets the same answer under both.
+@test "area-guard: a command fd runs on what it finds is judged as one find runs" {
+    mkdir -p "${H}/data/held" "${H}/walk"
+    printf 'held ~/data/held\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    printf 'x\n' > "${PERSONAL}/a.txt"
+    read_case
+    local run wrong=0 one other
+    for run in "git -C ${PERSONAL} push" "touch ${PERSONAL}/b.txt" "sed -i s/a/b/ ${PERSONAL}/a.txt" \
+               "rm" "gh auth login" "git commit --no-verify -m x" "touch ${CASE}/received/b.txt" "echo"; do
+        bash_in "${PERSONAL}" "find ${H}/walk -exec ${run} {} \\;"; one="${status}:${output:+said}"
+        for c in "fd . ${H}/walk -x ${run}" "fd . ${H}/walk -X ${run}" "fd . ${H}/walk --exec ${run}" \
+                 "fd . ${H}/walk --exec-batch ${run}" "fd -H . ${H}/walk -x ${run} {} \\;"; do
+            bash_in "${PERSONAL}" "${c}"
+            other="${status}:${output:+said}"
+            [ "${other}" = "${one}" ] || { echo "find ${one}, not ${other}: ${c}"; wrong=1; }
+        done
+    done
+    for c in "fd . ${H}/walk -x sh -c 'git -C ${PERSONAL} push'" "fd -Hx touch ${PERSONAL}/b.txt" \
+             "fd . ${H}/walk --exec=touch ${PERSONAL}/b.txt" "fd . ${PERSONAL} -x rm" \
+             "fd . ${PERSONAL} -X sudo rm"; do
+        bash_in "${PERSONAL}" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
 # `script <file> <command>` (BSD) and `script -c <line> <file>` (GNU) run a command: it is read as typed.
 @test "area-guard: a command script runs is read as the command typed by itself" {
     mkdir -p "${H}/data/held"
@@ -773,6 +879,60 @@ held_as() {
     for i in $(seq 70); do deep="${deep}/d"; done
     mkdir -p "${deep}"
     held_as passed "find ${H}/plain -exec cat {} +"
+}
+
+# `diff <(cd A && find .) <(cd B && find .)` lists under A and B. The command stands in a folder that
+# holds an area; only what bash itself keeps under A and B is let through.
+two_listings() {
+    mkdir -p "${H}/data/held" "${H}/data/plain/base" "${H}/data/plain/head"
+    printf 'held ~/data/held\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+}
+
+@test "area-guard: listings after a cd that diff, comm or cmp only compare are read under that folder" {
+    two_listings
+    local p="${H}/data/plain" c wrong=0
+    ln -s "${H}/data" "${p}/to-data"
+    local a="<(cd \$D/base && find . -type f)" b="<(cd \$D/head && find . -type f)"
+    for c in "D=${p}; diff ${a} ${b}" \
+             "D=${p}; diff <(cd \$D/base && find . -type f | sort) <(cd \"\$D/head\" && find . -type f | sort) | head -20" \
+             "D=${p}; comm -23 <(cd \$D/base && find . | sort) <(cd \$D/head && find . | sort | uniq -c)" \
+             "D=${p}; mkdir -p \$D/new && diff <( cd \$D/new && find . ) ${b} > \$D/out.diff && echo same" \
+             "diff <(cd ${p}/base && find . 2>/dev/null) /dev/null; echo done" \
+             "cmp <(cd ${p}/base && find . \\( -name x -o -name y \\) -print) <(cd ${p}/head && find . | grep -v z)"; do
+        bash_in "${H}/data" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; wrong=1; }
+    done
+    for c in "diff <(cd ${H}/data && find . -type f) <(cd ${p}/head && find . -type f)" \
+             "D=${H}/data; diff <(cd \$D && find .) /dev/null" \
+             "diff <(cd ${p}/base && find . ${H}/data) /dev/null" "diff <(cd ${p}/to-data && find .) /dev/null"; do
+        bash_in "${H}/data" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+@test "area-guard: a substitution that may walk, or be opened from, the folder of the command is read as before" {
+    two_listings
+    local p="${H}/data/plain" c wrong=0
+    local under="<(cd ${H}/data/plain/base && find . -type f)"
+    for c in "diff <(cd ${p}/none; find .) /dev/null" "diff <(cd ${p}/none || find .) /dev/null" \
+             "diff <(cd ${p}/base; find .) /dev/null" "diff ${under} <(cd ${p}/none; find .)" \
+             "diff <(cd ${p}/base && find . && find .) /dev/null" "diff <(cd ${p}/base/.. && find .) /dev/null" \
+             "diff <(cd ${p}/base && find ..) /dev/null" "diff <(cd \$UNSET_FOLDER && find .) /dev/null" \
+             "diff <(cd ${p}/ba* && find .) /dev/null" "diff <(cd \$(pwd) && find .) /dev/null" \
+             "diff <(cd ${p}/base && find . -exec echo {} +) /dev/null" "diff ${under} <(find .)" \
+             "diff ${under} /dev/null; find ." "cat ${under}" "diff ${under} <(cat x)" \
+             "while read f; do echo \$f; done < ${under}" "diff ${under} /dev/null | xargs cat" \
+             "comm ${under} /dev/null | xargs cat" "comm ${under} /dev/null > names.txt" \
+             "x=\$(comm ${under} /dev/null); cat \$x" "comm ${under} /dev/null | sort -o names.txt" \
+             "for i in 1; do comm ${under} /dev/null; done | xargs cat" "( diff ${under} /dev/null ) | xargs cat" \
+             "{ diff ${under} /dev/null; } | xargs cat" "exec > names.txt; comm ${under} /dev/null" \
+             "echo 'diff ${under}' ; find ."; do
+        bash_in "${H}/data" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
 }
 
 # find holds -path against the path it spells, letter for letter: a pattern it never matches, or a

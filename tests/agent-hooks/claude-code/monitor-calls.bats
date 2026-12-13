@@ -6,6 +6,7 @@
 
 load ../../_internal/helpers
 load ../../_internal/transcript
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 COMPANY_TEXT="quarterly planning keeps the bench schedule"
@@ -41,7 +42,6 @@ watch_command() { watch "$(jq -n --arg c "$1" '{command: $c}')"; }
 watch_socket() { watch "$(jq -n --arg u "$1" '{ws: {url: $u}}')"; }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 
 @test "monitor: a command that changes the hooks or the settings is judged as a shell's" {
     watch_command "git config core.hooksPath .husky"

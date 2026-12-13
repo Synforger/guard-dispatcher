@@ -135,6 +135,7 @@ import closed_files  # noqa: E402
 import clone_git  # noqa: E402
 import code_walks  # noqa: E402
 import code_writes  # noqa: E402
+import compared_listings  # noqa: E402
 import credentials  # noqa: E402
 import destination_words  # noqa: E402
 import commit_options  # noqa: E402
@@ -154,6 +155,7 @@ from calls import Call  # noqa: E402
 from programs import registry  # noqa: E402
 import push_options  # noqa: E402
 import records  # noqa: E402
+import refusal_hints  # noqa: E402
 import search_call  # noqa: E402
 from path_forms import holds, holds_as_written, holds_below, line_holds, resolved  # noqa: E402
 import boundary_keys  # noqa: E402
@@ -166,7 +168,7 @@ import syntax_checks  # noqa: E402
 import ticket_places  # noqa: E402
 import work_reads  # noqa: E402
 import words_file  # noqa: E402
-from shell_commands import _tokens as shell_tokens, env_split, find_runs, program_of, with_inner_first  # noqa: E402
+from shell_commands import _tokens as shell_tokens, env_split, find_runs, option_runs, program_of, runner_option, with_inner_first  # noqa: E402
 from shell_lines import CONTINUES, with_line_breaks  # noqa: E402
 
 CONFIG = guard_places.settings_folder()
@@ -2393,7 +2395,8 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
                 gone = [o for o in operands[:-1] if not REMOTE.match(o)]
                 removed.extend((o, here) for o in gone)
                 folder_orders.extend((o, here, ABOVE_HOME) for o in gone)
-        elif tool in FIND_NAMES and (roots := find_deletes(args)):
+        elif (roots := find_deletes(args) if tool in FIND_NAMES else
+              search_deletes(tool, args) if tool in registry.names_with("walks", recursive_when="search") else []):
             removed.extend((root, here) for root in roots)
             folder_orders.extend((root, here, ABOVE_HOME) for root in roots)
         elif tool in registry.names_with("archive") and (unpacked := unpacks_into(tool, args)) is not None:
@@ -3188,6 +3191,15 @@ def _gives(word: str, option: str) -> bool:
     return word.startswith("-") and not word.startswith("--") and option[1] in word[1:]
 
 
+def passes_names(words: list[str]) -> bool:
+    """Whether a command a listing is piped into (its `words`) only passes the names on: a program of
+    NAME_SINKS, called so as to open none of them and write none to a file."""
+    if not words or (sink := words[0]) not in NAME_SINKS \
+            or any(_gives(w, option) for w in words[1:] for option in NAME_SINKS[sink]):
+        return False
+    return not (sink == "uniq" and any(not w.startswith("-") for w in words[1:]))
+
+
 def names_only_shown(command: str) -> bool:
     """Whether what a command line's walks write out can only be seen: nothing on the line puts output
     into a file or takes it into the line (a redirection, a substitution, a heredoc), groups or loops
@@ -3213,11 +3225,8 @@ def names_only_shown(command: str) -> bool:
                     or SHELL_CODE.fullmatch(name) \
                     or any(word.startswith(option) for word in words[1:] for option in NAMES_TO_FILE.get(name, ())):
                 return False
-            if piped:
-                sink = words[0]
-                if sink not in NAME_SINKS or any(_gives(w, option) for w in words[1:] for option in NAME_SINKS[sink]) \
-                        or (sink == "uniq" and any(not w.startswith("-") for w in words[1:])):
-                    return False
+            if piped and not passes_names(words):
+                return False
         piped = ended_by in ("|", "|&")
     return True
 
@@ -3563,6 +3572,24 @@ def _handed_links(readers: list[list[str]], expression: list[list[tuple]], start
     return found
 
 
+def _search_parts(tool: str, args: list[str],
+                  runs: list[tuple[int, list[str]]]) -> tuple[list[str], list[str], list[str]]:
+    """(the words of a search before the first command it runs, its operands among them, the folders it
+    starts at): the first operand is the pattern (`recursive_when = "search"`)."""
+    before = args[:runs[0][0] - 1] if runs else args      # option_runs counts from the program
+    operands = _operands(before, registry.words_of(tool, "walks", "options_with_value"))
+    return before, operands, operands[1:] or ["."]
+
+
+def search_deletes(tool: str, args: list[str]) -> list[str]:
+    """The folders a search (`fd`) takes away what it finds in, by a command it runs, else nothing."""
+    runs = option_runs(tool, [tool, *args])
+    deletes = any(program_words(command)[0][:1]
+                  and os.path.basename(program_words(command)[0][0]) in registry.names_with("removes", operand="all")
+                  for _, command in runs)
+    return _search_parts(tool, args, runs)[2] if deletes else []
+
+
 def _sent_folders(tool: str, args: list[str]) -> list[str] | None:
     """The folders a service's tool sends every file under (`recursive_when = "send"`: `aws s3 sync`,
     `rclone copy`), or None when, called so, it sends no whole folder."""
@@ -3627,6 +3654,7 @@ def recursive_reads(command: str, cwd: str, depth: int = 0, *,
     in when it reaches it (= `cd /b && grep -r x .` reads /b; see Standing)."""
     written = spell_home(command)
     line, _ = split_heredocs(written)
+    line = compared_listings.followed(line, nowhere=NOWHERE, passes_names=passes_names)
     steps = read_steps(line, written=written)
     found: list[tuple[Path, list[str]]] = []
     standing = Standing(cwd, line=line)
@@ -3712,15 +3740,13 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
     elif tool in registry.names_with("walks", recursive_when="send"):
         given = _sent_folders(tool, args)
     elif tool in registry.names_with("walks", recursive_when="search"):
-        runs = registry.words_of(tool, "walks", "run_options")
-        at = next((at for at, word in enumerate(args) if word in runs), None)
-        operands = _operands(args[:at], registry.words_of(tool, "walks", "options_with_value"))
-        starts = operands[1:] or ["."]
-        if at is not None or piped:
+        runs = option_runs(tool, rest)
+        before, operands, starts = _search_parts(tool, args, runs)
+        if runs or piped:
             given = starts
-            if not _follows_links(tool, args[:at]):
-                reader = args[at + 1:] if at is not None else steps[index + 1][0]
-                through = _handed_links([reader], [[]], starts, cwd, [])
+            if not _follows_links(tool, before):
+                readers = [command for _, command in runs] or [steps[index + 1][0]]
+                through = _handed_links(readers, [[]], starts, cwd, [])
         elif not operands or operands[0] in registry.words_of(tool, "walks", "all_patterns"):
             written = starts
     elif tool in registry.names_with("walks", recursive_when="copy") and _copy_recursive(tool, args):
@@ -3862,8 +3888,6 @@ def python_runs(command: str, cwd: str, depth: int = 0,
             yield from python_runs(code, standing.here, depth + 1, source)
         if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
             here = standing.here
-            if os.path.basename(rest[0]) == "uv":      # `uv run [options] python3 ...`
-                rest = rest[next((at for at, word in enumerate(rest) if calls.language_of(word) == "python"), 0):]
             files = tuple(fed_files(redirects, steps[index - 1] if index else None))
             called = calls.read(Call(tuple(rest), here, files))
             readings = called.sources
@@ -4524,10 +4548,10 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                     and (wrapper == "env" or not registry.words_of(wrapper, "code", "option")):
                 argv = argv[1:]        # one that hands on a line (`script -c`) is read by program_words
                 while argv and argv[0].startswith("-") and argv[0] != "-":
-                    flag, eq, value = argv[0].partition("=")
-                    valued = registry.runner_options_with_value(wrapper)
-                    if flag in valued and not eq and len(argv) > 1:
+                    flag, value = runner_option(wrapper, argv[0])
+                    if flag in registry.runner_options_with_value(wrapper) and value is None and len(argv) > 1:
                         value, argv = argv[1], argv[1:]
+                    value = value or ""
                     if wrapper == "env":
                         under = config_home.after_env_option(under, flag, value)
                     if wrapper == "env" and flag in registry.words_of("env", "runs_rest", "chdir_options") and value:
@@ -6129,17 +6153,16 @@ def credential_change(command: str, cwd: str, depth: int = 0) -> Refused | None:
         for candidate in (rest, *(program_words(inner)[0] for inner in nested)):
             if found := credentials.change(candidate):
                 return Refused(found, credentials.is_own(candidate))
-        ran = credentials.past_runners(rest)
-        tool = os.path.basename(ran[0]) if ran else ""
+        tool = os.path.basename(rest[0]) if rest else ""
         if SHELL_CODE.fullmatch(tool):
-            flagged = [i for i, w in enumerate(ran[1:], 1) if re.fullmatch(r"-[A-Za-z]*c", w)]
-            lines = [*lines, *(ran[flagged[0] + 1:flagged[0] + 2] if flagged else [])]
-        lines = [*lines, *credentials.handed_lines(ran)]
+            flagged = [i for i, w in enumerate(rest[1:], 1) if re.fullmatch(r"-[A-Za-z]*c", w)]
+            lines = [*lines, *(rest[flagged[0] + 1:flagged[0] + 2] if flagged else [])]
+        lines = [*lines, *credentials.handed_lines(rest)]
         for line in lines if depth < NESTED else []:
             if reason := credential_change(line, cwd, depth + 1):
                 return reason
         home = real(str(Path.home()))
-        for word in credentials.changed_paths(ran):
+        for word in credentials.changed_paths(rest):
             kept = real(os.path.expanduser(word), cwd)
             if credentials.holds_credentials(kept, home):
                 return Refused(f"{tool} {word} takes away, moves or opens up what keeps a password, a key or a token",
@@ -6429,10 +6452,14 @@ def written_ticket_place(tool: str, args: dict, cwd: str, written: str, areas) -
     return next((place for place in places for target in targets if ticket_places.holds(place, target)), None)
 
 
+#: What a refusal of this call ends with (refusal_hints), filled by main.
+HINTS: list[str] = []
+
+
 def deny(reason: str) -> None:
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse", "permissionDecision": "deny",
-        "permissionDecisionReason": reason}}, ensure_ascii=False))
+        "permissionDecisionReason": " ".join([reason, *HINTS])}}, ensure_ascii=False))
 
 
 def replace_input(arguments: dict) -> None:
@@ -6480,6 +6507,7 @@ def main() -> int:
     shown = monitor_calls.as_shell(tool, args)[1]       # the call as the operator sees it: a send's order is held against it
     if tool == "Bash" and "command" in args:
         args = {**args, "command": syntax_checks.as_reads(args["command"])}
+        HINTS.extend(refusal_hints.for_syntax_check(split_heredocs(args["command"])[0]))
     # A closed file stays closed whatever the session read, and on a machine with no areas.
     if why := closed_refusal(*monitor_calls.as_shell(tool, args), cwd):
         deny(why)
@@ -6539,6 +6567,11 @@ def main() -> int:
     # settings and the ways round a scan are no tab's to change, and the rest is the guard's tab's.
     if tool == "Bash" and (reason := bypass(args.get("command", ""), cwd, areas)):
         if why := (OPERATORS_OWN if reason.operators else owner_refusal()):
+            # Held by the spelling of the marks alone: no path of the command leads to them.
+            if reason.reason == MARKS_REWRITE and guards_reached(args["command"], cwd) != MARKS_REWRITE:
+                HINTS.extend(refusal_hints.for_python_file(
+                    [body for program, body in split_heredocs(args["command"])[1]
+                     if calls.language_of(program) == "python"]))
             deny(f"area-guard: an agent does not switch the guards off or around ({reason.reason}): {why}")
             return 0
     # A push that rewrites the history of a repository whose destination line says `order` is the

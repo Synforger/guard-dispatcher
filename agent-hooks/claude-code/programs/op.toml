@@ -4,3 +4,10 @@ names = ["op"]
 [[changes_credential]]
 service = true
 global_options_with_value = ["--account"]
+
+# `op run [flags] -- cmd`: the command with secrets in its environment.
+[[runs_rest]]
+form = "subcommand"
+subcommands = ["run"]
+options_with_value = ["--account", "--config", "--encoding", "--env-file", "--format", "--session"]
+dashes = true

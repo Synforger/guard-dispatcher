@@ -4,4 +4,9 @@ names = ["mise"]
 [[runs_rest]]
 form = "subcommand"
 subcommands = ["exec", "x"]
-runner = true
+options_with_value = ["--cd", "--env", "--jobs", "-C", "-E", "-j"]
+chdir_options = ["--cd", "-C"]
+dashes = true                       # the tools it sets up stand before `--`
+
+[[code]]
+option = ["--command", "-c"]
