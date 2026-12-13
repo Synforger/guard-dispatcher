@@ -3693,12 +3693,6 @@ def recursive_reads(command: str, cwd: str, depth: int = 0, *,
 CONDITIONAL = frozenset({"&&", "||"})
 
 
-#: What takes the names another command writes out, to open them later: a `read` / `mapfile`, a `for` over a
-#: substitution, an `xargs` fed by a `<( ... )`.
-TAKES_NAMES = re.compile(r"(?<![\w-])(?:read|mapfile|readarray)(?![\w-])|\bfor[ \t]+\w+[ \t]+in\b[^;\n]*(?:\$\(|`)"
-                         r"|\bxargs\b[^;|\n]*<\(")
-
-
 def _line_walked(line: str, written: str, cwd: str, depth: int, listings: bool) -> list[tuple[Path, list[str]]]:
     """recursive_reads of one reading of a command line. A `cd` that runs only as the command before it came
     out may not have run once its list is over: what follows is read from the folder before the list too."""
@@ -3742,6 +3736,35 @@ def _walked(words: list[str], steps: list, index: int, standing: Standing, depth
     handed = [read for code in (lines if depth < NESTED else [])
               for read in recursive_reads(code, standing.here, depth + 1, listings=listings)]
     return handed + _program_walked(rest, steps, index, standing, depth, line, listings, made)
+
+
+#: The commands that take the names another one writes out, to open them: what stands before them on their
+#: command says nothing of that (`IFS= read`, `while read`).
+TAKING = frozenset({"mapfile", "read", "readarray", "xargs"})
+BEFORE_TAKING = frozenset({"!", "builtin", "command", "do", "if", "then", "time", "until", "while", "{"})
+
+
+def _names_taken(steps: list, end: int) -> bool:
+    """Whether a later command takes the names the walk ending at `end` writes out, however it picks them: a
+    pipe into a `read`, or the substitution the walk stands in handed to a `read`, `mapfile`, `for`, `xargs`
+    or a loop's `done` (the copy of it with_inner_first puts ahead of the command that holds it)."""
+    def takes(words: list[str]) -> bool:
+        program = next((word for word in words if word not in BEFORE_TAKING and "=" not in word), "")
+        return os.path.basename(program) in TAKING
+
+    at = end
+    while steps[at][3] == "|" and at + 1 < len(steps):
+        at += 1
+        if takes(steps[at][0]):
+            return True
+        if not passes_names(steps[at][0]):
+            return False
+    if steps[at][3] != ")":
+        at += 1                                 # a line break before the `)` leaves a command of no words
+        if at >= len(steps) or steps[at][0] or steps[at][3] != ")":
+            return False
+    holder = next((step[0] for step in steps[at + 1:] if step[0]), [])
+    return holder[:1] in (["done"], ["for"]) or takes(holder)
 
 
 def _program_walked(rest: list[str], steps: list, index: int, standing: Standing, depth: int,
@@ -3792,10 +3815,7 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
         starts, expression = _find_parts(words)
         piped = steps[end][3] == "|" and end + 1 < len(steps) and takes_piped_names(steps[end + 1][0])
         linked = starts or ["."]        # find goes through links below where it starts, nowhere else
-        # What a later `read` or `for` takes is opened by name, however the find picks it.
-        closes = end + 1 < len(steps) and not steps[end + 1][0] and steps[end + 1][3] == ")"
-        taken = (steps[end][3] in ("|", ")") or closes) and TAKES_NAMES.search(line) is not None
-        if piped or taken or any(w in find_runs() for w in words):
+        if piped or _names_taken(steps, end) or any(w in find_runs() for w in words):
             given = starts      # what it finds and hands on is read
             if not _follows_links(tool, words):
                 readers = program_words([rest[0], *words])[2] + ([steps[end + 1][0]] if piped else [])

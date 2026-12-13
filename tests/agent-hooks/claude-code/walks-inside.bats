@@ -71,7 +71,9 @@ from() {
         "while read -r f; do head \"\$f\"; done < <(${pick})" "xargs cat < <(${pick})" "for f in \$(${pick}); do cat \"\$f\"; done" \
         "mapfile -t files < <(${pick}); cat \"\${files[@]}\""
     from "${H}/out" passed "${pick}" "${pick} | wc -l" "cat <(${pick})" "read answer; ${pick}" \
-        "while read f; do cat \"\$f\"; done < <(find ${H}/out -name x)"
+        "while read f; do cat \"\$f\"; done < <(find ${H}/out -name x)" \
+        "printf 'a\\n' | while read c; do echo \"\$c\"; done; ${pick} | head -3" \
+        "d=\$(dirname \"\$(${pick} | head -1)\"); echo 'cache read'"
 }
 
 # The session has read inside the client and stands in the public repository: a `cd` inside a `<( ... )` that
