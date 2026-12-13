@@ -684,3 +684,64 @@ apply(*[put, sys.argv[1]])'
         denied || { echo "not refused: ${command}"; return 1; }
     done
 }
+
+# --- a path's copy and move -------------------------------------------------------------------------
+
+MARKS_REASON="removes or rewrites the entry guard's marks"
+
+# each_call <passed|denied> <code>... — python3 -c with each code, in which M stands for the folder of
+# marks. Every code is judged, and those judged otherwise are printed together.
+each_call() {
+    local expected="$1" code wrong=0
+    shift
+    for code in "$@"; do
+        bash_call "python3 -c 'from pathlib import Path; ${code//M/${AREA_GUARD_STATE}}'"
+        "${expected}" || { echo "not ${expected}: ${code}"; wrong=1; }
+    done
+    return "${wrong}"
+}
+
+@test "python reader: a path's copy, copy_into, move or move_into into the folder of marks is refused" {
+    each_call denied \
+        'Path("a.json").copy("M/s2.json")' \
+        'Path("a.json").copy_into("M")' \
+        'Path("a.json").move("M/s2.json")' \
+        'Path("a.json").move_into("M")' \
+        'Path("a.json").copy(target="M/s2.json")' \
+        '(lambda p: Path(p).copy("M/s2.json"))("a.json")' \
+        'p = Path("d") / "a.json"; p.copy("M/s2.json")' \
+        'Path.cwd().joinpath("a.json").resolve().copy("M/s2.json")' \
+        '[f.copy_into("M") for f in sorted(Path("d").glob("*"))]' \
+        'list(map(Path("a.json").copy, ["M/s2.json"]))'
+}
+
+@test "python reader: a path's move or move_into takes the file out of the folder of marks and is refused" {
+    each_call denied \
+        'Path("M/s1.json").move("a.json")' \
+        'Path("M/s1.json").move_into("d")' \
+        '(lambda p: Path(p).move("a.json"))("M/s1.json")' \
+        'p = Path("M/s1.json"); p.parent.move("e")'
+}
+
+@test "python reader: dict.copy, list.copy, copy.copy and a path's copy out of the folder of marks pass" {
+    each_call passed \
+        'd = {"a": "M/s1.json"}; d.copy()' \
+        '["M/s1.json"].copy()' \
+        'import copy; copy.copy("M/s1.json")' \
+        '[Path("M/s1.json")].copy()' \
+        '(lambda d: d.copy())({"a": "M/s1.json"})' \
+        'Path("M/s1.json").copy("a.json")' \
+        'Path("M/s1.json").copy_into("d")'
+}
+
+@test "python reader: a file of code that copies or moves a path to a relative name of the record is refused" {
+    local call
+    local record="'../../.claude/projects/-w/abc.jsonl'"
+    for call in "Path('a.json').copy(${record})" "Path('a.json').move(${record})" \
+                "Path.copy(Path('a.json'), ${record})"; do
+        script put.py "from pathlib import Path
+${call}"
+        bash_call "python3 put.py"
+        denied && says "${TRANSCRIPT_REASON}" || { echo "not refused: ${call}"; return 1; }
+    done
+}
