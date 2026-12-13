@@ -18,6 +18,7 @@ starts a new session.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -61,6 +62,7 @@ def save_session(tab: str | None, session: str) -> None:
     path = TABS / f"{tab}.json"
     if _load(path).get("session") != session:
         _save(path, {"session": session})
+        _tabs_by_session.cache_clear()
 
 
 def session_of(tab: str) -> str | None:
@@ -68,14 +70,21 @@ def session_of(tab: str) -> str | None:
     return _load(TABS / f"{tab}.json").get("session") if is_tab_id(tab) else None
 
 
+@functools.lru_cache(maxsize=None)
+def _tabs_by_session() -> dict[str, str]:
+    """Session -> the tab whose latest session it is (the first by name where two hold one). Read once
+    a run of the hook: one call may ask for every conversation record on the machine."""
+    found: dict[str, str] = {}
+    if TABS.is_dir():
+        for path in sorted(TABS.glob("*.json")):
+            if isinstance(session := _load(path).get("session"), str):
+                found.setdefault(session, path.stem)
+    return found
+
+
 def tab_of(session: str) -> str | None:
     """The tab whose latest session this is, or None."""
-    if not TABS.is_dir():
-        return None
-    for path in sorted(TABS.glob("*.json")):
-        if _load(path).get("session") == session:
-            return path.stem
-    return None
+    return _tabs_by_session().get(session)
 
 
 def registration_of(tab: str | None) -> dict | None:
