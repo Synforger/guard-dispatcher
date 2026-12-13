@@ -1,0 +1,104 @@
+#!/usr/bin/env bats
+# agent-hooks/claude-code/area-guard: the walks a command line does inside a word or a `<( ... )`, after a
+# `cd` that may not have run, and into a folder the line itself makes.
+# The fixtures are in _internal/area-guard.bash, shared with area-guard.bats and its sibling files.
+
+load ../../_internal/helpers
+load _internal/area-guard
+
+# `~/data` holds an area; the command stands in `~/out`, in none.
+beside_an_area() {
+    mkdir -p "${H}/data/held" "${H}/data/plain/base" "${H}/out"
+    printf 'x\n' > "${H}/data/held/memo.md"
+    printf 'held ~/data/held\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+}
+
+# from <folder> <denied|passed> <command>... — each command, run from the folder, is judged so.
+from() {
+    local folder="$1" want="$2" command wrong=0
+    shift 2
+    for command in "$@"; do
+        bash_in "${folder}" "${command}"
+        "${want}" || { echo "not ${want}: ${command}: ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+@test "walks inside: what runs inside a <( ) or a quoted substitution is read as a walk" {
+    beside_an_area
+    local data="${H}/data"
+    from "${H}/out" denied "cat <(grep -r x ${data})" "cat <(cd ${data} && find .)" "cat <(cd ${data} && find . -type f)" \
+        "cat <(cd ${data} && find . -type f -exec cat {} +)" "grep x <(find ${data} -type f | xargs cat)" \
+        "echo \"\$(grep -r x ${data})\"" "x=\"\$(cd ${data} && find . -type f)\"" "echo \"\`grep -r x ${data}\`\"" \
+        "echo \`grep -r x ${data}\`"
+    from "${H}/out" passed "echo 'cat <(grep -r x ${data})'" "echo '\$(grep -r x ${data})'" "cat <(grep -r x ${H}/out)" \
+        "diff <(cd ${data}/plain/base && find . -type f) /dev/null" "echo \"\$(date)\""
+}
+
+@test "walks inside: after a cd that may not have run, the folder before it is read too" {
+    beside_an_area
+    from "${H}/data" denied "false && cd ${H}/out; find . -type f -exec cat {} +" "false && cd ${H}/out && true; grep -r x ." \
+        "true && cd ${H}/data/plain; grep -r x ." "xargs -a <(cd ${H}/out && find .) cat" \
+        "xargs -a <(cd ${H}/out && find .) cat; grep -r x ."
+    from "${H}/data" passed "cd ${H}/data/plain; grep -r x ." "true && cd ${H}/data/plain && grep -r x ." \
+        "cd ${H}/data/plain || exit 1; grep -r x ."
+}
+
+@test "walks inside: a folder the line links is read as the one it is linked to" {
+    beside_an_area
+    from "${H}/out" denied "ln -s ${H}/data later; cd later && grep -r x ." \
+        "ln -s ${H}/data later && cd later && find . -type f -exec cat {} +" "ln -s ${H}/data later; grep -r x later/held" \
+        "ln -sfn ${H}/data later; (cd later; grep -r x .)"
+    from "${H}/out" passed "ln -s ${H}/data/plain later; cd later && grep -r x ." "mkdir -p later && cd later && grep -r x ." \
+        "( cd later; grep -r x . )"
+}
+
+@test "walks inside: a link is one wherever its ln stands, and with its name left out" {
+    beside_an_area
+    from "${H}/out" denied "ln -s ${H}/data; cd data && grep -r x ." "ln -s ${H}/data; grep -r x data/held" \
+        "cd /tmp; cd ${H}/out && ln -s ${H}/data; cd data && grep -r x ." \
+        "if true; then ln -s ${H}/data later; fi; cd later && grep -r x ." \
+        "for i in 1; do ln -s ${H}/data later; done; grep -r x later/held" \
+        "true && { ln -s ${H}/data later; }; cd later && grep -r x ."
+    from "${H}/out" passed "ln -s ${H}/data/plain; cd plain && grep -r x ." "if true; then ln -s ${H}/out later; fi; grep -r x later"
+}
+
+@test "walks inside: names a find picks are read where a later command takes them to open" {
+    beside_an_area
+    local pick="find ${H}/data -type f -name '*.md'"
+    from "${H}/out" denied "${pick} | while read f; do cat \"\$f\"; done" "while read f; do cat \"\$f\"; done < <(${pick})" \
+        "while read -r f; do head \"\$f\"; done < <(${pick})" "xargs cat < <(${pick})" "for f in \$(${pick}); do cat \"\$f\"; done" \
+        "mapfile -t files < <(${pick}); cat \"\${files[@]}\""
+    from "${H}/out" passed "${pick}" "${pick} | wc -l" "cat <(${pick})" "read answer; ${pick}" \
+        "while read f; do cat \"\$f\"; done < <(find ${H}/out -name x)" \
+        "printf 'a\\n' | while read c; do echo \"\$c\"; done; ${pick} | head -3" \
+        "d=\$(dirname \"\$(${pick} | head -1)\"); echo 'cache read'"
+}
+
+# The session has read inside the client and stands in the public repository: a `cd` inside a `<( ... )` that
+# `xargs` takes its arguments from moves nothing of the line.
+@test "walks inside: a cd in the substitution xargs takes its arguments from leaves the line where it stood" {
+    read_case
+    origin "${CASE_REPO}" acme/pipeline
+    seed_visibility acme/pipeline private
+    local listed="xargs -a <(cd ${CASE_REPO} && ls)"
+    from "${PERSONAL}" denied "${listed} git push origin" "${listed} true; git push" "${listed} true && git push" \
+        "${listed} true; git commit -m x" "${listed} true; echo y > leak.txt" \
+        "${listed} true; cp ${CASE}/received/memo.md leak.md"
+}
+
+# The session has read inside the client and stands in its repository: macOS's /bin/bash takes a `<( ... )`
+# after the folder for a spare word of `cd` and moves, to the public repository, and pushes from there. A later
+# bash refuses the `cd`; the guard reads it as made under either.
+@test "walks inside: a <( ) after the folder of a cd does not keep the line from moving" {
+    read_case
+    origin "${CASE_REPO}" acme/pipeline
+    seed_visibility acme/pipeline private
+    if /bin/bash -c '[ "${BASH_VERSINFO[0]}" -lt 4 ]'; then
+        [ "$(/bin/bash -c "cd '${PERSONAL}' <(true); pwd -P")" = "$(cd "${PERSONAL}" && pwd -P)" ]
+    fi
+    from "${CASE_REPO}" denied "/bin/bash -c \"cd ${PERSONAL} <(true); git push\"" \
+        "/bin/bash -c \"cd ${PERSONAL} >(cat); git push\"" "/bin/bash -c \"pushd ${PERSONAL} <(true); git push\"" \
+        "cd ${PERSONAL} <(true) && git push" "cd ${PERSONAL} <(true); git push"
+}

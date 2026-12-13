@@ -46,6 +46,7 @@ import re
 from pathlib import Path
 from typing import NamedTuple
 
+import cdpath
 from path_forms import resolved
 from shell_commands import Command, expands, globs
 
@@ -138,10 +139,16 @@ class CommandFolder(NamedTuple):
     def _moved_to(self, target: str) -> CommandFolder:
         """The folders with each folder `target` names from them that is there; unknown when none is
         there yet (the command line may make it)."""
+        # The folders only join the ones judged, so every value the line sets counts, a child shell's or not.
+        searched = [cdpath.moved(target, base, cdpath.judged_line()) for base in self.paths]
+        if cdpath.UNREAD in searched:
+            return self._with_unknown()
         path = Path(os.path.expanduser(target))
         found = [str(folder) for folder in (resolved(os.path.join(base, path)) for base in self.paths)
                  if os.path.isdir(folder)]
-        return self._with_paths(found) if found else self._with_unknown()
+        # What CDPATH leads to joins the folders found under them: the line is judged in both.
+        by_name = [str(resolved(folder)) for folder in searched if folder]
+        return self._with_paths(found + by_name) if found else self._with_unknown()
 
     def _moved_to_root(self) -> CommandFolder:
         """The folders with the git root of each of them; unknown when none of them is in a repository."""

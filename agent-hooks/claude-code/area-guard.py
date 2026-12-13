@@ -105,10 +105,13 @@ leaves out the paths it is answered with:
 
 from __future__ import annotations
 
+import collections
+import contextlib
 import fnmatch
 import functools
 import glob
 import importlib.util
+import io
 import itertools
 import json
 import os
@@ -130,6 +133,7 @@ import agent_tooling  # noqa: E402
 import area_marks  # noqa: E402
 import area_roles  # noqa: E402
 import calls  # noqa: E402
+import cdpath  # noqa: E402
 import children  # noqa: E402
 import closed_files  # noqa: E402
 import clone_git  # noqa: E402
@@ -147,6 +151,7 @@ import force_push  # noqa: E402
 import guard_places  # noqa: E402
 import ide_attachments  # noqa: E402
 import local_doors  # noqa: E402
+import made_walks  # noqa: E402
 import monitor_calls  # noqa: E402
 import narrowed_after  # noqa: E402
 import new_repositories  # noqa: E402
@@ -168,8 +173,9 @@ import syntax_checks  # noqa: E402
 import ticket_places  # noqa: E402
 import work_reads  # noqa: E402
 import words_file  # noqa: E402
-from shell_commands import _tokens as shell_tokens, env_split, find_runs, option_runs, program_of, runner_option, with_inner_first  # noqa: E402
+from shell_commands import _tokens as shell_tokens, env_split, find_runs, option_runs, program_of, runner_option, with_inner_first, xargs_replace  # noqa: E402
 from shell_lines import CONTINUES, with_line_breaks  # noqa: E402
+from substitution_words import with_substitutions_held  # noqa: E402
 
 CONFIG = guard_places.settings_folder()
 AREAS = guard_places.setting("areas.txt")
@@ -1043,7 +1049,20 @@ def program_words(words: list[str]) -> tuple[list[str], list[str], list[list[str
     readers here hold them."""
     program, lines, nested = program_of(list(words))
     at = next((i for i in range(len(words) + 1) if list(words[i:]) == list(program[:len(words) - i])), len(words))
-    return list(words[at:]), list(lines), [list(inner) for inner in nested]
+    rest = list(words[at:])
+    if rest and os.path.basename(rest[0]) in MOVING and in_substitution_of(words[:at]):
+        rest = []
+    return rest, list(lines), [list(inner) for inner in nested]
+
+
+#: The commands that move where a command line stands.
+MOVING = frozenset({"cd", "popd", "pushd"})
+
+
+def in_substitution_of(leading: list[str]) -> bool:
+    """Whether the words that stand before a program open a `<( ... )` the program is inside of, taken as an
+    option's value (`xargs -a <(cd a && ...)`): a `cd` there is the substitution's own, and the line stays."""
+    return "<(" in leading or ">(" in leading
 
 
 #: A command of a line as stepped_commands gives it: (words, redirections, here-string, the operator
@@ -1055,7 +1074,7 @@ Step = tuple[list[str], list[tuple[str, str]], str | None, str]
 def line_tokens(line: str) -> tuple[str, ...]:
     """The tokens of a command line, split once a call of the hook however many judgements read it.
     Raises ValueError on an unclosed quote."""
-    lexer = shlex.shlex(with_line_breaks(line), posix=True, punctuation_chars=True)
+    lexer = shlex.shlex(with_substitutions_held(with_line_breaks(line)), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = ""      # with_line_breaks left the comments out: a `#` inside a word (`$#`) is no comment
     return tuple(lexer)
@@ -1843,6 +1862,20 @@ class Branches:
         return words
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 UNKNOWN = re.compile(r"[$`]")
+#: How the reader of command words writes a path found as the command runs (`find -exec`, `fd -x`,
+#: `xargs -I{}`): a push that goes there, or is made from there, goes where only the run says.
+FOUND_PATH = "{}"
+#: The word put at the end of the line a program hands a shell where it adds what it reads there (GNU
+#: `parallel` with no `{}`): the address of a `git push` that names none is then told only by the run.
+ADDED_WORD = "${ADDED_INPUT}"
+
+
+def found_after(place: str, before: str | None) -> str | None:
+    """The word holding a found path that names the folder a command stands in once it goes to `place` from
+    where `before` left it, None where no found path names it."""
+    if FOUND_PATH in place:
+        return place
+    return None if place.startswith(("/", "~")) else before
 
 
 def with_values_held(text: str, line: str) -> str:
@@ -1943,13 +1976,21 @@ class Standing:
     whole (taken_whole) all follow it, so a relative name is judged from the same folder by all of them; a
     call that an option moves (of_call) is judged from the folder it is moved to as well. A reader that
     writes out no variable of its own gives the command line or script it steps through (`line`), and a
-    `cd` to a variable goes where the value that line surely holds there says (with_values_held)."""
+    `cd` to a variable goes where the value that line surely holds there says (with_values_held).
 
-    def __init__(self, cwd: str, *, line: str = "", unknown_stays: bool = True) -> None:
+    A `cd` to a bare name goes where CDPATH takes it (cdpath.moved), read from `cdpath_line` (`line` where
+    none is given). Where its value cannot be told, the folder moves as without it and `unread_name` holds
+    the name until a `cd` to a folder written out: a send from there is one from a folder not told."""
+
+    def __init__(self, cwd: str, *, line: str = "", unknown_stays: bool = True, cdpath_line: str = "") -> None:
         self.here = self.previous = str(real(cwd))
         self.dirs: list[str] = []
-        self._subshells: list[tuple[str, str, list[str], object]] = []
+        self._subshells: list[tuple[str, str, list[str], list[str | None], str | None, object]] = []
         self._line = line
+        self._cdpath_line = cdpath_line or line
+        self._moves: collections.Counter[str] = collections.Counter()    # the `cd`s to each word so far
+        self._unread_dirs: list[str | None] = []
+        self.unread_name: str | None = None
         self._unknown_stays = unknown_stays
 
     def move(self, tool: str, args: list[str]) -> bool:
@@ -1965,12 +2006,22 @@ class Standing:
                 return True
             if tool == "pushd":
                 self.dirs.append(self.here)
-            new = self.previous if target == "-" else str(real(target or str(Path.home()), self.here))
+                self._unread_dirs.append(self.unread_name)
+            searched = None
+            if target is not None and target != "-":
+                searched = cdpath.moved(target, self.here, self._cdpath_line, self._moves[target])
+                self._moves[target] += 1
+            if searched == cdpath.UNREAD:
+                self.unread_name, searched = target, None
+            elif searched or target is None or target.startswith(("/", "~")):
+                self.unread_name = None
+            new = self.previous if target == "-" else str(real(searched or target or str(Path.home()), self.here))
             self.previous, self.here = self.here, new
             return True
         if tool == "popd":
             if self.dirs:
                 self.previous, self.here = self.here, self.dirs.pop()
+                self.unread_name = self._unread_dirs.pop()
             return True
         return False
 
@@ -1983,7 +2034,8 @@ class Standing:
 
     def open(self, carried: object = None) -> None:
         """A subshell opens: remember the place, and whatever else the reader keeps per subshell."""
-        self._subshells.append((self.here, self.previous, list(self.dirs), carried))
+        self._subshells.append((self.here, self.previous, list(self.dirs), list(self._unread_dirs),
+                                self.unread_name, carried))
 
     def inside(self) -> bool:
         """Whether a subshell is open."""
@@ -1993,7 +2045,7 @@ class Standing:
         """A subshell closes: the place it opened at comes back, with what was carried (= None when none is open)."""
         if not self._subshells:
             return None
-        self.here, self.previous, self.dirs, carried = self._subshells.pop()
+        self.here, self.previous, self.dirs, self._unread_dirs, self.unread_name, carried = self._subshells.pop()
         return carried
 
 
@@ -3668,24 +3720,59 @@ def recursive_reads(command: str, cwd: str, depth: int = 0, *,
     file holds. A walk that follows symlinks adds what they lead to, folders and files.
     A shell's `-c` string, and a shell script the command runs from a file (calls.read), is
     followed the same way. A relative folder is the one the command stands
-    in when it reaches it (= `cd /b && grep -r x .` reads /b; see Standing)."""
+    in when it reaches it (= `cd /b && grep -r x .` reads /b; see Standing).
+
+    What runs inside a word or a `<( ... )` is read a second time, as commands of their own
+    (with_inner_first), and a folder the line makes from another one is read as that one too (made_walks)."""
     written = spell_home(command)
     line, _ = split_heredocs(written)
     line = compared_listings.followed(line, nowhere=NOWHERE, passes_names=passes_names)
+    found = _line_walked(line, written, cwd, depth, listings)
+    if (opened := with_inner_first(line)) != line:
+        found += _line_walked(opened, opened, cwd, depth, listings)
+    return found
+
+
+#: The operators after which the next command runs only as the one before it came out.
+CONDITIONAL = frozenset({"&&", "||"})
+
+
+def _line_walked(line: str, written: str, cwd: str, depth: int, listings: bool) -> list[tuple[Path, list[str]]]:
+    """recursive_reads of one reading of a command line. A `cd` that runs only as the command before it came
+    out may not have run once its list is over: what follows is read from the folder before the list too."""
     steps = read_steps(line, written=written)
     found: list[tuple[Path, list[str]]] = []
     standing = Standing(cwd, line=line)
+    made = made_walks.made_by(line, cwd)
+    apart: list[tuple[int, str]] = []       # (the step to read on from, the folder the line may still stand in)
+    before, conditional, ended = standing.here, False, ""
     for index, (words, _, _, ended_by) in enumerate(steps):
-        found += _walked(words, steps, index, standing, depth, line, listings)
-        if ended_by == "(":
-            standing.open()
-        elif ended_by == ")":
-            standing.close()
+        here = standing.here
+        made = made_walks.with_links(made, program_words(words)[0], here)
+        found += _walked(words, steps, index, standing, depth, line, listings, made)
+        conditional = conditional or (ended in CONDITIONAL and standing.here != here)
+        ended = ended_by
+        if ended_by not in CONDITIONAL | {"|", "|&"}:
+            if conditional and standing.here != before:
+                apart.append((index + 1, before))
+            if ended_by == "(":
+                standing.open()
+            elif ended_by == ")":
+                standing.close()
+            before, conditional = standing.here, False
+    for start, folder in apart:
+        standing = Standing(folder, line=line)
+        for index in range(start, len(steps)):
+            found += _walked(steps[index][0], steps, index, standing, depth, line, listings, made)
+            if steps[index][3] == "(":
+                standing.open()
+            elif steps[index][3] == ")":
+                standing.close()
     return found
 
 
 def _walked(words: list[str], steps: list, index: int, standing: Standing, depth: int,
-            line: str, listings: bool) -> list[tuple[Path, list[str]]]:
+            line: str, listings: bool, made: dict[str, list[str]]) -> list[tuple[Path, list[str]]]:
     """The folders one command of a command line (`line`) reads every file under (see recursive_reads),
     and those of the command lines it hands on (`eval`, `trap`, `env -S`, `watch`). What `find -exec`
     runs is read with the find."""
@@ -3693,11 +3780,40 @@ def _walked(words: list[str], steps: list, index: int, standing: Standing, depth
     places = standing.of_call(words)
     handed = [read for code in (lines if depth < NESTED else []) for place in places
               for read in recursive_reads(code, place, depth + 1, listings=listings)]
-    return handed + _program_walked(rest, steps, index, standing, depth, line, listings)
+    return handed + _program_walked(rest, steps, index, standing, depth, line, listings, made)
+
+
+#: The commands that take the names another one writes out, to open them: what stands before them on their
+#: command says nothing of that (`IFS= read`, `while read`).
+TAKING = frozenset({"mapfile", "read", "readarray", "xargs"})
+BEFORE_TAKING = frozenset({"!", "builtin", "command", "do", "if", "then", "time", "until", "while", "{"})
+
+
+def _names_taken(steps: list, end: int) -> bool:
+    """Whether a later command takes the names the walk ending at `end` writes out, however it picks them: a
+    pipe into a `read`, or the substitution the walk stands in handed to a `read`, `mapfile`, `for`, `xargs`
+    or a loop's `done` (the copy of it with_inner_first puts ahead of the command that holds it)."""
+    def takes(words: list[str]) -> bool:
+        program = next((word for word in words if word not in BEFORE_TAKING and "=" not in word), "")
+        return os.path.basename(program) in TAKING
+
+    at = end
+    while steps[at][3] == "|" and at + 1 < len(steps):
+        at += 1
+        if takes(steps[at][0]):
+            return True
+        if not passes_names(steps[at][0]):
+            return False
+    if steps[at][3] != ")":
+        at += 1                                 # a line break before the `)` leaves a command of no words
+        if at >= len(steps) or steps[at][0] or steps[at][3] != ")":
+            return False
+    holder = next((step[0] for step in steps[at + 1:] if step[0]), [])
+    return holder[:1] in (["done"], ["for"]) or takes(holder)
 
 
 def _program_walked(rest: list[str], steps: list, index: int, standing: Standing, depth: int,
-                    line: str, listings: bool) -> list[tuple[Path, list[str]]]:
+                    line: str, listings: bool, made: dict[str, list[str]]) -> list[tuple[Path, list[str]]]:
     """The folders a command reads every file under, its words taken from its program on: from each of the
     folders the call stands in (Standing.of_call), the one an option moves it to (`env -C DIR`) as well."""
     if not rest:
@@ -3705,11 +3821,11 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
     if standing.move(os.path.basename(rest[0]), rest[1:]):
         return []
     return [read for place in standing.of_call(steps[index][0], line)
-            for read in _program_walked_from(rest, steps, index, place, depth, line, listings)]
+            for read in _program_walked_from(rest, steps, index, place, depth, line, listings, made)]
 
 
 def _program_walked_from(rest: list[str], steps: list, index: int, cwd: str, depth: int,
-                         line: str, listings: bool) -> list[tuple[Path, list[str]]]:
+                         line: str, listings: bool, made: dict[str, list[str]]) -> list[tuple[Path, list[str]]]:
     """The folders a command reads every file under (_program_walked), its relative names taken from `cwd`."""
     tool, args = os.path.basename(rest[0]), rest[1:]
     ended_by = steps[index][3]
@@ -3752,7 +3868,7 @@ def _program_walked_from(rest: list[str], steps: list, index: int, cwd: str, dep
         starts, expression = _find_parts(words)
         piped = steps[end][3] == "|" and end + 1 < len(steps) and takes_piped_names(steps[end + 1][0])
         linked = starts or ["."]        # find goes through links below where it starts, nowhere else
-        if piped or any(w in find_runs() for w in words):
+        if piped or _names_taken(steps, end) or any(w in find_runs() for w in words):
             given = starts      # what it finds and hands on is read
             if not _follows_links(tool, words):
                 readers = program_words([rest[0], *words])[2] + ([steps[end + 1][0]] if piped else [])
@@ -3802,10 +3918,10 @@ def _program_walked_from(rest: list[str], steps: list, index: int, cwd: str, dep
         walks += [(name, pruned) for name in written or ["."]]
     for word, left_out in walks:
         for name in brace_expanded(word):
-            folder = real(name, cwd)
-            # `os.path.isdir` takes a word too long to be a name for no folder, where `Path.is_dir` raises.
-            if os.path.isdir(folder):
-                found.append((folder, left_out))
+            for folder in made_walks.places(real(name, cwd), made):
+                # `os.path.isdir` takes a word too long to be a name for no folder, where `Path.is_dir` raises.
+                if os.path.isdir(folder):
+                    found.append((folder, left_out))
     if walks and _follows_links(tool, args):
         # A link may reach a pruned folder under a path the prune does not spell: only names carry over.
         left_out = [entry for entry in walks[0][1] if not entry.startswith(PRUNED_PATH)]
@@ -4430,7 +4546,8 @@ class UnreadAddress(str):
 
 
 @functools.lru_cache(maxsize=None)
-def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, str], ...] = ()) -> tuple[
+def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, str], ...] = (),
+                found_in: str | None = None) -> tuple[
         tuple[tuple[Path, list[str]], ...], tuple[str, ...], tuple[str, ...], tuple[tuple[Path, str, str], ...],
         tuple[tuple[tuple[Path, ...], str, tuple[str, ...], tuple[str, ...]], ...], tuple[str, ...]]:
     """(every send in a command -- git commit / push, a sending gh call -- as (repository it runs
@@ -4455,7 +4572,9 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     A variable the command line set to a literal before (`W=/a/b; cd $W`) is written out, and one
     of the session's environment (`$HOME`) too. A folder still spelled with a variable or a
     substitution after that (`cd $W` with W set elsewhere, `git -C "$(...)"`) cannot be read: a
-    send that stands there goes to the second list, until a `cd` to a folder written out.
+    send that stands there goes to the second list, until a `cd` to a folder written out. So does a commit
+    or a push from a folder a found path names (`cd {}`, `find -execdir`; `found_in` for a command that
+    starts there), and a push `xargs` adds the address to.
 
     A call of the hook reads each command line from each folder once, and names each send once."""
     command = in_run_order(command)
@@ -4479,7 +4598,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     # A shell script read from standard input (`bash < run.sh`): the words below drop redirections.
     for program, code, here in ran_scripts(command, cwd, fed_only=True) if depth < NESTED else []:
         if SHELL_CODE.fullmatch(program):
-            sends, unreadable, skips, forces, calls_of_git, reaching = send_places(code, here, depth + 1)
+            sends, unreadable, skips, forces, calls_of_git, reaching = send_places(code, here, depth + 1, found_in=found_in)
             for reason in reaching:
                 new.add_outside(reason)
             found += sends
@@ -4487,7 +4606,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             skipping += skips
             forcing += forces
             git_calls += calls_of_git
-    standing = Standing(cwd, unknown_stays=False)
+    standing = Standing(cwd, unknown_stays=False, cdpath_line=command)
     # What the command that runs this code gave its variables (`X=/a bash s.sh`), unless the code may change it.
     # A shell that reads a file of code first (BASH_ENV, ENV) may change any of them before the script runs.
     starts_elsewhere = any(name in STARTUP_FILES for name, _ in given) or any(os.environ.get(n) for n in STARTUP_FILES)
@@ -4499,7 +4618,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     once_unknown: set[str] = set()
     branches = Branches({} if redefined else head)
     lost: str | None = None            # the word that took the command where it cannot be read
-    pushed: list[str | None] = []
+    in_found = found_in                # the word holding a found path that names the folder stood in
+    pushed: list[tuple[str | None, str | None]] = []
     # The variables of git's settings the line has moved (config_home), and what they were outside each `( ... )`.
     moved: frozenset[str] = frozenset()
     moved_outside: list[frozenset[str]] = []
@@ -4524,11 +4644,12 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         return None if place.startswith(("/", "~")) else before
 
     def run(argv: list[str]) -> None:
-        nonlocal lost, moved
+        nonlocal lost, in_found, moved
         argv = branches.step(argv)
         if not branches.live():
             return
         argv = [filled(w) for w in argv]
+        whole = argv
         assigned = argv[argv[0] in DECLARES:] if argv else []
         if assigned and all(ASSIGNMENT.fullmatch(w) for w in assigned):
             # `W=/a/b` alone on its command (or after export / local): later words may spell it $W.
@@ -4554,6 +4675,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         chdir = None
         gives: dict[str, str] = {}
         under = moved                   # what this command's git runs under
+        appends = False                 # `xargs` adds what it reads after the words
         while argv:
             if argv[0] in KEYWORDS or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", argv[0]):
                 name, is_assignment, value = argv[0].partition("=")
@@ -4568,11 +4690,14 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             elif (wrapper := os.path.basename(argv[0])) in registry.runners() \
                     and (wrapper == "env" or not registry.words_of(wrapper, "code", "option")):
                 argv = argv[1:]        # one that hands on a line (`script -c`) is read by program_words
+                replace = None         # the string `xargs` writes what it reads in place of
                 while argv and argv[0].startswith("-") and argv[0] != "-":
                     flag, value = runner_option(wrapper, argv[0])
                     if flag in registry.runner_options_with_value(wrapper) and value is None and len(argv) > 1:
                         value, argv = argv[1], argv[1:]
                     value = value or ""
+                    if wrapper == "xargs":
+                        replace = value if flag in xargs_replace() else FOUND_PATH if flag == "-i" else replace
                     if wrapper == "env":
                         under = config_home.after_env_option(under, flag, value)
                     if wrapper == "env" and flag in registry.words_of("env", "runs_rest", "chdir_options") and value:
@@ -4588,18 +4713,29 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                     under = config_home.after_env_option(under, "-", "")
                     argv = argv[1:]
                 argv = argv[registry.runner_words_before(wrapper):]       # `timeout 10 cmd`
+                if wrapper == "xargs":
+                    appends = not replace
+                    if replace:
+                        argv = [word.replace(replace, FOUND_PATH) for word in argv]
             else:
-                break
+                # What program_words reads past may hand on to an `xargs` (`direnv exec . xargs git push`).
+                program, handed_lines, _ = program_words(argv)
+                skipped = argv[:len(argv) - len(program)]
+                xargs = next((i for i, word in enumerate(skipped) if os.path.basename(word) == "xargs"), None)
+                if xargs is None or handed_lines:       # a line handed on is read as its own command below
+                    break
+                argv = argv[xargs:]
         if not argv:
             return
         if chdir is not None:
             # `env -C DIR cmd` runs cmd in DIR and leaves the line where it stood: `( cd DIR; cmd )`.
-            standing.open(lost)
-            run(["cd", chdir])
+            standing.open((lost, in_found))
+            # `env -C` is no `cd` of the shell: a bare name is spelled so that CDPATH has no say.
+            run(["cd", chdir if chdir.startswith(("/", "~", "$")) else os.path.join(".", chdir)])
             outside, moved = moved, under
             run(argv)
             moved = outside
-            lost = standing.close()
+            lost, in_found = standing.close()
             return
         argv, lines, nested = program_words(argv)     # past the programs the loop above does not know
         name, args = (os.path.basename(argv[0]), argv[1:]) if argv else ("", [])
@@ -4612,13 +4748,19 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         if name == "unset":
             for word in args:
                 moved = config_home.after_removing(moved, word)
+        # Only the words before the command say it stands in a substitution: a `<( ... )` after `cd` is a spare
+        # word of it, and bash 3.2 moves all the same.
+        at = next((i for i, word in enumerate(whole) if os.path.basename(word) == name), 0)
+        if name in MOVING and in_substitution_of(whole[:at]):
+            return
         if name in ("cd", "pushd"):
             target = next((a for a in args if not a.startswith("-") or a == "-"), None)
             if name == "pushd":
-                pushed.append(lost)
+                pushed.append((lost, in_found))
             lost = None if target is None else lost if target == "-" else unknown(target, lost)
+            in_found = None if target is None else in_found if target == "-" else found_after(target, in_found)
         elif name == "popd" and pushed:
-            lost = pushed.pop()
+            lost, in_found = pushed.pop()
         if standing.move(name, args):
             return
         here = Path(standing.here)
@@ -4627,17 +4769,19 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         # shell read a file of code first: the script is then not all it runs, and gets no value.
         handed = () if STARTUP_NAMED.search(command) else tuple(sorted(gives.items()))
 
-        def inner(code: str, environment: tuple[tuple[str, str], ...] = handed) -> None:
+        def inner(code: str, environment: tuple[tuple[str, str], ...] = handed,
+                  starts_in: str | None = in_found) -> None:
             if depth >= NESTED:
                 return
             sends, unreadable, skips, forces, calls_of_git, reaching = send_places(code, str(here), depth + 1,
-                                                                                    environment)
+                                                                                    environment, starts_in)
             for reason in reaching:
                 new.add_outside(reason)
             if lost and (sends or calls_of_git):
                 new.add_outside(f"git in a folder only known as it runs ({lost})")
-            found.extend([] if lost else sends)
-            unread.extend([lost] * len(sends) if lost else [])
+            stood = lost or standing.unread_name        # the word that leaves where the sends go from untold
+            found.extend([] if stood else sends)
+            unread.extend([stood] * len(sends) if stood else [])
             unread.extend(unreadable)
             skipping.extend(skips)
             forcing.extend([] if lost else forces)
@@ -4646,8 +4790,14 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                 if sub in ("commit", "push"):
                     held_as_moved(under, places[:1])
 
-        for code in [*lines, *map(shlex.join, nested)]:
+        if name in registry.names_with("code", appends_input=True):
+            lines = [line if "${PARALLEL_ARGUMENT}" in line else f"{line} {ADDED_WORD}" for line in lines]
+        for code in lines:
             inner(code)
+        # `find -execdir` / `-okdir` run their command in the folder of what is found.
+        in_folders = any(a in registry.words_of(name, "runs_rest", "in_found_folder") for a in args)
+        for code in map(shlex.join, nested):
+            inner(code, starts_in=FOUND_PATH if in_folders else in_found)
         if not argv:
             return
         reading = calls.read(Call(tuple(argv), str(here), environment=handed))
@@ -4661,11 +4811,14 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             inner(args[args.index("-c") + 1])
         elif name == "git":
             repo, i, place = here, 0, lost
+            unread_at = standing.unread_name        # as `place`, for the sends alone
             hooks_off = None
             git_dirs: list[Path] = []
             settings: list[str] = []
             moving: list[str] = []          # the call's settings that move a push, as git takes them
             untold = None                   # a setting that leaves where a push goes not told
+            found_folder = None             # a repository named by a path found as the command runs
+            stood_in = in_found             # the found folder stood in, which a `-C` written out leaves
             while i < len(args) and args[i].startswith("-"):
                 flag, eq, value = args[i].partition("=")
                 if flag in git_valued() and not eq:
@@ -4681,6 +4834,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                         moving += [flag, value]
                     elif PUSH_MOVING_KEYS.fullmatch(key) or INCLUDE_KEYS.fullmatch(key):
                         untold = f"git {flag} {key}"
+                if flag in ("-C", "--work-tree", "--git-dir") and value:
+                    unread_at = unknown(value, unread_at)
                 if flag == "-C" and value:
                     repo, place = real(value, str(repo)), unknown(value, place)
                 elif flag == "--work-tree" and value:
@@ -4688,15 +4843,25 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                 elif flag == "--git-dir" and value:
                     git_dirs.append(real(value, str(repo)))
                     place = unknown(value, place)
+                if flag in ("-C", "--git-dir") and value:
+                    stood_in = found_after(value, stood_in)
+                if flag in ("-C", "--work-tree", "--git-dir") and FOUND_PATH in value:
+                    found_folder = value
                 i += 1
             sub, rest = (args[i], args[i + 1:]) if i < len(args) else ("", [])
+            # The added word tells the address alone: everything else is judged on the words written.
+            appends = appends or ADDED_WORD in rest
+            rest = [word for word in rest if word != ADDED_WORD]
             # `GIT_DIR=… git …` and `export GIT_WORK_TREE=…` move git as its options do.
             for name in ("GIT_DIR", "GIT_WORK_TREE"):
                 if name in gives or name in values:
                     given_to = gives.get(name) or values[name]
+                    if FOUND_PATH in given_to:
+                        found_folder = given_to
                     if name == "GIT_WORK_TREE":
                         repo, place = real(given_to, str(here)), unknown(given_to, place)
                     else:
+                        stood_in = found_after(given_to, stood_in)
                         git_dirs.append(real(given_to, str(here)))
                         place = unknown(given_to, place)
             if sub and not place:
@@ -4715,13 +4880,14 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             if sub in ("commit", "push"):
                 held_as_moved(under, (repo,))
             in_fresh = any(str(repo) == f or str(repo).startswith(f + "/") for f in fresh)
-            if sub in ("commit", "push") and place:
-                unread.append(place)
+            if sub in ("commit", "push") and (place or unread_at or found_folder or stood_in):
+                unread.append(place or unread_at or found_folder or stood_in)
             elif sub == "push" and in_fresh:
                 fresh_pushes.append(repo)
             elif sub == "commit":
                 found.append((repo, []))
-            elif sub == "push" and UNKNOWN.search(address := push_options.remote(rest) or ""):
+            elif sub == "push" and (UNKNOWN.search(address := push_options.remote(
+                    [*rest, FOUND_PATH] if appends else rest) or "") or FOUND_PATH in address):
                 unread.append(UnreadAddress(address))
             elif sub == "push":
                 for url in push_urls(repo, push_options.remote(rest), moving):
@@ -4731,6 +4897,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                     if deleted := push_options.deletes(rest):
                         forcing.append((repo, url, *deleted))
         elif name == "gh":
+            args = [a for a in args if a != ADDED_WORD]
             rest = [a for a in args if not a.startswith("-")]
             if rest[:1] == ["api"]:   # GET by default; it sends only with a body or a method
                 sends = any(re.match(r"-[XfF]|--(method|field|raw-field|input)(=|$)", a) for a in args)
@@ -4739,8 +4906,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                 sends = len(rest) >= 2 and rest[0] != "search" and rest[1] not in reading
             if sends:
                 new.add_outside("a gh call that sends")
-            if sends and lost:
-                unread.append(lost)
+            if sends and (lost or standing.unread_name or in_found):
+                unread.append(lost or standing.unread_name or in_found)
             elif sends:
                 found.append((here, ["--gh-argv-inline", *args]))
 
@@ -4773,10 +4940,10 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             listing, inside = (True, inside - 1) if inside else (False, 0)
         listing = listing or opens_list
         if w == "(":
-            standing.open(lost)
+            standing.open((lost, in_found))
             moved_outside.append(moved)
         elif w == ")" and standing.inside():
-            lost = standing.close()
+            lost, in_found = standing.close()
             moved = moved_outside.pop() if moved_outside else moved
     new.check_code(_without_comments(command))
     if new.has_own_config and not new.outside:
@@ -6497,6 +6664,53 @@ UNJUDGED = ("area-guard: this call names a place the file system cannot answer f
             "folder that may not be looked into), so where it writes cannot be told: name a place that can be read")
 
 
+def sends_apart(command: str, cwd: str) -> bool:
+    """Whether a commit, a push or a gh send of the command goes from another place as CDPATH is read than
+    without it: which of the two the shell takes is not for the guard to settle."""
+    def read() -> tuple:
+        # Every reading the module keeps may hold a folder the other way of reading gave.
+        for kept in list(globals().values()):
+            getattr(kept, "cache_clear", lambda: None)()
+        return send_places(command, cwd)[:2]
+
+    send_places(command, cwd)
+    if not cdpath.took():
+        return False
+    taken = read()
+    with cdpath.without():
+        plain = read()
+    read()
+    return taken != plain
+
+
+def judged_without_cdpath_too(judge: Callable[[], int]) -> Callable[[], int]:
+    """`judge`, with a call it let pass after reading a `cd` to where CDPATH takes it judged once more as
+    without CDPATH, in a process of its own: what that judgement refuses is refused."""
+    @functools.wraps(judge)
+    def both() -> int:
+        if len(sys.argv) > 1 or os.environ.get(cdpath.OFF):
+            return judge()
+        call = sys.stdin.read()
+        sys.stdin = io.StringIO(call)
+        printed = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(printed):
+                status = judge()
+        except BaseException:
+            sys.stdout.write(printed.getvalue())    # what was already refused stands
+            raise
+        answer = printed.getvalue()
+        if status == 0 and cdpath.took() and '"deny"' not in answer:
+            import subprocess   # only a call that went where CDPATH took it is judged again
+            plain = subprocess.run([sys.executable, str(Path(__file__).resolve())], input=call, text=True,
+                                   capture_output=True, env={**os.environ, cdpath.OFF: "1"}, check=True)
+            if '"deny"' in plain.stdout:
+                answer = plain.stdout
+        sys.stdout.write(answer)
+        return status
+    return both
+
+
 def refusing_unjudged(judge: Callable[[], int]) -> Callable[[], int]:
     """`judge`, the hook's own judgement, with a call whose places cannot be told refused."""
     @functools.wraps(judge)
@@ -6509,6 +6723,7 @@ def refusing_unjudged(judge: Callable[[], int]) -> Callable[[], int]:
     return refusing
 
 
+@judged_without_cdpath_too
 @refusing_unjudged
 def main() -> int:
     if len(sys.argv) > 1:
@@ -6531,6 +6746,7 @@ def main() -> int:
     if tool == "Bash" and "command" in args:
         args = {**args, "command": syntax_checks.as_reads(args["command"])}
         HINTS.extend(refusal_hints.for_syntax_check(split_heredocs(args["command"])[0]))
+    cdpath.judging(split_heredocs(monitor_calls.as_shell(tool, args)[1].get("command", ""))[0])
     # A closed file stays closed whatever the session read, and on a machine with no areas.
     if why := closed_refusal(*monitor_calls.as_shell(tool, args), cwd):
         deny(why)
@@ -6575,6 +6791,11 @@ def main() -> int:
         deny(f"area-guard: this command sends from a folder only known as it runs ({unread[0]}): write the "
              f"folder out (`cd /path/to/repo && git ...` or `git -C /path/to/repo ...`), or set the variable "
              f"to it earlier in the same command (`W=/path/to/repo; cd $W`)")
+        return 0
+    if tool == "Bash" and sends_apart(args.get("command", ""), cwd):
+        deny("area-guard: this command sends from a folder that CDPATH may or may not take its `cd` to, so which "
+             "repository's hooks and areas it meets cannot be told: write the folder out "
+             "(`cd /path/to/repo && git ...` or `git -C /path/to/repo ...`)")
         return 0
     if tool == "Bash" and (why := clone_git_refusal(args.get("command", ""), cwd)):
         deny(f"area-guard: an agent does not write {why}: {CLONE_WHY}")

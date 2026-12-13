@@ -969,6 +969,17 @@ step earlier, before each tool call, from the same `areas.txt`:
   `T=/tmp; tar -C "$T" -czf x.tgz .`). Where the value is only known as the
   command runs (`T=$(mktemp -d)`), or may not hold there (set in a subshell,
   in a pipe, after `&&` or `||`), the command is read where it stood.
+  Where `CDPATH` may take a `cd` or `pushd` to a bare name, the call is judged both
+  ways: as the `cd` goes under `CDPATH`, and under the folder the command stands in
+  as if `CDPATH` were not there. What either refuses is refused, and a commit, a
+  push or a gh send whose place differs between the two is held. The first way
+  reads a bare name as bash does
+  (`cdpath.py`): the value the line sets before it, or the shell's own, and the
+  first of its folders that holds the name now. Where the value is only known as
+  the command runs, the folder is read as without it and a send from there is
+  held as one from a folder not known. Code a child shell runs (`bash -c`, a
+  script) has the values such a shell gets: an exported one, and one set for it
+  (`CDPATH=… bash -c`, `env CDPATH=…`).
 
   A path inside a sentence is text, and names nothing: a commit message, a
   line of a note being written, a replacement string (`"the format is kept in
@@ -989,7 +1000,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   `diff <(cd A && find .) <(cd B && find .)` lists under `A` and `B`: a `cd` inside `<( … )` is followed
   where every `<( … )` of the line is `cd <folder> && find …` (piped at most into commands that pass
   the names on) and `diff`, `comm` or `cmp` only compares them (`compared_listings.py`). Anywhere a
-  listed name may be opened afterwards, the listing is read from the folder of the command as before. That, and a folder
+  listed name may be opened afterwards, the listing is read from the folder of the command as before. What runs
+  inside a word (`"$( … )"`, backticks) or a `<( … )` is also read as commands of its own. A `cd` after
+  `&&` or `||` may not have run once its list is over, so what follows is read from the folder before the
+  list too. A folder the line links, copies or moves and then walks is read as its source too
+  (`ln -s <folder> later; cd later && grep -r x .`, `made_walks.py`), also with the link's name left out. The
+  names a `find` picks are read where a later `read`, `mapfile`, `for` or `xargs` takes them. A `cd` inside a
+  `<( … )` that a program takes as an option's value moves nothing of the line. That, and a folder
   `find -name` prunes, counts only where the pattern takes the name as the disk
   holds it: a case only areas.txt writes keeps nothing out.
   A walk that follows symlinks reads what the links below its folders lead to,
@@ -1324,6 +1341,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   keeps one, or a folder that holds one, is refused too. Not read: a shell function defined in the same
   command and called by another name. What the operator types is not judged: the hook sees an agent's
   calls only.
+- An unquoted `$( … )`, backtick or process substitution stands among its command's words: what
+  follows its `)` belongs to the same call (`git -C $(pwd) push`, `X=$(pwd)/x git push`). A line
+  where a command goes on past one is read a second time with the substitution kept in its word
+  (`substitution_words.py`), beside the reading that cuts at its brackets, so that either one may
+  refuse it.
 - A commit or a push under a `HOME` or `XDG_CONFIG_HOME` the command moves (`HOME=… git push`,
   `export HOME=…`, `unset HOME`, `env -i`, `env -u HOME`, the same before a shell or a script that
   commits or pushes) is refused as a switch of the guards, unless it runs in a folder the command
@@ -1339,6 +1361,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   folder written out: the guard cannot tell which repository's hooks and areas the send meets.
   So is a push whose remote or URL is still a variable or a substitution at that point
   (`git push "$URL" main`, a loop's `$remote`): the reason asks for it written out.
+  A path found as the command runs counts as such (`find -exec git push {}`, `fd -x git push`,
+  `xargs -I{} git -C {} push`): as the address, or as the folder of a commit or a push. The folder
+  of `find -execdir` / `-okdir` and of `cd {}` is such a folder, and `xargs` without `-I` adds what it
+  reads after the words: a `git push` under it that names no remote is held, and so is one under GNU
+  `parallel`, or under an `xargs` another program runs (`direnv exec . xargs`). A `gh` call that sends
+  from a found folder is held as well.
   A variable set to a folder `mktemp -d` makes (`T="$(mktemp -d)"`, and the same folder spelled
   with its links followed, `T="$(cd -P "$(mktemp -d)" && pwd)"`) is known as that new folder, and a
   commit there is judged where it lies. A push from it is refused as one from a folder not known,
@@ -2771,7 +2799,8 @@ agent-hooks/        entry points an AI agent calls before each tool:
                     boundary_keys.py, who may write a tier's boundary.txt,
                     local_doors.py, the endpoints of this machine given to
                     someone, order.py, the operator's order for a send, push_options.py,
-                    how a `git push` is read for a force, new_repositories.py, whether a
+                    how a `git push` is read for a force, substitution_words.py, a substitution
+                    kept in its command's words, new_repositories.py, whether a
                     command's git stays in the repositories it makes, config_home.py,
                     whether a command moves where git reads the operator's settings, peers.py,
                     another session as a destination, and children/, the
