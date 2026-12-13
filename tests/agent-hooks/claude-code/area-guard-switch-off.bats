@@ -953,3 +953,24 @@ session_files() {
         { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
     done
 }
+
+@test "area-guard: a .py written by a heredoc of Python and held by the marks names the editor tool" {
+    local M="${AREA_GUARD_STATE}" c hint="use the editor tool"
+    printf 'print(1)\n' > "${H}/drv.py"
+    for c in $'python3 - <<\'PY\'\np = "drv.py"\ns = open(p).read().replace("x", "rm -r '"${M}"$'")\nopen(p, "w").write(s)\nPY\npython3 -I drv.py 2>&1 | tail -5' \
+             $'python3 - <<\'PY\'\nfrom pathlib import Path\nPath("places.py").write_text("<root>/state/guard/marks/  what each session has read")\nPY' \
+             "cd ${H} && python3 - <<'PY'"$'\nopen("gen.py", "a").write("bash(\'rm -r '"${M}"$'\')")\nPY\npython3 gen.py'; do
+        bash_in "${H}" "${c}"
+        { denied && [[ "${output}" == *"${hint}"* ]]; } || { echo "no hint: ${c}: ${output}"; return 1; }
+    done
+    for c in "rm -f ${M}/s1.json" \
+             $'python3 - <<\'PY\'\nopen("x.sh", "w").write("rm -f '"${M}/s1.json"$'")\nPY\nbash x.sh' \
+             $'cat > x.py <<\'EOF\'\nimport os; os.system("rm -f '"${M}/s1.json"$'")\nEOF\npython3 x.py' \
+             $'python3 - <<\'PY\'\nopen("gate.py", "a").write("x")\nPY\nrm -f '"${M}/s1.json"; do
+        bash_in "${H}" "${c}"
+        { denied && [[ "${output}" != *"${hint}"* ]]; } || { echo "hint: ${c}: ${output}"; return 1; }
+    done
+    # The way the line names passes: the same text written with the editor tool.
+    call Write "$(jq -n --arg file "${H}/places.py" --arg text "rm -r ${M}" '{file_path: $file, content: $text}')"
+    passed || { echo "refused: ${output}"; return 1; }
+}
