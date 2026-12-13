@@ -1893,10 +1893,12 @@ def found_after(place: str, before: str | None) -> str | None:
     return None if place.startswith(("/", "~")) else before
 
 
+@functools.lru_cache(maxsize=None)
 def with_values_held(text: str, line: str) -> str:
     """`text`, a folder a command moves to, with each variable written out whose value `line`, the command
     line or script it stands in, leaves in no doubt (destination_words.known_values) and surely holds by
-    then (set_before_use)."""
+    then (set_before_use). What the text and the line say alone decide it, and the readers of one line ask
+    the same of it for each of its calls, so each answer is kept."""
     values = destination_words.known_values(line)
 
     def written_out(m: re.Match) -> str:
