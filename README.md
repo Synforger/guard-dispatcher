@@ -1998,7 +1998,11 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   holds the session's `GUARD_WORK_FOLDER`, or `_none.txt`. The scan of a commit, which does not read
   the areas, names the folder and how the file in it is picked. A session opens a table as a file
   inside its area, so it reads only the tables of the areas it may read, and writes or removes none
-  of them, as with the marks. The install writes the tables (`area-guard.py export-words`), and a
+  of them, as with the marks. A walk that only writes out names (`find`, `ls -R`) over the folder
+  reads none of them, a table's name being its area's, while nothing but the screen, or a program
+  that passes on or counts lines (`head`, `tail`, `wc`, `sort`, `uniq`, `grep` without `-r`), can
+  take those names: with a redirection, a substitution, a loop or any other program on the line,
+  the tables count as read. The install writes the tables (`area-guard.py export-words`), and a
   refusal writes them again when a word list, an areas file, a destinations file or a tier's
   `boundary.txt` is newer than the table it names. `area-guard.py words` prints the table for the areas the shell's
   `GUARD_WORK_FOLDER` may read, all of them with none named: it is the operator's to run, as an

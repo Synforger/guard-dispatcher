@@ -3144,6 +3144,68 @@ def operator_file_handed(command: str, cwd: str, depth: int = 0) -> Path | None:
     return None
 
 
+#: The programs the names a walk writes out may be piped to and still only be shown: each passes on or
+#: counts the lines it is handed. The options listed make one read what those lines name, or write them
+#: to a file. Adding a program, or taking an option out, lets the names of word tables go further without
+#: their words being counted as read: it loosens the guard.
+NAME_SINKS: dict[str, tuple[str, ...]] = {
+    "head": (),
+    "tail": (),
+    "wc": ("--files0-from",),
+    "uniq": (),         # it writes its second operand: none is let through
+    "sort": ("-o", "--output", "--files0-from", "--compress-program"),
+    "grep": ("-r", "-R", "-d", "--recursive", "--dereference-recursive", "--directories"),
+}
+#: The options with which a walking program writes the names into a file.
+NAMES_TO_FILE: dict[str, tuple[str, ...]] = {"find": ("-fprint", "-fls"), "tree": ("-o",)}
+#: Redirections that put nothing anywhere: into /dev/null, or one stream into another.
+NOWHERE = re.compile(r"(?:[0-9]|&)?>>?\s*/dev/null(?![\w/.])|[0-9]?>&[0-9-](?![\w/.])")
+#: Words that run or gather the commands after them, beside KEYWORDS.
+GATHERS = frozenset({"for", "case", "select", "function", "coproc", "exec", "source", "."})
+
+
+def _gives(word: str, option: str) -> bool:
+    """Whether a word gives an option: a long one, spelled out or cut short, or a letter in a bundle."""
+    if option.startswith("--") or len(option) > 2:
+        head = word.split("=", 1)[0]
+        return word.startswith(option) or (len(head) > 2 and head.startswith("--") and option.startswith(head))
+    return word.startswith("-") and not word.startswith("--") and option[1] in word[1:]
+
+
+def names_only_shown(command: str) -> bool:
+    """Whether what a command line's walks write out can only be seen: nothing on the line puts output
+    into a file or takes it into the line (a redirection, a substitution, a heredoc), groups or loops
+    commands, or hands one on (`eval`, a shell, a program run by its path or by another program), and every
+    pipe leads to a program of NAME_SINKS. Anything else, and a line that cannot be split, is False."""
+    text = NOWHERE.sub(" ", spell_home(command))
+    if any(mark in text for mark in (">", "<<", "<(", "$(", "`")):
+        return False
+    try:
+        steps = split_steps(text)
+    except ValueError:
+        return False
+    piped = False
+    for words, _, _, ended_by in steps:
+        words = list(itertools.dropwhile(ASSIGNMENT.fullmatch, words))
+        if ended_by not in ("", ";", "&&", "||", "&", "|", "|&"):
+            return False
+        if words:
+            rest, lines, _ = program_words(words)
+            name = rest[0] if rest else words[0]
+            # A program standing before another (`nohup`, `script`) may write what that one says to a file.
+            if lines or name != words[0] or name in KEYWORDS | GATHERS or "/" in name \
+                    or SHELL_CODE.fullmatch(name) \
+                    or any(word.startswith(option) for word in words[1:] for option in NAMES_TO_FILE.get(name, ())):
+                return False
+            if piped:
+                sink = words[0]
+                if sink not in NAME_SINKS or any(_gives(w, option) for w in words[1:] for option in NAME_SINKS[sink]) \
+                        or (sink == "uniq" and any(not w.startswith("-") for w in words[1:])):
+                    return False
+        piped = ended_by in ("|", "|&")
+    return True
+
+
 def bash_marks(command: str, cwd: str, areas) -> list[Path]:
     """What a Bash command reads from: its folder always, the area paths it names unless
     it only checks them or only moves them within their areas (moves_within_areas), the files the
@@ -3153,8 +3215,12 @@ def bash_marks(command: str, cwd: str, areas) -> list[Path]:
     only_written = path_only(command) or moves_within_areas(command, cwd, areas)
     named = [] if only_written else mentioned_paths(command, areas, cwd)
     walked = walked_reads(command, cwd)
-    under = [*recursive_reads(command, cwd, listings=True), *walked.folders, *overflowing_globs(command, cwd)]
-    return [*named, real(cwd), *walked.files, *(folder for folder, _ in under), *roots_under(under, areas)]
+    also = [*walked.folders, *overflowing_globs(command, cwd)]
+    under = [*recursive_reads(command, cwd, listings=True), *also]
+    # Without the walks that only write out names, where nothing but the screen can take those names.
+    read = [*recursive_reads(command, cwd), *also] if names_only_shown(command) else under
+    return [*named, real(cwd), *walked.files, *(folder for folder, _ in under),
+            *roots_under(under, areas, read=read)]
 
 
 # The program table says which programs read the contents of every file under the folders they are given
@@ -3683,12 +3749,15 @@ def python_runs(command: str, cwd: str, depth: int = 0,
             standing.close()
 
 
-def roots_under(folders: list[tuple[Path, list[str]]], areas) -> list[Path]:
+def roots_under(folders: list[tuple[Path, list[str]]], areas, *,
+                read: list[tuple[Path, list[str]]] | None = None) -> list[Path]:
     """The roots of the areas that lie inside the folders given, past the folder names each walk
     leaves out (an area the folder itself is inside is named by the folder already), and the word
-    table of each area when the folder holds WORD_TABLES (area_of places each file there in its area)."""
+    table of each area when a folder whose files are read (`read`; all of `folders` when not given)
+    holds WORD_TABLES (area_of places each file there in its area). A walk that only writes out names
+    reads no words: the name of a table is its area's."""
     tables = []
-    if WORD_TABLES.is_dir() and any(holds(folder, WORD_TABLES) for folder, _ in folders):
+    if WORD_TABLES.is_dir() and any(holds(folder, WORD_TABLES) for folder, _ in (folders if read is None else read)):
         tables = [table for table in WORD_TABLES.iterdir() if table.name != f"{words_file.NONE}.txt"]
     found = []
     for folder, excluded in folders:

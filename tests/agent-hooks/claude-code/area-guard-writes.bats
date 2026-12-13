@@ -586,6 +586,54 @@ marks_code() {
     [ "${wrong}" -eq 0 ]
 }
 
+# The word tables lie beside the marks, one per area, each read as a file inside its area. A walk that
+# reads them reads those areas; a listing writes out their names, which are the areas', and no word.
+@test "area-guard: a listing over the word tables reads none of their words" {
+    export AREA_GUARD_STATE="${H}/data/guard/marks"
+    mkdir -p "${H}/data/held" "${AREA_GUARD_STATE}"
+    printf 'held ~/data/held\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    python3 "${HOOK}" export-words
+    [ -f "${H}/data/guard/word-tables/held.txt" ]
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    local c wrong=0
+    for c in "find ${H}/data -name held -prune -o -print" "ls -R ${H}/data/guard"; do
+        bash_in "${PERSONAL}" "${c}"
+        passed || { echo "refused: ${c}"; wrong=1; }
+    done
+    bash_in "${H}/data" "find . -path ./held -prune -o -print"
+    passed || { echo "refused: -path"; wrong=1; }
+    for c in "find ${H}/data" "find ${H}/data -name held -prune -o -type f -exec cat {} +" \
+             "grep -r someword ${H}/data/guard" "cat ${H}/data/guard/word-tables/held.txt"; do
+        bash_in "${PERSONAL}" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+# Names of the word tables that another command reads are read as their words: only a listing that is
+# shown, or piped to a program that passes on or counts lines, reads none.
+@test "area-guard: a listing of the word tables that something else may read reads their words" {
+    export AREA_GUARD_STATE="${H}/data/guard/marks"
+    mkdir -p "${H}/data/held" "${AREA_GUARD_STATE}"
+    printf 'held ~/data/held\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    python3 "${HOOK}" export-words
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    local walk="find ${H}/data/guard -type f" c wrong=0
+    for c in "${walk} | while read f; do cat \"\$f\"; done" "for f in \$(${walk}); do cat \"\$f\"; done" \
+             "cat \$(${walk})" "${walk} > l.txt && xargs cat < l.txt" "${walk} >& l.txt" \
+             "${walk} | tee l.txt" "${walk} | sort -o l.txt" "${walk} -fprint l.txt" "{ ${walk}; } | cat" \
+             "bash -c '${walk}' | xargs cat" "${walk} | grep -r x" "${walk} | uniq - l.txt" "nohup ${walk}"; do
+        bash_in "${PERSONAL}" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    for c in "${walk} | wc -l" "${walk} -newer notes 2>/dev/null | head -10" "${walk} | sort | uniq -c | tail -3" \
+             "${walk} | grep held" "cd ${H}/data && find guard 2>&1 | head; ls guard >/dev/null && echo there"; do
+        bash_in "${PERSONAL}" "${c}"
+        passed || { echo "refused: ${c}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
 # What a listing writes out is names: it reads no closed file and no conversation record.
 @test "area-guard: a listing over a closed file or a conversation record reads neither" {
     local id="0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d"
