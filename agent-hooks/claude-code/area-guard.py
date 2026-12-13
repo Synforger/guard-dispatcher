@@ -941,14 +941,23 @@ def _alone(code: str, m: re.Match) -> bool:
     return not (before.endswith(("+", "/")) or after.startswith(("+", "/", "%")))
 
 
-def literals(code: str, *, globs: bool = False):
+@functools.lru_cache(maxsize=None)
+def literals(code: str, *, globs: bool = False) -> tuple[tuple[str, bool], ...]:
     """Inline code as the stretches that can name a file: (text, whether it is a whole string).
     A string literal on one line is one stretch, whole -- unless it is a piece of a path the code
     puts together (`H + 'todo.md'`, `os.path.join(H, 'todo.md')`, an f-string): then it is text,
     since the path it ends up in is not the string. A join of strings alone is given as the path it
     makes. One that runs over lines gives a stretch per line, and the code outside the strings gives
     its words. What is quoted inside a string -- a `name` in a sentence -- is part of that string,
-    not a string of the code. `globs` is _joins'."""
+    not a string of the code. `globs` is _joins'.
+
+    The code, `globs` and the home folder alone decide it, so a call of the hook cuts each code up
+    once however many readers ask."""
+    return tuple(_cut_stretches(code, globs=globs))
+
+
+def _cut_stretches(code: str, *, globs: bool) -> Iterator[tuple[str, bool]]:
+    """The stretches of literals, in the order it gives them."""
     told, spans = _joins(code, globs=globs)
     yield from ((path, True) for path in told)
     pos = 0

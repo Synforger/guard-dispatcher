@@ -336,3 +336,11 @@ code = "\"\"\"said\"\"\"\nx = 1\n"
 print(guard.code_walks.running_code(code) == guard.code_walks.running_code(code) == "x = 1", len(read))'
     [ "${output}" = "True 1" ]
 }
+
+@test "command reading: a piece of code is cut into its stretches once" {
+    folders_read 'read, joins = [], guard._joins
+guard._joins = lambda code, **options: read.append(code) or joins(code, **options)
+code = "open(\"made/out.txt\", \"w\")"
+print(guard.literals(code) == guard.literals(code), len(read))'
+    [ "${output}" = "True 1" ]
+}
