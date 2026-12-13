@@ -2650,9 +2650,9 @@ def read_or_run_paths(command: str, cwd: str, depth: int = 0) -> tuple[str, ...]
     return tuple(found)
 
 
-def write_targets(command: str, cwd: str) -> list[Path]:
-    """Paths a Bash command names as a place it writes (see named)."""
-    return named(command, cwd)[0]
+def write_targets(command: str, cwd: str, *, fresh_temporary: bool = False) -> list[Path]:
+    """Paths a Bash command names as a place it writes (see named_with_folders; `fresh_temporary` is handed to it)."""
+    return list(named_with_folders(command, cwd, fresh_temporary=fresh_temporary)[0])
 
 
 # What the guard judges from: the whole of its settings folder, and a session's transcript (an order
@@ -5360,7 +5360,7 @@ def area_words_refusal(tool: str, args: dict, cwd: str, areas) -> str | None:
         text = written_text(tool, args)
     elif tool == "Bash":
         command = args.get("command", "")
-        targets = write_targets(command, cwd)
+        targets = write_targets(command, cwd, fresh_temporary=names_new_temporary_places(command, cwd))
         held = area_word_lists(targets, areas)
         held_targets = {target for _, target in held.values()}
         # A path into an agent's folder that the command only reads or runs names the folder, not
@@ -5479,6 +5479,15 @@ def refills_temporary(code: str) -> bool:
     return bool(re.search(rf"{FILLS_NAMED}(?<=[ \t]){one}|\b(?:for|select)[ \t]+{one}|{one}\+=", code, re.M))
 
 
+def names_new_temporary_places(command: str, cwd: str) -> bool:
+    """Whether a variable the command sets to `$(mktemp ...)` is read as a new temporary place
+    (fresh_temporary of named_with_folders): not where the line or a script it runs names TMPDIR or
+    fills such a variable another way. Where the environment's TMPDIR lies inside an area, the place
+    is a path in it (fresh_folder reads TMPDIR as the call has it), so it is judged as one."""
+    codes = {source.text for source, _ in ran_scripts_with_arguments(command, cwd)}
+    return not any(re.search(r"\bTMPDIR\b", text) or refills_temporary(text) for text in [command, *codes])
+
+
 def holding_fresh(target: Path) -> Path:
     """Where to look for what is written at `target`: for a path through the name fresh_folder gives
     what mktemp makes, the folder that holds it, since the name it will have is not known."""
@@ -5508,9 +5517,8 @@ def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]
     of its words cannot be read (`306`, `--squash`) is no file it writes (script_argument_orders
     without `plain_guesses`)."""
     ran = ran_scripts_with_arguments(command, cwd)
+    fresh = names_new_temporary_places(command, cwd)
     run_codes = {source.text for source, _ in ran}
-    fresh = not re.search(r"\bTMPDIR\b", command) \
-        and not any(refills_temporary(text) for text in [command, *run_codes])
     inline = [(program, code) for program, code, _ in handed_code(command, cwd) if code not in run_codes]
     unread = runs_unread_code(command, cwd)
     runs_code = bool(ran or inline or unread)

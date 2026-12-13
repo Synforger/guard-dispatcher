@@ -287,6 +287,45 @@ same_as_expected() {
     reads s1 "${PERSONAL}/readme.md"; passed
 }
 
+@test "tier-boundary: a tier set aside under _archive/ of its folder of tiers keeps its boundary" {
+    tiers_alone
+    mkdir -p "${CO}/tiers/_archive" "${AGENT}/tiers/_archive"
+    mv "${LAB}" "${CO}/tiers/_archive/lab"
+    mv "${SHOP}" "${AGENT}/tiers/_archive/shop"
+    printf 'ghost ~/checkouts/public-tool\n' > "${AGENT}/tiers/_archive/shop/boundary.txt"
+    export GUARD_WORK_FOLDER="${TOOL}"
+    reads s1 "${PERSONAL}/readme.md"; denied                                # the archived tier's own boundary is read
+    reads s1 "${CO}/tiers/_archive/lab/notes.md"; denied                    # and it is a boundary of its own, inside the company's
+    writes s2 "${CO}/tiers/_archive/lab/boundary.txt" "lab"; denied         # its file is kept as the tiers' are
+    run python3 "${SCAN}" --where "${CO}/tiers/_archive/lab/notes.md"
+    [[ "${output}" == *"lab"* ]]
+}
+
+@test "tier-boundary: a folder set aside with _ other than _archive/ is no tier, and nothing below _archive/ is read twice" {
+    tiers_alone
+    mkdir -p "${AGENT}/tiers/_template-tier" "${CO}/tiers/_archive/_old" "${CO}/tiers/_archive/_archive/x" "${CO}/tiers/_archive/lab/tiers/_archive/deep"
+    printf 'ghost ~/checkouts/public-tool\n' > "${AGENT}/tiers/_template-tier/boundary.txt"
+    printf 'ghost ~/checkouts/public-tool\n' > "${CO}/tiers/_archive/_old/boundary.txt"
+    printf 'ghost ~/checkouts/public-tool\n' > "${CO}/tiers/_archive/_archive/x/boundary.txt"
+    export GUARD_WORK_FOLDER="${TOOL}"
+    reads s1 "${PERSONAL}/readme.md"; passed
+    printf 'deep\n' > "${CO}/tiers/_archive/lab/tiers/_archive/deep/boundary.txt"
+    run python3 -I -c 'import sys; sys.path[:0]=[sys.argv[1], sys.argv[2]]; import tier_files; print("\n".join(str(f) for f in tier_files.files()))' \
+        "${GUARD_ROOT}/_common" "${GUARD_ROOT}/scanners/corpus/_internal"
+    [[ "${output}" == *"${CO}/tiers/_archive/lab/tiers/_archive/deep/boundary.txt"* ]]
+    [[ "${output}" != *"_template-tier"* && "${output}" != *"/_old/"* && "${output}" != *"_archive/_archive"* ]]
+}
+
+@test "tier-boundary: a folder that brings an archived tier's boundary.txt into the agents' folder takes the machine's key" {
+    tiers_alone
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    mkdir -p "${H}/prepared/tiers/_archive/old"
+    printf 'co ~/checkouts/public-tool\n' > "${H}/prepared/tiers/_archive/old/boundary.txt"
+    runs s1 "mv ${H}/prepared ${AGENT}/tiers/prepared"; denied
+    grants 'areas.txt'
+    runs s1 "mv ${H}/prepared ${AGENT}/tiers/prepared"; passed
+}
+
 @test "tier-boundary: what a boundary.txt may not say is skipped and named, as in an area's own areas.txt" {
     tiers_alone
     printf 'co ~/field/co\n_carries co lab\n_carries co shop\n_carries co l*\n_exempt ~/checkouts\n_outside ~/x\n_shows co co\nsecond ~/checkouts/tool\n' \

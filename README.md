@@ -356,8 +356,11 @@ folders, at any depth:
 <root>/agents/<agent>/tiers/company/tiers/client-x/boundary.txt
 ```
 
-Nothing else is looked into (not a tier's records, a folder that starts with `_` or a hidden one),
-and the agent's own folder is not a tier. A link is not followed, whether it stands for an agent, a
+A tier set aside lies in the `_archive/` folder of the folder of tiers it came from
+(`<root>/agents/<agent>/tiers/company/tiers/_archive/client-x/boundary.txt`) and is still a tier, with
+the tiers inside it: its boundary stays where it was. Nothing else is looked into (not a tier's
+records, any other folder that starts with `_`, or a hidden one), and the agent's own folder is not a
+tier. A link is not followed, whether it stands for an agent, a
 tier or a folder of tiers: what it leads to, a repository or someone else's folder, declares nothing.
 The lines are those of `areas.txt`:
 
@@ -1391,7 +1394,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   it holds reads (`cat`, `sed`, `sort`, `head` or `tail` of one file, …) not at all. The commands after, which
   put nothing there, are not read for the list; a line with a command in that stretch that acts later
   (sent to the background, a trap, a function, an `exec` that opens a file) is read whole. A word of
-  the list is refused before it is written, with the words it met. An Edit, a MultiEdit or a
+  the list is refused before it is written, with the words it met. A file or folder a variable set to
+  `$(mktemp …)` names is a new temporary place, outside the area, so what is written there (`> "$file"`
+  after `file="$folder/${#files[@]}.yml"`, however the name is made) is not read for the list, unless
+  the command or a script it runs names `TMPDIR` or fills that variable another way (`read`, a `for`
+  loop, `+=`); where the environment's `TMPDIR` lies in the area, it is a place in it. An Edit, a MultiEdit or a
   NotebookEdit is held to it as the whole file it leaves as well, not the text it writes alone: the
   file as it is and as it will be are both read, and the call is refused when a word of the list
   stands in more places in the second than in the first (a word the file holds already, and keeps, is
@@ -2699,6 +2706,38 @@ contract:
   innermost area holding it, `-` for one outside every area, so its findings
   reach the sessions that read there. `area-guard.py reach` prints the areas a
   session of `GUARD_WORK_FOLDER` may read inside, one per line, to match against.
+- **A finding a fixed scanner no longer reports is looked at again with
+  `scripts/weekly-audit.sh --recheck [<repo>...]`.** A weekly log is the record
+  of one run and is never rewritten, so the finding stays in it until the next
+  run. `--recheck` audits again, with today's guard, the repositories the
+  newest weekly run that reached its `=== done:` line reported
+  (`scripts/_internal/audit_recheck.py` reads it), or only the ones named; a
+  repository the weekly audit does not cover is refused. Each is scanned as the
+  weekly run scans it: the same settings, the same known record (`ACCEPT_BEFORE`
+  included, made in a scratch folder when the weekly run would make it) and the
+  same area. It changes nothing the weekly run keeps: no weekly log, known
+  record, incremental state or `MESSAGE_DIR` report, and it takes no decision as
+  the operator's (that is `--accept`). With `ACCEPT_REPORTED=1` the known record
+  already holds what the weekly run reported, so a recheck shows what the next
+  weekly run would report. Exit: 0 all clean, 1 findings remain, 2 no settings,
+  no finished weekly run, or a repository named that the audit does not cover.
+  The result is a log of its own, `recheck-<UTC time>.log` (`2026-12-14T03-10-00Z`),
+  in the folder of the weekly logs; `weekly-audit-*.log` does not match it, so it is
+  never taken for a run:
+
+  ```
+  recheck of weekly-audit-2026-12-13.log at 2026-12-14T03:10:00Z
+  left out: <repo> (not audited now)
+  --- <repo> (<sweep>[, known findings accepted[ before <time>]], area <name>) ---
+  <what the scan printed>
+  --- <repo>: clean ---                  (or `--- <repo>: FINDINGS ---`)
+  === done: <n> repo(s) with findings ===
+  ```
+
+  The first line names the log the run came from; a `left out:` line is a
+  repository of that run the audit no longer covers; each repository opens and
+  ends as in a weekly log. A log with no `=== done:` line stopped half way and is
+  not a result. Pinned in `tests/scripts/weekly-recheck.bats`.
 - **A GitHub source that cannot be fetched is reported as a finding, never
   as clean.** The audit settles reachability once before scanning and falls
   back to the keyring credential when an environment token cannot see the
