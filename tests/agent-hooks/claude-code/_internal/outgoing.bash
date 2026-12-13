@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# The fixtures the outgoing test files share: outgoing.bats, outgoing-commands.bats, outgoing-order.bats.
+# The fixtures the outgoing test files share: outgoing.bats, outgoing-commands.bats, outgoing-files.bats, outgoing-order.bats.
 # Each of them loads this file after _internal/helpers.
 
 # agent-hooks/claude-code/outgoing.py + scanners/destinations/send-scan.py (through area-guard.py) — what a tool or a network command
@@ -87,3 +87,9 @@ reason() { jq -r '.hookSpecificOutput.permissionDecisionReason' <<< "${output}";
 # relays — a client carries messages between sessions and opens each with this line.
 RELAYED="Message from another session, relayed by the client:"
 relays() { printf '%s\n' ">${RELAYED}" >> "${GUARD_CONFIG_DIR}/orders.txt"; }
+
+# body_files — body.txt with the client's text and clean.txt with nothing private, in the cwd.
+body_files() {
+    printf '%s\n' "${CLIENT_TEXT}" > "${H}/repos/tool/body.txt"
+    printf 'nothing private\n' > "${H}/repos/tool/clean.txt"
+}

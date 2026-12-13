@@ -5,8 +5,9 @@ tests/agent-hooks/claude-code/after-walk.bats 3.3
 tests/agent-hooks/claude-code/agent-tooling.bats 15.8
 tests/agent-hooks/claude-code/apple-events.bats 4.2
 tests/agent-hooks/claude-code/approval.bats 21.9
+tests/agent-hooks/claude-code/area-guard-handoff.bats 72.8
 tests/agent-hooks/claude-code/area-guard-switch-off.bats 147.2
-tests/agent-hooks/claude-code/area-guard-writes.bats 162.5
+tests/agent-hooks/claude-code/area-guard-writes.bats 89.7
 tests/agent-hooks/claude-code/area-guard.bats 138.1
 tests/agent-hooks/claude-code/area-roles.bats 5.1
 tests/agent-hooks/claude-code/area-settings.bats 12.8
@@ -37,7 +38,8 @@ tests/agent-hooks/claude-code/narrowed-after.bats 9.4
 tests/agent-hooks/claude-code/new-repositories.bats 18.8
 tests/agent-hooks/claude-code/openings.bats 10.1
 tests/agent-hooks/claude-code/orders-edit.bats 3.9
-tests/agent-hooks/claude-code/outgoing-commands.bats 168.9
+tests/agent-hooks/claude-code/outgoing-commands.bats 74.9
+tests/agent-hooks/claude-code/outgoing-files.bats 94.0
 tests/agent-hooks/claude-code/outgoing-order.bats 81.2
 tests/agent-hooks/claude-code/outgoing.bats 110.9
 tests/agent-hooks/claude-code/path-checks.bats 23.5
