@@ -7,6 +7,7 @@
 # A throwaway HOME holds a repository the hooks reach (with a remote), which no such command may touch.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 
@@ -39,7 +40,6 @@ bash_in() {
 }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 switched_off() { denied && [[ "${output}" == *"switch the guards off or around (sends with GIT_CONFIG_"* ]]; }
 unread() { denied && [[ "${output}" == *"sends from a folder only known as it runs"* ]]; }
 

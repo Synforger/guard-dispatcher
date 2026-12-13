@@ -9,6 +9,8 @@
 # A throwaway HOME holds a company folder with a client inside it, each with one made-up
 # document, and the files Claude Code keeps for its running sessions.
 
+load _internal/verdicts
+
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 PEERS="${GUARD_ROOT}/agent-hooks/claude-code/peers.py"
 CLIENT_TEXT="the calibration table reads seventeen at dawn"
@@ -61,4 +63,3 @@ call() {
 }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }

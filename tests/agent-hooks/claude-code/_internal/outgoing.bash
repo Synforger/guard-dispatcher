@@ -8,6 +8,8 @@
 # A throwaway HOME holds a company folder with a client inside it; each holds one made-up
 # document. Every call feeds the hook the JSON Claude Code sends before a tool runs.
 
+load _internal/verdicts
+
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 CLIENT_TEXT="the calibration table reads seventeen at dawn"
 COMPANY_TEXT="quarterly planning keeps the bench schedule"
@@ -44,7 +46,6 @@ send() { call "$1" "$(jq -n --arg t "$2" '{text: $t}')"; }
 destinations() { printf '%s\n' "$@" '* outside' | grep -v '^$' > "${GUARD_CONFIG_DIR}/destinations.txt"; }
 undeclared() { rm -f "${GUARD_CONFIG_DIR}/destinations.txt"; }
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 upload() { call Artifact "$(jq -n --arg f "$1" '{file_path: $f}')"; }
 
 # read_client — a Read inside the client marks this session (s1).

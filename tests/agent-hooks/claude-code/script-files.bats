@@ -8,6 +8,7 @@
 # folder outside every area, and the tool repository the session works in.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 
@@ -37,7 +38,6 @@ bash_in() {
 bash_call() { bash_in "${TOOL}" "$1"; }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 says() { [[ "${output}" == *"$1"* ]] || { echo "${output}"; return 1; }; }
 
 # script <path> <text> — write a file of code (the path relative to the tool repository).
