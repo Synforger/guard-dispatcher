@@ -448,13 +448,17 @@ NAMEREF_PROGRAMS = frozenset({"declare", "typeset", "local"})
 
 
 def command_calls(command: str) -> list[list[str]] | None:
-    """The words of each call of a command, its program first, as the shell reads them: past the words that stand
-    before a program (keywords, `builtin`, `command`, assignments), each break (`;`, `&&`, `(`, `);`) starting a call.
-    None when the command cannot be split."""
+    """The words of each call of a command (calls_of), or None when the command cannot be split."""
     try:
-        words = shell_words(command, shell_only=True)
+        return calls_of(shell_words(command, shell_only=True))
     except ValueError:
         return None
+
+
+def calls_of(words: list[str]) -> list[list[str]]:
+    """The words of each call of a command split into words, its program first, as the shell reads them: past the words
+    that stand before a program (keywords, `builtin`, `command`, assignments), each break (`;`, `&&`, `(`, `);`) starting
+    a call."""
     breaks = outgoing_module().SHELL_BREAK
     calls: list[list[str]] = [[]]
     for word in words:
@@ -482,11 +486,11 @@ def shell_text_for_names(command: str) -> tuple[str, bool]:
     return kept, False
 
 
-def reference_targets(command: str) -> list[str]:
-    """The names that `declare -n`, `typeset -n` and `local -n` make another name refer to: the word after the `=`
+def reference_targets(calls: list[list[str]]) -> list[str]:
+    """The names that `declare -n`, `typeset -n` and `local -n`, among the calls of a command (command_calls), make another name refer to: the word after the `=`
     (without its index), or `$` for one that is spelled by an expansion or not given, which is no name known."""
     targets: list[str] = []
-    for call in command_calls(command) or []:
+    for call in calls:
         program, args = call[0], call[1:]
         options = [word for word in args if word.startswith("-") and not word.startswith("--")]
         if program not in NAMEREF_PROGRAMS or not any("n" in word for word in options):
@@ -500,12 +504,12 @@ def reference_targets(command: str) -> list[str]:
     return targets
 
 
-def spelled_setter(command: str) -> str | None:
-    """The builtin of a command that gives a name a value and whose name word a substitution or a variable spells
+def spelled_setter(calls: list[list[str]]) -> str | None:
+    """The builtin, among the calls of a command (command_calls), that gives a name a value and whose name word a substitution or a variable spells
     (`declare "$(…)"`, `export $X`, `read "$X"`, `printf -v "$X"`, `mapfile "$X"`), or an `eval` of text that a substitution
     or a variable spells (`eval "${W}RK=/else"`), or None: no text of the command says which name it sets. A word that
     only the value of an option or an assignment spells is no name."""
-    for call in command_calls(command) or []:
+    for call in calls:
         program, args = call[0], call[1:]
         if program in DECLARES:
             names = [word.partition("=")[0] for word in args if word != "("]
@@ -5218,9 +5222,10 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             lost, in_found = standing.close()
             moved = moved_outside.pop() if moved_outside else moved
     shell_text, takes_text_in = shell_text_for_names(command)
-    for target in reference_targets(command):
+    split = calls_of(words)     # the words read above: the line is split once
+    for target in reference_targets(split):
         new.add_reference(target)
-    if spelling := spelled_setter(command):
+    if spelling := spelled_setter(split):
         new.add_outside(f"`{spelling}` sets a name only known as it runs")
     new.check_code(_without_comments(command), _without_comments(shell_text),
                    other_language_text(command) if takes_text_in else "")
