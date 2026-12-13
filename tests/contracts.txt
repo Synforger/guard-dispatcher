@@ -27,6 +27,7 @@
 # --- shared readers ---
 _common/guard_places.py                     | tests/_common/places.bats                                   | The guard finds its settings, marks and caches in the platform's folders, or in the standard places when there is no platform.
 _common/cdpath.py                           | tests/agent-hooks/claude-code/cdpath.bats                   | A `cd` to a bare name is read where CDPATH takes it, as bash does, so that what is read, written and sent from there is judged there.
+agent-hooks/claude-code/made_walks.py       | tests/agent-hooks/claude-code/walks-inside.bats             | A walk inside a word or a `<( ... )`, after a `cd` that may not have run, or into a folder the line makes, is read as the walk the shell does.
 _common/shell_commands.py                   | tests/_common/shell_commands.bats                           | A command line is read as the shell runs it: each simple command, past what runs it, with the quotes the shell takes away.
 _common/shell_tree.py                       | tests/_common/shell_tree.bats                               | A command line is read into the steps of its syntax tree as bash runs it, and a line with no tree is refused saying why: no shfmt, no answer in time, or not bash.
 
