@@ -375,6 +375,54 @@ PY
     [[ "$output" == *"broken.aar"*"NOT scanned"* ]]
 }
 
+@test "anon-scan: a word in a run of a binary counts only where letters or digits do not go on from it, in a zip member and outside one" {
+    mk_repo other
+    printf 'qzx\n' > "${BATS_TEST_TMPDIR}/short.txt"
+    python3 - "$(pwd)" <<'PY'
+import sys, zipfile
+folder = sys.argv[1]
+squeezed = b"\0\1\2q7qzxB>:62-)&#xy\0\377"   # twelve printable bytes, the word between letters
+squeezed_digits = b"\0\1\2" + b"9qzx8" + b"-_-_-_-_-_-_" + b"\0\377"
+path = b"\0\1\2/home/build/qzx/out.o\0\377"
+spoken = b"the name is qzx here\n"
+with zipfile.ZipFile(f"{folder}/squeezed.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+    archive.writestr("weights.iff", squeezed)
+    archive.writestr("digits.iff", squeezed_digits)
+with zipfile.ZipFile(f"{folder}/mixed.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+    archive.writestr("weights.iff", squeezed)
+    archive.writestr("notes.txt", spoken)
+with zipfile.ZipFile(f"{folder}/built.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+    archive.writestr("a/Config.class", path)
+open(f"{folder}/squeezed.dat", "wb").write(squeezed)
+open(f"{folder}/built.dat", "wb").write(path)
+# the word between letters in one run, and standing free in the same run: the free one counts
+open(f"{folder}/both.dat", "wb").write(b"\0\1\2q7qzxB>:62-)&# /home/build/qzx/out.o\0\377")
+open(f"{folder}/edge.dat", "wb").write(b"\0\1\2qzx and more words here\0\377")
+PY
+    export ANON_WORDS_FILE="${BATS_TEST_TMPDIR}/short.txt"
+    # (1) between letters or digits: no hit, in a member and outside one
+    for name in squeezed.zip squeezed.dat; do
+        ANON_SCAN_PATHS="$(pwd)/${name}" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+        [ "$status" -eq 0 ] || { echo "hit in ${name}: ${output}"; return 1; }
+    done
+    # (2) the same word in a text member of the same zip is still a hit
+    ANON_SCAN_PATHS="$(pwd)/mixed.zip" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"mixed.zip!notes.txt:1:"* ]]
+    [[ "$output" != *"mixed.zip!weights.iff"* ]]
+    # (3) a path a build wrote, in a member and outside one, is still a hit
+    for name in built.zip built.dat; do
+        ANON_SCAN_PATHS="$(pwd)/${name}" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+        [ "$status" -ne 0 ] || { echo "no hit in ${name}"; return 1; }
+        [[ "$output" == *"/home/build/qzx/out.o"* ]]
+    done
+    # one free occurrence in the run is enough, and a word at the start of a run is free
+    for name in both.dat edge.dat; do
+        ANON_SCAN_PATHS="$(pwd)/${name}" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+        [ "$status" -ne 0 ] || { echo "no hit in ${name}"; return 1; }
+    done
+}
+
 @test "anon-scan: a word inside a file named .zip, .tar, .npy or .bin is found, and a form that keeps no text is passed by its name" {
     mk_repo other
     python3 - "$(pwd)" "${SENTINEL}" <<'PY'

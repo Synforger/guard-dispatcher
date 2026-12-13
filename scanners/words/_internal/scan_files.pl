@@ -39,6 +39,11 @@ my $ZIP = "PK\x03\x04";
 
 my $pattern = NFKC(decode("UTF-8", $ENV{ANON_PATTERN} // ""));
 my $re = qr/(?i)$pattern/;
+# In a run of a binary a word counts only where no ASCII letter or digit goes on from it on either
+# side: weights and packed data hold twelve printable bytes by chance, and three letters of a word
+# list fall between letters in them. A path a build wrote into a binary has a symbol around the name.
+# A line of a text file is read without this, as a word may be part of a longer one there.
+my $re_apart = qr/(?<![A-Za-z0-9])(?:$re)(?![A-Za-z0-9])/;
 my $SHOW_MATCH = $ENV{ANON_SHOW_MATCH} // "";
 binmode STDOUT, ":encoding(UTF-8)";
 binmode STDERR, ":encoding(UTF-8)";
@@ -92,7 +97,7 @@ sub scan_runs {
         for my $run (sort { $a->[0] <=> $b->[0] } @runs) {
             $count++;
             my $folded = NFKC($run->[1]);
-            next unless $folded =~ $re;
+            next unless $folded =~ $re_apart;
             my $from = $-[0] > $LEAD ? $-[0] - $LEAD : 0;
             report($label, "text $count", $SHOW_MATCH ? matched($folded) : substr($folded, $from, $SHOWN));
         }
