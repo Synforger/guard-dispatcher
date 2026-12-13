@@ -401,6 +401,7 @@ to write (*A change an agent does not make*):
 | an Edit or a Write of an outermost one that takes in more from outside its tier than it held: a path that leaves the tier, a root on another machine, or one whose end the file does not tell (`$VAR`, `<path>/*`) | `areas.txt`: the folder may be another boundary's |
 | an Edit or a Write that makes one outside every boundary | `areas.txt` |
 | a command that writes, makes, removes or moves one: a redirection, `rm`, `mv` of a tier, a copy that brings one in, `git rm` / `mv` / `checkout` / `restore` of it | `areas.txt`: what the file holds afterwards is not known before the command runs |
+| a call of `scripts/tier-archive.sh` that sets a tier aside in its `_archive/` or brings it back, in a session where the operator has typed a message (`tabs tier-close` and `tabs tier-reopen` need that too) | none: the folder is renamed with its `boundary.txt` unchanged, and the line count the script prints says what the settings still name by the old path |
 
 A session working in the tier, or below it (`GUARD_WORK_FOLDER`), does not write it at all, as it
 does not write the `guard-reads.txt` of its folder.
@@ -1591,6 +1592,22 @@ step earlier, before each tool call, from the same `areas.txt`:
     the grant, the installed hooks, the trust in a repository's own hooks (`guard.localHooks`,
     `guard.hookOwners`), and a service's sign-in. A refusal tells the session to ask that tab by a
     ticket: open it with `tabs ticket new` and hand it over with `tabs ticket pass <id> 番人`.
+  - *A tier set aside or closed* (`tier-archive.sh`, `tabs tier-close`, `tabs tier-reopen`) is no such
+    change but the operator's own call: it runs only in a session where the operator has typed a message (the last
+    typed message, read as in *A send the operator orders*; a relayed message, a hook's text and a tool's result are
+    not the operator's), and it takes no grant for the tier's `boundary.txt` it moves. Two locks hold it. The
+    guard reads the call by what runs, not by how the line spells it, to stop a plain call early with a reason: the
+    file a shell or Python runs (a variable the line sets written out), code that imports the script's modules or
+    runs one with `-m`, and a copy or link made of the script count; a file only named (`cat`, `grep`) does not.
+    The script itself is the lock for the rest (a name hidden in a way no reading of the line finds, a file `find
+    -exec` finds when it runs, a copy of the guard in another checkout): run in a session of Claude Code
+    (`CLAUDE_CODE_SESSION_ID` is set), it reads the conversation the client's table of tabs confirms for the tab in
+    `PWA_SID` (`order.tab_transcript`: the script spells no way to the records) with `order.last_typed_at`, and refuses,
+    as `refused: "no_operator_message"` (a dry run too), when the table gives none, the file is not the session's own
+    (named by `CLAUDE_CODE_SESSION_ID`), or the operator typed nothing there; run without the variable (the client's backend, on the
+    operator's click) it goes on. A move is recorded in `archive-moves.jsonl` with `operator_said_at`, the time of
+    that last message (null from the backend; the message itself is not kept). What stays open: a call that clears
+    the variable (`env -u CLAUDE_CODE_SESSION_ID`, `env -i`) and hides the script's name passes both locks.
 
   **The guard's tab** is a session whose work folder (`GUARD_WORK_FOLDER`) is a line of
   `guard-owners.txt` (one folder per line, `~` and `#` comments allowed) and that is no child tab
@@ -2912,7 +2929,7 @@ configs/            anon-words.example.txt, the format of a word list
 skills/             the plugin's skills (guard-settings), listed by
                     .claude-plugin/ (plugin.json and marketplace.json)
 scripts/            setting up and checking a machine: bootstrap-machine.sh,
-                    install.sh, doctor.sh, pr-create.sh,
+                    install.sh, doctor.sh, pr-create.sh, tier-archive.sh,
                     weekly-audit.sh, install-weekly-audit.sh, self-test.sh
                     (whether a checkout's entry guard still judges calls)
 tests/              bats suite, the same tree as the parts it tests
