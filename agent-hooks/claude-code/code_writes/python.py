@@ -13,7 +13,9 @@ gives the source of `p` and of `Path("a")`. Code that does not parse gives itsel
 Calls that only make a value or run code of the file are no target either: making a value of a class the
 file defines whose making runs no code of its own (a dataclass), calling a parameter that every call of
 its function hands a function of the file (what that function writes is in its own body), and a
-`replace` of a string or a date (a path's `replace` writes the file it names). Nor is a call that runs a
+`replace` of a string or a date (a path's `replace` writes the file it names). A `copy` is a mapping's or
+a sequence's unless its receiver can be read as a path: a path's `copy`, `copy_into`, `move` and
+`move_into` write where they are given, and a move writes the path it takes away too. Nor is a call that runs a
 lambda whose body only reads (called where it is written, by the one name it is given, or by `map` or
 `filter`): each call in the body is pure, a pure method or an `open` that reads.
 
@@ -180,6 +182,22 @@ PURE_METHODS = frozenset({
     *(name for name in dir(str) if name.startswith("is")),
     *(name for name in dir(frozenset) if not name.startswith("_")),
 })
+#: The methods of a `pathlib.Path` that write where they are given: a copy, and a move, which also takes the
+#: path itself away. A mapping's and a sequence's `copy` share the name, so these are read as writing only on a
+#: receiver that can be read as a path (`_Reader._is_path`). `_PATH_TARGET_KEYWORDS` name where they go.
+PATH_MOVES = frozenset({"move", "move_into"})
+PATH_TRANSFERS = PATH_MOVES | {"copy", "copy_into"}
+_PATH_TARGET_KEYWORDS = ("target", "target_dir")
+#: The classes of pathlib that have those methods (a pure path has none), and their methods that give one.
+PATH_CLASSES = frozenset({"pathlib.Path", "pathlib.PosixPath", "Path", "PosixPath"})
+_PATH_CLASS_MAKERS = frozenset({"home", "cwd", "from_uri"})
+#: The methods of a path that give a path, or paths, and its attributes that do.
+_PATH_STEPS = PATH_TRANSFERS | {"with_name", "with_suffix", "with_stem", "with_segments", "joinpath", "resolve",
+                             "absolute", "expanduser", "relative_to", "readlink", "rename", "replace", "glob",
+                             "rglob", "iterdir"}
+_PATH_PARTS = ("parent", "parents")
+#: Builtins that give back what they are handed, or one of it.
+_KEEPS_PATHS = frozenset({"sorted", "list", "tuple", "set", "reversed", "iter", "next", "min", "max"})
 #: Methods that take their arguments into the receiver: the receiver holds what they name.
 GROWS = frozenset({"append", "extend", "add", "insert", "update", "setdefault", "appendleft"})
 #: The calls that make a path of the one string they are given (`Path("out.json")`).
@@ -471,7 +489,8 @@ class _Reader:
         that writes (`functools.reduce(open, [path, "w"])`: the call that writes is not in the code)."""
         handed = self._hands_on_unknown()
         if handed is not None and (not isinstance(handed, ast.Attribute) or self._dotted(handed) is not None
-                                   or handed.attr in _receiver_writes() or handed.attr == "open"):
+                                   or handed.attr in _receiver_writes() or handed.attr == "open"
+                                   or self._transfers_path(handed)):
             return True
         return any(not self._held(target, frozenset()) for node in self._calls for target in self._targets(node))
 
@@ -637,7 +656,7 @@ class _Reader:
             elif isinstance(node, ast.Attribute):
                 name = self._dotted(node)
                 if name is None:
-                    if node.attr in _receiver_writes() or node.attr == "open" or not (
+                    if node.attr in _receiver_writes() or node.attr == "open" or self._transfers_path(node) or not (
                             node.attr in PURE_METHODS or node.attr in GROWS or node.attr.startswith("is_")
                             or _data_attribute(node.attr)):
                         return node
@@ -831,6 +850,54 @@ class _Reader:
                 return False
         return True
 
+    def _transfers_path(self, function: ast.Attribute) -> bool:
+        """Whether `function` is a copy or a move of what can be read as a path."""
+        return function.attr in PATH_TRANSFERS and self._is_path(function.value)
+
+    def _is_path(self, node: ast.AST) -> bool:
+        """Whether `node` can be read as a path of pathlib, or as holding one: a path class called, what a path's
+        methods and attributes give of it, a `/` with a path on a side, a name that any of its values makes one,
+        what a function the code defines returns. A dict, a string and what the code does not hold are not. The
+        parts are read with a stack of this function's own, and a name met again adds none."""
+        pending = [node]
+        met: set[str] = set()
+        while pending:
+            part = pending.pop()
+            if isinstance(part, ast.Call):
+                name = self._dotted(part.func)
+                if name is None:
+                    if isinstance(part.func, ast.Attribute) and part.func.attr in _PATH_STEPS:
+                        pending.append(part.func.value)
+                    continue
+                owner, _, method = name.rpartition(".")
+                if name in PATH_CLASSES or (owner in PATH_CLASSES and method in _PATH_CLASS_MAKERS):
+                    return True
+                if name in _KEEPS_PATHS:
+                    pending.extend(part.args)
+                elif (function := self._function(part.func)) is not None and name not in met:
+                    met.add(name)
+                    pending.extend(each.value for each in ast.walk(function)
+                                   if isinstance(each, ast.Return) and each.value is not None)
+                continue
+            if (key := self._key(part)) is not None and key not in met:
+                met.add(key)
+                pending.extend(self._values.get(key, ()))
+            if isinstance(part, ast.Attribute) and part.attr in _PATH_PARTS:
+                pending.append(part.value)
+            elif isinstance(part, ast.BinOp) and isinstance(part.op, ast.Div):
+                pending.extend((part.left, part.right))
+            elif isinstance(part, (ast.List, ast.Tuple, ast.Set)):
+                pending.extend(part.elts)
+            elif isinstance(part, ast.IfExp):
+                pending.extend((part.body, part.orelse))
+            elif isinstance(part, ast.BoolOp):
+                pending.extend(part.values)
+            elif isinstance(part, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
+                pending.append(part.elt)
+            elif isinstance(part, (ast.Subscript, ast.Starred, ast.NamedExpr, ast.Await)):
+                pending.append(part.value)
+        return False
+
     def _function(self, node: ast.AST) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
         """The function the code defines that a name stands for, through its aliases (`g = f`)."""
         if not isinstance(node, ast.Name):
@@ -913,6 +980,9 @@ class _Reader:
             if method in _receiver_writes() and not (method == "replace"
                                                      and self._replaces_text_or_date(call, receiver)):
                 return [receiver, *(call.args[:1] if method in _receiver_moves() else [])]
+            if self._transfers_path(call.func):
+                goes = [*call.args[:1], *(k.value for k in call.keywords if k.arg in _PATH_TARGET_KEYWORDS)]
+                return [*([receiver] if method in PATH_MOVES and goes else []), *goes]
             if method == "open":
                 return [receiver] if _writes(call, 0) else []
             if method in PURE_METHODS or method in GROWS or method.startswith("is_") or known_writes_only:
@@ -929,7 +999,10 @@ class _Reader:
             words = first.elts[1:] if isinstance(first, (ast.List, ast.Tuple)) and first.elts \
                 else [first] if first is not None else []
             return [*words, *call.args[1:], *(k.value for k in call.keywords if k.arg != "env")]
-        if known_writes_only and name not in _local_writes() | FOLDER_MOVES:
+        # `Path.copy(source, target)`, called off the class, writes as the path's own method does
+        owner, _, method = (name or "").rpartition(".")
+        if known_writes_only and name not in _local_writes() | FOLDER_MOVES \
+                and not (owner in PATH_CLASSES and method in PATH_TRANSFERS):
             return []
         return args
 
@@ -965,6 +1038,8 @@ class _Reader:
             if method == "open":
                 return not _writes(call, 0)
             if method == "replace" and not self._replaces_by_arguments(call):
+                return False
+            if (call.args or call.keywords) and self._transfers_path(call.func):
                 return False
             return method in PURE_METHODS or method in GROWS or method.startswith("is_")
         if name in _opens():
