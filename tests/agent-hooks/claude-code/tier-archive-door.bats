@@ -73,22 +73,20 @@ hidden_door_calls() {
         "cd ${internal} && python3 -m tier_archive --tier agents/helper/tiers/co --evidence operator-said"
 }
 
-# The calls that take the session's own names out of the environment before the door, so that the script finds no session to
-# lock on (a variable cleared or set to another's, or the whole environment dropped).
+# The calls that give the session's own names in the environment a value before the door (the script would read the
+# conversation of another session or tab), hidden or not, and the door named with its names taken out.
 cleared_door_calls() {
     local args="--tier agents/helper/tiers/co --evidence operator-said"
     printf '%s\n' \
-        "env -u CLAUDE_CODE_SESSION_ID bash ${ARCHIVE} ${args}" \
-        "env -i bash ${ARCHIVE} ${args}" \
-        "env --ignore-environment HOME=${H} bash ${ARCHIVE} ${args}" \
-        "S=${ARCHIVE}; unset CLAUDE_CODE_SESSION_ID; bash \"\$S\" ${args}" \
         "CLAUDE_CODE_SESSION_ID=other bash ${ARCHIVE} ${args}" \
         "PWA_SID=tab-2 CLAUDE_CODE_SESSION_ID=other bash ${ARCHIVE} ${args}" \
         "export CLAUDE_CODE_SESSION_ID=other; bash ${ARCHIVE} ${args}" \
-        "bash -c 'env -i bash ${ARCHIVE} ${args}'" \
-        "env -u CLAUDE_CODE_SESSION_ID find ${GUARD_ROOT}/scripts -name 'tier-archive.s?' -exec bash {} ${args} \\;" \
-        "env -i find ${GUARD_ROOT}/scripts -name 'tier-archive.s?' -exec bash {} ${args} \\;" \
-        "unset CLAUDE_CODE_SESSION_ID; find ${GUARD_ROOT}/scripts -name 'tier-archive.s?' -exec bash {} ${args} \\;"
+        "env CLAUDE_CODE_SESSION_ID=other PWA_SID=tab-2 bash ${ARCHIVE} ${args}" \
+        "CLAUDE_CODE_SESSION_ID=other find ${GUARD_ROOT}/scripts -name 'tier-archive.s?' -exec bash {} ${args} \\;" \
+        "env -i PWA_SID=tab-2 CLAUDE_CODE_SESSION_ID=other find ${GUARD_ROOT}/scripts -name 'tier-archive.s?' -exec bash {} ${args} \\;" \
+        "env -u CLAUDE_CODE_SESSION_ID bash ${ARCHIVE} ${args}" \
+        "env -i bash ${ARCHIVE} ${args}" \
+        "S=${ARCHIVE}; unset CLAUDE_CODE_SESSION_ID; bash \"\$S\" ${args}"
 }
 
 unheard() { denied "no message the operator typed"; }
@@ -154,15 +152,25 @@ each_call() {
     each_call hidden_door_calls passed
 }
 
-@test "tier-archive-door: a call that clears the session's names from the environment, or sets them to another's, needs the operator's message, door named or not" {
+@test "tier-archive-door: a call that gives the session's names a value needs the operator's message, door named or not" {
     each_call cleared_door_calls unheard
     said "$(relayed "set the company aside, the operator said so")"
     each_call cleared_door_calls unheard
-    runs "env -i ls ${H}"; denied "no message the operator typed"
     runs "PWA_SID=tab-2 ls ${H}"; denied "no message the operator typed"
+    runs "export CLAUDE_CODE_SESSION_ID=other"; denied "no message the operator typed"
 }
 
-@test "tier-archive-door: with a message the operator typed, the calls that clear the session's names run as well" {
+@test "tier-archive-door: with a message the operator typed, the calls that give the session's names a value run as well" {
     said "set the company aside"
     each_call cleared_door_calls passed
+    runs "PWA_SID=tab-2 ls ${H}"; passed
+}
+
+@test "tier-archive-door: taking the session's names out, or dropping the environment, is not read as the door: the script judges a call with no session id" {
+    local call
+    for call in "env -i HOME=${H} PATH=/usr/bin:/bin ls ${H}" "env -iu NAME ls ${H}" "env -i ls ${H}" "unset CLAUDE_CODE_SESSION_ID PWA_SID" \
+                "env -u PWA_SID ls ${H}" "env --unset=CLAUDE_CODE_SESSION_ID ls ${H}" \
+                "env -u CLAUDE_CODE_SESSION_ID find ${GUARD_ROOT}/scripts -name 'tier-archive.s?' -exec bash {} --tier agents/helper/tiers/co --evidence operator-said \\;"; do
+        runs "${call}"; passed || { echo "${call} => ${output}" >&2; false; }
+    done
 }

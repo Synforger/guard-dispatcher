@@ -1607,11 +1607,12 @@ step earlier, before each tool call, from the same `areas.txt`:
     (named by `CLAUDE_CODE_SESSION_ID`), or the operator typed nothing there. Run without the variable it goes on only
     when no process named `claude` is above it (read with `ps` up to the machine's first process): that is the
     client's backend, which its launcher starts, on the operator's click; a claude above, or processes above that
-    cannot be read, is a session that cleared its id, and it is refused the same way. The guard also reads a call
-    that sets, changes or clears `CLAUDE_CODE_SESSION_ID` or `PWA_SID` (an assignment, `export`, `unset`, `env -u`)
-    or drops the environment (`env -i`) as the door, whatever it runs. A move is recorded in `archive-moves.jsonl`
-    with `operator_said_at`, the time of that last message (null from the backend; the message itself is not kept).
-    What stays open: a call that clears the names in a way no reading of the line finds (code that edits its own
+    cannot be read, is a session that cleared its id, and it is refused the same way (so `unset`, `env -u` and `env -i`
+    lead past nothing, and the guard does not read them). The guard reads a call that gives `CLAUDE_CODE_SESSION_ID`
+    or `PWA_SID` a value (`NAME=x cmd`, `export NAME=x`, `env NAME=x cmd`) as the door, whatever it runs: the script
+    would read the conversation those names point at. A move is recorded in `archive-moves.jsonl` with
+    `operator_said_at`, the time of that last message (null from the backend; the message itself is not kept). What
+    stays open: a call that clears the names in a way no reading of the line finds (code that edits its own
     environment) and then runs detached from its claude, so that the machine's first process is its parent, with the
     script's name hidden, passes both locks.
 
