@@ -12,7 +12,7 @@ SCRIPT="${GUARD_ROOT}/scripts/tier-archive.sh"
 setup() {
     # the fake claude a test starts; never the session's own (Claude Code hands every tool call CLAUDE_PID, the pid of its claude)
     FAKE_CLAUDE_PID=""
-    unset CLAUDE_CODE_SESSION_ID     # a test names its own session; the one that runs the tests is not looked up
+    unset CLAUDE_CODE_SESSION_ID PWA_SID GUARD_TAB_BINDINGS     # a test names its own session and tab; the ones that run the tests are not looked up
     H="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)/home"
     ROOT="${H}/platform"
     AGENT="${ROOT}/agents/helper"
@@ -187,13 +187,14 @@ refused_as() {
     [ "${status}" -eq 0 ] && [ "$(field stops_first)" -eq 0 ]
 }
 
-# A made-up conversation of a Claude Code session in the home, written row by row as Claude Code writes it, and the
-# session id the script is run with. said_by_operator / relayed_message add a message; none adds nothing.
+# A made-up conversation of a Claude Code session, written row by row as Claude Code writes it, the client's table that
+# says which conversation the tab runs, and the session and tab the script is run in. operator / relayed / reply add a
+# row; none adds nothing. TAB_ENTRY is what the table holds for the tab.
 OPERATOR_AT="2026-12-14T07:00:00.000Z"
 NEAR="Message from another session, relayed by the client:"
 session_with() {
     SESSION="s-${BATS_TEST_NUMBER}"
-    RECORD="${H}/.claude/projects/p/${SESSION}.jsonl"
+    RECORD="${H}/records/${SESSION}.jsonl"
     mkdir -p "$(dirname "${RECORD}")"
     : > "${RECORD}"
     printf '>%s\n' "${NEAR}" > "${GUARD_CONFIG_DIR}/orders.txt"
@@ -205,7 +206,12 @@ session_with() {
             reply) jq -c -n '{type: "assistant", message: {role: "assistant", content: [{type: "text", text: "done"}]}}' >> "${RECORD}" ;;
         esac
     done
-    export CLAUDE_CODE_SESSION_ID="${SESSION}"
+    in_tab "${SESSION}" true "${RECORD}"
+}
+# in_tab <session id> <confirmed> <the conversation the table gives the tab> — the script runs in that session, in a tab whose row of the table is that.
+in_tab() {
+    jq -n --arg p "$3" --argjson c "$2" '{"tab-1": {jsonl_path: $p, confirmed: $c}}' > "${H}/bindings.json"
+    export GUARD_TAB_BINDINGS="${H}/bindings.json" PWA_SID="tab-1" CLAUDE_CODE_SESSION_ID="$1"
 }
 
 @test "tier-archive: in a session of Claude Code it goes on only with a message the operator typed there, and keeps when it was said" {
@@ -220,17 +226,27 @@ session_with() {
     [ "$(tail -1 "${AREA_GUARD_STATE}/tiers/archive-moves.jsonl" | jq -r .operator_said_at)" = "null" ]
 }
 
-@test "tier-archive: a session where the operator typed nothing, or whose conversation is not found, is refused by a dry run and by the call" {
+@test "tier-archive: a session where the operator typed nothing, or whose conversation the table does not give, is refused by a dry run and by the call" {
     local before; before="$(tree_of "${SHOP}")"
+    local refuse="refused_as ${SHOP} no_operator_message --tier agents/helper/tiers/shop --evidence operator-said"
     session_with relayed reply
-    refused_as "${SHOP}" "no_operator_message" --tier agents/helper/tiers/shop --evidence operator-said
+    ${refuse}
     [ "$(field lines_naming_old_path)" -eq 0 ]
     session_with
-    refused_as "${SHOP}" "no_operator_message" --tier agents/helper/tiers/shop --evidence operator-said
-    export CLAUDE_CODE_SESSION_ID="no-such-session"
-    refused_as "${SHOP}" "no_operator_message" --tier agents/helper/tiers/shop --evidence operator-said
-    export CLAUDE_CODE_SESSION_ID="../../x"
-    refused_as "${SHOP}" "no_operator_message" --tier agents/helper/tiers/shop --evidence operator-said
+    ${refuse}
+    session_with operator
+    in_tab "${SESSION}" false "${RECORD}"                 # a row the client has not confirmed
+    ${refuse}
+    in_tab "another-session" true "${RECORD}"             # the id of another session than the one the table gives
+    ${refuse}
+    in_tab "../../x" true "${RECORD}"
+    ${refuse}
+    in_tab "${SESSION}" true "${RECORD}"
+    PWA_SID="another-tab" ${refuse}                       # a tab the table has no row for
+    unset PWA_SID
+    ${refuse}                                             # no tab at all
+    in_tab "${SESSION}" true "${H}/records/not-there.jsonl"
+    ${refuse}
     [ "$(tree_of "${SHOP}")" = "${before}" ] && [ ! -e "${AREA_GUARD_STATE}/tiers/archive-moves.jsonl" ]
 }
 

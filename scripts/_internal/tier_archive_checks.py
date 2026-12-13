@@ -30,24 +30,23 @@ RECORD = ("tiers", "archive-moves.jsonl")
 SESSION_VARIABLE = "CLAUDE_CODE_SESSION_ID"
 #: Why a call made in a session is refused when the operator has typed nothing there that can be read.
 NO_OPERATOR_MESSAGE = "no_operator_message"
-#: What an id of a session is made of: it names a file, so nothing else is let into a pattern.
-SESSION_NAME = re.compile(r"[A-Za-z0-9_-]{1,100}")
+#: The variable the client gives each tab: the id of the tab, with which its table of conversations is read.
+TAB_VARIABLE = "PWA_SID"
 
 
 def operator_word() -> tuple[str | None, str | None]:
     """(why the call is refused, when the operator said it). A call made in a session of Claude Code (its id is in
-    the environment) goes on only when that session's conversation, kept under a `.claude*` folder of the home,
-    holds a message the operator typed (order.last_typed_at); the time of the last one is what the record keeps.
-    A call without the id is the backend's, and is let through."""
+    the environment) goes on only when the conversation that session is, as the client's table of tabs confirmed
+    it (order.tab_transcript, by the tab in PWA_SID), holds a message the operator typed (order.last_typed_at);
+    the time of the last one is what the record keeps. The table gives the conversation: its file must be the
+    session's own (named by the session's id), so an id of another session or tab is no way in. A call without
+    the id is the backend's, and is let through."""
     session = os.environ.get(SESSION_VARIABLE)
     if not session:
         return None, None
-    records = list(Path.home().glob(f".claude*/projects/*/{session}.jsonl")) if SESSION_NAME.fullmatch(session) else []
-    try:
-        newest = max(records, key=lambda path: path.stat().st_mtime, default=None)
-    except OSError:
-        newest = None
-    found = order.last_typed_at(str(newest)) if newest is not None else None
+    tab = os.environ.get(TAB_VARIABLE)
+    transcript = order.tab_transcript(tab) if tab else None
+    found = order.last_typed_at(transcript) if transcript and Path(transcript).stem == session else None
     return (None, found[1]) if found else (NO_OPERATOR_MESSAGE, None)
 
 

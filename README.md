@@ -1601,9 +1601,10 @@ step earlier, before each tool call, from the same `areas.txt`:
     runs one with `-m`, and a copy or link made of the script count; a file only named (`cat`, `grep`) does not.
     The script itself is the lock for the rest (a name hidden in a way no reading of the line finds, a file `find
     -exec` finds when it runs, a copy of the guard in another checkout): run in a session of Claude Code
-    (`CLAUDE_CODE_SESSION_ID` is set), it reads that session's conversation under a `.claude*` folder of the home
-    with `order.last_typed_at` and refuses, as `refused: "no_operator_message"` (a dry run too), when the operator
-    typed nothing there or the conversation cannot be read; run without the variable (the client's backend, on the
+    (`CLAUDE_CODE_SESSION_ID` is set), it reads the conversation the client's table of tabs confirms for the tab in
+    `PWA_SID` (`order.tab_transcript`: the script spells no way to the records) with `order.last_typed_at`, and refuses,
+    as `refused: "no_operator_message"` (a dry run too), when the table gives none, the file is not the session's own
+    (named by `CLAUDE_CODE_SESSION_ID`), or the operator typed nothing there; run without the variable (the client's backend, on the
     operator's click) it goes on. A move is recorded in `archive-moves.jsonl` with `operator_said_at`, the time of
     that last message (null from the backend; the message itself is not kept). What stays open: a call that clears
     the variable (`env -u CLAUDE_CODE_SESSION_ID`, `env -i`) and hides the script's name passes both locks.
