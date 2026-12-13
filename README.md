@@ -1394,7 +1394,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   it holds reads (`cat`, `sed`, `sort`, `head` or `tail` of one file, …) not at all. The commands after, which
   put nothing there, are not read for the list; a line with a command in that stretch that acts later
   (sent to the background, a trap, a function, an `exec` that opens a file) is read whole. A word of
-  the list is refused before it is written, with the words it met. An Edit, a MultiEdit or a
+  the list is refused before it is written, with the words it met. A file or folder a variable set to
+  `$(mktemp …)` names is a new temporary place, outside the area, so what is written there (`> "$file"`
+  after `file="$folder/${#files[@]}.yml"`, however the name is made) is not read for the list, unless
+  the command or a script it runs names `TMPDIR` or fills that variable another way (`read`, a `for`
+  loop, `+=`); where the environment's `TMPDIR` lies in the area, it is a place in it. An Edit, a MultiEdit or a
   NotebookEdit is held to it as the whole file it leaves as well, not the text it writes alone: the
   file as it is and as it will be are both read, and the call is refused when a word of the list
   stands in more places in the second than in the first (a word the file holds already, and keeps, is

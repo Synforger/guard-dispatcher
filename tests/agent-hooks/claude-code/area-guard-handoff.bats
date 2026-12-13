@@ -282,6 +282,63 @@ area_words() {
     done
 }
 
+# a tool that lands a pull request: its script names a word of the area (a launchd label), and it writes only
+# files a new temporary folder holds (the workflows it reads from the forge), the way a folder in the area
+# would not be written
+listening_script() {
+    local body="$1"
+    mkdir -p "${H}/tmp"
+    cat > "${H}/tmp/land.sh" <<SH
+label="handlename"
+listening() {
+    local paths folder path file
+    local -a files=()
+    paths="\$(gh api repos -q '.[]')" || return
+    folder="\$(mktemp -d)"
+    while IFS= read -r path; do
+        [ -n "\${path}" ] || continue
+${body}
+        files+=("\${file}")
+    done <<< "\${paths}"
+    rm -rf "\${folder}"
+}
+listening
+SH
+}
+
+@test "area-guard: a script that writes files into a new temporary folder is not held to the area's words, whatever names the file" {
+    area_words
+    local body
+    for body in '        file="${folder}/${#files[@]}.yml"; gh api "${path}" > "${file}" || rm -f "${file}"' \
+                '        file="${folder}/${#path}.yml"; gh api "${path}" > "${file}"' \
+                '        file="${folder}/${#files[*]}.yml"; gh api "${path}" > "${file}"' \
+                '        file="${folder}/${name}.yml"; gh api "${path}" > "${file}"' \
+                '        file="${folder}/a.yml"; gh api "${path}" > "${file}"'; do
+        listening_script "${body}"
+        bash_in "${COMPANY_REPO}" "bash ${H}/tmp/land.sh"
+        passed || { echo "refused: ${body}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a script that writes where no new temporary folder lies, or where the environment's TMPDIR puts it in the area, is held to the area's words" {
+    area_words
+    local body
+    for body in '        file="${path}.yml"; gh api "${path}" > "${file}"' \
+                '        file="${#files[@]}.yml"; gh api "${path}" > "${file}"'; do
+        listening_script "${body}"
+        bash_in "${COMPANY_REPO}" "bash ${H}/tmp/land.sh"
+        denied || { echo "passed: ${body}"; return 1; }
+    done
+    listening_script '        file="${folder}/${#files[@]}.yml"; gh api "${path}" > "${file}"'
+    sed -i.bak 's|folder="$(mktemp -d)"|folder=.|' "${H}/tmp/land.sh"
+    bash_in "${COMPANY_REPO}" "bash ${H}/tmp/land.sh"
+    denied
+    listening_script '        file="${folder}/${#files[@]}.yml"; gh api "${path}" > "${file}"'
+    mkdir -p "${COMPANY_REPO}/t"
+    TMPDIR="${COMPANY_REPO}/t" bash_in "${COMPANY_REPO}" "bash ${H}/tmp/land.sh"
+    denied
+}
+
 @test "area-guard: the file a program reads is read for the area's words where its name can reach the area" {
     area_words
     mkdir -p "${H}/tmp/agents-handlename"
