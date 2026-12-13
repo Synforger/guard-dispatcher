@@ -49,8 +49,22 @@ teardown() {
     record_test_duration
 }
 
-# archive <args...> — the script; the JSON line it prints is in ${output}.
-archive() { run bash "${SCRIPT}" "$@"; }
+# detached <program args...> — the program, run as the client's backend runs one: by a process the machine's first process
+# adopted, with no claude above it (the session that runs the tests is a claude, and the script reads that from above).
+# What it printed is in ${output}, its exit status in ${status}.
+detached() {
+    rm -f "${H}/detached.out" "${H}/detached.status"
+    python3 "${GUARD_ROOT}/tests/_internal/detached.py" "${H}/detached.out" "${H}/detached.status" "$@"
+    status="$(< "${H}/detached.status")"
+    output="$(< "${H}/detached.out")"
+}
+# archive <args...> — the script, as the backend runs it; the JSON line it prints is in ${output}.
+archive() { detached bash "${SCRIPT}" "$@"; }
+# fake_claude — a copy of bash named claude, in ${H}/bin: a process of that name, that the script takes for a session.
+fake_claude() {
+    cp "$(command -v bash)" "${H}/bin/claude"
+    codesign --force --sign - "${H}/bin/claude" 2> /dev/null || true     # a copy of a system program is killed on macOS until it is signed again
+}
 field() { jq -r ".$1" <<< "${output}"; }
 # tree_of <folder> — every file's path, mode and content hash, to compare a folder before and after.
 tree_of() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 shasum | sed 's/  / /'; find . -type d | sort); }
@@ -169,8 +183,7 @@ refused_as() {
 @test "tier-archive: a session working in the tier, or below it, is counted by a dry run and refuses the real move, and one working elsewhere does not" {
     # A copy of bash named claude, waiting on a pipe that is never written: a process of that name, with no child, that stays.
     # (Not a copy of sleep: where coreutils is one program that tells what it is by its name, a copy named claude runs nothing.)
-    cp "$(command -v bash)" "${H}/bin/claude"
-    codesign --force --sign - "${H}/bin/claude" 2> /dev/null || true     # a copy of a system program is killed on macOS until it is signed again
+    fake_claude
     mkfifo "${H}/pipe"
     mkdir -p "${SHOP}/pages"
     (cd "${SHOP}/pages" && exec "${H}/bin/claude" -c 'exec 3<> "$0"; read -t 120 -u 3 _' "${H}/pipe" > /dev/null 2>&1 3>&-) &
@@ -263,11 +276,31 @@ in_tab() {
         "S=${SCRIPT}; bash \"\$S\" ${args}" \
         "cd ${internal} && python3 -m tier_archive ${args}" \
         "find ${GUARD_ROOT}/scripts -name 'tier-archive.s?' -exec bash {} ${args} \\;"; do
-        run bash -c "${call}"
+        detached bash -c "${call}"
         [ "$(field refused)" = "no_operator_message" ] || { echo "not refused: ${call} => ${status} ${output}" >&2; false; }     # find itself exits 0
         [ -d "${SHOP}" ]
     done
     session_with operator
-    run bash -c "find ${GUARD_ROOT}/scripts -name 'tier-archive.s?' -exec bash {} ${args} \\;"
+    detached bash -c "find ${GUARD_ROOT}/scripts -name 'tier-archive.s?' -exec bash {} ${args} \\;"
     [ "${status}" -eq 0 ] && [ -d "${AGENT}/tiers/_archive/shop" ]
+}
+
+@test "tier-archive: a call with no session id and a claude above it is a session that cleared its id, and is refused; the backend's, with none above, goes on" {
+    fake_claude
+    session_with operator                  # the session holds the operator's word and a row in the table: clearing its id leads past neither
+    unset CLAUDE_CODE_SESSION_ID
+    local before; before="$(tree_of "${SHOP}")"
+    local args="--tier agents/helper/tiers/shop --evidence operator-said"
+    local kept=("PATH=${PATH}" "HOME=${H}" "AGENT_PLATFORM_ROOT=${ROOT}" "GUARD_CONFIG_DIR=${GUARD_CONFIG_DIR}" "AREA_GUARD_STATE=${AREA_GUARD_STATE}")
+    local inside='bash "$0" "$@"; exit $?'      # the script, run by the claude: not as its last command, which bash would run in its place
+    detached "${H}/bin/claude" -c "${inside}" "${SCRIPT}" ${args} --dry-run
+    [ "${status}" -eq 1 ] && [ "$(field refused)" = "no_operator_message" ] || { echo "unset: ${status} ${output}" >&2; false; }
+    detached "${H}/bin/claude" -c "${inside}" "${SCRIPT}" ${args}
+    [ "${status}" -eq 1 ] && [ "$(field refused)" = "no_operator_message" ] || { echo "unset: ${status} ${output}" >&2; false; }
+    detached env -i "${kept[@]}" "${H}/bin/claude" -c "${inside}" "${SCRIPT}" ${args}
+    [ "${status}" -eq 1 ] && [ "$(field refused)" = "no_operator_message" ] || { echo "env -i: ${status} ${output}" >&2; false; }
+    [ "$(tree_of "${SHOP}")" = "${before}" ] && [ ! -e "${AREA_GUARD_STATE}/tiers/archive-moves.jsonl" ]
+    archive ${args}
+    [ "${status}" -eq 0 ] && [ -d "${AGENT}/tiers/_archive/shop" ]
+    [ "$(jq -r .operator_said_at "${AREA_GUARD_STATE}/tiers/archive-moves.jsonl")" = "null" ]
 }

@@ -30,6 +30,9 @@ RECORD = ("tiers", "archive-moves.jsonl")
 SESSION_VARIABLE = "CLAUDE_CODE_SESSION_ID"
 #: Why a call made in a session is refused when the operator has typed nothing there that can be read.
 NO_OPERATOR_MESSAGE = "no_operator_message"
+#: The name of the process of a session of Claude Code, and how many processes above a call are read for it.
+CLAUDE_NAME = "claude"
+MAX_ANCESTORS = 64
 #: The variable the client gives each tab: the id of the tab, with which its table of conversations is read.
 TAB_VARIABLE = "PWA_SID"
 
@@ -40,14 +43,36 @@ def operator_word() -> tuple[str | None, str | None]:
     it (order.tab_transcript, by the tab in PWA_SID), holds a message the operator typed (order.last_typed_at);
     the time of the last one is what the record keeps. The table gives the conversation: its file must be the
     session's own (named by the session's id), so an id of another session or tab is no way in. A call without
-    the id is the backend's, and is let through."""
+    the id is the backend's and is let through, unless a claude is among the processes above the call
+    (under_claude): a session that cleared its id from the environment is still a session."""
     session = os.environ.get(SESSION_VARIABLE)
     if not session:
-        return None, None
+        return (NO_OPERATOR_MESSAGE, None) if under_claude() else (None, None)
     tab = os.environ.get(TAB_VARIABLE)
     transcript = order.tab_transcript(tab) if tab else None
     found = order.last_typed_at(transcript) if transcript and Path(transcript).stem == session else None
     return (None, found[1]) if found else (NO_OPERATOR_MESSAGE, None)
+
+
+def under_claude() -> bool:
+    """Whether a process named claude is above this one, or the processes above it cannot be read: the call comes from
+    a session of Claude Code that has no id in its environment (it was cleared), not from the client's backend, which
+    its launcher starts and no claude is above. Read with `ps` from the parent up to the machine's first process."""
+    process = os.getppid()
+    for _ in range(MAX_ANCESTORS):
+        if process <= 1:
+            return False
+        try:
+            found = subprocess.run(["ps", "-o", "ppid=,comm=", "-p", str(process)], capture_output=True, text=True,
+                                   timeout=CALL_TIMEOUT_S, check=False).stdout.split(None, 1)
+        except (OSError, subprocess.TimeoutExpired):
+            return True
+        if len(found) != 2 or not found[0].isdigit():
+            return True
+        if os.path.basename(found[1].strip()) == CLAUDE_NAME:
+            return True
+        process = int(found[0])
+    return True
 
 
 def unsaved_work(tier: Path) -> str | None:

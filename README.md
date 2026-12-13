@@ -1604,10 +1604,17 @@ step earlier, before each tool call, from the same `areas.txt`:
     (`CLAUDE_CODE_SESSION_ID` is set), it reads the conversation the client's table of tabs confirms for the tab in
     `PWA_SID` (`order.tab_transcript`: the script spells no way to the records) with `order.last_typed_at`, and refuses,
     as `refused: "no_operator_message"` (a dry run too), when the table gives none, the file is not the session's own
-    (named by `CLAUDE_CODE_SESSION_ID`), or the operator typed nothing there; run without the variable (the client's backend, on the
-    operator's click) it goes on. A move is recorded in `archive-moves.jsonl` with `operator_said_at`, the time of
-    that last message (null from the backend; the message itself is not kept). What stays open: a call that clears
-    the variable (`env -u CLAUDE_CODE_SESSION_ID`, `env -i`) and hides the script's name passes both locks.
+    (named by `CLAUDE_CODE_SESSION_ID`), or the operator typed nothing there. Run without the variable it goes on only
+    when no process named `claude` is above it (read with `ps` up to the machine's first process): that is the
+    client's backend, which its launcher starts, on the operator's click; a claude above, or processes above that
+    cannot be read, is a session that cleared its id, and it is refused the same way (so `unset`, `env -u` and `env -i`
+    lead past nothing, and the guard does not read them). The guard reads a call that gives `CLAUDE_CODE_SESSION_ID`
+    or `PWA_SID` a value (`NAME=x cmd`, `export NAME=x`, `env NAME=x cmd`) as the door, whatever it runs: the script
+    would read the conversation those names point at. A move is recorded in `archive-moves.jsonl` with
+    `operator_said_at`, the time of that last message (null from the backend; the message itself is not kept). What
+    stays open: a call that clears the names in a way no reading of the line finds (code that edits its own
+    environment) and then runs detached from its claude, so that the machine's first process is its parent, with the
+    script's name hidden, passes both locks.
 
   **The guard's tab** is a session whose work folder (`GUARD_WORK_FOLDER`) is a line of
   `guard-owners.txt` (one folder per line, `~` and `#` comments allowed) and that is no child tab
