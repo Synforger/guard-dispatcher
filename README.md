@@ -2211,6 +2211,13 @@ inside a client can tell the session that owns the tool, in its own words.
   is not around a client kept in a folder it has cut out). Without
   `--folder` only the areas the session has read inside count. The same
   `--folder` goes with `--covers`.
+  The receiver also knows where it works, so with `--folder` the path of that
+  folder is taken out of the text before it is scanned (a scanned copy; the
+  message is not changed): whole, with `~`, or cut from the left at the edge of
+  a name, from two names on (the form a restart envelope carries). That path is
+  a copy of no one's document, even when a document of an area around the
+  receiver writes it. A neighbouring tier's path, a path whose last name goes on
+  and a folder below it are not taken out.
 
 What the operator typed in a session is judged the way an agent's message is. A
 client that passes it on to another session asks with `--typed-in`:

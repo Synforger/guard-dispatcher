@@ -195,6 +195,52 @@ tell() { call SendMessage "$(jq -n --arg to "$1" --arg m "$2" '{to: $to, message
     run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/company.txt" --folder "${H}/org"; [ "${status}" -eq 0 ]
 }
 
+# a tier `hub` inside the company, and a company document that writes the tier paths down as a restart
+# envelope carries them; HUB_ID has read inside the company and the hub, and works in ${HUB}
+HUB_ID="66666666-6666-4666-8666-666666666666"
+hub_fixture() {
+    HUB="${H}/org/tiers/company/tiers/harbour/tiers/crane-hub"
+    mkdir -p "${HUB}" "${H}/org/tiers/company/tiers/harbour/tiers/crane-dock"
+    printf '%s\n' 'company ~/org' 'hub ~/org/tiers/company/tiers/harbour/tiers/crane-hub' > "${GUARD_CONFIG_DIR}/areas.txt"
+    printf '%s\n' 'the restart envelope of the hub tab starts with tier=tiers/company/tiers/harbour/tiers/crane-hub and nothing else' \
+        'the neighbour tab is restarted with tier=tiers/company/tiers/harbour/tiers/crane-dock each morning' \
+        'the notes tab keeps tiers/company/tiers/harbour/tiers/crane-hub-notes and tiers/company/tiers/harbour/tiers/crane-hub/pages in its list' \
+        > "${H}/org/meetings/tiers.md"
+    session .claude-work hubtab "${HUB_ID}" company hub
+}
+
+@test "peers: --folder takes the receiver's own folder path out of the text before it is scanned" {
+    hub_fixture
+    # the receiver's own path, in each form a text carries it, is no copy of the company's document
+    for own in "tier=tiers/company/tiers/harbour/tiers/crane-hub" "tier=company/tiers/harbour/tiers/crane-hub" "tier=${HUB}" \
+               "tier=~/org/tiers/company/tiers/harbour/tiers/crane-hub" "(tier=tiers/company/tiers/harbour/tiers/crane-hub)." \
+               "tier=tiers/company/tiers/harbour/tiers/crane-hub/"; do
+        printf '%s\n' "${own}" > "${H}/message.txt"
+        run python3 "${PEERS}" --to "${HUB_ID}" --text "${H}/message.txt" --folder "${HUB}"; [ "${status}" -eq 0 ]
+        [ -z "${output}" ]
+    done
+    # the text on file is the sender's: it is read, not rewritten
+    [ "$(cat "${H}/message.txt")" = "tier=tiers/company/tiers/harbour/tiers/crane-hub/" ]
+}
+
+@test "peers: --folder still refuses what is not the receiver's own path" {
+    hub_fixture
+    # another sentence of the same document is a copy, with or without the path in it
+    printf '%s\n' "tier=tiers/company/tiers/harbour/tiers/crane-hub the restart envelope of the hub tab starts with" > "${H}/message.txt"
+    run python3 "${PEERS}" --to "${HUB_ID}" --text "${H}/message.txt" --folder "${HUB}"; [ "${status}" -eq 1 ]
+    printf '%s\n' "${COMPANY_TEXT}" > "${H}/message.txt"
+    run python3 "${PEERS}" --to "${HUB_ID}" --text "${H}/message.txt" --folder "${HUB}"; [ "${status}" -eq 1 ]
+    # the path of a neighbouring tier, a name that goes on, and a folder below are other paths
+    for other in "tier=tiers/company/tiers/harbour/tiers/crane-dock" "tier=tiers/company/tiers/harbour/tiers/crane-hub-notes" \
+                 "tiers/company/tiers/harbour/tiers/crane-hub/pages"; do
+        printf '%s\n' "${other}" > "${H}/message.txt"
+        run python3 "${PEERS}" --to "${HUB_ID}" --text "${H}/message.txt" --folder "${HUB}"; [ "${status}" -eq 1 ]
+    done
+    # without --folder the receiver's path is read like any text
+    printf '%s\n' "tier=tiers/company/tiers/harbour/tiers/crane-hub" > "${H}/message.txt"
+    run python3 "${PEERS}" --to "${HUB_ID}" --text "${H}/message.txt"; [ "${status}" -eq 1 ]
+}
+
 @test "peers: no word list applies to a session: only the operator's agents read the message" {
     tell plain "ask ${SENTINEL} about the build"
     passed
