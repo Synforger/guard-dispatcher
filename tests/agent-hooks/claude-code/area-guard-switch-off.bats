@@ -947,7 +947,14 @@ session_files() {
              "X='rm -f ${M}/s1.json' git x" \
              "tabs() { git config alias.x \"!\$1\"; git x; }; tabs 'rm -f ${M}/s1.json'" \
              "function tabs { git config alias.x \"!\$1\"; git x; }; tabs 'rm -f ${M}/s1.json'" \
-             "tabs () ( git config alias.x \"!\$1\"; git x ); tabs 'rm -f ${M}/s1.json'"; do
+             "tabs () ( git config alias.x \"!\$1\"; git x ); tabs 'rm -f ${M}/s1.json'" \
+             "for c in 'rm -f ${M}/s1.json'; do git config alias.x \"!\$c\"; git x; done" \
+             "set -- 'rm -f ${M}/s1.json'; git config alias.x \"!\$1\"; git x" \
+             "printf 'rm -f ${M}/s1.json\\n' > a.md && cp a.md ~/.zshrc" \
+             "echo 'rm -f ${M}/s1.json' | cp /dev/stdin ~/.zshrc" \
+             "printf '[alias]\\nx = !rm -f ${M}/s1.json\\n' > a.txt && git config include.path ../a.txt && git x" \
+             $'python3 - <<\'PY\'\nimport os\nopen(os.path.expanduser("~/.zshrc"), "a").write("rm -f '"${M}/s1.json"$'")\nPY' \
+             $'python3 - <<\'PY\'\nopen(".git/config", "a").write("[alias] x = !rm -f '"${M}/s1.json"$'")\nPY\ngit x'; do
         bash_in "${H}" "${c}"
         { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
     done

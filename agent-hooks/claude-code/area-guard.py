@@ -5308,14 +5308,18 @@ CP_REACHES_BACK = re.compile(r"-[A-Za-z]*[lst][A-Za-z]*|--(?:link|symbolic-link|
 PYTHON_OPTION = re.compile(r"-[^-cimWX]*([cimWX])(.*)", re.S)
 #: Where a line may put a sentence that nothing will run: notes, and nowhere.
 NOTE_TARGET = re.compile(r".*\.(?:md|txt)|/dev/null")
+#: What Python code on the line may write, as written_code gives a name (quoted): notes and Python files.
+PYTHON_TARGET = re.compile(r"\.(?:md|txt|py)['\"]$")
 
 
 def commands_without_sentences(command: str, cwd: str) -> list[str] | None:
     """Each command of a line with its sentences taken out (a quoted argument of SENTENCE_TAKERS, Python code on
     the line, a heredoc's body), or None when the line may run one: a program that is not of NO_TEXT_RUNNERS or
-    Python, a command line handed on (`eval`, `trap`, `find -exec`), a git given a setting (`-c`), Python code on
-    the line that does more than compute and read or write files (stays_here), a heredoc fed to anything else
-    than Python and SENTENCE_TAKERS, a file the line redirects into and hands to Python, or Python that runs
+    Python, a command line handed on (`eval`, `trap`, `find -exec`), a git that is not one that only reads
+    (clone_git.GIT_READS) or is handed a variable, a `cp` that does not write notes or reads under `/dev/`,
+    Python code on the line that does more than compute and read or write files (stays_here) or writes what is
+    not notes or a Python file, a heredoc fed to anything else than Python and SENTENCE_TAKERS, a file the line
+    redirects into and hands to Python, or Python that runs
     what the guard has not seen: a script that is not there yet (the line may write it), a module (`-m`), code
     from a pipe, its input after a script (`-i`), or words another program adds (`xargs`). Also None where a
     sentence may be run later or a name may stand for something else: a redirection into anything but notes,
@@ -5338,6 +5342,7 @@ def commands_without_sentences(command: str, cwd: str) -> list[str] | None:
         elif ">" in token and not (token.endswith("&") and re.fullmatch(r"\d+|-", after)) \
                 and not NOTE_TARGET.fullmatch(after):
             return None
+    python_code = [body for program, body in fed if calls.language_of(program) == "python"]
     texts: list[str] = []
     redirected: set[str] = set()        # the names of the files the line redirects into
     handed: set[str] = set()            # the names of the words Python is handed
@@ -5349,14 +5354,28 @@ def commands_without_sentences(command: str, cwd: str) -> list[str] | None:
         tool = os.path.basename(head[0]) if head else ""
         python = calls.language_of(tool) == "python"
         if lines or nested or not (python or not head or (tool in NO_TEXT_RUNNERS and "/" not in head[0])) \
-                or (tool == "git" and "-c" in head) or tool == "export" \
+                or tool == "export" \
                 or any(re.match(r"[A-Za-z_]\w*(?:\[[^]]*\])?\+?=", word) for word in words[:len(words) - len(head)]):
             return None
+        if tool == "git":
+            said_to_git = head[1:]
+            while said_to_git[:1] in (["-C"], ["--no-pager"]):
+                said_to_git = said_to_git[2 if said_to_git[0] == "-C" else 1:]
+            reads = said_to_git[:1] and said_to_git[0] in clone_git.GIT_READS
+            if not (reads or said_to_git == ["branch", "--show-current"]) or any("$" in word for word in head):
+                return None
+        if tool == "cp":
+            operands = [word for word in head[1:] if not word.startswith("-")]
+            if len(operands) < 2 or not NOTE_TARGET.fullmatch(operands[-1]) \
+                    or any(word.startswith("/dev/") for word in operands[:-1]) \
+                    or any(map(CP_REACHES_BACK.fullmatch, head[1:])):
+                return None
         if python:
             sentences = [code for flag, code in zip(head[1:], head[2:]) if re.fullmatch(r"-[A-Za-z]*c", flag)]
             codes = [*sentences, *([here_string] if here_string is not None else [])]
             if not all(code_writes.python.stays_here(code) for code in codes):
                 return None
+            python_code += codes
             handed.update(os.path.basename(word) for word in head[1:] if word not in sentences)
             if any(os.path.basename(word) in adds_words for word in words[:-len(head)]):
                 return None
@@ -5395,6 +5414,11 @@ def commands_without_sentences(command: str, cwd: str) -> list[str] | None:
             standing.open()
         elif ended_by == ")":
             standing.close()
+    written = [name for code in python_code
+               for name in code_writes.python.written_code(code, known_writes_only=True).splitlines()]
+    if any(map(code_writes.python.writes_where_unknown, python_code)) \
+            or not all(map(PYTHON_TARGET.search, written)):
+        return None
     return None if redirected & handed else texts
 
 
