@@ -985,7 +985,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   folder is the one the command stands in when it reaches it, as for a write
   or a send: `cd`, `pushd` / `popd` move it and a `( … )` subshell gives the
   place back (`cd /b && grep -r x .` walks `/b`). A folder that
-  `grep --exclude-dir` or `find -prune` keeps out of the walk is not read.
+  `grep --exclude-dir` keeps out of the walk is not read.
   A walk that follows symlinks reads what the links below its folders lead to,
   folders and files, and what the links below those folders lead to (`find -L` / `-follow`, `grep -R` / `-S`,
   `rg -L`, `cp -r` / `-L`, `rsync -L` / `-k`, `tar -h`, `zip -r` without `-y`,
@@ -996,7 +996,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   path test that spells a name, `ls -R`, `tree`, `du`, `rg --files`, `rsync`
   given one folder) reads the areas below the folder too, though not the
   conversation records or the closed files under it; one level or totals
-  alone (`ls`, `find -maxdepth 1`, `du -s`, `tree -L 1`) reads nothing more.
+  alone (`ls`, `find -maxdepth 1`, `du -s`, `tree -L 1`) reads nothing more,
+  and a folder `find -prune` leaves out of such a listing is not read, where
+  find is sure to make that prune: `-path` written letter for letter as find
+  spells the folder (no trailing `/`, the folder's own case) under a single
+  starting point, no `-d` / `-depth`, and no other branch acting before it.
   A command line written as one string inside other code
   (`os.system("cat <path>")`) is a sentence too and is not read. A file of
   code the command hands to a program is read as that code written into the

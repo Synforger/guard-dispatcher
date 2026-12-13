@@ -515,12 +515,75 @@ marks_code() {
     bash_in "${PERSONAL}" "find ${H}/data -type f"; denied
     bash_in "${PERSONAL}" "find ${H}/data -path ${H}/data/outer -prune -o -type f -print"; passed
     bash_in "${PERSONAL}" "find ${H}/data -type d -path ${H}/data/outer -prune -o -print"; passed
-    bash_in "${PERSONAL}" "find ${H}/data -path ${H}/data/outer -prune -o -type f -exec cat {} +"; passed
+    # what a find hands on is read under its starts, pruned or not
+    bash_in "${PERSONAL}" "find ${H}/data -path ${H}/data/outer -prune -o -type f -exec cat {} +"; denied
     # a path written to grep's --exclude-dir, which matches names alone, keeps nothing out
     bash_in "${PERSONAL}" "grep -r someword ${H}/data --exclude-dir=${H}/data/outer"; denied
     # a pattern find never matches, as it spells each path from its start, prunes nothing
     bash_in "${PERSONAL}" "find ${H}/data -path ./outer -prune -o -print"; denied
     bash_in "${PERSONAL}" "find ${H}/data \\( -name x -o -type f \\) -exec cat {} +"; denied
+}
+
+# find holds -path against the path it spells, letter for letter: a pattern it never matches, or a
+# prune it never reaches, keeps nothing out of the listing.
+@test "area-guard: a prune find would not make keeps nothing out of a listing" {
+    mkdir -p "${H}/data/held" "${H}/walk"
+    printf 'held ~/data/held\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    ln -s "${H}/data" "${H}/walk/lnk"
+    ln -s "${H}/data" "${H}/alias"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    local c wrong=0
+    for c in "find . -path ./held/ -prune -o -print" "find . -path ./HELD -prune -o -print" \
+             "find . -path .//held -prune -o -print" "find . -path ./../data/held -prune -o -print" \
+             "find -d . -name held -prune -o -print" "find . -name held -d -prune -o -print" \
+             "find . -type d -print -o -name held -prune" \
+             "find . ${H}/alias/ -path ./held -prune -o -print" \
+             "find -L ${H}/walk . -path ./held -prune -o -print"; do
+        bash_in "${H}/data" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    # -L reaches the pruned folder again through a link, under a path the pattern does not spell
+    mkdir -p "${H}/tree/mid/box"
+    printf 'boxed ~/tree/mid/box\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    ln -s "${H}/tree/mid" "${H}/tree/via"
+    bash_in "${H}/tree" "find -L . -path ./mid/box -prune -o -print"
+    denied || { echo "passed through a link"; wrong=1; }
+    bash_in "${H}/tree" "find . -path ./mid/box -prune -o -print"
+    passed || { echo "refused without -L"; wrong=1; }
+    # spelled as find spells it, under one start, the prune is one find makes
+    for c in "find . -path ./held -prune -o -print" "find . -name held -prune -o -print" \
+             "find ./ -path ./held -prune -o -print" "find ../data/ -path ../data/held -prune -o -print" \
+             "find . -name other -prune -o -name held -prune -o -print"; do
+        bash_in "${H}/data" "${c}"
+        passed || { echo "refused: ${c}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+# What a find hands on is read under its starting points: a `-prune` keeps nothing out of that reading.
+@test "area-guard: a find that hands on what it finds reads under its starts, pruned or not" {
+    mkdir -p "${H}/data/held" "${H}/walk"
+    printf 'held ~/data/held\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    ln -s "${H}/data" "${H}/walk/lnk"
+    ln -s "${H}/data" "${H}/alias"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    local c wrong=0
+    for c in "find . -name held -prune -o -type f -exec cat {} +" \
+             "find . -path ./held/ -prune -o -type f -exec cat {} +" \
+             "find . -path ./HELD -prune -o -type f -exec cat {} +" \
+             "find -d . -name held -prune -o -type f -exec cat {} +" \
+             "find . -name held -prune -o -type d -exec grep -r M {} +"; do
+        bash_in "${H}/data" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    for c in "find data alias/ -path data/held -prune -o -type f -exec cat {} +" \
+             "find -L walk data -path data/held -prune -o -type f -exec cat {} +"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    bash_in "${PERSONAL}" "find ${H}/data -name held -prune | xargs grep -r M"
+    denied || { echo "passed: piped"; wrong=1; }
+    [ "${wrong}" -eq 0 ]
 }
 
 # What a listing writes out is names: it reads no closed file and no conversation record.
@@ -547,10 +610,9 @@ marks_code() {
 @test "area-guard: a command that lists or walks only the folder it is given reads nothing of the one it stands in" {
     export GUARD_WORK_FOLDER="${PERSONAL}"
     local c wrong=0
-    # Run from the home, which holds the company: the command is handed a folder without areas, or
-    # keeps the company out.
+    # Run from the home, which holds the company: the command is handed a folder without areas.
     for c in "rg --files ${PERSONAL}" "rsync --list-only ${PERSONAL}/" \
-             "find -L ${PERSONAL} -type f -exec cat {} +" "find ${H} -name org -prune -o -type f -exec cat {} +"; do
+             "find -L ${PERSONAL} -type f -exec cat {} +"; do
         bash_in "${H}" "${c}"
         passed || { echo "refused: ${c}"; wrong=1; }
     done

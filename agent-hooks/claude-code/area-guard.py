@@ -3349,17 +3349,38 @@ def _narrowed(branches: list[list[tuple]]) -> bool:
     return all(any(map(_picks_by_name, terms)) for terms in written)
 
 
-def _pruned(branches: list[list[tuple]], starts: list[str], cwd: str) -> list[str]:
-    """What `-prune` keeps a find out of, as the excluded names of a walk (roots_under): the name of a
-    folder pruned wherever it lies, or the real path of one pruned as a start spells it. A branch that
-    prunes only what two tests pick, or a walk from the bottom up (`-depth`, `-delete`), keeps it out
-    of nothing."""
-    if any(term[0] in ("-depth", "-delete") for term in _terms(branches)):
+def _spelled_by_find(value: str, start: str, cwd: str) -> Path | None:
+    """The folder `find <start>` spells exactly `value`, or None: find writes the start, less one trailing
+    `/`, then `/` and each name as its folder holds it, and `-path` compares letter for letter."""
+    prefix = start.removesuffix("/") + "/"
+    if not value.startswith(prefix):
+        return None
+    folder = real(start, cwd)
+    for name in value[len(prefix):].split("/"):
+        try:
+            if name not in os.listdir(folder):      # `""`, `.` and `..` are never listed
+                return None
+        except OSError:
+            return None
+        folder /= name
+    return folder
+
+
+def _pruned(words: list[str], branches: list[list[tuple]], starts: list[str], cwd: str) -> list[str]:
+    """What `-prune` keeps a find (its `words`) out of, as the excluded names of a walk (roots_under): the
+    name of a folder pruned wherever it lies, or the path of one pruned as the start spells it. Only a
+    prune find is sure to make keeps anything out: none in a walk from the bottom up (`-d`, `-depth`,
+    `-delete`), none after a branch that may act first, none by a branch that prunes what two tests
+    pick, and none by a path under more than one start."""
+    if any("d" in word for word in itertools.takewhile(FIND_OPTIONS.fullmatch, words)) \
+            or any(term[0] in ("-d", "-depth", "-delete") for term in _terms(branches)):
         return []
     found = []
     for terms in branches:
+        if not terms or terms[-1][0] != "-prune":
+            break       # a branch that acts may hold for a folder a later branch would prune
         picks = [term for term in terms[:-1] if term != ("-type", "d")]
-        if not terms or terms[-1][0] != "-prune" or len(picks) != 1:
+        if len(picks) != 1:
             continue
         if picks[0][0] == "(":      # `( -name a -o -name b )`: each branch of one test alone
             picks = [joined[0] for joined in picks[0][1] if len(joined) == 1]
@@ -3369,9 +3390,9 @@ def _pruned(branches: list[list[tuple]], starts: list[str], cwd: str) -> list[st
             elif kind in ("-path", "-wholename"):
                 if value.startswith("*/") and "/" not in value[2:]:
                     found.append(value[2:])
-                elif not re.search(r"[*?\[]", value) \
-                        and any(value.startswith(start.rstrip("/") + "/") for start in starts):
-                    found.append(PRUNED_PATH + str(real(value, cwd)))
+                elif len(starts) == 1 and not re.search(r"[*?\[\\]", value) \
+                        and (folder := _spelled_by_find(value, starts[0], cwd)):
+                    found.append(PRUNED_PATH + str(folder))
     return found
 
 
@@ -3473,7 +3494,7 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
         return found
     given: list[str] | None = None      # the folders it reads every file under
     written: list[str] | None = None    # the folders it writes out every name of (`listings`)
-    pruned: list[str] = []              # what `find -prune` keeps out of either
+    pruned: list[str] = []              # what `find -prune` keeps out of those names
     linked: list[str] | None = None     # where links are looked for, when not every folder it walks
     piped = ended_by == "|" and index + 1 < len(steps) and takes_piped_names(steps[index + 1][0])
     if tool in registry.names_with("walks", recursive_when="option") and _grep_recursive(args):
@@ -3492,12 +3513,12 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
         words, end = _find_words(args, steps, index)
         starts, expression = _find_parts(words)
         piped = steps[end][3] == "|" and end + 1 < len(steps) and takes_piped_names(steps[end + 1][0])
-        pruned = _pruned(expression, starts, cwd)
         linked = starts or ["."]        # find goes through links below where it starts, nowhere else
         if piped or any(w in find_runs() for w in words):
             given = starts      # what it finds and hands on is read
         elif not (_one_level(words, {"-maxdepth"}) or _narrowed(expression)):
-            written = starts    # names alone tell an area's where they are not picked
+            # Names alone tell an area's where they are not picked.
+            written, pruned = starts, _pruned(words, expression, starts, cwd)
     elif tool in registry.names_with("walks", recursive_when="names"):
         written = _listed(tool, args)
     elif tool in registry.names_with("walks", recursive_when="copy") and _copy_recursive(tool, args):
@@ -3518,7 +3539,7 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
                 given = operands[:-1] if copies else operands
     walks = []
     if given is not None and (given or tool not in registry.names_with("walks", reads_piped_names=True)):
-        excluded = [*_excluded_dirs(args), *pruned]
+        excluded = _excluded_dirs(args)
         walks += [(name, excluded) for name in given or ["."]]
     if written is not None and (listings or piped):
         walks += [(name, pruned) for name in written or ["."]]
@@ -3529,7 +3550,8 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
             if os.path.isdir(folder):
                 found.append((folder, left_out))
     if walks and _follows_links(tool, args):
-        left_out = walks[0][1]
+        # A link may reach a pruned folder under a path the prune does not spell: only names carry over.
+        left_out = [entry for entry in walks[0][1] if not entry.startswith(PRUNED_PATH)]
         for word in [name for name, _ in walks] if linked is None else linked:
             for name in brace_expanded(word):
                 folder = real(name, cwd)
