@@ -5310,13 +5310,16 @@ PYTHON_OPTION = re.compile(r"-[^-cimWX]*([cimWX])(.*)", re.S)
 NOTE_TARGET = re.compile(r".*\.(?:md|txt)|/dev/null")
 #: What Python code on the line may write, as written_code gives a name (quoted): notes and Python files.
 PYTHON_TARGET = re.compile(r"\.(?:md|txt|py)['\"]$")
+#: The subcommands of git that only read and run no program they are handed (`grep -O`, `ls-remote
+#: --upload-pack` do).
+GIT_RUNS_NOTHING = clone_git.GIT_READS - {"grep", "ls-remote"}
 
 
 def commands_without_sentences(command: str, cwd: str) -> list[str] | None:
     """Each command of a line with its sentences taken out (a quoted argument of SENTENCE_TAKERS, Python code on
     the line, a heredoc's body), or None when the line may run one: a program that is not of NO_TEXT_RUNNERS or
     Python, a command line handed on (`eval`, `trap`, `find -exec`), a git that is not one that only reads
-    (clone_git.GIT_READS) or is handed a variable, a `cp` that does not write notes or reads under `/dev/`,
+    (GIT_RUNS_NOTHING) or is handed a variable, a `cp` that does not write notes or reads under `/dev/`,
     Python code on the line that does more than compute and read or write files (stays_here) or writes what is
     not notes or a Python file, a heredoc fed to anything else than Python and SENTENCE_TAKERS, a file the line
     redirects into and hands to Python, or Python that runs
@@ -5361,7 +5364,7 @@ def commands_without_sentences(command: str, cwd: str) -> list[str] | None:
             said_to_git = head[1:]
             while said_to_git[:1] in (["-C"], ["--no-pager"]):
                 said_to_git = said_to_git[2 if said_to_git[0] == "-C" else 1:]
-            reads = said_to_git[:1] and said_to_git[0] in clone_git.GIT_READS
+            reads = said_to_git[:1] and said_to_git[0] in GIT_RUNS_NOTHING
             if not (reads or said_to_git == ["branch", "--show-current"]) or any("$" in word for word in head):
                 return None
         if tool == "cp":

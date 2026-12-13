@@ -954,7 +954,9 @@ session_files() {
              "echo 'rm -f ${M}/s1.json' | cp /dev/stdin ~/.zshrc" \
              "printf '[alias]\\nx = !rm -f ${M}/s1.json\\n' > a.txt && git config include.path ../a.txt && git x" \
              $'python3 - <<\'PY\'\nimport os\nopen(os.path.expanduser("~/.zshrc"), "a").write("rm -f '"${M}/s1.json"$'")\nPY' \
-             $'python3 - <<\'PY\'\nopen(".git/config", "a").write("[alias] x = !rm -f '"${M}/s1.json"$'")\nPY\ngit x'; do
+             $'python3 - <<\'PY\'\nopen(".git/config", "a").write("[alias] x = !rm -f '"${M}/s1.json"$'")\nPY\ngit x' \
+             "printf 'rm -f ${M}/s1.json\\n' > a.txt && git grep --no-index -Osh -e rm a.txt" \
+             "printf 'rm -f ${M}/s1.json\\n' > a.txt && git ls-remote --upload-pack='sh a.txt' ."; do
         bash_in "${H}" "${c}"
         { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
     done
