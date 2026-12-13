@@ -7,6 +7,7 @@
 # and `out/`, the folder the operator hands files on from.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 AFTER="${GUARD_ROOT}/agent-hooks/claude-code/handed.py"
@@ -48,7 +49,6 @@ after() {
 }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* ]]; }
 
 @test "handed: a file tool's write into a file left for the operator takes the destination's word list" {

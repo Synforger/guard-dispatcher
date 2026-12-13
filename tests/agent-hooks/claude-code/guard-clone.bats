@@ -9,6 +9,7 @@
 # it), a worktree of it beside the clone, and an ordinary repository.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 
@@ -51,7 +52,6 @@ agent() {
 bash_in() { agent Bash command "$2" "$1"; }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 refused_as_clone() { denied && [[ "${output}" == *"written only by the guard's own deployment"* ]]; }
 
 @test "guard clone: a write, a removal or a move into the clone is refused, in any form that names it" {

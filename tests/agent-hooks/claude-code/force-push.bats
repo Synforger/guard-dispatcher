@@ -10,6 +10,7 @@
 
 load ../../_internal/helpers
 load ../../_internal/transcript
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 HELD_URL="git@github.com:acme/held.git"
@@ -55,7 +56,6 @@ bash_in() { call Bash "$(jq -n --arg c "$2" '{command: $c}')" "$1" "${3:-toolu_1
 write_to() { call Write "$(jq -n --arg f "$1" --arg c "$2" '{file_path: $f, content: $c}')" "${H}" "${3:-toolu_1}"; }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 # held <command> — the command is stopped as the operator's own to make, naming the form that forces it.
 held() {
     bash_in "${HELD}" "$1"
