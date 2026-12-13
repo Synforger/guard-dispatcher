@@ -10,6 +10,7 @@
 # A throwaway HOME holds a company area (`org/`, with its own word list).
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 OTHER_WORD="YLEAKY9w2k"
@@ -43,8 +44,6 @@ edit_call() {
 edit() {
     edit_call Edit "$(jq -n --arg f "$1" --arg o "$2" --arg n "$3" '{file_path: $f, old_string: $o, new_string: $n}')"
 }
-
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 
 @test "edit-whole: an Edit whose new text holds no word but joins two pieces of the file into one is refused" {
     printf 'a %s_%s b\n' "XLEAK" "X7q3z" > "${TEAM}/join.txt"

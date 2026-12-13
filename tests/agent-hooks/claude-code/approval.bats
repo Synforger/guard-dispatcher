@@ -8,6 +8,7 @@
 
 load ../../_internal/helpers
 load ../../_internal/transcript
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 RELAYED="Message from another session, relayed by the client"
@@ -49,7 +50,6 @@ bash_in() { call Bash "$(jq -n --arg c "$2" '{command: $c}')" "$1" "${3:-toolu_1
 write_to() { call Write "$(jq -n --arg f "$1" --arg c "$2" '{file_path: $f, content: $c}')" "${H}" "${3:-toolu_1}"; }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ] || { echo "refused: ${output}"; return 1; }; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 # own — the call is refused as the operator's own to make, and says so.
 own() { denied && [[ "${output}" == *"the operator's own to do by hand"* ]]; }
 # ask_tab — the call is refused, and the refusal names the guard's tab and how to ask it.

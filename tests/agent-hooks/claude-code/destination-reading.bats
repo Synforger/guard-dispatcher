@@ -8,6 +8,7 @@
 # blocked, everything else is declared outside every area.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 
@@ -31,7 +32,6 @@ bash_call() {
 }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 blocked() { denied && [[ "${output}" == *"is blocked for sending"* ]]; }
 not_known() { denied && [[ "${output}" == *"host:?"* ]]; }
 
