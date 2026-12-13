@@ -969,6 +969,17 @@ step earlier, before each tool call, from the same `areas.txt`:
   `T=/tmp; tar -C "$T" -czf x.tgz .`). Where the value is only known as the
   command runs (`T=$(mktemp -d)`), or may not hold there (set in a subshell,
   in a pipe, after `&&` or `||`), the command is read where it stood.
+  Where `CDPATH` may take a `cd` or `pushd` to a bare name, the call is judged both
+  ways: as the `cd` goes under `CDPATH`, and under the folder the command stands in
+  as if `CDPATH` were not there. What either refuses is refused, and a commit, a
+  push or a gh send whose place differs between the two is held. The first way
+  reads a bare name as bash does
+  (`cdpath.py`): the value the line sets before it, or the shell's own, and the
+  first of its folders that holds the name now. Where the value is only known as
+  the command runs, the folder is read as without it and a send from there is
+  held as one from a folder not known. Code a child shell runs (`bash -c`, a
+  script) has the values such a shell gets: an exported one, and one set for it
+  (`CDPATH=… bash -c`, `env CDPATH=…`).
 
   A path inside a sentence is text, and names nothing: a commit message, a
   line of a note being written, a replacement string (`"the format is kept in

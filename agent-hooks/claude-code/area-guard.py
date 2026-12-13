@@ -105,10 +105,13 @@ leaves out the paths it is answered with:
 
 from __future__ import annotations
 
+import collections
+import contextlib
 import fnmatch
 import functools
 import glob
 import importlib.util
+import io
 import itertools
 import json
 import os
@@ -130,6 +133,7 @@ import agent_tooling  # noqa: E402
 import area_marks  # noqa: E402
 import area_roles  # noqa: E402
 import calls  # noqa: E402
+import cdpath  # noqa: E402
 import children  # noqa: E402
 import closed_files  # noqa: E402
 import clone_git  # noqa: E402
@@ -1953,13 +1957,21 @@ class Standing:
     The writes (named), the sends (sends_of) and the recursive reads (recursive_reads) all follow it,
     so a relative name is judged from the same folder by all three. A reader that writes out no variable
     of its own gives the command line or script it steps through (`line`), and a `cd` to a variable goes
-    where the value that line surely holds there says (with_values_held)."""
+    where the value that line surely holds there says (with_values_held).
 
-    def __init__(self, cwd: str, *, line: str = "", unknown_stays: bool = True) -> None:
+    A `cd` to a bare name goes where CDPATH takes it (cdpath.moved), read from `cdpath_line` (`line` where
+    none is given). Where its value cannot be told, the folder moves as without it and `unread_name` holds
+    the name until a `cd` to a folder written out: a send from there is one from a folder not told."""
+
+    def __init__(self, cwd: str, *, line: str = "", unknown_stays: bool = True, cdpath_line: str = "") -> None:
         self.here = self.previous = str(real(cwd))
         self.dirs: list[str] = []
-        self._subshells: list[tuple[str, str, list[str], object]] = []
+        self._subshells: list[tuple[str, str, list[str], list[str | None], str | None, object]] = []
         self._line = line
+        self._cdpath_line = cdpath_line or line
+        self._moves: collections.Counter[str] = collections.Counter()    # the `cd`s to each word so far
+        self._unread_dirs: list[str | None] = []
+        self.unread_name: str | None = None
         self._unknown_stays = unknown_stays
 
     def move(self, tool: str, args: list[str]) -> bool:
@@ -1975,18 +1987,29 @@ class Standing:
                 return True
             if tool == "pushd":
                 self.dirs.append(self.here)
-            new = self.previous if target == "-" else str(real(target or str(Path.home()), self.here))
+                self._unread_dirs.append(self.unread_name)
+            searched = None
+            if target is not None and target != "-":
+                searched = cdpath.moved(target, self.here, self._cdpath_line, self._moves[target])
+                self._moves[target] += 1
+            if searched == cdpath.UNREAD:
+                self.unread_name, searched = target, None
+            elif searched or target is None or target.startswith(("/", "~")):
+                self.unread_name = None
+            new = self.previous if target == "-" else str(real(searched or target or str(Path.home()), self.here))
             self.previous, self.here = self.here, new
             return True
         if tool == "popd":
             if self.dirs:
                 self.previous, self.here = self.here, self.dirs.pop()
+                self.unread_name = self._unread_dirs.pop()
             return True
         return False
 
     def open(self, carried: object = None) -> None:
         """A subshell opens: remember the place, and whatever else the reader keeps per subshell."""
-        self._subshells.append((self.here, self.previous, list(self.dirs), carried))
+        self._subshells.append((self.here, self.previous, list(self.dirs), list(self._unread_dirs),
+                                self.unread_name, carried))
 
     def inside(self) -> bool:
         """Whether a subshell is open."""
@@ -1996,7 +2019,7 @@ class Standing:
         """A subshell closes: the place it opened at comes back, with what was carried (= None when none is open)."""
         if not self._subshells:
             return None
-        self.here, self.previous, self.dirs, carried = self._subshells.pop()
+        self.here, self.previous, self.dirs, self._unread_dirs, self.unread_name, carried = self._subshells.pop()
         return carried
 
 
@@ -4414,7 +4437,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             skipping += skips
             forcing += forces
             git_calls += calls_of_git
-    standing = Standing(cwd, unknown_stays=False)
+    standing = Standing(cwd, unknown_stays=False, cdpath_line=command)
     # What the command that runs this code gave its variables (`X=/a bash s.sh`), unless the code may change it.
     # A shell that reads a file of code first (BASH_ENV, ENV) may change any of them before the script runs.
     starts_elsewhere = any(name in STARTUP_FILES for name, _ in given) or any(os.environ.get(n) for n in STARTUP_FILES)
@@ -4537,7 +4560,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         if chdir is not None:
             # `env -C DIR cmd` runs cmd in DIR and leaves the line where it stood: `( cd DIR; cmd )`.
             standing.open((lost, in_found))
-            run(["cd", chdir])
+            # `env -C` is no `cd` of the shell: a bare name is spelled so that CDPATH has no say.
+            run(["cd", chdir if chdir.startswith(("/", "~", "$")) else os.path.join(".", chdir)])
             outside, moved = moved, under
             run(argv)
             moved = outside
@@ -4580,8 +4604,9 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                 new.add_outside(reason)
             if lost and (sends or calls_of_git):
                 new.add_outside(f"git in a folder only known as it runs ({lost})")
-            found.extend([] if lost else sends)
-            unread.extend([lost] * len(sends) if lost else [])
+            stood = lost or standing.unread_name        # the word that leaves where the sends go from untold
+            found.extend([] if stood else sends)
+            unread.extend([stood] * len(sends) if stood else [])
             unread.extend(unreadable)
             skipping.extend(skips)
             forcing.extend([] if lost else forces)
@@ -4611,6 +4636,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             inner(args[args.index("-c") + 1])
         elif name == "git":
             repo, i, place = here, 0, lost
+            unread_at = standing.unread_name        # as `place`, for the sends alone
             hooks_off = None
             git_dirs: list[Path] = []
             settings: list[str] = []
@@ -4633,6 +4659,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                         moving += [flag, value]
                     elif PUSH_MOVING_KEYS.fullmatch(key) or INCLUDE_KEYS.fullmatch(key):
                         untold = f"git {flag} {key}"
+                if flag in ("-C", "--work-tree", "--git-dir") and value:
+                    unread_at = unknown(value, unread_at)
                 if flag == "-C" and value:
                     repo, place = real(value, str(repo)), unknown(value, place)
                 elif flag == "--work-tree" and value:
@@ -4677,8 +4705,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             if sub in ("commit", "push"):
                 held_as_moved(under, (repo,))
             in_fresh = any(str(repo) == f or str(repo).startswith(f + "/") for f in fresh)
-            if sub in ("commit", "push") and (place or found_folder or stood_in):
-                unread.append(place or found_folder or stood_in)
+            if sub in ("commit", "push") and (place or unread_at or found_folder or stood_in):
+                unread.append(place or unread_at or found_folder or stood_in)
             elif sub == "push" and in_fresh:
                 fresh_pushes.append(repo)
             elif sub == "commit":
@@ -4703,8 +4731,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                 sends = len(rest) >= 2 and rest[0] != "search" and rest[1] not in reading
             if sends:
                 new.add_outside("a gh call that sends")
-            if sends and (lost or in_found):
-                unread.append(lost or in_found)
+            if sends and (lost or standing.unread_name or in_found):
+                unread.append(lost or standing.unread_name or in_found)
             elif sends:
                 found.append((here, ["--gh-argv-inline", *args]))
 
@@ -6461,6 +6489,53 @@ UNJUDGED = ("area-guard: this call names a place the file system cannot answer f
             "folder that may not be looked into), so where it writes cannot be told: name a place that can be read")
 
 
+def sends_apart(command: str, cwd: str) -> bool:
+    """Whether a commit, a push or a gh send of the command goes from another place as CDPATH is read than
+    without it: which of the two the shell takes is not for the guard to settle."""
+    def read() -> tuple:
+        # Every reading the module keeps may hold a folder the other way of reading gave.
+        for kept in list(globals().values()):
+            getattr(kept, "cache_clear", lambda: None)()
+        return send_places(command, cwd)[:2]
+
+    send_places(command, cwd)
+    if not cdpath.took():
+        return False
+    taken = read()
+    with cdpath.without():
+        plain = read()
+    read()
+    return taken != plain
+
+
+def judged_without_cdpath_too(judge: Callable[[], int]) -> Callable[[], int]:
+    """`judge`, with a call it let pass after reading a `cd` to where CDPATH takes it judged once more as
+    without CDPATH, in a process of its own: what that judgement refuses is refused."""
+    @functools.wraps(judge)
+    def both() -> int:
+        if len(sys.argv) > 1 or os.environ.get(cdpath.OFF):
+            return judge()
+        call = sys.stdin.read()
+        sys.stdin = io.StringIO(call)
+        printed = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(printed):
+                status = judge()
+        except BaseException:
+            sys.stdout.write(printed.getvalue())    # what was already refused stands
+            raise
+        answer = printed.getvalue()
+        if status == 0 and cdpath.took() and '"deny"' not in answer:
+            import subprocess   # only a call that went where CDPATH took it is judged again
+            plain = subprocess.run([sys.executable, str(Path(__file__).resolve())], input=call, text=True,
+                                   capture_output=True, env={**os.environ, cdpath.OFF: "1"}, check=True)
+            if '"deny"' in plain.stdout:
+                answer = plain.stdout
+        sys.stdout.write(answer)
+        return status
+    return both
+
+
 def refusing_unjudged(judge: Callable[[], int]) -> Callable[[], int]:
     """`judge`, the hook's own judgement, with a call whose places cannot be told refused."""
     @functools.wraps(judge)
@@ -6473,6 +6548,7 @@ def refusing_unjudged(judge: Callable[[], int]) -> Callable[[], int]:
     return refusing
 
 
+@judged_without_cdpath_too
 @refusing_unjudged
 def main() -> int:
     if len(sys.argv) > 1:
@@ -6495,6 +6571,7 @@ def main() -> int:
     if tool == "Bash" and "command" in args:
         args = {**args, "command": syntax_checks.as_reads(args["command"])}
         HINTS.extend(refusal_hints.for_syntax_check(split_heredocs(args["command"])[0]))
+    cdpath.judging(split_heredocs(monitor_calls.as_shell(tool, args)[1].get("command", ""))[0])
     # A closed file stays closed whatever the session read, and on a machine with no areas.
     if why := closed_refusal(*monitor_calls.as_shell(tool, args), cwd):
         deny(why)
@@ -6539,6 +6616,11 @@ def main() -> int:
         deny(f"area-guard: this command sends from a folder only known as it runs ({unread[0]}): write the "
              f"folder out (`cd /path/to/repo && git ...` or `git -C /path/to/repo ...`), or set the variable "
              f"to it earlier in the same command (`W=/path/to/repo; cd $W`)")
+        return 0
+    if tool == "Bash" and sends_apart(args.get("command", ""), cwd):
+        deny("area-guard: this command sends from a folder that CDPATH may or may not take its `cd` to, so which "
+             "repository's hooks and areas it meets cannot be told: write the folder out "
+             "(`cd /path/to/repo && git ...` or `git -C /path/to/repo ...`)")
         return 0
     if tool == "Bash" and (why := clone_git_refusal(args.get("command", ""), cwd)):
         deny(f"area-guard: an agent does not write {why}: {CLONE_WHY}")
