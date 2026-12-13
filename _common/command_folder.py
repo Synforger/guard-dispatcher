@@ -139,7 +139,8 @@ class CommandFolder(NamedTuple):
     def _moved_to(self, target: str) -> CommandFolder:
         """The folders with each folder `target` names from them that is there; unknown when none is
         there yet (the command line may make it)."""
-        searched = [cdpath.moved(target, base) for base in self.paths]
+        # The folders only join the ones judged, so every value the line sets counts, a child shell's or not.
+        searched = [cdpath.moved(target, base, cdpath.judged_line()) for base in self.paths]
         if cdpath.UNREAD in searched:
             return self._with_unknown()
         path = Path(os.path.expanduser(target))

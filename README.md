@@ -973,7 +973,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   (`cdpath.py`): the value the line sets before it, or the shell's own, and the
   first of its folders that holds the name now. Where the value is only known as
   the command runs, the folder is read as without it and a send from there is
-  held as one from a folder not known.
+  held as one from a folder not known. Code a child shell runs (`bash -c`, a
+  script) has the values such a shell gets: an exported one, and one set for it
+  (`CDPATH=… bash -c`, `env CDPATH=…`).
 
   A path inside a sentence is text, and names nothing: a commit message, a
   line of a note being written, a replacement string (`"the format is kept in

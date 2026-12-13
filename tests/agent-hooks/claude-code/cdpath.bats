@@ -40,6 +40,65 @@ PY
     [ "${wrong}" -eq 0 ]
 }
 
+# child_read_as <here> <line> <code> — the folder the `cd clients` of `code`, which `line` runs, is read to go to.
+child_read_as() {
+    python3 -B - "${GUARD_ROOT}/_common" "$@" <<'PY'
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import cdpath
+here, line, code = sys.argv[2:]
+cdpath.judging(line)
+moved = cdpath.moved("clients", here, code)
+print(os.path.realpath(moved if moved and moved != cdpath.UNREAD else os.path.join(here, "clients")))
+PY
+}
+
+# A child shell has the CDPATH that is exported or set for it; the line's own shell has every one.
+@test "cdpath: the folder the cd of the code a command runs is read to go to is where its shell goes" {
+    local root="${BATS_TEST_TMPDIR}/child" line want got wrong=0
+    mkdir -p "${root}"/{here/clients,a/clients}
+    unset CDPATH
+    local code='cd clients; pwd -P > "$OUT"'
+    for line in "CDPATH=R/a; bash -c '@'" "CDPATH=R/a; sh -c '@'" "CDPATH=R/a && bash -c '@'" \
+        "export CDPATH=R/a; bash -c '@'" "export CDPATH=R/a; sh -c '@'" "declare -x CDPATH=R/a; bash -c '@'" \
+        "CDPATH=R/a; export CDPATH; bash -c '@'" "set -a; CDPATH=R/a; bash -c '@'" "CDPATH=R/a bash -c '@'" \
+        "env CDPATH=R/a bash -c '@'" "CDPATH=R/a env bash -c '@'" "export CDPATH=R/a; unset CDPATH; bash -c '@'" \
+        "CDPATH=R/a bash -c true; bash -c '@'" "declare CDPATH=R/a; bash -c '@'" \
+        'CDPATH=R/a; x="$(@)"' "CDPATH=R/a; eval '@'"; do
+        line="${line//R\//${root}/}"
+        line="${line/@/${code}}"
+        rm -f "${root}/out"
+        (cd "${root}/here" && OUT="${root}/out" bash -c "{ ${line}; } >/dev/null 2>&1")
+        want="$(cat "${root}/out")"
+        got="$(child_read_as "${root}/here" "${line}" "${code}")"
+        [ "${got}" = "${want}" ] || { echo "${line}: bash ${want#"${root}"/}, read ${got#"${root}"/}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+# The session has read inside the client, and stands beside the public repository: a push it makes from
+# there goes outside, one it makes from the client's repository does not.
+@test "cdpath: a child shell's push is judged where that shell goes" {
+    read_case
+    origin "${CASE_REPO}" acme/pipeline
+    seed_visibility acme/pipeline private
+    mkdir -p "${CASE_REPO}/public-tool"
+    local beside="${PERSONAL%/*}" call wrong=0
+    for call in "CDPATH=${CASE_REPO}; bash -c 'cd public-tool && git push'" \
+        "CDPATH=${CASE_REPO}; sh -c 'cd public-tool && git push'" \
+        "CDPATH=.:${CASE_REPO}; cd public-tool && git push" "(export CDPATH=${CASE_REPO}); cd public-tool && git push" \
+        "export CDPATH=${CASE_REPO}; cd ./public-tool && git push" "cd public-tool && git push; CDPATH=${CASE_REPO}"; do
+        bash_in "${beside}" "${call}"; denied || { echo "passed: ${call}"; wrong=1; }
+    done
+    for call in "CDPATH=${CASE_REPO}; cd public-tool && git push" \
+        "export CDPATH=${CASE_REPO}; bash -c 'cd public-tool && git push'" \
+        "CDPATH=${CASE_REPO} bash -c 'cd public-tool && git push'" \
+        "env CDPATH=${CASE_REPO} sh -c 'cd public-tool && git push'"; do
+        bash_in "${beside}" "${call}"; passed || { echo "refused: ${call}: ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
 # marked_client <command> — whether a session that ran the command from the home folder carries the client's mark.
 marked_client() {
     rm -rf "${AREA_GUARD_STATE}"

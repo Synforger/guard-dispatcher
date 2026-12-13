@@ -1,7 +1,8 @@
 """Where `cd` / `pushd` to a bare name goes under CDPATH, as bash reads it. The readers that follow where
 a command line stands (area-guard.py's Standing, calls/line_writes.py, command_folder.py) ask `moved`; the
 hook tells the line of the call it judges with `judging`, since the value may be set there while the reader
-steps through the code of one of its parts."""
+steps through the code of one of its parts. Such code may be a child shell's, so of the values the judged
+line sets it is given only those a child gets: an exported one, and one set for the shell that runs it."""
 
 from __future__ import annotations
 
@@ -22,6 +23,14 @@ DROPPED = re.compile(r"(?<![\w.-])unset[ \t]+(?:-v[ \t]+)?(?:\w+[ \t]+)*CDPATH(?
 GIVEN = re.compile(r"(?<![\w.-])(?:(?:read|mapfile|readarray|getopts)\b[^\n;&|]*[ \t]|for[ \t]+|-v[ \t]+)CDPATH(?!\w)")
 #: The builtins whose assignment stays for the commands after them.
 DECLARING = frozenset({"declare", "export", "local", "readonly", "typeset"})
+#: What hands CDPATH on to the child shells: it exported by name or with its value, or every variable.
+EXPORTED = re.compile(r"(?<![\w.-])(?:(?:export|(?:declare|typeset)[ \t]+-\w*x\w*)[ \t]+(?:[^;&|()\n]*[ \t])?CDPATH(?!\w)"
+                      r"|set[ \t]+(?:-\w*a\w*|-o[ \t]+allexport)(?!\w))")
+#: A shell an assignment is made for, past what only runs it.
+FOR_SHELL = re.compile(r"[ \t]*(?:(?:\w+=\S*|-\S+|builtin|command|env|exec|nice|nohup|sudo|time)[ \t]+)*"
+                       r"(?:\S*/)?(?:ash|bash|dash|ksh|sh|zsh)(?![\w.-])")
+#: An option that hands a shell a string to run.
+SHELL_STRING = re.compile(r"(?<![\w-])-\w*c(?![\w-])")
 #: What may stand between an assignment made for one command and the `cd` it is made for.
 BEFORE_COMMAND = re.compile(r"[ \t]*(?:(?:\w+=\S*|builtin|command)[ \t]+)*")
 ASSIGNMENTS = re.compile(rf"(?:[ \t]*\w+\+?={VALUE.pattern})*[ \t]*")
@@ -36,12 +45,18 @@ class Setting(NamedTuple):
     end: int                 # where it has been made
     value: str | None        # as written; None when the line does not spell it
     stays: bool              # whether the commands after its own still have it
+    for_shell: bool          # whether it is made for a shell the command starts
 
 
 def judging(line: str) -> None:
     """The command line of the call the hook judges, its heredoc bodies taken out."""
     global _judged
     _judged = line
+
+
+def judged_line() -> str:
+    """The command line `judging` was told, for a reader that steps through no line of its own."""
+    return _judged
 
 
 def moved(target: str, here: str, line: str = "", occurrence: int = -1) -> str | None:
@@ -53,7 +68,7 @@ def moved(target: str, here: str, line: str = "", occurrence: int = -1) -> str |
         return None
     value = _value(target, line, occurrence)
     if value is None:
-        value = _value(target, _judged, -1)
+        value = _value(target, _judged, -1, child=not _run_by_this_shell(line))
     if value is None:
         value = os.environ.get("CDPATH", "")
     if not value:
@@ -67,9 +82,19 @@ def moved(target: str, here: str, line: str = "", occurrence: int = -1) -> str |
     return None
 
 
-def _value(target: str, line: str, occurrence: int) -> str | None:
+def _run_by_this_shell(code: str) -> bool:
+    """Whether `code` is run by the shell of the judged line itself (`$( … )`, backticks, `eval`), so that it
+    has the variables that shell has. A line that hands any shell a string is taken to run none so."""
+    if not code or SHELL_STRING.search(_judged):
+        return False
+    head = re.escape(code.strip().split("\n")[0][:40])
+    return re.search(rf"(?:\$\(|`|(?<![\w-])eval[ \t]+[\"']?)[ \t]*{head}", _judged) is not None
+
+
+def _value(target: str, line: str, occurrence: int, *, child: bool = False) -> str | None:
     """The value `line` has given CDPATH by its `cd target`, the variables in it written out where the line
-    or the environment tells them; None when the line gives it none there."""
+    or the environment tells them; None when the line gives it none there. With `child`, the value a shell
+    the line starts gets."""
     if "CDPATH" not in line:
         return None
     masked = QUOTED.sub(lambda m: m.group(0)[0] + "_" * (len(m.group(0)) - 2) + m.group(0)[-1]
@@ -78,9 +103,17 @@ def _value(target: str, line: str, occurrence: int) -> str | None:
                              line))
     at = moves[occurrence if -len(moves) <= occurrence < len(moves) else -1].start() if moves else len(line)
     value: str | None = None
+    # A variable the environment already holds is exported: what the line sets it to is, too.
+    exported = "CDPATH" in os.environ or EXPORTED.search(masked[:at]) is not None
     for setting in sorted(_settings(line, masked)):
-        if setting.end <= at and not _closed(masked[setting.end:at]) \
-                and (setting.stays or BEFORE_COMMAND.fullmatch(line[setting.end:at])):
+        if setting.end > at or _closed(masked[setting.end:at]):
+            continue
+        if not child:
+            held = setting.stays or BEFORE_COMMAND.fullmatch(line[setting.end:at]) is not None
+        else:
+            held = setting.value == "" or (exported and setting.stays) \
+                or (setting.for_shell and not re.search(r"[;&|\n]", masked[setting.end:at]))
+        if held:
             value = "$?" if setting.value is None else _written_out(setting.value, masked, line, value)
     return value
 
@@ -97,8 +130,8 @@ def _closed(between: str) -> bool:
 
 def _settings(line: str, masked: str) -> list[Setting]:
     """Every place of `line` that gives CDPATH a value or drops it."""
-    found = [Setting(m.end(), "", True) for m in DROPPED.finditer(masked)]
-    found += [Setting(m.end(), None, True) for m in GIVEN.finditer(masked)]
+    found = [Setting(m.end(), "", True, False) for m in DROPPED.finditer(masked)]
+    found += [Setting(m.end(), None, True, False) for m in GIVEN.finditer(masked)]
     for made in SET.finditer(masked):
         written = VALUE.match(line, made.end())
         end = written.end()
@@ -106,7 +139,8 @@ def _settings(line: str, masked: str) -> list[Setting]:
         after = masked[ASSIGNMENTS.match(masked, end).end():]
         stays = bool(DECLARING.intersection(command)) or not after or after[0] in ";\n)#" \
             or after.startswith(("&&", "||"))
-        found.append(Setting(end, None if made.group("append") else written.group(0), stays))
+        found.append(Setting(end, None if made.group("append") else written.group(0), stays,
+                             not stays and FOR_SHELL.match(after) is not None))
     return found
 
 
