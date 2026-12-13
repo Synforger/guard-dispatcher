@@ -932,7 +932,7 @@ step earlier, before each tool call, from the same `areas.txt`:
     `--file=<path>`, `A=<path>`, `host:<path>`, `-d @<path>`, a glob that
     matches it), and the same inside a command substitution, a shell's `-c`
     string, a command line handed on (`eval`, `trap`, `env -S`, `watch`,
-    `find -exec`), or a heredoc fed to a shell;
+    `find -exec` or `fd -x`), or a heredoc fed to a shell;
   - a string of code written into the command (`python3 -c`, `node -e`, a
     heredoc or a here-string fed to an interpreter): `open("<path>")`,
     `["cat", "<path>"]`, a line of a string that runs over lines;
@@ -1140,7 +1140,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   a variable, and every program that runs the next words, read past its options
   as a send is (`sudo -u USER`, `timeout 5`, `nice -n 10`, `ionice`, `stdbuf`,
   `script <file>`, `xargs`, …). A command line handed on (`eval`, `trap`, `env -S`, `script -c`, `watch`, the
-  command after `find -exec`) is read as one standing alone, and the words an
+  command after `find -exec` or `fd -x`) is read as one standing alone, and the words an
   `echo` or a `printf` pipes into `xargs` are words of the command it runs.
   So is a command line code of another language hands to a shell: the ones
   Python's calls that run a command run (`os.system("…")`, `shell=True`,

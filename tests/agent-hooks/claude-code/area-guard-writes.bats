@@ -581,6 +581,32 @@ marks_code() {
     [ "${wrong}" -eq 0 ]
 }
 
+# What `fd -x` runs is read as what `find -exec` runs: each command gets the same answer under both.
+@test "area-guard: a command fd runs on what it finds is judged as one find runs" {
+    mkdir -p "${H}/data/held" "${H}/walk"
+    printf 'held ~/data/held\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    printf 'x\n' > "${PERSONAL}/a.txt"
+    read_case
+    local run wrong=0 one other
+    for run in "git -C ${PERSONAL} push" "touch ${PERSONAL}/b.txt" "sed -i s/a/b/ ${PERSONAL}/a.txt" \
+               "rm" "gh auth login" "git commit --no-verify -m x" "touch ${CASE}/received/b.txt" "echo"; do
+        bash_in "${PERSONAL}" "find ${H}/walk -exec ${run} {} \\;"; one="${status}:${output:+said}"
+        for c in "fd . ${H}/walk -x ${run}" "fd . ${H}/walk -X ${run}" "fd . ${H}/walk --exec ${run}" \
+                 "fd . ${H}/walk --exec-batch ${run}" "fd -H . ${H}/walk -x ${run} {} \\;"; do
+            bash_in "${PERSONAL}" "${c}"
+            other="${status}:${output:+said}"
+            [ "${other}" = "${one}" ] || { echo "find ${one}, not ${other}: ${c}"; wrong=1; }
+        done
+    done
+    for c in "fd . ${H}/walk -x sh -c 'git -C ${PERSONAL} push'" "fd -Hx touch ${PERSONAL}/b.txt" \
+             "fd . ${H}/walk --exec=touch ${PERSONAL}/b.txt" "fd . ${PERSONAL} -x rm" \
+             "fd . ${PERSONAL} -X sudo rm"; do
+        bash_in "${PERSONAL}" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
 # `script <file> <command>` (BSD) and `script -c <line> <file>` (GNU) run a command: it is read as typed.
 @test "area-guard: a command script runs is read as the command typed by itself" {
     mkdir -p "${H}/data/held"

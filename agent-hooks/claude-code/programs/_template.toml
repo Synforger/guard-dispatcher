@@ -31,6 +31,9 @@ words_before = 1                  # words after the options that are the program
 option = ["-exec"]                # the options that run the words after them (`find`), up to `ends`
 ends = [";", "+"]                 # the words that end what an option runs
 replace_options = ["-I"]          # options that name the string replaced by what is read (`xargs`)
+placeholder = "\\{\\}"             # `option`: the pattern of a word that stands for what was found,
+appends_found = true              # which is added to the words where none does (`fd -x`),
+bundled = true                    # and the option may stand in a bundle of letters (`fd -Hx`)
 chdir_options = ["-C"]            # options that run the command in another folder (`env -C`; a row of any kind may carry it: `git -C`, `make -C`)
 form = "subcommand"               # absent: the words after the options. "subcommand": the words after a subcommand of
                                   # `subcommands` (`npm exec`); "package": the program of a package (`npx`); "leading": a
@@ -150,8 +153,8 @@ recursive_when = "option"         # "option": with a recursive option; "always";
                                   # "names": it writes out names alone (`depth_options`, `total_options`)
                                   # "send": it sends every file under what follows one of `subcommands` (with
                                   # `recursive_options`, but for `every_subcommands`);
-                                  # "search": a pattern, then folders (`all_patterns` picks no name; `run_options`
-                                  # run a command on what is found)
+                                  # "search": a pattern, then folders (`all_patterns` picks no name; its
+                                  # `runs_rest` options run a command on what is found)
 options_with_value = ["-e"]       # its options that take the next word (no folder)
 recursive_options = ["r"]         # "copy": its options that go down into folders, where `r`, `R`, `a` are not they
 follow_options = ["L"]            # its options with which it reads what the symlinks below the folders lead to

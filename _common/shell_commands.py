@@ -11,7 +11,7 @@ does not see is a send the guard does not judge, so this reads the line the way 
   quotes too; the word that holds one is only known when the command runs
 - what stands before the program: shell keywords (`do`, `then`, `!`, `{`), assignments (`A=1`) and
   the programs that run the words after them (`sudo`, `env`, `timeout 10`, `nohup`, `xargs`, ...);
-  `eval` and `trap` read their words as a command line, and `find -exec` the words up to its `;`;
+  `eval` and `trap` read their words as a command line, and `find -exec` and `fd -x` the words up to their `;`;
   `function f` and `coproc` stand before what they run; the header of `for`, `case` and `select`
   runs nothing
 - a name the shell expands into file names (`*`, `?`, `[a]`, `{a,b}`, `{1..3}` outside quotes) is
@@ -96,12 +96,6 @@ def env_split() -> frozenset[str]:
 def xargs_replace() -> frozenset[str]:
     """xargs's options that name the string it replaces with what it reads."""
     return registry.words_of("xargs", "runs_rest", "replace_options")
-
-
-@functools.cache
-def _find_names() -> frozenset[str]:
-    """The names find goes by (`gfind`)."""
-    return frozenset(registry.row("find").names)
 
 
 @functools.cache
@@ -640,7 +634,7 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
         # xargs adds what it reads to the words, or writes it where its replace string stands.
         rest = [Word(w, expands=True) if replace and replace in w else w for w in rest]
         rest += [] if replace else [Word("", expands=True)]
-    return rest, lines, _found_runs(rest) if name in _find_names() else []
+    return rest, lines, [command for _, command in option_runs(name, rest) if command]
 
 
 def _trap_action(args: list[Word]) -> list[Word]:
@@ -678,16 +672,35 @@ def _joined(name: str, words: list[Word]) -> tuple[list[Word], list[str], list[l
     return words, [] if direct else [" ".join(command)], [command] if direct else []
 
 
-def _found_runs(words: list[Word]) -> list[list[Word]]:
-    """The commands `find` runs on what it finds (`-exec ... ;`), each `{}` only known when it runs."""
-    out: list[list[Word]] = []
+def option_runs(name: str, words: list[Word]) -> list[tuple[int, list[Word]]]:
+    """(where the option stands, the words it runs) for each command a program runs by an option of its
+    own (`find -exec ... ;`, `fd -x ...`): a word that holds a found path is only known when it runs,
+    and every such mark is written `{}`, as find writes it."""
+    runs = registry.words_of(name, "runs_rest", "option")
+    if not runs:
+        return []
+    ends = registry.words_of(name, "runs_rest", "ends")
+    placeholder = registry.regex(name, "runs_rest", "placeholder")
+    appends = name in registry.names_with("runs_rest", appends_found=True)
+    bundled = name in registry.names_with("runs_rest", bundled=True)
+    out: list[tuple[int, list[Word]]] = []
     at = 1
     while at < len(words):
-        if words[at] in find_runs():
+        flag, glued = words[at], None
+        if bundled and flag.startswith("--"):
+            flag, equals, value = flag.partition("=")
+            glued = value if equals else None
+        elif bundled and flag.startswith("-"):
+            flag, glued = _short_option(flag, runs | registry.words_of(name, "walks", "options_with_value"))
+        if flag in runs:
             end = at + 1
-            while end < len(words) and words[end] not in (";", "+"):
+            while end < len(words) and words[end] not in ends:
                 end += 1
-            out.append([Word(w, expands=True) if "{}" in w else w for w in words[at + 1:end]])
+            command = [*([Word(glued)] if glued else []), *words[at + 1:end]]
+            marked = [Word(placeholder.sub("{}", w), expands=True) if placeholder.search(w) else w for w in command]
+            if appends and command and not any(placeholder.search(w) for w in command):
+                marked.append(Word("{}", expands=True))     # it adds the found path to the words
+            out.append((at, marked))
             at = end
         at += 1
     return out
