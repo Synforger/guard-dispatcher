@@ -935,3 +935,51 @@ print(place == m.Path('${CASE_REPO}'), note)
         bash_in "${CASE_REPO}" "git ${call}"; passed
     done
 }
+
+@test "area-guard: a push to an address the shell fills in from nothing the line says is held" {
+    client_with_origin
+    local call
+    for call in 'git push "$URL" main' 'git push $REMOTE' 'git push --repo="$URL"' 'git push -u "${URL:-origin}" main' \
+        'git push "$(cat url)" main' 'bash -c '\''git push "$1" main'\'' x' 'URL=$(cat url); git push "$URL" main' \
+        'for r in origin; do git push $r; done'; do
+        bash_in "${CASE_REPO}" "${call}"; denied "address only known as it runs" || { echo "${call}"; return 1; }
+    done
+}
+
+@test "area-guard: a push to an address the line writes out is judged as before" {
+    client_with_origin
+    local call
+    for call in "URL=origin; git push \"\$URL\" ${BRANCH}" "R=origin && git push \$R ${BRANCH}" \
+        "git push origin \"\$BRANCH_NOT_SET\""; do
+        bash_in "${CASE_REPO}" "${call}"; passed || { echo "${call}: ${output}"; return 1; }
+    done
+    bash_in "${CASE_REPO}" "URL=${PUBLIC}; git push \"\$URL\" ${BRANCH}"; denied
+}
+
+@test "area-guard: a commit or a push under a HOME or XDG_CONFIG_HOME the line moves is held" {
+    client_with_origin
+    local call
+    for call in "HOME=${H}/other git push" "HOME=\$(pwd) git push" "HOME=\"\$(pwd)/other\" git push" "export HOME=${H}/other; git push" \
+        "HOME=${H}/other; git push" "declare -x HOME=${H}/other; git push" "XDG_CONFIG_HOME=${H}/other git push" \
+        "env HOME=${H}/other git push" "env -i PATH=/usr/bin:/bin git push" "env -u HOME git push" \
+        "env - git push" "unset HOME; git push" "env -C ${CASE_REPO} HOME=${H}/other git push" \
+        "HOME=${H}/other bash -c 'git push'" "HOME=${H}/other git commit -m x" "(export HOME=${H}/other; git push)"; do
+        bash_in "${CASE_REPO}" "${call}"; denied "moved" || { echo "${call}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a HOME that moves no git of the line leaves it judged as before" {
+    client_with_origin
+    local call
+    for call in "HOME=\"\$HOME\" git push" "env -i HOME=\"\$HOME\" PATH=/usr/bin:/bin git push" \
+        "HOME=${H}/other ls; git push" "HOME=${H}/other ls && git commit -m x" "(export HOME=${H}/other); git push" \
+        "HOME=${H}/other git log -1" "HOME=${H}/other bash -c 'ls'; git push"; do
+        bash_in "${CASE_REPO}" "${call}"; passed || { echo "${call}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a HOME moved for git that stays in a folder of mktemp passes" {
+    client_with_origin
+    bash_in "${CASE_REPO}" 'export HOME=$(mktemp -d); T=$(mktemp -d); git init -q $T/r; git -C $T/r commit -q --allow-empty -m x'
+    passed || { echo "${output}"; return 1; }
+}
