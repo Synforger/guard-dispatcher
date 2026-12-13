@@ -3153,8 +3153,11 @@ def bash_marks(command: str, cwd: str, areas) -> list[Path]:
     only_written = path_only(command) or moves_within_areas(command, cwd, areas)
     named = [] if only_written else mentioned_paths(command, areas, cwd)
     walked = walked_reads(command, cwd)
-    under = [*recursive_reads(command, cwd, listings=True), *walked.folders, *overflowing_globs(command, cwd)]
-    return [*named, real(cwd), *walked.files, *(folder for folder, _ in under), *roots_under(under, areas)]
+    also = [*walked.folders, *overflowing_globs(command, cwd)]
+    under = [*recursive_reads(command, cwd, listings=True), *also]
+    read = [*recursive_reads(command, cwd), *also]     # without the walks that only write out names
+    return [*named, real(cwd), *walked.files, *(folder for folder, _ in under),
+            *roots_under(under, areas, read=read)]
 
 
 # The program table says which programs read the contents of every file under the folders they are given
@@ -3683,12 +3686,15 @@ def python_runs(command: str, cwd: str, depth: int = 0,
             standing.close()
 
 
-def roots_under(folders: list[tuple[Path, list[str]]], areas) -> list[Path]:
+def roots_under(folders: list[tuple[Path, list[str]]], areas, *,
+                read: list[tuple[Path, list[str]]] | None = None) -> list[Path]:
     """The roots of the areas that lie inside the folders given, past the folder names each walk
     leaves out (an area the folder itself is inside is named by the folder already), and the word
-    table of each area when the folder holds WORD_TABLES (area_of places each file there in its area)."""
+    table of each area when a folder whose files are read (`read`; all of `folders` when not given)
+    holds WORD_TABLES (area_of places each file there in its area). A walk that only writes out names
+    reads no words: the name of a table is its area's."""
     tables = []
-    if WORD_TABLES.is_dir() and any(holds(folder, WORD_TABLES) for folder, _ in folders):
+    if WORD_TABLES.is_dir() and any(holds(folder, WORD_TABLES) for folder, _ in (folders if read is None else read)):
         tables = [table for table in WORD_TABLES.iterdir() if table.name != f"{words_file.NONE}.txt"]
     found = []
     for folder, excluded in folders:
