@@ -2405,7 +2405,8 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
             run(tool, stdin, here)
         if depth < NESTED:
             call = Call((filled(words[0]), *args), here, tuple(filled(f) for f in fed))
-            for source in calls.read(call).sources:
+            reading = calls.read(call)
+            for source in (*reading.sources, *reading.imported):
                 if deployed_code or not deployed_program(source):
                     run(source.program, source.text, here, from_file=True)
 
@@ -2523,6 +2524,8 @@ def ran_scripts_with_arguments(command: str, cwd: str, depth: int = 0, *,
             # `fed_only` keeps the code a program reads from files: it is handed none by its words.
             if not fed_only or (fed and calls.read(Call(tuple(rest), here)).on_disk is None):
                 found += [(source, here) for source in reading.sources]
+            if not fed_only:
+                found += [(source, here) for source in reading.imported]
             if reading.on_disk is None and depth < NESTED and SHELL_CODE.fullmatch(tool):
                 codes = [rest[at + 1] for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
                 for code in codes:
@@ -3416,7 +3419,9 @@ def python_runs(command: str, cwd: str, depth: int = 0,
             if os.path.basename(rest[0]) == "uv":      # `uv run [options] python3 ...`
                 rest = rest[next((at for at, word in enumerate(rest) if calls.language_of(word) == "python"), 0):]
             files = tuple(fed_files(redirects, steps[index - 1] if index else None))
-            readings = calls.read(Call(tuple(rest), here, files)).sources
+            called = calls.read(Call(tuple(rest), here, files))
+            readings = called.sources
+            yield from ((each.text, [], here, (each.file, each.text)) for each in called.imported)
             for reading in readings:
                 read_from = None if reading.file is None else (reading.file, reading.text)
                 if SHELL_CODE.fullmatch(reading.program):
@@ -3709,6 +3714,55 @@ def ssh_hostname(host: str) -> str:
         return host
     names = [line.split(None, 1)[1] for line in done.stdout.splitlines() if line.startswith("hostname ")]
     return names[0] if done.returncode == 0 and names else host
+
+
+@functools.lru_cache(maxsize=None)
+def python_imports_of(command: str, cwd: str, depth: int = 0) -> tuple[calls.python_imports.Imported, ...]:
+    """What each Python call a command makes runs beside its own code, following where the command stands, a shell's
+    `-c` string and a shell script it runs included (as ran_scripts_with_arguments walks them)."""
+    found: list[calls.python_imports.Imported] = []
+    written = spell_home(in_run_order(command))
+    line, _ = split_heredocs(written)
+    steps = read_steps(line, written=written)
+    standing = Standing(cwd, line=line)
+    for index, (words, redirects, _, ended_by) in enumerate(steps):
+        rest, lines, nested = program_words(words)
+        for code in [*lines, *map(shlex.join, nested)] if depth < NESTED else []:
+            found += python_imports_of(code, standing.here, depth + 1)
+        if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
+            here = standing.here
+            fed = tuple(fed_files(redirects, steps[index - 1] if index else None))
+            reading = calls.read(Call(tuple(rest), here, fed))
+            if reading.imports != calls.python_imports.NOTHING:
+                found.append(reading.imports)
+            shells = [source.text for source in reading.sources if SHELL_CODE.fullmatch(source.program)]
+            if reading.on_disk is None and SHELL_CODE.fullmatch(os.path.basename(rest[0])):
+                shells += [rest[at + 1] for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
+            for code in shells if depth < NESTED else []:
+                found += python_imports_of(code, here, depth + 1)
+        if ended_by == "(":
+            standing.open()
+        elif ended_by == ")":
+            standing.close()
+    return distinct(found)
+
+
+def unread_python_refusal(command: str, cwd: str) -> str | None:
+    """Why Python code a command runs would run what the guard has not read, or None: a file it imports, or its startup
+    reads, is one the command writes itself, or one that cannot be read."""
+    candidates: set[Path] = set()
+    for found in python_imports_of(command, cwd):
+        if found.unreadable:
+            return f"python would run what cannot be read ({found.unreadable[0]})"
+        candidates.update(map(real, found.candidates))
+    if not candidates:
+        return None
+    for path in map(real, named_with_folders(command, cwd)[0]):
+        # A package's folder put in place brings its `__init__.py`; `*.pth` stands for every such file of the folder.
+        if path in candidates or path / "__init__.py" in candidates \
+                or (path.suffix == ".pth" and path.parent / "*.pth" in candidates):
+            return f"python would run a file the same command writes ({path})"
+    return None
 
 
 def public_ref_refusal(command: str, cwd: str) -> str | None:
@@ -5798,6 +5852,9 @@ def main() -> int:
         return 0
     if tool == "Bash" and (why := clone_git_refusal(args.get("command", ""), cwd)):
         deny(f"area-guard: an agent does not write {why}: {CLONE_WHY}")
+        return 0
+    if tool == "Bash" and (why := unread_python_refusal(args.get("command", ""), cwd)):
+        deny(f"area-guard: {why}: write the file in one command and run it in the next, so what runs can be read")
         return 0
     if tool == "Bash" and (why := public_ref_refusal(args.get("command", ""), cwd)):
         deny(f"area-guard: an agent does not run {why}: what that ref holds counts as public text, so it is "

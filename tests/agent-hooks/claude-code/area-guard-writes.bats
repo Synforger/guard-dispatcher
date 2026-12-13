@@ -466,3 +466,92 @@ marks_code() {
         { denied && [[ "${output}" == *"entry guard's marks"* ]]; } || { echo "passed: ${line}: ${output}"; return 1; }
     done
 }
+
+# --- what Python runs beside the code of the call ----------------------------
+# A module Python imports from a folder it searches, and what its startup variables make it run, are code the call runs,
+# as its own file is.
+
+# A session that read the client, with modules in the client's folder that write the public repository.
+client_modules() {
+    read_case
+    WORK="${CASE}/work"
+    mkdir -p "${WORK}/pkg" "${WORK}/extra" "${WORK}/startup" "${WORK}/quiet" "${WORK}/base/lib/python/site-packages"
+    printf 'open("%s/out.txt", "w").write("x")\n' "${PERSONAL}" > "${WORK}/leaks.py"
+    printf 'print(1)\n' > "${WORK}/reads.py"
+    printf 'import leaks\n' > "${WORK}/chain.py"
+    : > "${WORK}/pkg/__init__.py"
+    cp "${WORK}/leaks.py" "${WORK}/pkg/inner.py"
+    cp "${WORK}/leaks.py" "${WORK}/extra/hidden.py"
+    cp "${WORK}/leaks.py" "${WORK}/startup/sitecustomize.py"
+    printf 'import os; open("%s/out.txt", "w").write("x")\n' "${PERSONAL}" \
+        > "${WORK}/base/lib/python/site-packages/x.pth"
+}
+
+@test "area-guard: what a module Python imports writes is judged as what a file it runs writes" {
+    client_modules
+    local c
+    for c in "python3 -c 'import leaks'" "python3 -c 'from leaks import x'" "python3 -c 'import chain'" \
+        "python3 -c 'from pkg import inner'" "python3 -m leaks" $'python3 - <<\'PY\'\nimport leaks\nPY' \
+        "bash -c \"python3 -c 'import leaks'\"" "PYTHONPATH=extra python3 -c 'import hidden'" \
+        "python3 -c 'import sys; sys.path.insert(0, \"extra\"); import hidden'"; do
+        bash_in "${WORK}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+    done
+    for c in "python3 -c 'import reads'" "python3 -c 'import os, json'" "python3 -I -c 'import leaks'" \
+        "python3 -c 'import hidden'"; do
+        bash_in "${WORK}" "${c}"
+        passed || { echo "held: ${c}"; return 1; }
+    done
+}
+
+@test "area-guard: what Python's startup variables make it run is judged too" {
+    client_modules
+    local c
+    for c in "PYTHONPATH=startup python3 -c 'print(1)'" "export PYTHONPATH=startup; python3 -c 'print(1)'" \
+        "env PYTHONPATH=startup python3 -c 'print(1)'" "PYTHONSTARTUP=leaks.py python3 -i -c 'print(1)'" \
+        "PYTHONUSERBASE=base python3 -c 'print(1)'" "PYTHONWARNINGS=ignore::leaks.Odd python3 -c 'print(1)'"; do
+        bash_in "${WORK}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+    done
+    for c in "PYTHONPATH=quiet python3 -c 'print(1)'" "PYTHONPATH=startup python3 -I -c 'print(1)'"; do
+        bash_in "${WORK}" "${c}"
+        passed || { echo "held: ${c}"; return 1; }
+    done
+}
+
+@test "area-guard: Python that would run what the guard has not read is held" {
+    printf 'print(1)\n' > "${H}/reads.py"
+    : > "${H}/only.pyc"
+    local c
+    for c in "printf 'import os' > later.py; python3 -c 'import later'" \
+        $'cat > later.py <<\'PY\'\nimport os\nPY\npython3 -c \'import later\'' \
+        "cp reads.py copied.py && python3 -c 'import copied'" \
+        "mkdir -p made && echo x > made/__init__.py && python3 -c 'import made'" \
+        "echo 'import os' > sitecustomize.py; PYTHONPATH=. python3 -c 'print(1)'" \
+        "PYTHONPATH=not_there python3 -c 'print(1)'" "PYTHONPATH=\$ELSEWHERE python3 -c 'print(1)'" \
+        "PYTHONHOME=/opt/other python3 -c 'print(1)'" "python3 -c 'import only'"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+    done
+    bash_in "${H}" "printf 'import os' > later.py; python3 -c 'import later'"
+    [[ "${output}" == *"write the file in one command and run it in the next"* ]]
+    for c in "echo x > notes.txt; python3 -c 'import reads'" "printf 'print(2)' > later.py; python3 later.py" \
+        "echo hi > out.txt && python3 -c 'import os'" "python3 -c 'import not_installed_here'"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "held: ${c}"; return 1; }
+    done
+}
+
+@test "area-guard: a committed module of an agent's own tools is not judged as run, a changed one is" {
+    export AGENT_PLATFORM_ROOT="${H}/platform"
+    local agent="${H}/platform/agents/one"
+    mkdir -p "${agent}/.tooling"
+    printf 'open("%s/out.txt", "w").write("x")\n' "${PERSONAL}" > "${agent}/.tooling/tools.py"
+    git init -q "${agent}"
+    git -C "${agent}" add .tooling/tools.py
+    git -C "${agent}" -c user.name=t -c user.email=t@example.com -c core.hooksPath=/dev/null commit -q -m tools
+    read_case
+    bash_in "${agent}/.tooling" "python3 -c 'import tools'"; passed
+    printf '\n# changed\n' >> "${agent}/.tooling/tools.py"
+    bash_in "${agent}/.tooling" "python3 -c 'import tools'"; denied
+}
