@@ -560,3 +560,56 @@ subprocess.run([sys.executable, str(hook), "may-read", *sys.argv[1:]])'
     bash_in "${H}" "echo x > ${G}/a.txt"; passed
     bash_in "${H}" "git -C ${G} commit --allow-empty -m x"; passed
 }
+
+# --- the repositories the table of public text is read from -----------------
+
+# published — `~/src` holds published repositories (`tool`, with a worktree outside it), `~/texts` is a folder of
+# public text with a repository of its own.
+published() {
+    SRC="${H}/src/tool"
+    SRC_WT="${H}/wt/tool-fix"
+    git init -q "${SRC}"
+    git -C "${SRC}" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m first
+    git -C "${SRC}" worktree add -q -b fix "${SRC_WT}"
+    git init -q "${H}/texts/notes"
+    printf 'published ~/src\n~/texts\n' > "${GUARD_CONFIG_DIR}/background.txt"
+}
+
+@test "guard clone: a ref the table of public text is read at is not moved by hand in a repository it is read from" {
+    published
+    local c
+    for c in "git -C ${SRC} update-ref refs/remotes/origin/main HEAD" \
+             "git -C ${SRC} update-ref -d refs/remotes/origin/main" \
+             "git -C ${SRC} symbolic-ref refs/remotes/origin/HEAD refs/heads/fix" \
+             "git -C ${SRC} fetch ./x +main:refs/remotes/origin/main" \
+             "git -C ${SRC} fetch ${OTHER} main:refs/remotes/origin/main" \
+             "git -C ${SRC} fetch file://${OTHER} main:remotes/origin/main" \
+             "git -C ${SRC} fetch . 'refs/heads/*:refs/remotes/origin/*'" \
+             "git -C ${SRC} fetch ../other 'refs/heads/*:refs/remotes/*'" \
+             "git -C ${SRC} fetch --refmap=+refs/heads/*:refs/remotes/origin/* ./x main" \
+             "git -C ${SRC} fetch --upload-pack=/tmp/x origin" \
+             "git -C ${SRC} pull ./x main:refs/remotes/origin/main" \
+             "cd ${SRC} && git update-ref refs/remotes/origin/main HEAD" \
+             "git --git-dir=${SRC}/.git update-ref refs/remotes/origin/main HEAD" \
+             "git -C ${SRC_WT} update-ref refs/remotes/origin/main HEAD" \
+             "git -C ${H}/texts/notes update-ref refs/remotes/origin/main HEAD"; do
+        bash_in "${H}" "${c}"
+        { denied && [[ "${output}" == *"table of public text is read from"* ]]; } \
+            || { echo "not refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: a fetch of origin, a branch of one's own, and a repository the table is not read from pass" {
+    published
+    local c
+    for c in "git -C ${SRC} fetch" "git -C ${SRC} fetch -q origin" "git -C ${SRC} pull" \
+             "git -C ${SRC} pull --set-upstream origin main" "git -C ${SRC} fetch origin main:refs/remotes/origin/main" \
+             "git -C ${SRC} update-ref refs/heads/x HEAD" "git -C ${SRC} symbolic-ref refs/remotes/origin/HEAD" \
+             "git -C ${SRC} fetch ./x main" "git -C ${SRC} fetch ./x main:refs/remotes/pr/5" \
+             "git -C ${SRC_WT} fetch -q origin" "git -C ${OTHER} update-ref refs/remotes/origin/main HEAD"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+    rm "${GUARD_CONFIG_DIR}/background.txt"
+    bash_in "${H}" "git -C ${SRC} update-ref refs/remotes/origin/main HEAD"; passed
+}

@@ -3624,10 +3624,11 @@ def sends_of(command: str, cwd: str) -> list[tuple[Path, list[str]]]:
     return list(send_places(command, cwd)[0])
 
 
-def clone_of_worktree(place: Path) -> Path | None:
-    """The deployed clone of the guard a folder lies in a worktree of, or None: the `.git` file at the top of
-    the worktree leads into the clone's `.git/worktrees` (a worktree shares the clone's refs and settings)."""
-    clones = deployed_clones(str(Path.home()))
+def clone_of_worktree(place: Path, clones: tuple[Path, ...] | None = None) -> Path | None:
+    """The deployed clone of the guard (or of `clones`) a folder lies in a worktree of, or None: the `.git` file
+    at the top of the worktree leads into the clone's `.git/worktrees` (a worktree shares the clone's refs and
+    settings)."""
+    clones = deployed_clones(str(Path.home())) if clones is None else clones
     for folder in (place, *place.parents):
         marker = folder / ".git"
         if marker.is_dir():
@@ -3668,6 +3669,23 @@ def clone_git_refusal(command: str, cwd: str) -> str | None:
     for target, arguments in sends_of(command, cwd):
         if (place := clone_push_destination(target, arguments)) is not None:
             return f"git push into the guard's clone ({place})"
+    return None
+
+
+def public_ref_refusal(command: str, cwd: str) -> str | None:
+    """Why a command's git moves by hand a ref the table of public text is read at, or None: a git that writes
+    `refs/remotes/origin/*` (clone_git.public_ref_change) in a folder the table is read from (background.txt,
+    corpus-scan.py public_roots) or in a worktree of a repository there. The folders are read only for such a
+    git."""
+    roots: tuple[Path, ...] | None = None
+    for places, sub, rest, _ in send_places(command, cwd)[4]:
+        if not (what := clone_git.public_ref_change(sub, rest)):
+            continue
+        if roots is None:
+            roots = tuple(map(real, corpus_module().public_roots(guard_places.setting("background.txt"))))
+        for folder in map(real, places):
+            if any(root == folder or root in folder.parents for root in roots) or clone_of_worktree(folder, roots):
+                return f"git {sub} in a repository the table of public text is read from (it changes {what})"
     return None
 
 
@@ -5525,6 +5543,10 @@ def main() -> int:
         return 0
     if tool == "Bash" and (why := clone_git_refusal(args.get("command", ""), cwd)):
         deny(f"area-guard: an agent does not write {why}: {CLONE_WHY}")
+        return 0
+    if tool == "Bash" and (why := public_ref_refusal(args.get("command", ""), cwd)):
+        deny(f"area-guard: an agent does not run {why}: what that ref holds counts as public text, so it is "
+             f"moved by a fetch of origin alone")
         return 0
     # Switching the guards off or around is refused even on a machine with no areas: the hooks' own
     # settings and the ways round a scan are no tab's to change, and the rest is the guard's tab's.

@@ -1458,6 +1458,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   refspec is read as a fetch's), `replace`, `filter-branch`, and a checkout that makes `develop` again or
   takes the branch another worktree has out. A git whose folder only the run knows (`git -C "$G" …`) is not
   judged: the deployment script finds the clone that way.
+- **The refs the table of public text is read at are moved by a fetch of origin alone.** In a repository the
+  table is read from (`background.txt`: under a `published` folder or inside a listed one, or a worktree of
+  one), a git that writes `refs/remotes/origin/*` by hand is refused: `update-ref`, a `symbolic-ref` that
+  writes, a fetch or pull from anywhere but `origin` whose refspec writes one (a path, `.`, a `file://` URL,
+  another remote), and a fetch with `--refmap` or `--upload-pack`. A commit never pushed would otherwise count
+  as published, and the words of an area in it would be cleared. A fetch or pull of origin, and every other
+  ref, pass.
 - **A transcript holds what its session read.** Every session's transcript sits under the
   same folders, wherever the session worked, and holds the words of each file it read. A
   call that reads one (`Read`, `Grep`, a command that names it, or a recursive read of a
