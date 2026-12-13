@@ -613,3 +613,28 @@ published() {
     rm "${GUARD_CONFIG_DIR}/background.txt"
     bash_in "${H}" "git -C ${SRC} update-ref refs/remotes/origin/main HEAD"; passed
 }
+
+@test "guard clone: a fetch of the URL origin names, spelled any way and with no credential helper, is a fetch of origin" {
+    published
+    git -C "${SRC}" remote add origin git@github.com:me/tool.git
+    local url=https://github.com/me/tool.git spec="+refs/heads/develop:refs/remotes/origin/develop" c
+    for c in "git -C ${SRC} -c credential.helper= fetch -q ${url} ${spec}" \
+             "git -C ${SRC} -c credential.helper= fetch -q --prune ${url} '+refs/heads/*:refs/remotes/origin/*'" \
+             "git -C ${SRC} fetch https://GitHub.com/me/tool/ ${spec}" \
+             "git -C ${SRC} fetch ssh://git@github.com/me/tool ${spec}" \
+             "git -C ${SRC} pull ${url} main:refs/remotes/origin/main" \
+             "git -C ${SRC_WT} -c credential.helper= fetch -q ${url} ${spec}"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+    for c in "git -C ${SRC} -c credential.helper= fetch -q https://github.com/other/tool.git ${spec}" \
+             "git -C ${SRC} -c credential.helper= fetch -q https://example.com/me/tool.git ${spec}" \
+             "git -C ${SRC} fetch --upload-pack=/tmp/x ${url} ${spec}" \
+             "git -C ${SRC} -c url./tmp/x.insteadOf=${url} fetch ${url} ${spec}" \
+             "git -C ${SRC} -c credential.helper=store fetch ${url} ${spec}" \
+             "git -C ${H}/texts/notes fetch ${url} ${spec}"; do
+        bash_in "${H}" "${c}"
+        { denied && [[ "${output}" == *"table of public text is read from"* ]]; } \
+            || { echo "not refused: ${c}: ${output}"; return 1; }
+    done
+}

@@ -1464,7 +1464,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   writes, a fetch or pull from anywhere but `origin` whose refspec writes one (a path, `.`, a `file://` URL,
   another remote), and a fetch with `--refmap` or `--upload-pack`. A commit never pushed would otherwise count
   as published, and the words of an area in it would be cleared. A fetch or pull of origin, and every other
-  ref, pass.
+  ref, pass. So does one of the URL the repository has for origin, however it is spelled (`https://`, `ssh://`,
+  `git@host:`), with no `-c` but an empty `credential.helper`.
 - **A transcript holds what its session read.** Every session's transcript sits under the
   same folders, wherever the session worked, and holds the words of each file it read. A
   call that reads one (`Read`, `Grep`, a command that names it, or a recursive read of a
