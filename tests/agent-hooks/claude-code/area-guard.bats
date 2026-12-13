@@ -737,6 +737,21 @@ SCRIPT
     bash_in "${COMPANY_REPO}" "git push origin master"; passed
     bash_in "${H}" "git -C ${COMPANY_REPO} commit -m x && git -C ${COMPANY_REPO} push"; passed
     bash_in "${COMPANY_REPO}" "bash close.sh notes.md"; passed
+    bash_in "${H}" "cd ${COMPANY_REPO} && echo closing; bash close.sh notes.md 2>&1 | tail -5"; passed
+}
+
+# The line that is typed runs only what the guard can answer for: git, a script file it reads, and programs that print,
+# filter or test.
+@test "area-guard: a program on the line the guard cannot answer for keeps the push held" {
+    local_only_repo
+    printf '\317\372\355\376\0\0\0\1' > "${COMPANY_REPO}/build"
+    chmod +x "${COMPANY_REPO}/build"
+    local line
+    for line in "make setup && git push origin master" "npm run x && git push" "./build && git push" \
+        "make setup && bash close.sh notes.md" "echo \$(make setup) && git push" \
+        "python3 -c 'import subprocess; subprocess.run([\"make\"])' && git push"; do
+        bash_in "${COMPANY_REPO}" "${line}"; denied
+    done
 }
 
 @test "area-guard: a push to a URL or a path is held in a repository with no remote" {

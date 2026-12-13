@@ -1592,8 +1592,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   A commit in a repository with no remote is let through there: it stays in the
   repository and has nowhere to go. So is a push of one that resolves to no URL
   and names no more than a plain remote, unless something may give it one first
-  (a setting that names a URL or a path, or a call in the same command that may
-  add a remote); a push to a URL or a path is still refused.
+  (a setting that names a URL or a path, a call in the same command that may add
+  a remote, or a program on the command line that the guard cannot answer for);
+  a push to a URL or a path is still refused. A script file the line runs is
+  read for its git calls only: another program it runs before the push is not
+  judged.
 - **A handoff folder lets a marked session close.** A session that read in two
   areas that do not overlap may write inside neither, so it cannot even leave a
   note for the session that redoes its work. `handoff.txt` names, one per line,

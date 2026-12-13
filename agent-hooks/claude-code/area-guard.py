@@ -5018,6 +5018,49 @@ def keeps_remotes(command: str, cwd: str, depth: int = 0) -> bool:
     return all(keeps_remotes(line, here, depth + 1) for line, here in lines)
 
 
+#: Programs a typed line may run beside a push that goes nowhere: they print, filter, test or set up the shell, and
+#: reach a repository's settings only by a path or a text that keeps_remotes reads.
+HARMLESS_PROGRAMS = frozenset({
+    "[", "[[", ":", "awk", "basename", "cat", "cd", "cut", "date", "dirname", "echo", "exit", "export", "false", "grep",
+    "head", "local", "printf", "pwd", "read", "return", "sed", "set", "shift", "sort", "tail", "test", "tr", "true",
+    "uniq", "wc"})
+
+
+def runs_only_known(command: str, cwd: str, depth: int = 0) -> bool:
+    """Whether the guard can answer for every program a typed line runs: git, a shell or Python file it reads, a shell's
+    or Python's code on the line, or one of HARMLESS_PROGRAMS. The code on the line is held to the same; what a script
+    file runs is not."""
+    written = spell_home(in_run_order(command))
+    line, fed = split_heredocs(written)
+    standing = Standing(cwd, line=line)
+    lines = [(body, cwd) for program, body in fed if SHELL_CODE.fullmatch(program)]
+    python_fed = any(calls.language_of(program) == "python" for program, _ in fed)
+    for words, _, here_string, ended_by in read_steps(line, written=written):
+        rest, handed, nested = program_words(words)
+        lines += [(code, standing.here) for code in [*handed, *map(shlex.join, nested)]]
+        if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
+            name, here = rest[0], standing.here
+            language = calls.language_of(os.path.basename(name))
+            sources = calls.read(Call(tuple(rest), here)).sources
+            if language == "shell" and "-c" in rest[1:-1]:
+                lines.append((rest[rest.index("-c") + 1], here))
+            elif language == "shell" and here_string is not None:
+                lines.append((here_string, here))
+            elif not (name == "git" or name in HARMLESS_PROGRAMS
+                      or sources and all(calls.language_of(each.program) in ("shell", "python") for each in sources)
+                      or language == "python" and ("-c" in rest[1:] or python_fed or here_string is not None)):
+                return False
+        if ended_by == "(":
+            standing.open()
+        elif ended_by == ")":
+            standing.close()
+    files = ran_scripts(command, cwd)
+    lines += [(each, here) for program, code, here in handed_code(command, cwd)
+              if calls.language_of(program) == "python" and (program, code, here) not in files
+              for each in code_writes.python.commands_run(code)]
+    return depth >= NESTED or all(runs_only_known(each, here, depth + 1) for each, here in lines)
+
+
 def marks_names() -> set[str]:
     """How a path to the folder of marks may be spelled: the usual tails, and this machine's folder itself."""
     return {".cache/area-guard", "state/guard/marks", str(STATE), str(real(STATE))}
@@ -5183,7 +5226,7 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
     held to the same lines, its comment lines left out: they are matched as text here. So is a
     command line Python code runs (code_writes.python.commands_run); another language's code that
     names git and a way to switch its hooks off is held as it stands. `outermost` is the command and folder of the
-    whole call, which the lines read inside it are judged with (keeps_remotes)."""
+    whole call, which the lines read inside it are judged with (keeps_remotes, runs_only_known)."""
     outermost = outermost or (command, cwd)
     for program, code, here in ran_scripts(command, cwd) if depth < NESTED else []:
         lines = "\n".join(line for line in code.splitlines() if not line.lstrip().startswith("#"))
@@ -5231,7 +5274,8 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
         # that resolves to no URL where nothing gives it one; every other push is held to the hooks.
         if not dest_args and not has_remote(target):
             continue
-        if dest_args == ["--dest", ""] and not may_send(target) and keeps_remotes(*outermost):
+        if (dest_args == ["--dest", ""] and not may_send(target) and keeps_remotes(*outermost)
+                and runs_only_known(*outermost)):
             continue
         if reason := unguarded(target, scope=bool(areas)):
             return Refused(f"{repo_root(target)}: {reason}", operators=True)
