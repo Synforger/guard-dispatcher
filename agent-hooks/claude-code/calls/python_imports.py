@@ -23,6 +23,7 @@ from typing import NamedTuple
 
 from calls import texts
 from calls.languages import language_of
+from syntax_trees import parsed, walked
 
 #: How many imported files a call of the hook judges within five seconds, as measured on real command lines.
 FILES_JUDGED_IN_FIVE_SECONDS = 175
@@ -115,7 +116,7 @@ def startup_variables(command: str) -> dict[str, list[str]]:
 def imported_names(code: str) -> tuple[list[tuple[int, str]], list[str]]:
     """(each module the code may import, as (the dots before it, its name); each literal it adds to `sys.path`)."""
     try:
-        tree = ast.parse(code)
+        tree = parsed(code)
     except (SyntaxError, ValueError, RecursionError):
         names = []
         for found in IMPORT_LINE.finditer(code):
@@ -124,7 +125,7 @@ def imported_names(code: str) -> tuple[list[tuple[int, str]], list[str]]:
         return names, []
     names: list[tuple[int, str]] = []
     paths: list[str] = []
-    for node in ast.walk(tree):
+    for node in walked(tree):
         if isinstance(node, ast.Import):
             names += [(0, alias.name) for alias in node.names]
         elif isinstance(node, ast.ImportFrom):

@@ -34,6 +34,8 @@ import os
 from collections.abc import Callable
 from typing import NamedTuple
 
+from syntax_trees import walked
+
 #: The most paths one expression is followed to, and the most parts of the code read to get there:
 #: more is taken for what cannot be composed. Names given paths made of one another could otherwise
 #: be followed more ways than a hook has time for.
@@ -339,7 +341,7 @@ class PathValues:
 
     def _read_assignments(self, tree: ast.Module) -> None:
         told: set[int] = set()       # the names whose value the loop below reads
-        for node in ast.walk(tree):
+        for node in walked(tree):
             pairs: list[tuple[ast.expr, ast.expr | Element]] = []
             if isinstance(node, ast.Assign):
                 pairs = [(target, node.value) for target in node.targets]
@@ -358,7 +360,7 @@ class PathValues:
                 if isinstance(target, ast.Name):
                     told.add(id(target))
                     self._values.setdefault(target.id, []).append(value)
-        for node in ast.walk(tree):
+        for node in walked(tree):
             untold: list[str] = []
             if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)) and id(node) not in told:
                 untold = [node.id]
@@ -382,7 +384,7 @@ class PathValues:
     def _read_comprehensions(self, tree: ast.Module) -> None:
         """Give the names each comprehension binds their values, where the comprehension reads them."""
         # `ast.walk` comes to a comprehension before the ones inside it, so an inner one's names win.
-        for node in ast.walk(tree):
+        for node in walked(tree):
             if not isinstance(node, (*COMPREHENSIONS, ast.DictComp)):
                 continue
             own: dict[str, Given] = {}
@@ -402,7 +404,7 @@ class PathValues:
     def _read_parameters(self, tree: ast.Module) -> None:
         """Give each parameter what the calls of its function hand it. A function the code also hands
         on as a value, decorates, keeps in a class or never calls is handed what cannot be told."""
-        nodes = list(ast.walk(tree))
+        nodes = walked(tree)
         calls = [node for node in nodes if isinstance(node, ast.Call)]
         called = {id(call.func) for call in calls}
         handed_on = {node.id for node in nodes
@@ -448,7 +450,7 @@ class _Rewrites:
         self._dotted = dotted
         self._bases: set[str] = set()
         self._variables: set[str] = set()      # names of the environment the code writes, or EVERY_VARIABLE
-        for node in ast.walk(tree):
+        for node in walked(tree):
             if isinstance(node, (ast.Attribute, ast.Name, ast.Subscript)) \
                     and isinstance(node.ctx, (ast.Store, ast.Del)):
                 self._read_target(node)

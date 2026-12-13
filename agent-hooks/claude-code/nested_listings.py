@@ -13,6 +13,8 @@ from __future__ import annotations
 import ast
 from collections.abc import Callable
 
+from syntax_trees import walked
+
 #: Methods that put what they are handed into what they are called on.
 GROWING = frozenset({"add", "append", "appendleft", "extend", "extendleft", "insert", "put", "update"})
 #: What stands for the value a function of the code gives back, after the function's name.
@@ -24,7 +26,7 @@ Functions = dict[str, list[ast.arguments]]
 def goes_down(tree: ast.Module, lists: Callable[[ast.AST], bool]) -> bool:
     """Whether a listing call of the code is pointed at what a listing gave. `lists` tells whether a
     name or an attribute stands for a call that lists folders."""
-    nodes = list(ast.walk(tree))
+    nodes = walked(tree)
     defined = [node for node in nodes if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
     functions: Functions = {}
     for node in defined:

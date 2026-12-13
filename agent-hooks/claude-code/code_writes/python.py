@@ -62,6 +62,7 @@ import warnings
 from collections.abc import Iterator
 
 from programs import registry
+from syntax_trees import parsed, walked
 
 #: Standard modules whose import runs nothing but the module itself. Importing one names no function as
 #: known: a module is not pure as a whole, since a function that runs a command
@@ -317,7 +318,7 @@ def _reader(code: str) -> _Reader:
     """The one reading of `code`: every question of a call of the hook is asked of it, so each code is parsed and
     its names read once, however many files a call runs and however often it asks. No question changes the tree.
     Raises what parsing raises for code that does not parse."""
-    return _Reader(code, ast.parse(code))
+    return _Reader(code, parsed(code))
 
 
 def _writes_reader(code: str) -> _Reader:
@@ -473,7 +474,7 @@ class _Reader:
         self._rebound: set[str] = set()          # names something other than one def or one import binds
         self._aliases: dict[str, ast.expr] = {}  # a name one plain assignment alone binds -> what it is given
         self._resolving: set[str] = set()        # the aliases being followed, so a cycle stops
-        self._nodes = list(ast.walk(tree))       # the tree, walked once for every reading of it
+        self._nodes = walked(tree)               # the tree, walked once for every reading of it
         self._calls = [node for node in self._nodes if isinstance(node, ast.Call)]
         self._read_bindings()
         self._called = {id(node.func) for node in self._calls}
