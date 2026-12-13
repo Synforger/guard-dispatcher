@@ -7,6 +7,8 @@ only = true
 
 # With -r, the lines of every file under the two folders.
 [[walks]]
+follows = true
+keep_options = ["--no-dereference"]
 operand = "all"
 recursive_when = "copy"
 recursive_options = ["r", "--recursive"]

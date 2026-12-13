@@ -3,6 +3,7 @@ names = ["pax"]
 
 # It reads what it is handed when it writes (`-w`, `-rw`), down every folder.
 [[walks]]
+follow_options = ["L"]
 operand = "all"
 recursive_when = "copy"
 recursive_options = ["w"]

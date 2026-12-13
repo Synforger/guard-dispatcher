@@ -2,6 +2,7 @@
 names = ["ggrep"]
 
 [[walks]]
+follow_options = ["R", "--dereference-recursive"]
 operand = "all"
 recursive_when = "option"
 options_with_value = [

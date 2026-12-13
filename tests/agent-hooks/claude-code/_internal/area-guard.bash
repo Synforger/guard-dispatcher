@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# The fixtures the area-guard test files share: area-guard.bats, area-guard-handoff.bats, area-guard-switch-off.bats, area-guard-writes.bats.
+# The fixtures the area-guard test files share: area-guard.bats, area-guard-handoff.bats, area-guard-switch-off.bats, area-guard-writes.bats, followed-links.bats.
 # Each of them loads this file after _internal/helpers.
 
 # agent-hooks/claude-code/area-guard.py — the agent-side entry guard.

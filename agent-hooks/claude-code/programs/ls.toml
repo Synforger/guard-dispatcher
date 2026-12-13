@@ -7,6 +7,7 @@ only = true
 
 # With -R, every name under the folders given.
 [[walks]]
+follow_options = ["L", "--dereference"]
 operand = "all"
 recursive_when = "names"
 recursive_options = ["R", "--recursive"]

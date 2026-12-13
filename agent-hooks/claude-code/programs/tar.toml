@@ -3,6 +3,7 @@ names = ["tar", "bsdtar", "gtar"]
 
 # What it packs is told by the `archive` rows below (its mode, and the folder `-C` moves it to).
 [[walks]]
+follow_options = ["h", "L", "--dereference"]
 operand = "all"
 recursive_when = "copy"
 reads_piped_names = true     # `find dir | tar -cf a.tar -T -`

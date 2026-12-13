@@ -9,6 +9,7 @@ remote = true
 fetch = true
 
 [[walks]]
+follow_options = ["L", "k", "--copy-links", "--copy-dirlinks", "--copy-unsafe-links"]
 operand = "all_but_last"
 recursive_when = "copy"
 every_copy = true

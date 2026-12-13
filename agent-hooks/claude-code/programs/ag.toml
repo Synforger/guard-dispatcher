@@ -2,6 +2,7 @@
 names = ["ag"]
 
 [[walks]]
+follow_options = ["f", "--follow"]
 operand = "all"
 recursive_when = "always"
 options_with_value = [

@@ -140,6 +140,7 @@ import destination_words  # noqa: E402
 import commit_options  # noqa: E402
 import commit_scope  # noqa: E402
 import word_table  # noqa: E402
+import followed_links  # noqa: E402
 import force_push  # noqa: E402
 import guard_places  # noqa: E402
 import ide_attachments  # noqa: E402
@@ -3192,6 +3193,17 @@ def _has_option(words: list[str], marks: set[str] | frozenset[str]) -> bool:
                for w in words)
 
 
+def _follows_links(tool: str, args: list[str]) -> bool:
+    """Whether a walking program, called so, reads what the symlinks below its folders lead to: with an
+    option that says so (`follow_options`), or always (`follows`) but with one that keeps them as links
+    (`keep_options`)."""
+    if tool in registry.names_with("walks", follows=True):
+        return not _has_option(args, registry.words_of(tool, "walks", "keep_options"))
+    if registry.words_of(tool, "archive", "write_modes") and args and not args[0].startswith("-"):
+        args = [f"-{args[0]}", *args[1:]]       # tar's letters stand in its first word without a dash
+    return _has_option(args, registry.words_of(tool, "walks", "follow_options"))
+
+
 def _one_level(args: list[str], options: set[str]) -> bool:
     """Whether one of `options` holds a walk to one level: `-maxdepth 1`, `-d0`, `--max-depth=1`."""
     given = []
@@ -3460,7 +3472,8 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
     given: list[str] | None = None      # the folders it reads every file under
     written: list[str] | None = None    # the folders it writes out every name of (`listings`)
     pruned: list[str] = []              # what `find -prune` keeps out of those names
-    piped = ended_by == "|" and index + 1 < len(steps) and takes_piped_names(steps[index + 1][0])
+    linked: list[str] | None = None     # where links are looked for, when not every folder it walks
+    piped =ended_by == "|" and index + 1 < len(steps) and takes_piped_names(steps[index + 1][0])
     if tool in registry.names_with("walks", recursive_when="option") and _grep_recursive(args):
         operands = _operands(args, registry.words_of(tool, "walks", "options_with_value"))
         pattern_given = any(w in ("-e", "-f", "--regexp", "--file") or w.startswith(("--regexp=", "--file="))
@@ -3476,6 +3489,7 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
         words, end = _find_words(args, steps, index)
         starts, expression = _find_parts(words)
         piped = steps[end][3] == "|" and end + 1 < len(steps) and takes_piped_names(steps[end + 1][0])
+        linked = starts or ["."]        # find goes through links below where it starts, nowhere else
         if piped or any(w in find_runs() for w in words):
             # What it finds and hands on is read: under the words before its expression, and under its
             # starting points where an option or a `\(` stands among them.
@@ -3512,6 +3526,13 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
             # `os.path.isdir` takes a word too long to be a name for no folder, where `Path.is_dir` raises.
             if os.path.isdir(folder):
                 found.append((folder, left_out))
+    if walks and _follows_links(tool, args):
+        left_out = walks[0][1]
+        for word in [name for name, _ in walks] if linked is None else linked:
+            for name in brace_expanded(word):
+                folder = real(name, cwd)
+                if os.path.isdir(folder):
+                    found += [(real(each), left_out) for each in followed_links.targets(folder)]
     return found
 
 
@@ -6080,8 +6101,8 @@ def refusing_unjudged(judge: Callable[[], int]) -> Callable[[], int]:
     def refusing() -> int:
         try:
             return judge()
-        except path_checks.Unjudged:
-            deny(UNJUDGED)
+        except path_checks.Unjudged as unjudged:
+            deny(getattr(unjudged, "reason", UNJUDGED))
             return 0
     return refusing
 

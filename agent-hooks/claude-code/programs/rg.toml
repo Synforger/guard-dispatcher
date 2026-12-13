@@ -6,6 +6,7 @@ operand = "all"
 only = true
 
 [[walks]]
+follow_options = ["L", "--follow"]
 operand = "all"
 recursive_when = "always"
 options_with_value = [

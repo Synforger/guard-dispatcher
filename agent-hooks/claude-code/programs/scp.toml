@@ -6,6 +6,7 @@ operand = "last"
 remote = true
 
 [[walks]]
+follows = true
 operand = "all_but_last"
 recursive_when = "copy"
 options_with_value = ["-D", "-F", "-J", "-P", "-S", "-X", "-c", "-i", "-l", "-o"]

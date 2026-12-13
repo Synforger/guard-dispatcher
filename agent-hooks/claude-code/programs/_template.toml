@@ -150,6 +150,9 @@ recursive_when = "option"         # "option": with a recursive option; "always";
                                   # "names": it writes out names alone (`depth_options`, `total_options`)
 options_with_value = ["-e"]       # its options that take the next word (no folder)
 recursive_options = ["r"]         # "copy": its options that go down into folders, where `r`, `R`, `a` are not they
+follow_options = ["L"]            # its options with which it reads what the symlinks below the folders lead to
+follows = true                    # it does so whatever its options (`diff`, `zip`, `scp`),
+keep_options = ["y"]              # but with one of these
 every_copy = true                 # "copy": it goes down into folders whatever its options (`rsync`, `ditto`)
 reads_piped_names = true          # it reads the files whose names are piped to it (`xargs`, `cpio`)
 descends = true                   # (a call of a language) goes down into everything under a folder

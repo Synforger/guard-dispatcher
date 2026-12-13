@@ -2,6 +2,8 @@
 names = ["zip"]
 
 [[walks]]
+follows = true
+keep_options = ["y", "--symlinks"]
 operand = "all"
 recursive_when = "copy"
 recursive_options = ["r", "R", "--recurse-paths", "--recurse-patterns"]

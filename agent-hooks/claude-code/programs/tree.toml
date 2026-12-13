@@ -2,6 +2,7 @@ names = ["tree"]
 
 # Every name under the folders given.
 [[walks]]
+follow_options = ["l"]
 operand = "all"
 recursive_when = "names"
 depth_options = ["-L"]

@@ -14,6 +14,7 @@ operand = "all_but_last"
 copies = true
 
 [[walks]]
+follow_options = ["r", "L", "--dereference"]     # `cp -r` of macOS copies what a link leads to
 operand = "all_but_last"
 recursive_when = "copy"
 options_with_value = ["--suffix", "-S"]
