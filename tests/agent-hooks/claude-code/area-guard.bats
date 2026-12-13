@@ -946,6 +946,26 @@ print(place == m.Path('${CASE_REPO}'), note)
     done
 }
 
+# A path `find -exec` or `fd -x` found names a repository or an address only the run knows.
+@test "area-guard: a push to or from a path found as the command runs is held" {
+    local call wrong=0
+    for call in "find . -exec git push {} \\;" "find . -name x -exec git push {} main \\;" "find . -exec git push --repo={} \\;" \
+                "fd . . -x git push" "fd . . -x git push {}" "fd . . -X git push {//} main" "find . | xargs -I{} git push {}" \
+                "find . -exec sh -c 'git push {}' \\;"; do
+        bash_in "${CASE_REPO}" "${call}"; denied "address only known as it runs" || { echo "${call}: ${output}"; wrong=1; }
+    done
+    for call in "find . -exec git -C {} push \\;" "find . -exec git -C {} push origin main \\;" \
+                "fd . . -x git -C {} push" "fd . . -x git -C {//} commit -m x" "find . -exec git --git-dir={}/.git push \\;" \
+                "find . | xargs -I{} git -C {} push" "find . -exec env GIT_DIR={}/.git git push \\;"; do
+        bash_in "${CASE_REPO}" "${call}"; denied "from a folder only known as it runs" || { echo "${call}: ${output}"; wrong=1; }
+    done
+    for call in "find . -exec git -C {} status \\;" "fd . . -x git -C {} log -1" "find . -name '*.py' -exec git add {} \\;" \
+                "find . -exec git -C ${CASE_REPO} push \\;" "fd . . -x git -C ${CASE_REPO} status"; do
+        bash_in "${CASE_REPO}" "${call}"; passed || { echo "refused: ${call}: ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
 @test "area-guard: a push to an address the line writes out is judged as before" {
     client_with_origin
     local call

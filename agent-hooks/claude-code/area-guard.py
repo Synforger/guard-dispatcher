@@ -1838,6 +1838,9 @@ class Branches:
         return words
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 UNKNOWN = re.compile(r"[$`]")
+#: How the reader of command words writes a path found as the command runs (`find -exec`, `fd -x`,
+#: `xargs -I{}`): a push that goes there, or is made from there, goes where only the run says.
+FOUND_PATH = "{}"
 
 
 def with_values_held(text: str, line: str) -> str:
@@ -4567,6 +4570,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             settings: list[str] = []
             moving: list[str] = []          # the call's settings that move a push, as git takes them
             untold = None                   # a setting that leaves where a push goes not told
+            found_folder = None             # a repository named by a path found as the command runs
             while i < len(args) and args[i].startswith("-"):
                 flag, eq, value = args[i].partition("=")
                 if flag in git_valued() and not eq:
@@ -4589,12 +4593,16 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                 elif flag == "--git-dir" and value:
                     git_dirs.append(real(value, str(repo)))
                     place = unknown(value, place)
+                if flag in ("-C", "--work-tree", "--git-dir") and FOUND_PATH in value:
+                    found_folder = value
                 i += 1
             sub, rest = (args[i], args[i + 1:]) if i < len(args) else ("", [])
             # `GIT_DIR=… git …` and `export GIT_WORK_TREE=…` move git as its options do.
             for name in ("GIT_DIR", "GIT_WORK_TREE"):
                 if name in gives or name in values:
                     given_to = gives.get(name) or values[name]
+                    if FOUND_PATH in given_to:
+                        found_folder = given_to
                     if name == "GIT_WORK_TREE":
                         repo, place = real(given_to, str(here)), unknown(given_to, place)
                     else:
@@ -4616,13 +4624,13 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             if sub in ("commit", "push"):
                 held_as_moved(under, (repo,))
             in_fresh = any(str(repo) == f or str(repo).startswith(f + "/") for f in fresh)
-            if sub in ("commit", "push") and place:
-                unread.append(place)
+            if sub in ("commit", "push") and (place or found_folder):
+                unread.append(place or found_folder)
             elif sub == "push" and in_fresh:
                 fresh_pushes.append(repo)
             elif sub == "commit":
                 found.append((repo, []))
-            elif sub == "push" and UNKNOWN.search(address := push_options.remote(rest) or ""):
+            elif sub == "push" and (UNKNOWN.search(address := push_options.remote(rest) or "") or FOUND_PATH in address):
                 unread.append(UnreadAddress(address))
             elif sub == "push":
                 for url in push_urls(repo, push_options.remote(rest), moving):
