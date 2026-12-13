@@ -49,6 +49,8 @@ WORKTREE_VALUED = frozenset({"-b", "-B"})
 WORKTREE_VERBS = frozenset({"list", "lock", "prune", "remove", "unlock"})
 REMOTE_OPTIONS = frozenset({"-v", "--verbose", "-f", "--tags", "--no-tags", "--push", "--add", "--delete"})
 REMOTE_VERBS = frozenset({"get-url", "prune", "remove", "rename", "rm", "set-head", "show", "update"})
+#: A name that an expansion spells: no text of the line says which it is.
+UNKNOWN_NAME = re.compile(r"[$`]")
 #: A remote's name, as against a path or a URL.
 REMOTE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
 #: An address git reads as no path of this machine: one with a `:` before its first `/` (`host:path`,
@@ -67,6 +69,7 @@ class NewRepositories:
         self._made: set[Path] = set()       # the repositories the line has made so far
         self._named: set[str] = set()       # variables holding a place in a new folder
         self._remotes: set[str] = set()     # the names the line has given a remote
+        self._referred: list[str] = []      # the names a `declare -n` makes a name refer to
         self._outside: list[str] = []
         self._has_own_config = False
 
@@ -90,6 +93,10 @@ class NewRepositories:
             self._named.add(name)
         elif name in PLACE_VARIABLES and value != os.devnull:
             self._outside.append(f"{name}={value}")
+
+    def add_reference(self, target: str) -> None:
+        """A name the line makes another name refer to (`declare -n r=T`): setting `r` then sets `T`."""
+        self._referred.append(target)
 
     def add_call(self, places: Sequence[Path], settings: Sequence[str], sub: str, words: Sequence[str]) -> None:
         """One git call: the folders it works in (where it runs first), the values of its `-c`, its
@@ -137,6 +144,9 @@ class NewRepositories:
                          rf"|(?:\(\(|\blet\b)(?:(?!\)\))[^\n;])*?{assigned}", shell_code) \
                     or re.search(assigned, text_taken_in):
                 self._outside.append(f"{name} is also set by a loop or a builtin")
+        for target in self._referred:
+            if target in self._named | PLACE_VARIABLES or UNKNOWN_NAME.search(target):
+                self._outside.append(f"{target} is reached by a reference (`declare -n`), which sets it by another name")
         if found := REWRITES.search(code):
             self._outside.append(f"the command writes `{found.group(0)}`, which may move where git sends")
 

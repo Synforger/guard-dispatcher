@@ -443,6 +443,8 @@ BEFORE_COMMAND = frozenset({"builtin", "command"})
 #: Builtins that give a name of the shell a value from what they read, with the short options of each whose value is
 #: the word after it (that word is no name). `printf` gives one by `-v NAME`, and `getopts` by its second operand.
 READ_SETTERS = {"read": "dinNptu", "mapfile": "dnOsuCc", "readarray": "dnOsuCc", "getopts": ""}
+#: Builtins whose `-n` makes a name a reference to another (`declare -n r=T`: setting `r` sets `T`).
+NAMEREF_PROGRAMS = frozenset({"declare", "typeset", "local"})
 
 
 def command_calls(command: str) -> list[list[str]] | None:
@@ -480,10 +482,29 @@ def shell_text_for_names(command: str) -> tuple[str, bool]:
     return kept, False
 
 
+def reference_targets(command: str) -> list[str]:
+    """The names that `declare -n`, `typeset -n` and `local -n` make another name refer to: the word after the `=`
+    (without its index), or `$` for one that is spelled by an expansion or not given, which is no name known."""
+    targets: list[str] = []
+    for call in command_calls(command) or []:
+        program, args = call[0], call[1:]
+        options = [word for word in args if word.startswith("-") and not word.startswith("--")]
+        if program not in NAMEREF_PROGRAMS or not any("n" in word for word in options):
+            continue
+        for word in args:
+            if word == "(":
+                break
+            if not word.startswith("-"):
+                target = word.partition("=")[2] if "=" in word else "$"
+                targets.append("$" if UNKNOWN.search(target) else target.partition("[")[0])
+    return targets
+
+
 def spelled_setter(command: str) -> str | None:
     """The builtin of a command that gives a name a value and whose name word a substitution or a variable spells
-    (`declare "$(…)"`, `export $X`, `read "$X"`, `printf -v "$X"`, `mapfile "$X"`), or None: no text of the command
-    says which name it sets. A word that only the value of an option or an assignment spells is no name."""
+    (`declare "$(…)"`, `export $X`, `read "$X"`, `printf -v "$X"`, `mapfile "$X"`), or an `eval` of text that a substitution
+    or a variable spells (`eval "${W}RK=/else"`), or None: no text of the command says which name it sets. A word that
+    only the value of an option or an assignment spells is no name."""
     for call in command_calls(command) or []:
         program, args = call[0], call[1:]
         if program in DECLARES:
@@ -501,6 +522,8 @@ def spelled_setter(command: str) -> str | None:
                     names.append(word)
         elif program == "printf" and "-v" in args[:-1]:
             names = [args[args.index("-v") + 1]]
+        elif program == "eval":
+            names = args        # the text it runs may set any name
         else:
             continue
         if any(UNKNOWN.search(name) for name in names):
@@ -5195,6 +5218,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             lost, in_found = standing.close()
             moved = moved_outside.pop() if moved_outside else moved
     shell_text, takes_text_in = shell_text_for_names(command)
+    for target in reference_targets(command):
+        new.add_reference(target)
     if spelling := spelled_setter(command):
         new.add_outside(f"`{spelling}` sets a name only known as it runs")
     new.check_code(_without_comments(command), _without_comments(shell_text),
