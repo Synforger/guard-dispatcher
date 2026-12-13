@@ -540,3 +540,67 @@ all_denied() {
                "cd ${S} && git rev-parse --show-toplevel > ${COMPANY_REPO}/f" \
                "cd ${S} && python3 gen.py > ${COMPANY_REPO}/o.txt"
 }
+
+# a variable the line sets to a path outside the area (a scratch folder), then writes through: the name that
+# follows it is not known (`${TICKET}`, `${file}`), yet it lies under that folder, not in the folder the line stands in
+@test "area-guard: a name made under a literal folder the line sets lies in that folder, whatever the rest of it says" {
+    area_words
+    mkdir -p "${H}/scratch"
+    local command
+    for command in "L=${H}/scratch/\${TICKET}.log; echo handlename > \"\$L\"" \
+                   "D=${H}/scratch/x; mkdir -p \"\$D\"; for file in a b; do echo handlename > \"\$D/\${file}\"; done" \
+                   "D=${H}/scratch; f=\"\$D/\${n}.yml\"; echo handlename > \"\$f\"" \
+                   "D=~/scratch; echo handlename > \"\$D/\${n}\""; do
+        bash_in "${COMPANY_REPO}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a value with no literal head, or one whose head lies in the area, is still read where the line stands" {
+    area_words
+    local command
+    for command in "D=${COMPANY_REPO}/out; echo handlename > \"\$D/\${n}\"" \
+                   "L=${COMPANY_REPO}/out/\${TICKET}.log; echo handlename > \"\$L\"" \
+                   "D=out/\${n}; echo handlename > \"\$D\"" \
+                   "D=\$(pwd)/x; echo handlename > \"\$D\"" \
+                   "D=\${X}/x; echo handlename > \"\$D\""; do
+        bash_in "${COMPANY_REPO}" "${command}"
+        denied || { echo "passed: ${command}"; return 1; }
+    done
+}
+
+# the folder a value spells before its unread part may hold a boundary below it (the home holds the areas, the platform's
+# root holds the agents' folders): a name made there may be in it, so the line is read where it stands, as written
+@test "area-guard: a name made under a folder that holds an area, a guarded place or the agents' folder below it is read where the line stands" {
+    area_words
+    mkdir -p "${H}/platform/agents/one"
+    local command
+    for command in "D=~/\${X}; echo handlename > \"\$D/f\"" \
+                   "D=${H}/\${X}/f; echo handlename > \"\$D\"" \
+                   "D=${H}/org/clients/\${n}; echo handlename > \"\$D\"" \
+                   "D=${H}/org/\${n}; echo handlename > \"\$D\""; do
+        bash_in "${COMPANY_REPO}" "${command}"
+        denied || { echo "passed: ${command}"; return 1; }
+    done
+    export AGENT_PLATFORM_ROOT="${H}/platform"
+    bash_in "${COMPANY_REPO}" "D=${H}/platform/\${X}/f; echo handlename > \"\$D\""
+    denied
+}
+
+# the folder a value spells may be left again: by a `..` after the part not read, or by a link directly in it
+@test "area-guard: a name made under a folder from which a .. after the unread part, or a link in the folder, leads into an area is read where the line stands" {
+    area_words
+    mkdir -p "${H}/scratch"
+    ln -s "${COMPANY_REPO}" "${H}/scratch/link"
+    local command
+    for command in "D=${H}/scratch/\${X}/../../org; echo handlename > \"\$D/f\"" \
+                   "D=${H}/scratch/\${X}; echo handlename > \"\$D/f\"" \
+                   "D=${H}/scratch/\${X}; cd \"\$D\" && echo handlename > f" \
+                   "D=${H}/scratch/link/\${X}; echo handlename > \"\$D\""; do
+        bash_in "${COMPANY_REPO}" "${command}"
+        denied || { echo "passed: ${command}"; return 1; }
+    done
+    rm "${H}/scratch/link"
+    bash_in "${COMPANY_REPO}" "D=${H}/scratch/\${X}; echo handlename > \"\$D/f\""
+    passed
+}
