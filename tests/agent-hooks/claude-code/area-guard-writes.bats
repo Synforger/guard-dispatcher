@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# agent-hooks/claude-code/area-guard: what a command or a script writes.
-# The fixtures are in _internal/area-guard.bash, shared with area-guard.bats, area-guard-switch-off.bats.
+# agent-hooks/claude-code/area-guard: what a shell command writes.
+# The fixtures are in _internal/area-guard.bash, shared with area-guard.bats, area-guard-handoff.bats, area-guard-switch-off.bats.
 
 load ../../_internal/helpers
 load _internal/area-guard
@@ -343,494 +343,6 @@ load _internal/area-guard
     denied
 }
 
-# --- a script asks before it writes where its arguments say ----------------------
-
-# may_write <session> <path>... — ask the guard as a script would, from HOME.
-may_write() { run bash -c 'cd "$1" && shift && python3 "$@"' _ "${H}" "${HOOK}" may-write "$@"; }
-
-@test "area-guard may-write: a session with no marks may write anywhere" {
-    may_write s1 "${COMPANY_REPO}/notes.md" "${CASE_REPO}/a.md" "${PERSONAL}/a.md"
-    [ "${status}" -eq 0 ] && [ -z "${output}" ]
-}
-
-@test "area-guard may-write: the answer is the one an Edit of the path gets" {
-    read_case
-    local target
-    for target in "${CASE_REPO}/a.md" "${NOTES}/journal/a.md" "${H}/scratch/a.md"; do
-        may_write s1 "${target}"
-        [ "${status}" -eq 0 ] && [ -z "${output}" ] || { echo "refused: ${target}"; return 1; }
-        write_to "${target}"; passed
-    done
-    for target in "${COMPANY_REPO}/journal/a.md" "${PERSONAL}/a.md"; do
-        may_write s1 "${target}"
-        [ "${status}" -eq 1 ] || { echo "allowed: ${target}"; return 1; }
-        [[ "${output}" == *"has read inside client"*"cannot write ${target}"* ]]
-        write_to "${target}"; denied
-    done
-}
-
-@test "area-guard may-write: one refused path refuses the call and names only that path" {
-    read_case
-    may_write s1 "${CASE_REPO}/a.md" "${COMPANY_REPO}/a.md"
-    [ "${status}" -eq 1 ]
-    [ "$(printf '%s\n' "${output}" | wc -l | tr -d ' ')" = "1" ]
-    [[ "${output}" == *"cannot write ${COMPANY_REPO}/a.md"* ]]
-}
-
-@test "area-guard may-write: a relative path resolves where the script runs, not where the session stands" {
-    read_case
-    run bash -c 'cd "$1" && python3 "$2" may-write s1 journal/a.md' _ "${COMPANY_REPO}" "${HOOK}"
-    [ "${status}" -eq 1 ]
-    [[ "${output}" == *"cannot write ${COMPANY_REPO}/journal/a.md"* ]]
-    run bash -c 'cd "$1" && python3 "$2" may-write s1 journal/a.md' _ "${CASE_REPO}" "${HOOK}"
-    [ "${status}" -eq 0 ]
-}
-
-@test "area-guard may-write: it only answers (no mark is added, another session is not judged by these marks)" {
-    read_case
-    local before; before="$(cat "${AREA_GUARD_STATE}/s1.json")"
-    may_write s1 "${COMPANY_REPO}/a.md"; [ "${status}" -eq 1 ]
-    may_write s2 "${COMPANY_REPO}/a.md"; [ "${status}" -eq 0 ]
-    may_write s2 "${CASE}/received/memo.md"; [ "${status}" -eq 0 ]
-    [ "$(cat "${AREA_GUARD_STATE}/s1.json")" = "${before}" ]
-    [ ! -e "${AREA_GUARD_STATE}/s2.json" ]
-}
-
-@test "area-guard may-write: with the operator's switch off, or with no areas, every path may be written" {
-    read_case
-    touch "${GUARD_CONFIG_DIR}/agent-off"
-    may_write s1 "${COMPANY_REPO}/a.md"; [ "${status}" -eq 0 ]
-    rm "${GUARD_CONFIG_DIR}/agent-off"
-    may_write s1 "${COMPANY_REPO}/a.md"; [ "${status}" -eq 1 ]
-    rm "${GUARD_CONFIG_DIR}/areas.txt"
-    may_write s1 "${COMPANY_REPO}/a.md"; [ "${status}" -eq 0 ]
-}
-
-@test "area-guard may-write: a call that names no session or no path is a usage error, not a yes" {
-    local args
-    for args in "may-write" "may-write s1" "can-write s1 ${COMPANY_REPO}/a.md"; do
-        run python3 "${HOOK}" ${args}
-        [ "${status}" -eq 2 ] || { echo "status ${status}: ${args}"; return 1; }
-        [[ "${output}" == *"usage:"* ]]
-    done
-    run python3 "${HOOK}" may-write "" "${COMPANY_REPO}/a.md"
-    [ "${status}" -eq 2 ]
-}
-
-# --- a handoff folder: the notes a marked session leaves for the next one -----------------------
-
-BETA_TEXT="the beta fixture lists eleven sensors along the north wall"
-
-# handoff_setup — a sibling client (beta) with a document of its own, a team folder inside the acme
-# client that is a git repository with a journal, and handoff.txt naming that journal through $TEAM.
-# The session then reads both clients: it may write nowhere inside either.
-handoff_setup() {
-    TEAM_REPO="${CASE}/team"
-    JOURNAL="${TEAM_REPO}/journal"
-    mkdir -p "${H}/org/clients/beta" "${JOURNAL}"
-    printf '%s\n' "${BETA_TEXT}" > "${H}/org/clients/beta/plan.md"
-    printf 'beta ~/org/clients/beta\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
-    git init -q "${TEAM_REPO}"
-    printf 'rules\n' > "${TEAM_REPO}/rules.md"
-    git -C "${TEAM_REPO}" add rules.md
-    git -C "${TEAM_REPO}" -c user.name=t -c user.email=t@example.invalid commit -qm init
-    printf '%s\n' '~/org/clients/$TEAM/team/journal' > "${GUARD_CONFIG_DIR}/handoff.txt"
-    export TEAM=acme GUARD_CORPUS_MAX_AGE=0
-    read_case
-    agent Read file_path "${H}/org/clients/beta/plan.md"
-    passed
-}
-
-# write_text <path> <text> — a Write call with its content.
-write_text() {
-    local event
-    event="$(jq -n --arg p "$1" --arg c "$2" --arg cwd "${H}" \
-        '{session_id: "s1", tool_name: "Write", tool_input: {file_path: $p, content: $c}, cwd: $cwd,
-          hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
-}
-
-@test "area-guard handoff: a session marked by two clients writes its own words into its handoff folder" {
-    handoff_setup
-    write_to "${TEAM_REPO}/rules.md"; denied
-    write_text "${JOURNAL}/2026-10-19/session-01.md" "I read the sibling client's notes by mistake; the next session redoes the fix."
-    passed
-}
-
-@test "area-guard handoff: a copy of another client's document is refused there, and an Edit is judged the same" {
-    handoff_setup
-    write_text "${JOURNAL}/s.md" "notes: ${BETA_TEXT}"
-    denied
-    [[ "${output}" == *"handoff folder"* ]]
-    local event
-    event="$(jq -n --arg p "${JOURNAL}/s.md" --arg n "notes: ${BETA_TEXT}" --arg cwd "${H}" \
-        '{session_id: "s1", tool_name: "Edit", tool_input: {file_path: $p, old_string: "a", new_string: $n},
-          cwd: $cwd, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
-    denied
-}
-
-@test "area-guard handoff: a copy is still refused when two areas each hold a root of the other" {
-    handoff_setup
-    # a folder of the company's inside the client: neither area is around the other now
-    printf 'company ~/org/clients/acme/from-tabs\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
-    write_text "${JOURNAL}/s.md" "notes: ${BETA_TEXT}"
-    denied
-    write_text "${JOURNAL}/s.md" "my own words"; passed
-}
-
-@test "area-guard handoff: the rest of the repository, a session without the variable, and .. stay refused" {
-    handoff_setup
-    write_text "${TEAM_REPO}/rules.md" "my own words"; denied
-    write_text "${TEAM_REPO}/plans/next.md" "my own words"; denied
-    [[ "${output}" != *"handoff.txt names"* ]]
-    unset TEAM
-    write_text "${JOURNAL}/s.md" "my own words"; denied
-    # the refusal names the variable the session lacks, so a renamed one does not go unseen
-    [[ "${output}" == *'handoff.txt names $TEAM, which this session does not have'* ]]
-    export TEAM=../clients/acme
-    write_text "${JOURNAL}/s.md" "my own words"; denied
-}
-
-@test "area-guard handoff: a commit passes when every change lies in the handoff folder and passes the scan" {
-    handoff_setup
-    mkdir -p "${JOURNAL}/2026-10-19"
-    printf 'my own words about the session\n' > "${JOURNAL}/2026-10-19/session-01.md"
-    bash_in "${TEAM_REPO}" "git add -A && git commit -m journal"; passed
-    printf 'more rules\n' >> "${TEAM_REPO}/rules.md"
-    bash_in "${TEAM_REPO}" "git add -A && git commit -m journal"
-    denied
-    [[ "${output}" == *"passes only as a handoff"* ]]
-    git -C "${TEAM_REPO}" checkout -q rules.md
-    printf 'notes: %s\n' "${BETA_TEXT}" > "${JOURNAL}/2026-10-19/session-02.md"
-    bash_in "${TEAM_REPO}" "git add -A && git commit -m journal"; denied
-}
-
-@test "area-guard handoff: only what the commit takes is read, not what it leaves in the working tree" {
-    handoff_setup
-    mkdir -p "${JOURNAL}/d" "${TEAM_REPO}/_scratch"
-    printf 'my own words\n' > "${JOURNAL}/d/s.md"
-    printf 'more rules\n' >> "${TEAM_REPO}/rules.md"
-    printf 'log\n' > "${TEAM_REPO}/_scratch/x.log"
-    bash_in "${TEAM_REPO}" "git add journal/d && git commit -m journal"; passed
-    git -C "${TEAM_REPO}" add journal/d
-    bash_in "${TEAM_REPO}" "git commit -m journal"; passed
-    bash_in "${TEAM_REPO}" "git commit -m journal -- journal/d"; passed
-    # what the commit takes outside the folder: -a, an add of everything or of a path outside, a path named
-    for command in "git commit -a -m journal" "git add -A && git commit -m journal" \
-                   "git add _scratch && git commit -m journal" "git commit -m journal -- rules.md"; do
-        bash_in "${TEAM_REPO}" "${command}"
-        denied || { echo "not refused: ${command}"; return 1; }
-    done
-    # a command that does not say what it takes counts every change, as does anything staged outside
-    bash_in "${TEAM_REPO}" "cd . && git add journal/d && git commit -m journal"; denied
-    git -C "${TEAM_REPO}" add rules.md
-    bash_in "${TEAM_REPO}" "git commit -m journal"; denied
-}
-
-@test "area-guard handoff: may-write counts the handoff folder as writable and says its text is scanned" {
-    handoff_setup
-    may_write s1 "${JOURNAL}/a.md"
-    [ "${status}" -eq 0 ]
-    [[ "${output}" == *"is in a handoff folder"* ]]
-    may_write s1 "${TEAM_REPO}/rules.md"; [ "${status}" -eq 1 ]
-}
-
-# --- what is written into an area is held to that area's word list ------------------------------
-# An area that keeps a word list of its own beside the operator's (`company.txt`) holds what an
-# agent writes into its folders to it, as a send to that area is: by an Edit or a Write, and by a
-# command that writes there (a redirection, sed -i, a program's code).
-
-area_words() {
-    mkdir -p "${H}/.config/anon-words"
-    printf 'handlename\n' > "${H}/.config/anon-words/master.txt"
-    printf 'handlename\n' > "${H}/.config/anon-words/company.txt"
-    export ANON_TRUTH_PATH="${H}/.config/anon-words/master.txt"
-}
-
-@test "area-guard: a word of an area's own list is not written into its folders, however it is written" {
-    area_words
-    call Write "$(jq -n --arg f "${COMPANY_REPO}/m.toml" '{file_path: $f, content: "source = \"HandleName research\"\n"}')"
-    denied
-    [[ "${output}" == *"company.txt"* && "${output}" == *"HandleName"* ]]
-    call Edit "$(jq -n --arg f "${CASE}/received/memo.md" '{file_path: $f, old_string: "client", new_string: "handlename client"}')"
-    denied
-    local command
-    for command in "printf 'by handlename\n' > ${COMPANY_REPO}/m.toml" \
-                   "sed -i '' 's/internal/handlename/' ${COMPANY_REPO}/notes.md" \
-                   $'python3 - <<\'PY\'\nopen("'"${COMPANY_REPO}"$'/m.toml", "w").write("handlename")\nPY'; do
-        bash_in "${H}" "${command}"
-        denied || { echo "not refused: ${command}"; return 1; }
-    done
-}
-
-@test "area-guard: what holds no listed word, what goes elsewhere, and an area with no list of its own are written" {
-    area_words
-    call Write "$(jq -n --arg f "${COMPANY_REPO}/m.toml" '{file_path: $f, content: "source = \"research\"\n"}')"
-    passed
-    call Write "$(jq -n --arg f "${PERSONAL}/a.md" '{file_path: $f, content: "handlename\n"}')"
-    passed
-    bash_in "${H}" "grep -c handlename ${COMPANY_REPO}/notes.md"
-    [ "${status}" -eq 0 ] && [[ "${output}" != *'"deny"'* ]]
-    rm "${H}/.config/anon-words/company.txt"
-    call Write "$(jq -n --arg f "${COMPANY_REPO}/m.toml" '{file_path: $f, content: "handlename\n"}')"
-    passed
-}
-
-@test "area-guard: a folder the line goes to is put where it writes, as pwd writes it" {
-    area_words
-    mkdir -p "${H}/tmp/agents-handlename"
-    local command
-    for command in "cd ${H}/tmp/agents-handlename && pwd > ${COMPANY_REPO}/where.txt" \
-                   "cd ${H}/tmp/agents-handlename && env > ${COMPANY_REPO}/where.txt"; do
-        bash_in "${H}" "${command}"
-        denied || { echo "not refused: ${command}"; return 1; }
-    done
-    bash_in "${H}" "cd ${H}/tmp && pwd > ${COMPANY_REPO}/where.txt"
-    passed
-}
-
-@test "area-guard: the commands after the last write into the area, a copy's folders and the files a program writes the content of are not read for its words" {
-    area_words
-    mkdir -p "${H}/tmp/agents-handlename"
-    printf 'clean\n' > "${H}/tmp/agents-handlename/x.md"
-    local command
-    for command in "cd ${COMPANY_REPO} && sed -n 1,10p ${H}/tmp/agents-handlename/x.md > memo.md" \
-                   "cat ${H}/tmp/agents-handlename/x.md | sed s/a/b/ > ${COMPANY_REPO}/m.toml" \
-                   "head -n 3 ${H}/tmp/agents-handlename/x.md > ${COMPANY_REPO}/m.toml" \
-                   "sed -i '' 's/internal/inside/' ${COMPANY_REPO}/notes.md && handlename-build --out ${H}/tmp/agents-handlename/y.pptx" \
-                   "printf 'clean\n' > ${COMPANY_REPO}/m.toml; echo handlename" \
-                   "cp ${H}/tmp/agents-handlename/y.toml ${COMPANY_REPO}/m.toml" \
-                   $'python3 - <<\'PY\'\nopen("'"${COMPANY_REPO}"$'/m.toml", "w").write("clean")\nPY\nhandlename-build'; do
-        bash_in "${H}" "${command}"
-        [ "${status}" -eq 0 ] && [[ "${output}" != *"word list"* && "${output}" != *"readers must not"* ]] \
-            || { echo "held: ${command} -> ${output}"; return 1; }
-    done
-}
-
-@test "area-guard: a word the writing command itself puts into the area is refused, a path-like one too" {
-    area_words
-    mkdir -p "${H}/tmp/agents-handlename"
-    printf 'clean\n' > "${H}/tmp/agents-handlename/x.md"
-    printf 'clean\n' > "${H}/tmp/agents-handlename/y.md"
-    local command
-    for command in "head -n 3 ${H}/tmp/agents-handlename/x.md ${H}/tmp/agents-handlename/y.md > ${COMPANY_REPO}/f" \
-                   "tail -v ${H}/tmp/agents-handlename/x.md > ${COMPANY_REPO}/f" \
-                   "wc -l ${H}/tmp/agents-handlename/x.md > ${COMPANY_REPO}/f" \
-                   "handlename-build --out ${H}/tmp/y.pptx && sed -i '' 's/internal/handlename/' ${COMPANY_REPO}/notes.md" \
-                   "cd ${COMPANY_REPO} && printf 'handlename\n' > m.toml" \
-                   $'echo ok; python3 - <<\'PY\'\nopen("'"${COMPANY_REPO}"$'/m.toml", "w").write("handlename")\nPY' \
-                   "echo /handlename > ${COMPANY_REPO}/f" \
-                   "echo ~/handlename > ${COMPANY_REPO}/f" \
-                   "printf '%s' ./handlename > ${COMPANY_REPO}/f" \
-                   "echo --x=/handlename/y > ${COMPANY_REPO}/f"; do
-        bash_in "${H}" "${command}"
-        denied || { echo "not refused: ${command}"; return 1; }
-    done
-}
-
-@test "area-guard: the file a program reads is read for the area's words where its name can reach the area" {
-    area_words
-    mkdir -p "${H}/tmp/agents-handlename"
-    printf 'clean\n' > "${H}/tmp/agents-handlename/x.md"
-    local command
-    for command in "cat ${H}/tmp/agents-handlename/x.md > ${COMPANY_REPO}/f 2>&1" \
-                   "cat ${H}/tmp/agents-handlename/x.md 2> ${COMPANY_REPO}/err" \
-                   "sed -n F ${H}/tmp/agents-handlename/x.md > ${COMPANY_REPO}/f"; do
-        bash_in "${H}" "${command}"
-        denied || { echo "not refused: ${command}"; return 1; }
-    done
-}
-
-@test "area-guard: a word that reaches the area through an earlier command of the line is refused" {
-    area_words
-    local command
-    for command in "X=handlename; echo \$X > ${COMPANY_REPO}/f" \
-                   "export X=handlename && echo \"\$X\" >> ${COMPANY_REPO}/f" \
-                   "printf handlename | tee ${COMPANY_REPO}/f" \
-                   "echo handlename | cat > ${COMPANY_REPO}/f" \
-                   "echo handlename > ${H}/tmp/t; mv ${H}/tmp/t ${COMPANY_REPO}/f" \
-                   "echo handlename > ${H}/tmp/t && cp ${H}/tmp/t ${COMPANY_REPO}/" \
-                   $'cat > '"${H}"$'/tmp/t <<EOF\nhandlename\nEOF\nmv '"${H}/tmp/t ${COMPANY_REPO}"$'/f' \
-                   "cp ${H}/tmp/handlename.txt ${COMPANY_REPO}/"; do
-        bash_in "${H}" "${command}"
-        denied || { echo "not refused: ${command}"; return 1; }
-    done
-}
-
-@test "area-guard: a word fed to a loop that writes into the area, or written after a command that acts later, is refused" {
-    area_words
-    local command
-    for command in "while read l; do echo \"\$l\" >> ${COMPANY_REPO}/f; done <<< handlename" \
-                   $'while read l; do echo "$l" >> '"${COMPANY_REPO}"$'/f; done <<EOF\nhandlename\nEOF' \
-                   "tail -f ${H}/tmp/t >> ${COMPANY_REPO}/f & echo handlename >> ${H}/tmp/t" \
-                   "( cat ${H}/tmp/t > ${COMPANY_REPO}/f ) & echo handlename > ${H}/tmp/t" \
-                   "(cat ${H}/tmp/t > ${COMPANY_REPO}/f)& echo handlename > ${H}/tmp/t" \
-                   "exec 3>> ${COMPANY_REPO}/f; echo handlename >&3" \
-                   "f() { cp ${H}/tmp/t ${COMPANY_REPO}/f; }; echo handlename > ${H}/tmp/t; f" \
-                   "trap 'cp ${H}/tmp/t ${COMPANY_REPO}/f' EXIT; echo handlename > ${H}/tmp/t"; do
-        bash_in "${H}" "${command}"
-        denied || { echo "not refused: ${command}"; return 1; }
-    done
-}
-
-@test "area-guard: a word written after code the line hands on starts something that acts later is refused" {
-    area_words
-    mkdir -p "${H}/tmp"
-    printf 'tail -f %s/tmp/t >> %s/f &\n' "${H}" "${COMPANY_REPO}" > "${H}/tmp/bg.sh"
-    local command
-    for command in "bash -c 'tail -f ${H}/tmp/t >> ${COMPANY_REPO}/f &'; echo handlename > ${H}/tmp/t" \
-                   "eval 'tail -f ${H}/tmp/t >> ${COMPANY_REPO}/f &'; echo handlename > ${H}/tmp/t" \
-                   "eval 'exec 3>> ${COMPANY_REPO}/f'; echo handlename >&3" \
-                   "bash ${H}/tmp/bg.sh; echo handlename > ${H}/tmp/t" \
-                   $'bash <<\'SH\'\ntail -f '"${H}/tmp/t >> ${COMPANY_REPO}"$'/f &\nSH\necho handlename > '"${H}"'/tmp/t' \
-                   "python3 -c \"import subprocess; subprocess.Popen(['cp', '${H}/tmp/t', '${COMPANY_REPO}/f'])\"; echo handlename > ${H}/tmp/t"; do
-        bash_in "${H}" "${command}"
-        denied || { echo "not refused: ${command}"; return 1; }
-    done
-}
-
-@test "area-guard: a session that read inside an area runs Python that only looks a tool up outside, not one that writes there" {
-    read_case
-    mkdir -p "${PERSONAL}/bin"
-    printf '%s\n' 'import subprocess' \
-        "print(subprocess.run(['${PERSONAL}/bin/brew', '--prefix', 'llvm'], capture_output=True, text=True).stdout)" \
-        > "${H}/look.py"
-    printf '%s\n' 'import os, subprocess' \
-        "env = dict(os.environ, PATH='${PERSONAL}/bin:' + os.environ['PATH'])" \
-        "print(subprocess.run(['clang-format', '--version'], env=env, capture_output=True, text=True).returncode)" \
-        > "${H}/path.py"
-    local script
-    for script in look path; do
-        bash_in "${H}" "python3 ${H}/${script}.py"
-        passed || { echo "held: ${script}: ${output}"; return 1; }
-    done
-    printf '%s\n' 'import subprocess' "subprocess.run(['touch', '${PERSONAL}/x'])" > "${H}/w1.py"
-    printf '%s\n' 'import subprocess' "subprocess.run(['touch', 'x'], cwd='${PERSONAL}')" > "${H}/w2.py"
-    printf '%s\n' 'import os' "os.system('touch ${PERSONAL}/x')" > "${H}/w3.py"
-    for script in w1 w2 w3; do
-        bash_in "${H}" "python3 ${H}/${script}.py"
-        denied || { echo "not refused: ${script}"; return 1; }
-    done
-}
-
-@test "area-guard: a session that read inside an area runs no script that writes outside it where its arguments say" {
-    read_case
-    printf '%s\n' 'import subprocess, sys' "subprocess.run(['touch', sys.argv[1]])" > "${H}/touch.py"
-    printf '%s\n' 'import sys' "open(sys.argv[1], 'w').write('x')" > "${H}/open.py"
-    printf '%s\n' '#!/bin/sh' 'touch "$1"' > "${H}/touch.sh"
-    local c
-    for c in "python3 ${H}/touch.py ${PERSONAL}/x" "python3 ${H}/open.py ${PERSONAL}/x" "sh ${H}/touch.sh ${PERSONAL}/x"; do
-        bash_in "${H}" "${c}"
-        denied || { echo "not refused: ${c}"; return 1; }
-    done
-    for c in "python3 ${H}/touch.py ${CASE}/received/x" "sh ${H}/touch.sh ${CASE}/received/x" "python3 ${H}/touch.py ${H}/scratch.txt"; do
-        bash_in "${H}" "${c}"
-        passed || { echo "refused: ${c}: ${output}"; return 1; }
-    done
-}
-
-@test "area-guard: an agent's own folder inside an area holds its own names" {
-    area_words
-    export AGENT_PLATFORM_ROOT="${H}/platform"
-    mkdir -p "${H}/platform/agents/me/co"
-    printf 'company ~/platform/agents/me/co\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
-    call Write "$(jq -n --arg f "${H}/platform/agents/me/co/journal.md" '{file_path: $f, content: "handlename wrote this\n"}')"
-    passed
-    call Write "$(jq -n --arg f "${COMPANY_REPO}/m.toml" '{file_path: $f, content: "handlename\n"}')"
-    denied
-}
-
-# A call of the hook costs about 0.6 s at load 22 and 1.0 s at load 26 (8 cores) here, because the hook reads each
-# script the command runs as code. The test limit is 17 s, so one test makes at most 5 calls (5 x 1.0 s = 5 s,
-# a factor of 3 under the limit); the six tests below were one test of 25 calls, 14.2 s at load 22, which ran
-# past the limit when the machine was busier.
-
-# The scripts a command runs from the scratch folder of an agent, and the folder where its tab's scratchpad is.
-# Sets S (the scratch folder) and SCRATCHPAD for the six tests below.
-agent_folder_fixture() {
-    area_words
-    export AGENT_PLATFORM_ROOT="${H}/platform"
-    S="${H}/platform/agents/handlename/_scratch"
-    mkdir -p "${S}"
-    printf "print('ok')\n" > "${S}/gen.py"
-    printf 'echo ok\n' > "${S}/run.sh"
-    printf '#!/bin/sh\necho ok\n' > "${S}/tool.sh"
-    chmod +x "${S}/tool.sh"
-    printf 'plain\n' > "${S}/a.txt"
-    printf 'import os\nprint(os.getcwd())\n' > "${S}/where.py"
-    SCRATCHPAD="/tmp/claude-$(id -u)/$(printf '%s' "${H}/platform/agents/handlename" | sed 's/[^A-Za-z0-9]/-/g')-projects-x/s1/scratchpad"
-}
-
-# every call of the list passes with no word said (passed) or is refused (denied)
-all_pass() {
-    local c
-    for c in "$@"; do
-        bash_in "${H}" "${c}"
-        passed || { echo "refused: ${c}: ${output}"; return 1; }
-    done
-}
-
-all_denied() {
-    local c
-    for c in "$@"; do
-        bash_in "${H}" "${c}"
-        denied || { echo "not refused: ${c}"; return 1; }
-    done
-}
-
-@test "area-guard: a script an agent's folder holds, run by a command, does not write the agent's name" {
-    agent_folder_fixture
-    all_pass "python3 ${S}/gen.py > ${COMPANY_REPO}/out.txt" \
-             "python3 ${S}/gen.py ${S}/a.txt > ${COMPANY_REPO}/out.txt" \
-             "cd ${COMPANY_REPO} && bash ${S}/run.sh > out.txt" \
-             "${S}/tool.sh > ${COMPANY_REPO}/o.txt" \
-             "python3 ~/platform/agents/handlename/_scratch/gen.py > ${COMPANY_REPO}/o.txt"
-}
-
-@test "area-guard: a file an agent's folder holds, read or copied by a command, does not write the agent's name" {
-    agent_folder_fixture
-    all_pass "cat ${S}/a.txt > ${COMPANY_REPO}/a.txt" \
-             "cp ${S}/a.txt ${COMPANY_REPO}/a.txt" \
-             "sort < ${S}/a.txt > ${COMPANY_REPO}/o.txt" \
-             "sort < ${SCRATCHPAD}/a.txt > ${COMPANY_REPO}/o.txt"
-}
-
-# the folder's name where the command may write it: printed, beside a path read, or in a heredoc
-@test "area-guard: the name of an agent's folder that a command prints is refused" {
-    agent_folder_fixture
-    all_denied "echo ${S}/a.txt > ${COMPANY_REPO}/o.txt" \
-               "python3 ${S}/gen.py > ${COMPANY_REPO}/o.txt; echo ${S} >> ${COMPANY_REPO}/o.txt" \
-               "wc -l ${S}/a.txt > ${COMPANY_REPO}/o.txt" \
-               "grep -H plain ${S}/a.txt > ${COMPANY_REPO}/o.txt" \
-               $'cat > '"${COMPANY_REPO}"$'/o.txt <<\'EOF\'\n'"${S}"$'/a.txt\nEOF'
-}
-
-# the folder's name as a word, or copied as the folder itself
-@test "area-guard: the name of an agent's folder that a command writes as a word or copies is refused" {
-    agent_folder_fixture
-    all_denied "python3 ${S}/gen.py handlename > ${COMPANY_REPO}/o.txt" \
-               "printf handlename > ${COMPANY_REPO}/o.txt" \
-               "cp -r ${H}/platform/agents/handlename ${COMPANY_REPO}/" \
-               "cp -r ${H}/platform/agents/handlename/ ${COMPANY_REPO}/x"
-}
-
-# the folder a command stands in (it can print where it stands)
-@test "area-guard: the name of an agent's folder that a command prints from the folder it stands in is refused" {
-    agent_folder_fixture
-    all_denied "cd ${H}/platform/agents/handlename && pwd > ${COMPANY_REPO}/f" \
-               "cd ${S} && echo \$PWD > ${COMPANY_REPO}/f" \
-               "cd ${S} && env > ${COMPANY_REPO}/f" \
-               "cd ${S} && ls ../../.. > ${COMPANY_REPO}/f"
-}
-
-@test "area-guard: the name of an agent's folder that a script run from the folder it stands in prints is refused" {
-    agent_folder_fixture
-    all_denied "cd ${S} && python3 where.py > ${COMPANY_REPO}/f" \
-               "cd ${S} && git rev-parse --show-toplevel > ${COMPANY_REPO}/f" \
-               "cd ${S} && python3 gen.py > ${COMPANY_REPO}/o.txt"
-}
-
 # --- a line shlex cannot split ----------------------------------------------
 # `$'don\'t'` is one word to the shell and an unclosed quote to shlex: what stands after it is
 # read all the same.
@@ -953,4 +465,94 @@ marks_code() {
         bash_in "${H}" "python3 -c '$(cat "${H}/s.py")'"
         { denied && [[ "${output}" == *"entry guard's marks"* ]]; } || { echo "passed: ${line}: ${output}"; return 1; }
     done
+}
+
+# --- what a listing or a walk reads -----------------------------------------
+
+# A listing of every name tells what an area holds: walked without picking by a name, a folder around an
+# area reads inside it.
+@test "area-guard: a walk that writes out every name below a folder around areas reads inside them" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    local c wrong=0
+    # The home holds the company's folder: none of these names the area itself. Run from a folder
+    # without areas, so only what a command is given can hold one.
+    for c in "find ${H}" "find ${H} -type f" "find -L ${H} -mtime -1" "ls -R ${H}" "ls -laR ${H}" "tree ${H}" \
+             "du -a ${H}" "du -h ${H}" "rg --files ${H}" "rsync --list-only ${H}/" "diff -r ${H} ${PERSONAL}" \
+             "tar -cf /tmp/listed.tar ${H}" "zip -r /tmp/listed.zip ${H}" "cd ${H} && ls -R" \
+             "find ${H} -name '*'" "find ${H} -name '*.*'" "find ${H} -name '[a-z]*'" \
+             "find ${H} -name notes.md -o -type f" "find ${H} -not -name notes.md" "find ${H} ! -path '*/repos/*'" \
+             "find ${H} -path '*/org/*'" "find ${H} -regex '.*/.*'" "find ${H} -name '*' -print" \
+             "find ${H} \\( -name notes.md -o -type d \\)" "find ${H} -path ${H}/repos -prune -o -print" \
+             "find ${H} -depth -name org -prune -o -print" "find ${H} -name org -name other -prune -o -print" \
+             "ls -R ${H} | xargs cat"; do
+        bash_in "${PERSONAL}" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+@test "area-guard: a search by a name, one level, totals alone or a pruned walk reads nothing of an area" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    local c wrong=0
+    for c in "ls ${H}" "ls -la ${H}" "find ${H} -maxdepth 1" "du -sh ${H}" "du -d 1 ${H}" "du --max-depth=1 ${H}" \
+             "tree -L 1 ${H}" "find ${PERSONAL} -type f" "ls -R ${PERSONAL}" "tree ${PERSONAL}" "du -a ${PERSONAL}" \
+             "find ${H} -name install_toc.py" "find ${H} -maxdepth 5 -type d -name hooks" "find ${H} -iname '*.md' -type f" \
+             "find ${H} -path '*/hooks/*.sh'" "find ${H} \\( -name a.py -o -name b.py \\) -print" \
+             "find ${H} -name '[Mm]akefile'" "find ${H} '(' -name a.py ')' -print" \
+             "find ${H} -name org -prune -o -print" "find ${H} -path '*/org' -prune -o -print" \
+             "find ${H} -type d \\( -name org -o -name node_modules \\) -prune -o -type f -print" \
+             "find ${H} -name '.*' -prune -o -name notes.md -print" "cp -R ${H}"; do
+        bash_in "${PERSONAL}" "${c}"
+        passed || { echo "refused: ${c}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+@test "area-guard: a folder pruned by the path its start spells is left out of the walk, and only then" {
+    mkdir -p "${H}/data/outer/held"
+    printf 'held ~/data/outer/held\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    bash_in "${PERSONAL}" "find ${H}/data -type f"; denied
+    bash_in "${PERSONAL}" "find ${H}/data -path ${H}/data/outer -prune -o -type f -print"; passed
+    bash_in "${PERSONAL}" "find ${H}/data -type d -path ${H}/data/outer -prune -o -print"; passed
+    # what a find hands on is read under its starts, pruned or not
+    bash_in "${PERSONAL}" "find ${H}/data -path ${H}/data/outer -prune -o -type f -exec cat {} +"; denied
+    # a path written to grep's --exclude-dir, which matches names alone, keeps nothing out
+    bash_in "${PERSONAL}" "grep -r someword ${H}/data --exclude-dir=${H}/data/outer"; denied
+    # a pattern find never matches, as it spells each path from its start, prunes nothing
+    bash_in "${PERSONAL}" "find ${H}/data -path ./outer -prune -o -print"; denied
+    bash_in "${PERSONAL}" "find ${H}/data \\( -name x -o -type f \\) -exec cat {} +"; denied
+}
+
+# What a listing writes out is names: it reads no closed file and no conversation record.
+@test "area-guard: a listing over a closed file or a conversation record reads neither" {
+    local id="0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d"
+    record_of "${id}" client
+    mkdir -p "${H}/vault"
+    printf 'key\n' > "${H}/vault/key"
+    printf '%s\n' "${H}/vault/key" > "${GUARD_CONFIG_DIR}/closed.txt"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    bash_in "${PERSONAL}" "ls -R ${H}/vault"; passed
+    bash_in "${PERSONAL}" "find ${H}/vault -type f"; passed
+    bash_in "${PERSONAL}" "ls -R ${H}/.claude/projects"; passed
+    bash_in "${PERSONAL}" "find ${H}/.claude/projects -type f"; passed
+    # read, they are still refused
+    bash_in "${PERSONAL}" "grep -r someword ${H}/vault"; denied
+    bash_in "${PERSONAL}" "find ${H}/vault -type f -exec cat {} +"; denied
+    bash_in "${PERSONAL}" "grep -r someword ${H}/.claude/projects"; denied
+    # a source rsync is given beside a destination is read, listed or not
+    bash_in "${PERSONAL}" "rsync --list-only ${H}/vault/ /tmp/x"; denied
+}
+
+# What was read before the listings were counted is still read: a walk only adds folders.
+@test "area-guard: a command that lists or walks a folder still reads the folder it stands in as before" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    local c wrong=0
+    # Run from the home, which holds the company: the command is handed a folder without areas.
+    for c in "rg --files ${PERSONAL}" "rsync --list-only ${PERSONAL}/" \
+             "find -L ${PERSONAL} -type f -exec cat {} +" "find ${H} -name org -prune -o -type f -exec cat {} +"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
 }
