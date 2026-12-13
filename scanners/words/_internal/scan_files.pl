@@ -74,23 +74,42 @@ sub matched {
     return substr($folded, $begin, $end - $begin) . "\t" . substr($folded, $from, $SHOWN);
 }
 
-# Where the first hit of $re in a run of a binary is, as (begin, end), or () when there is none:
-# a match of more than $SHORT_WORD characters, or a shorter one with no ASCII letter or digit next
-# to it. Every way $re can match is tried, so a short word that stands apart is found even where a
-# longer reading of the pattern at the same place is not; the search stops at the first such hit, so
-# a long run of printable bytes is not walked to its end once one is found.
-my ($try_begin, @first_hit);
+# What counts in a run of a binary, as a regex that takes the text of the hit at the position pos()
+# is at (see first_hit): a reading of $re longer than $SHORT_WORD characters, or one with no ASCII
+# letter or digit right before its start and none right after its end. \G is the start, so the
+# lookbehind that holds only for a reading of more than $SHORT_WORD characters is `not within
+# $SHORT_WORD characters of \G`. The word is in %+ as guard_hit. The readings of $re at that one
+# position are tried in the order the pattern gives them, and the first that counts is kept.
+my $LONG = "(?:" . join("", map { "(?<!\\G" . ("(?s:.)" x $_) . ")" } 0 .. $SHORT_WORD) . ")";
+my $COUNTING = qr/\G(?:
+    (?<![A-Za-z0-9])(?<guard_hit>$re)(?:(?![A-Za-z0-9])|$LONG)
+  | (?<guard_hit>$re)$LONG
+)/x;
+
+# Where the first hit of $re in a run of a binary is, as (begin, end), or () when there is none: a
+# match of more than $SHORT_WORD characters, or a shorter one with no ASCII letter or digit next to
+# it. The matches are taken one after another from the left, as the pattern chooses them, by a
+# lookahead at each position, so the search moves one character at a time by itself. Where the
+# reading the pattern chose first does not count, $COUNTING is put on that one position (pos() is
+# the position there), so that a later row's reading of it that counts is still found; no position
+# is looked at twice and no reading of the text as a whole is collected. A row that reads on to the
+# end of the run (`.*`) costs there what it costs at any start of a plain match.
+# pos() is only read and @- is not used: on a string of characters each of them counts from the
+# start of the run, and a run of many short words between letters took a time that grew with the
+# square of its length. The word, the letter after it and the letter before it come back in %+.
+# The wrapper's groups come before the row's, so a row of the list must not refer to a group by
+# its number.
 sub first_hit {
     my ($folded) = @_;
-    @first_hit = ();
-    $folded =~ /(?:(?{ $try_begin = pos() })(?:$re)(?{
-        my $end = pos();
-        @first_hit = ($try_begin, $end) if !@first_hit
-            && ($end - $try_begin > $SHORT_WORD
-                || (($try_begin == 0 || substr($folded, $try_begin - 1, 1) !~ $ALNUM)
-                    && substr($folded, $end, 1) !~ $ALNUM));
-    })(?(?{ !@first_hit })(*FAIL)))/;
-    return @first_hit;
+    while ($folded =~ /(?=(?<guard_hit>$re)(?<guard_after>$ALNUM)?)(?:(?<=(?<guard_before>$ALNUM))|)/g) {
+        my $begin = pos($folded);
+        my $length = length($+{guard_hit});
+        return ($begin, $begin + $length)
+            if $length > $SHORT_WORD || !(defined $+{guard_after} || defined $+{guard_before});
+        next unless $folded =~ /$COUNTING/gc;
+        return ($begin, $begin + length($+{guard_hit}));
+    }
+    return ();
 }
 
 sub scan_lines {
