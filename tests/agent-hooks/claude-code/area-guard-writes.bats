@@ -289,6 +289,26 @@ load _internal/area-guard
     done
 }
 
+@test "area-guard: a path a match statement binds is a place Python code writes, and one it only reads is not" {
+    mkdir -p "${PERSONAL}/notes"
+    printf 'x\n' > "${PERSONAL}/notes/a.md"
+    read_case
+    local c wrong=0
+    local -a writes=(
+        $'python3 - <<\'EOF\'\nmatch "'"${PERSONAL}"$'/notes/a.md":\n    case str() as path:\n        open(path, "w").write("x")\nEOF'
+        $'python3 - <<\'EOF\'\ndef put():\n    path = "/tmp/safe"\n    match "'"${PERSONAL}"$'/notes/a.md":\n        case str() as path:\n            open(path, "w").write("x")\nput()\nEOF'
+        $'python3 - <<\'EOF\'\nmatch ["'"${PERSONAL}"$'/notes/a.md"]:\n    case [*rest]:\n        open(rest[0], "w").write("x")\nEOF'
+        $'python3 - <<\'EOF\'\nmatch {"p": "'"${PERSONAL}"$'/notes/a.md"}:\n    case {**rest}:\n        open(rest["p"], "w").write("x")\nEOF'
+    )
+    for c in "${writes[@]}"; do
+        bash_in "${CASE_REPO}" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    bash_in "${CASE_REPO}" $'python3 - <<\'EOF\'\nmatch "'"${PERSONAL}"$'/notes/a.md":\n    case str() as path:\n        print(open(path).read())\nEOF'
+    passed || { echo "refused: a match that only reads"; wrong=1; }
+    [ "${wrong}" -eq 0 ]
+}
+
 @test "area-guard: a heredoc's body runs where the command it feeds stands" {
     mkdir -p "${H}/scratch"
     read_case
