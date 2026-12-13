@@ -3750,6 +3750,34 @@ def python_runs(command: str, cwd: str, depth: int = 0,
             standing.close()
 
 
+def _as_held(folder: Path, name: str) -> str:
+    """`name` as `folder` holds it: another case or form of the same name on a file system that takes
+    either for the one entry. As written where nothing there goes by it, or `folder` cannot be listed."""
+    try:
+        held = os.listdir(folder)
+        if name not in held:
+            entry = os.lstat(folder / name)
+            return next((each for each in held if os.path.samestat(os.lstat(folder / each), entry)), name)
+    except OSError:
+        pass
+    return name
+
+
+def _keeps_out(folder: Path, root: Path, excluded: list[str]) -> bool:
+    """Whether a walk of `folder` leaves `root` out. An excluded name is held against each name on the
+    way as written for the area and as the disk holds it: find and grep tell names apart by case, so
+    one that only areas.txt spells keeps nothing out."""
+    way = []
+    for part in root.parts[len(folder.parts):]:
+        way.append((part, _as_held(folder, part)))
+        folder /= part
+    # An excluded entry is a folder's name (a glob), or the path of one folder (PRUNED_PATH).
+    return any(holds(Path(pattern[1:]), root) if pattern.startswith(PRUNED_PATH)
+               else any(fnmatch.fnmatchcase(part, pattern) and fnmatch.fnmatchcase(held, pattern)
+                        for part, held in way)
+               for pattern in excluded)
+
+
 def roots_under(folders: list[tuple[Path, list[str]]], areas, *,
                 read: list[tuple[Path, list[str]]] | None = None) -> list[Path]:
     """The roots of the areas that lie inside the folders given, past the folder names each walk
@@ -3765,10 +3793,7 @@ def roots_under(folders: list[tuple[Path, list[str]]], areas, *,
         for name, root in [*areas, *((None, table) for table in tables)]:
             if name in (EXEMPT, NO_AREA) or not holds_below(folder, root):
                 continue
-            between = root.parts[len(folder.parts):]
-            # An excluded entry is a folder's name (a glob), or the path of one folder (PRUNED_PATH).
-            if not any(holds(Path(pattern[1:]), root) if pattern.startswith(PRUNED_PATH)
-                       else any(fnmatch.fnmatchcase(part, pattern) for part in between) for pattern in excluded):
+            if not _keeps_out(folder, root, excluded):
                 found.append(root)
     return found
 

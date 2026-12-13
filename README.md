@@ -985,7 +985,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   folder is the one the command stands in when it reaches it, as for a write
   or a send: `cd`, `pushd` / `popd` move it and a `( … )` subshell gives the
   place back (`cd /b && grep -r x .` walks `/b`). A folder that
-  `grep --exclude-dir` keeps out of the walk is not read.
+  `grep --exclude-dir` keeps out of the walk is not read. That, and a folder
+  `find -name` prunes, counts only where the pattern takes the name as the disk
+  holds it: a case only areas.txt writes keeps nothing out.
   A walk that follows symlinks reads what the links below its folders lead to,
   folders and files, and what the links below those folders lead to (`find -L` / `-follow`, `grep -R` / `-S`,
   `rg -L`, `cp -r` / `-L`, `rsync -L` / `-k`, `tar -h`, `zip -r` without `-y`,

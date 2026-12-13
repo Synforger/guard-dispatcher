@@ -524,6 +524,28 @@ marks_code() {
     bash_in "${PERSONAL}" "find ${H}/data \\( -name x -o -type f \\) -exec cat {} +"; denied
 }
 
+# find and grep tell names apart by case, so an excluded name keeps out only what the disk itself
+# calls so, whatever case areas.txt writes the folder in.
+@test "area-guard: a name only areas.txt spells so keeps nothing out of a walk" {
+    mkdir -p "${H}/data/outer/held"
+    [ -d "${H}/data/Outer" ] || skip "this file system keeps the two spellings apart"
+    printf 'held ~/data/Outer/Held\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    local c wrong=0
+    for c in "find ${H}/data -name Held -prune -o -print" "find ${H}/data -name Outer -prune -o -print" \
+             "find ${H}/data -path '*/Held' -prune -o -print" "grep -r someword ${H}/data --exclude-dir=Held" \
+             "grep -r someword ${H}/data --exclude-dir Outer"; do
+        bash_in "${PERSONAL}" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    # a pattern that takes both spellings keeps the folder out, as it did
+    for c in "find ${H}/data -name '[Hh]eld' -prune -o -print" "grep -r someword ${H}/data --exclude-dir='?uter'"; do
+        bash_in "${PERSONAL}" "${c}"
+        passed || { echo "refused: ${c}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
 # find holds -path against the path it spells, letter for letter: a pattern it never matches, or a
 # prune it never reaches, keeps nothing out of the listing.
 @test "area-guard: a prune find would not make keeps nothing out of a listing" {
