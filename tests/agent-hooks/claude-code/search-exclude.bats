@@ -9,6 +9,7 @@
 # tab by its work folder.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 SCAN="${GUARD_ROOT}/scanners/corpus/corpus-scan.py"
@@ -66,7 +67,6 @@ marks() { jq -r '.areas | join(",")' "${AREA_GUARD_STATE}/${1:-s1}.json" 2>/dev/
 without() { grep -v -F -- "$1" "${LINES_FILE}" > "${LINES_FILE}.new"; mv "${LINES_FILE}.new" "${LINES_FILE}"; }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 rewritten() { [ "${status}" -eq 0 ] && [ "$(jq -r '.hookSpecificOutput | has("updatedInput")' <<< "${output}")" = "true" ]; }
 
 @test "search exclude: a search naming no channel runs with every client's channels left out, and marks the company alone" {

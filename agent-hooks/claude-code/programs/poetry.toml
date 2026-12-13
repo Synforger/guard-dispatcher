@@ -7,4 +7,5 @@ service = true
 [[runs_rest]]
 form = "subcommand"
 subcommands = ["run"]
-runner = true
+options_with_value = ["--directory", "--project", "-C", "-P"]
+chdir_options = ["--directory", "-C"]

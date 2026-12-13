@@ -1,0 +1,6 @@
+# su: runs a shell as another user, and hands it the line of `-c`
+names = ["su"]
+
+[[code]]
+option = ["--command", "-c"]
+anywhere = true                     # the user's name and other options may stand before it or after it

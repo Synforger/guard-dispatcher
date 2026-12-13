@@ -23,6 +23,7 @@
 # repository per kind of place, and the files Claude Code keeps for its running sessions.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 PEERS="${GUARD_ROOT}/agent-hooks/claude-code/peers.py"
@@ -89,7 +90,6 @@ write_as() { call_as "$1" "$2" Write "$(jq -n --arg p "$3" '{file_path: $p, cont
 bash_as() { call_as "$1" "$2" Bash "$(jq -n --arg c "$4" '{command: $c}')" "$3"; }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 
 # places <name> <folder>... — a file listing the places a child may write, as the client hands it over.
 places() {
@@ -372,7 +372,9 @@ to_session() {
     for c in "timeout 5 ${send}" "timeout -k 2 5 ${send}" "gtimeout 5 ${send}" "ionice -c3 ${send}" "ionice -n 4 ${send}" \
              "stdbuf -oL ${send}" "chronic ${send}" "unbuffer ${send}" "doas -u me ${send}" "sudo -u me ${send}" \
              "caffeinate -t 5 ${send}" "nice -n 5 ${send}" "xargs -n 1 ${send}" "builtin ${send}" "env -C ${H} ${send}" \
-             "nohup ${send}" "command ${send}" "time ${send}" "exec ${send}" "FOO=1 timeout 5 ionice ${send}"; do
+             "nohup ${send}" "command ${send}" "time ${send}" "exec ${send}" "FOO=1 timeout 5 ionice ${send}" \
+             "direnv exec ${H} ${send}" "arch -arm64 ${send}" "launchctl asuser 501 ${send}" "sudo -Eu me ${send}" \
+             "uv run ${send}" "npx -y ${send}" "mise exec -- ${send}"; do
         bash_as "${CHILD}" "${ID_CHILD}" "${H}" "${c}"
         denied || { echo "not refused: ${c}"; return 1; }
     done

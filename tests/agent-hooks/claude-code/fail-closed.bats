@@ -7,6 +7,7 @@
 # clone, never this checkout.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 setup() {
     H="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)/home"
@@ -49,7 +50,6 @@ reads_file() { call Read file_path "${REPO}/a.txt"; }
 runs_ls() { call Bash command "ls -la ${REPO} && git -C ${REPO} status"; }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 # refused_for <words> — denied, with these words in the reason.
 refused_for() { denied && [[ "${output}" == *"$1"* ]]; }
 

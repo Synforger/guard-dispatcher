@@ -11,7 +11,7 @@ does not see is a send the guard does not judge, so this reads the line the way 
   quotes too; the word that holds one is only known when the command runs
 - what stands before the program: shell keywords (`do`, `then`, `!`, `{`), assignments (`A=1`) and
   the programs that run the words after them (`sudo`, `env`, `timeout 10`, `nohup`, `xargs`, ...);
-  `eval` and `trap` read their words as a command line, and `find -exec` the words up to its `;`;
+  `eval` and `trap` read their words as a command line, and `find -exec` and `fd -x` the words up to their `;`;
   `function f` and `coproc` stand before what they run; the header of `for`, `case` and `select`
   runs nothing
 - a name the shell expands into file names (`*`, `?`, `[a]`, `{a,b}`, `{1..3}` outside quotes) is
@@ -54,6 +54,85 @@ def _runs_next() -> dict[str, tuple[frozenset[str], int]]:
 
 
 @functools.cache
+def _verb_runners() -> dict[str, tuple[str, int]]:
+    """The programs that run the words after a verb of theirs (`direnv exec DIR cmd`): (the verb, how
+    many words after it are theirs before the command), from the program table."""
+    return {name: (entry["verb"], entry["words_taken"])
+            for name in registry.names_with("runs_rest", form="leading")
+            for entry in registry.entries(name, "runs_rest") if entry.get("form") == "leading"}
+
+
+def verb_words(words: list[str]) -> int:
+    """How many words from the start of `words` stand before the command a program runs after its verb
+    (see _verb_runners); 0 where it runs none."""
+    verb, taken = _verb_runners().get(os.path.basename(words[0]), (None, 0))
+    before = 2 + taken
+    return before if words[1:2] == [verb] and len(words) > before else 0
+
+
+@functools.cache
+def _subcommand_runners() -> frozenset[str]:
+    """The programs that run a command after a subcommand of theirs (`uv run`, `npm exec`) or as the
+    program of a package (`npx`), but for those that run it in a container, from the program table."""
+    return registry.names_with("runs_rest", form=("subcommand", "package")) \
+        - registry.names_with("runs_rest", container=True)
+
+
+@functools.cache
+def _line_takers() -> frozenset[str]:
+    """The programs that run no word of theirs, but hand the value of an option, wherever it stands, to
+    a shell (`su -c`)."""
+    return registry.names_with("code", anywhere=True)
+
+
+def _past_options(name: str, words: list[str], at: int, lines: list[str]) -> tuple[int, bool]:
+    """(the word after the options from `at`, whether `--` ended them) of a program that runs other
+    words; the command lines its options hand over are added to `lines`."""
+    handing = _line_options(name)
+    takes = registry.words_of(name, "runs_rest", "options_with_value") | handing
+    while at < len(words) and words[at].startswith("-") and words[at] != "-":
+        if words[at] == "--":
+            return at + 1, True
+        flag, value = runner_option(name, words[at])
+        at += 1
+        if flag in takes and value is None and at < len(words):
+            value = words[at]
+            at += 1
+        if flag in handing and value is not None:
+            lines.append(value)
+    return at, False
+
+
+def subcommand_words(words: list[str]) -> tuple[int, list[str]]:
+    """(how many words from the start of `words` stand before the command a program runs after its
+    subcommand or as a package, the command lines its options hand over). 0 where the program stays:
+    another subcommand, no command, or a file it runs itself (`runs_files`: `uv run x.py`)."""
+    name = os.path.basename(words[0])
+    if name not in _subcommand_runners():
+        return 0, []
+    lines: list[str] = []
+    at, dashed = _past_options(name, words, 1, lines)
+    subcommands = registry.words_of(name, "runs_rest", "subcommands")
+    if subcommands:
+        if at >= len(words) or words[at] not in subcommands:
+            return 0, []
+        at, dashed = _past_options(name, words, at + 1, lines)
+    if not dashed and name in registry.names_with("runs_rest", dashes=True):
+        # What stands before `--` is the program's own (`mise exec node@20 -- cmd`), options among it.
+        end = words.index("--", at) if "--" in words[at:] else len(words)
+        for place in range(at, end):
+            _past_options(name, words[:end], place, lines)
+        if end < len(words):
+            at = end + 1
+        elif lines:
+            return 0, list(dict.fromkeys(lines))
+    own = tuple(registry.words_of(name, "runs_rest", "runs_files"))
+    if at >= len(words) or words[at] == "-" or words[at].endswith(own):
+        at = 0
+    return at, list(dict.fromkeys(lines))
+
+
+@functools.cache
 def _joins() -> dict[str, tuple[frozenset[str], frozenset[str], frozenset[str]]]:
     """The programs that join the words after their options into one command line for a shell: (options
     that take a value, the options that run the words as they are instead, the words that end the
@@ -79,12 +158,6 @@ def env_split() -> frozenset[str]:
 def xargs_replace() -> frozenset[str]:
     """xargs's options that name the string it replaces with what it reads."""
     return registry.words_of("xargs", "runs_rest", "replace_options")
-
-
-@functools.cache
-def _find_names() -> frozenset[str]:
-    """The names find goes by (`gfind`)."""
-    return frozenset(registry.row("find").names)
 
 
 @functools.cache
@@ -538,11 +611,24 @@ def _input(operator: str, target: tuple) -> tuple[str, str] | None:
 
 def _short_option(option: str, takes: frozenset[str]) -> tuple[str, str | None]:
     """(the option, the value glued to it) of one word of short options, as getopt takes it: the
-    first letter that takes a value has the rest of the word."""
+    first letter that takes a value has the rest of the word. Only flags stand before it, letters or
+    `0` (`-arm64e` is no bundle)."""
     for at in range(1, len(option)):
         if f"-{option[at]}" in takes:
             return f"-{option[at]}", option[at + 1:] or None
+        if not (option[at].isalpha() or option[at] == "0"):
+            break
     return option, None
+
+
+def runner_option(name: str, word: str) -> tuple[str, str | None]:
+    """(the option, the value glued to it) of one option word of a program that runs other words:
+    `--user=root`, `-uroot`, and a bundle that ends in the option taking the value (`-Eu root`)."""
+    if word.startswith("--"):
+        flag, equals, value = word.partition("=")
+        return flag, value if equals else None
+    takes = registry.words_of(name, "runs_rest", "options_with_value") | _line_options(name)
+    return (word, None) if word in takes else _short_option(word, takes)
 
 
 def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word]]]:
@@ -563,6 +649,20 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
             at += 2   # `function f { ...; }`: the name, then what the function runs
         elif word == "coproc":
             at += 2 if at + 2 < len(words) and words[at + 2] == "{" else 1   # `coproc NAME { ...; }`
+        elif name in _verb_runners() and (before := verb_words(words[at:])):
+            at += before
+        elif name in _subcommand_runners():
+            before, handed = subcommand_words(words[at:])
+            lines += handed
+            if not before:
+                break
+            at += before
+        elif name in _line_takers():
+            handed = []
+            for place in range(at + 1, len(words)):
+                _past_options(name, words, place, handed)
+            lines += dict.fromkeys(handed)
+            break
         elif name in _runs_next():
             valued, positional = _runs_next()[name]
             handing = _line_options(name)
@@ -574,13 +674,7 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
                     at += 1
                     if option == "--":
                         break
-                    flag, value = option, None
-                    if option.startswith("--") and "=" in option:
-                        flag, _, value = option.partition("=")
-                    elif not option.startswith("--") and handing:
-                        flag, value = _short_option(option, takes)   # `-qc`: the letters before are flags
-                    elif not option.startswith("--") and option[:2] in takes and len(option) > 2:
-                        flag, value = option[:2], option[2:]   # `-I{}`, `-n1`: the value glued to it
+                    flag, value = runner_option(name, option)
                     if flag in takes and value is None and at < len(words) and words[at] not in handing:
                         value = words[at]
                         at += 1
@@ -614,7 +708,7 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
         # xargs adds what it reads to the words, or writes it where its replace string stands.
         rest = [Word(w, expands=True) if replace and replace in w else w for w in rest]
         rest += [] if replace else [Word("", expands=True)]
-    return rest, lines, _found_runs(rest) if name in _find_names() else []
+    return rest, lines, [command for _, command in option_runs(name, rest) if command]
 
 
 def _trap_action(args: list[Word]) -> list[Word]:
@@ -652,16 +746,35 @@ def _joined(name: str, words: list[Word]) -> tuple[list[Word], list[str], list[l
     return words, [] if direct else [" ".join(command)], [command] if direct else []
 
 
-def _found_runs(words: list[Word]) -> list[list[Word]]:
-    """The commands `find` runs on what it finds (`-exec ... ;`), each `{}` only known when it runs."""
-    out: list[list[Word]] = []
+def option_runs(name: str, words: list[Word]) -> list[tuple[int, list[Word]]]:
+    """(where the option stands, the words it runs) for each command a program runs by an option of its
+    own (`find -exec ... ;`, `fd -x ...`): a word that holds a found path is only known when it runs,
+    and every such mark is written `{}`, as find writes it."""
+    runs = registry.words_of(name, "runs_rest", "option")
+    if not runs:
+        return []
+    ends = registry.words_of(name, "runs_rest", "ends")
+    placeholder = registry.regex(name, "runs_rest", "placeholder")
+    appends = name in registry.names_with("runs_rest", appends_found=True)
+    bundled = name in registry.names_with("runs_rest", bundled=True)
+    out: list[tuple[int, list[Word]]] = []
     at = 1
     while at < len(words):
-        if words[at] in find_runs():
+        flag, glued = words[at], None
+        if bundled and flag.startswith("--"):
+            flag, equals, value = flag.partition("=")
+            glued = value if equals else None
+        elif bundled and flag.startswith("-"):
+            flag, glued = _short_option(flag, runs | registry.words_of(name, "walks", "options_with_value"))
+        if flag in runs:
             end = at + 1
-            while end < len(words) and words[end] not in (";", "+"):
+            while end < len(words) and words[end] not in ends:
                 end += 1
-            out.append([Word(w, expands=True) if "{}" in w else w for w in words[at + 1:end]])
+            command = [*([Word(glued)] if glued else []), *words[at + 1:end]]
+            marked = [Word(placeholder.sub("{}", w), expands=True) if placeholder.search(w) else w for w in command]
+            if appends and command and not any(placeholder.search(w) for w in command):
+                marked.append(Word("{}", expands=True))     # it adds the found path to the words
+            out.append((at, marked))
             at = end
         at += 1
     return out

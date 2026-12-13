@@ -932,7 +932,7 @@ step earlier, before each tool call, from the same `areas.txt`:
     `--file=<path>`, `A=<path>`, `host:<path>`, `-d @<path>`, a glob that
     matches it), and the same inside a command substitution, a shell's `-c`
     string, a command line handed on (`eval`, `trap`, `env -S`, `watch`,
-    `find -exec`), or a heredoc fed to a shell;
+    `find -exec` or `fd -x`), or a heredoc fed to a shell;
   - a string of code written into the command (`python3 -c`, `node -e`, a
     heredoc or a here-string fed to an interpreter): `open("<path>")`,
     `["cat", "<path>"]`, a line of a string that runs over lines;
@@ -985,7 +985,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   folder is the one the command stands in when it reaches it, as for a write
   or a send: `cd`, `pushd` / `popd` move it and a `( … )` subshell gives the
   place back (`cd /b && grep -r x .` walks `/b`). A folder that
-  `grep --exclude-dir` keeps out of the walk is not read. That, and a folder
+  `grep --exclude-dir` keeps out of the walk is not read.
+  `diff <(cd A && find .) <(cd B && find .)` lists under `A` and `B`: a `cd` inside `<( … )` is followed
+  where every `<( … )` of the line is `cd <folder> && find …` (piped at most into commands that pass
+  the names on) and `diff`, `comm` or `cmp` only compares them (`compared_listings.py`). Anywhere a
+  listed name may be opened afterwards, the listing is read from the folder of the command as before. That, and a folder
   `find -name` prunes, counts only where the pattern takes the name as the disk
   holds it: a case only areas.txt writes keeps nothing out.
   A walk that follows symlinks reads what the links below its folders lead to,
@@ -1140,7 +1144,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   a variable, and every program that runs the next words, read past its options
   as a send is (`sudo -u USER`, `timeout 5`, `nice -n 10`, `ionice`, `stdbuf`,
   `script <file>`, `xargs`, …). A command line handed on (`eval`, `trap`, `env -S`, `script -c`, `watch`, the
-  command after `find -exec`) is read as one standing alone, and the words an
+  command after `find -exec` or `fd -x`) is read as one standing alone, and the words an
   `echo` or a `printf` pipes into `xargs` are words of the command it runs.
   So is a command line code of another language hands to a shell: the ones
   Python's calls that run a command run (`os.system("…")`, `shell=True`,
@@ -1247,7 +1251,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   text is read for the words above alone.
   Clearing the marks, creating the off switch and removing the hooks are read one command at a
   time, a command line handed on (`eval`, a shell's `-c` string, a heredoc fed to a shell) as
-  commands of its own; the text of a heredoc fed to anything else is none.
+  commands of its own; the text of a heredoc fed to anything else is none. A line held by the
+  spelling of the marks alone whose heredoc of Python writes a `.py` file is told to write that
+  file with the editor tool (Edit / Write) instead.
   The three are also held by where a command's paths lead, not only by how it spells them: a
   link to the folder of marks, to the switch or to the folder of the installed hooks, and a name
   relative to the folder the command stands in (its working folder, a `cd`, `env -C`), written,
@@ -1276,7 +1282,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   is read.
   A command that runs the next one (`env`, `sudo`, `nice`, `xargs`, …) is read past its options,
   and an option that takes a value takes the next word (`env -u NAME`, `sudo -u USER`,
-  `nice -n 10`), so the send after it is still seen. `env -S '…'` is read as the words it splits, `script -c '…'` as the line it runs,
+  `nice -n 10`, also at the end of a bundle: `sudo -Eu USER`), so the send after it is still seen.
+  `direnv exec DIR` and `launchctl asuser UID` run the words after theirs, and are read the same way.
+  So is what runs after a runner's subcommand or as the program of a package (`uv run`, `npm exec`,
+  `pnpm dlx`, `yarn exec`, `mise exec`, `poetry run`, `pipx run`, `bundle exec`, `op run`, `npx`,
+  `uvx`, `bunx`, `pnpx`), and the line `su -c` or `npm exec -c` hands on. `uv run x.py` stays `uv`
+  running that file. What runs in a container (`docker exec`) is not read this way. `env -S '…'` is read as the words it splits, `script -c '…'` as the line it runs,
   and `env -C DIR cmd` as `( cd DIR; cmd )`.
   Taking a repository's own `core.hooksPath` away (`--unset` in the repository's config) is not
   refused at all: it puts the repository back under the machine's hooks. The same unset in the
@@ -1688,7 +1699,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   one after another, after a `cd` to a folder written out at most. Anywhere
   else (after another command, an assignment or a function, in a pipe, with
   another option) it is read as a run, since what stands before it can make
-  that name run the file. Not read: a module run by
+  that name run the file, and a refusal of a
+  call that holds one says to run the check as a call of its own. Not read: a module run by
   name (`python3 -m`), a program found on PATH by its bare name, what the code
   imports or starts in turn, a file over 512 KiB and one that is not text. A
   shell script's comment lines are not held to the lines about switching the

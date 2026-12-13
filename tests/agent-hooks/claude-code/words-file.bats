@@ -9,6 +9,7 @@
 # marks and the tables sit where the guard keeps them under that HOME (no AREA_GUARD_STATE).
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 
@@ -50,7 +51,6 @@ bash_call() { call "$1" Bash "$(jq -n --arg c "$2" '{command: $c}')"; }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
 kept_like_marks() { [[ "${output}" == *"marks"* ]] || { echo "${output}"; return 1; }; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 
 @test "words file: export writes one table per area and one for no area, and removes the table of an area gone" {
     mkdir -p "${TABLES}"

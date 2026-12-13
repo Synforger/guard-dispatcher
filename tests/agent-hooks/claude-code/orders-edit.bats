@@ -6,6 +6,7 @@
 # tab's to make.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 
@@ -32,7 +33,6 @@ call() {
 edit() { call Edit "$(jq -n --arg f "${ORDERS}" --arg o "$1" --arg n "$2" '{file_path: $f, old_string: $o, new_string: $n}')" "${3:-s1}"; }
 write() { call Write "$(jq -n --arg f "${ORDERS}" --arg c "$1" '{file_path: $f, content: $c}')"; }
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 
 LAST='>Message from another session, relayed by the client'
 
