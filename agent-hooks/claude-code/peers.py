@@ -27,8 +27,9 @@ receiver's terminal, or hands them over some other way) names it by the session'
                                           name (which says where it works) only on 0
 
 A receiver that works in a folder (a tier of the platform) is not known by its marks alone: with
-`--folder` the areas holding that folder and those around them count as read, as for a ticket
-(`--place-for`), but not the names its reads file gives. The folder is the client's to pass: the
+`--folder` the area holding that folder most closely and the areas around it count as read (a
+folder an `_outside` line cuts out of an area is in none of them), but not the names its reads
+file gives. The folder is the client's to pass: the
 receiver's own process starts at the platform's root.
 
 A relaying client runs this before it delivers, so every way into it is judged at one place.
@@ -192,12 +193,22 @@ def judge_for(name: str, payload: Path, area_sets: list[list[str]], takes: list[
     return 0, ""
 
 
+def reached_in(work_folder: Path) -> set[str]:
+    """The areas a receiver working in `work_folder` is in: the area that holds the folder most
+    closely (an `_outside` folder cut out of an area holds none) and the areas around it, not the
+    names its reads file gives."""
+    areas = area_pairs(corpus_module().load_areas())
+    inner = area_roles.innermost(resolved(work_folder), areas)
+    around = {name for name, _ in areas if any(area_roles.outer(name, one, areas) for one in inner)}
+    return reached(work_folder, with_reads_file=False) & (inner | around)
+
+
 def marks_at(session: str, work_folder: Path | None) -> list[str]:
     """The areas `session` is held to as a receiver: its marks, and with `work_folder` the areas
-    holding the folder it works in and those around them (not the names its reads file gives)."""
+    the folder it works in is in."""
     if work_folder is None:
         return marks(session)
-    return sorted(set(marks(session)) | reached(work_folder, with_reads_file=False))
+    return sorted(set(marks(session)) | reached_in(work_folder))
 
 
 def judge(to: str, payload: Path, work_folder: Path | None = None) -> tuple[int, str]:

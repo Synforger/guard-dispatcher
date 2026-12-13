@@ -161,6 +161,26 @@ tell() { call SendMessage "$(jq -n --arg to "$1" --arg m "$2" '{to: $to, message
     [ "${status}" -eq 0 ]
 }
 
+@test "peers: --folder inside an _outside folder of an area reaches none of the areas around it" {
+    local tier="${H}/org/tiers/company/tiers"
+    mkdir -p "${tier}/client-x/pub" "${tier}/client-y"
+    printf '%s\n' 'company ~/org' 'client-x ~/org/tiers/company/tiers/client-x' \
+        'client-y ~/org/tiers/company/tiers/client-y' '_outside ~/org/tiers/company/tiers/client-x/pub' \
+        > "${GUARD_CONFIG_DIR}/areas.txt"
+    printf '%s\n' 'tier=tiers/company/tiers/client-x' > "${H}/message.txt"
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/message.txt" --folder "${tier}/client-x"; [ "${status}" -eq 0 ]
+    # the folder the platform cuts out of the client is outside it: the client's name is not read there
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/message.txt" --folder "${tier}/client-x/pub"; [ "${status}" -eq 1 ]
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/message.txt" --folder "${tier}/client-y"; [ "${status}" -eq 1 ]
+    # a link to the client's folder is the client's folder
+    ln -s "${tier}/client-x" "${H}/link-x"
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/message.txt" --folder "${H}/link-x"; [ "${status}" -eq 0 ]
+    # the company's own name is read at the client, and not in the cut folder either
+    printf '%s\n' 'the org planning tab' > "${H}/message.txt"
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/message.txt" --folder "${tier}/client-x"; [ "${status}" -eq 0 ]
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${H}/message.txt" --folder "${tier}/client-x/pub"; [ "${status}" -eq 1 ]
+}
+
 @test "peers: no word list applies to a session: only the operator's agents read the message" {
     tell plain "ask ${SENTINEL} about the build"
     passed

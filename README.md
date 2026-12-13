@@ -2204,9 +2204,10 @@ inside a client can tell the session that owns the tool, in its own words.
   tier even before it has read a document there, and a message that names the
   tier (a restart envelope carries its path) is no leak to it. The receiver's
   own process starts at the platform's root, so the client passes the tier's
-  folder with `--folder`: the areas holding that folder and those around them
-  count as read, as for `--place-for`, but not the names its reads file gives.
-  Without `--folder` only the areas the session has read inside count. The same
+  folder with `--folder`: the area holding that folder most closely and the areas
+  around it count as read, but not the names its reads file gives; a folder
+  cut out of an area by an `_outside` line is in none of them. Without
+  `--folder` only the areas the session has read inside count. The same
   `--folder` goes with `--covers`.
 
 What the operator typed in a session is judged the way an agent's message is. A
