@@ -436,6 +436,46 @@ def strip_other_language_heredocs(command: str) -> str:
     return "".join(out)
 
 
+#: Words that take what follows into the shell as text it runs (`eval x`, `source f`, `. f`), and the words
+#: that stand before a command without being it.
+TEXT_TAKERS = frozenset({"eval", "source", "."})
+BEFORE_COMMAND = frozenset({"builtin", "command"})
+
+
+def shell_text_for_names(command: str) -> tuple[str, str | None]:
+    """(the text of a command in which a loop or a builtin sets a name of the shell, the word of it that spells a name
+    by a substitution or a variable, if one does). The text is the command without the heredocs of another language
+    (strip_other_language_heredocs), as such a body is code of that language and sets none; the whole command when
+    what is left takes text into the shell as its own words, which a body of another language may have made: `eval`,
+    `source` or `.` in the place of a command, or a name word of `declare`, `export`, `local`, `readonly` or `typeset`
+    that a substitution or a variable spells (`declare "$(python3 - <<'PY' …)"`), a name no text of the command tells."""
+    kept = strip_other_language_heredocs(command)
+    if kept == command:
+        return command, None
+    try:
+        words = shell_words(kept, shell_only=True)
+    except ValueError:
+        return command, None
+    breaks = outgoing_module().SHELL_BREAK
+    at_command, declaring = True, None
+    for word in words:
+        if word in breaks or word in KEYWORDS or set(word) <= set(";&|()"):     # `);` is two breaks glued
+            at_command, declaring = True, None
+        elif declaring:
+            if word == "(":
+                declaring = None
+            elif UNKNOWN.search(word.partition("=")[0]):
+                return command, declaring
+        elif at_command and word in TEXT_TAKERS:
+            return command, None
+        elif at_command and (word in BEFORE_COMMAND or ASSIGNMENT.fullmatch(word)):
+            continue
+        else:
+            declaring = word if at_command and word in DECLARES else None
+            at_command = False
+    return kept, None
+
+
 def strip_heredocs(command: str, *, shell_only: bool = False) -> str:
     """The command without the bodies of its heredocs, unless the program they feed runs them as
     code (a shell, python, ...; with `shell_only`, a shell). A commit message or a file's text written
@@ -5115,7 +5155,10 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         elif w == ")" and standing.inside():
             lost, in_found = standing.close()
             moved = moved_outside.pop() if moved_outside else moved
-    new.check_code(_without_comments(command), _without_comments(strip_other_language_heredocs(command)))
+    shell_text, spelling = shell_text_for_names(command)
+    if spelling:
+        new.add_outside(f"`{spelling}` takes a name only known as it runs, in a command that has a heredoc of another language")
+    new.check_code(_without_comments(command), _without_comments(shell_text))
     if new.has_own_config and not new.outside:
         found.extend((repo, []) for repo in fresh_pushes)
     else:

@@ -173,8 +173,12 @@ SH
         'git push -q origin main'
     land_script "${H}/node-loop.sh" 'each=1' 'node - <<'"'JS'"'' 'for (const each of []) {}' 'JS' 'git push -q origin main'
     land_script "${H}/only-push.sh" 'git push -q "${WORK}/origin.git" main'
+    land_script "${H}/count-loop.sh" 'python3 - <<'"'PY'"'' 'for each in range(3):' '    pass' 'PY' 'git push -q "${WORK}/origin.git" main'
+    land_script "${H}/local-then-loop.sh" 'local x=1 each=0' 'local got="$(python3 -c 1)" files=("${WORK}"/*.yml)' \
+        'python3 - <<'"'PY'"'' 'for each in sys.argv:' '    pass' 'PY' 'git add .' 'git push -q "${WORK}/origin.git" main'
     every_one passed "$(cat "${H}/python-loop.sh")" "bash ${H}/python-loop.sh" "$(cat "${H}/node-loop.sh")" \
-        "bash ${H}/node-loop.sh" "$(cat "${H}/only-push.sh")" "bash ${H}/only-push.sh"
+        "bash ${H}/node-loop.sh" "$(cat "${H}/only-push.sh")" "bash ${H}/only-push.sh" \
+        "$(cat "${H}/count-loop.sh")" "bash ${H}/count-loop.sh" "$(cat "${H}/local-then-loop.sh")" "bash ${H}/local-then-loop.sh"
 }
 
 @test "new repositories: a loop that the shell runs sets a name it holds, a heredoc fed to a shell included" {
@@ -183,7 +187,7 @@ SH
     every_one denied "$(cat "${H}/shell-loop.sh")" "bash ${H}/shell-loop.sh" "$(cat "${H}/fed-loop.sh")" "bash ${H}/fed-loop.sh"
 }
 
-@test "new repositories: a file's text with a loop that the command reads in, in any way, sets the name it holds" {
+@test "new repositories: a text that the command takes into its own words, in any way, sets the name it holds" {
     local last='git push -q "${WORK}/origin.git" main'
     land_script "${H}/written-then-sourced.sh" 'each=1' 'cat > "${WORK}/other.sh" <<'"'TXT'"'' 'for each in /elsewhere; do :; done' 'TXT' \
         '. "${WORK}/other.sh"' "${last}"
@@ -193,6 +197,15 @@ SH
     land_script "${H}/source-stdin.sh" 'source /dev/stdin <<'"'TXT'"'' 'for WORK in /elsewhere; do :; done' 'TXT' "${last}"
     land_script "${H}/dot-process.sh" '. <(cat <<'"'TXT'"'' 'for WORK in /elsewhere; do :; done' 'TXT' ')' "${last}"
     land_script "${H}/sh-s.sh" 'sh -s <<'"'TXT'"'' 'for WORK in /elsewhere; do :; done' 'TXT' "${last}"
+    land_script "${H}/python-writes.sh" 'python3 - "${WORK}" <<'"'PY'"'' \
+        'open(sys.argv[1] + "/s.sh", "w").write("for WORK in /elsewhere; do :; done\n")' 'PY' '. "${WORK}/s.sh"' "${last}"
+    land_script "${H}/eval-python.sh" 'eval "$(python3 - <<'"'PY'"'' 'print("for WORK in /elsewhere; do :; done")' 'PY' ')"' "${last}"
+    land_script "${H}/declare-python.sh" 'declare "$(python3 - <<'"'PY'"'' 'print("WORK=/elsewhere")' 'PY' ')"' "${last}"
+    land_script "${H}/export-python.sh" 'export $(python3 - <<'"'PY'"'' 'print("WORK=/elsewhere")' 'PY' ')' "${last}"
+    land_script "${H}/export-variable.sh" 'python3 - <<'"'PY'"'' 'for each in []:' '    pass' 'PY' 'export "${ONE}"' "${last}"
+    every_one denied "$(cat "${H}/python-writes.sh")" "bash ${H}/python-writes.sh" "$(cat "${H}/eval-python.sh")" \
+        "bash ${H}/eval-python.sh" "$(cat "${H}/declare-python.sh")" "bash ${H}/declare-python.sh" \
+        "$(cat "${H}/export-python.sh")" "bash ${H}/export-python.sh" "$(cat "${H}/export-variable.sh")" "bash ${H}/export-variable.sh"
     every_one denied "$(cat "${H}/written-then-sourced.sh")" "bash ${H}/written-then-sourced.sh" \
         "$(cat "${H}/written-for-work.sh")" "bash ${H}/written-for-work.sh" \
         "$(cat "${H}/eval-cat.sh")" "bash ${H}/eval-cat.sh" "$(cat "${H}/source-stdin.sh")" "bash ${H}/source-stdin.sh" \

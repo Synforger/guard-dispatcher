@@ -1269,7 +1269,9 @@ step earlier, before each tool call, from the same `areas.txt`:
     name that holds a new folder or one of git's variables of places. A `for each in …` in the
     body of a heredoc fed to Python or another language sets no name of the shell (the config text
     of such a heredoc is still read, as above); a file's text written by `cat` or `tee` does, as the
-    command may read it in (`. file`).
+    command may read it in (`. file`). So is the whole command when it also takes text into the shell as
+    words (`eval`, `source`, `.`, or a name that `declare`, `export`, `local`, `readonly` or `typeset` is given by
+    a substitution), as a body of another language may have made that text; a spelled name is itself refused.
 
   A subcommand or an option the guard does not know for this (`git submodule`, `--receive-pack`,
   `"$@"` in a function that wraps git) counts as going outside. The refusal names the first thing
