@@ -2121,10 +2121,13 @@ write_text() {
     bash_in "${H}" "bash -c 'grep -R someword .'"; denied
     bash_in "${H}" "cp -R . /tmp/copy"; denied
     agent Grep path "${H}"; denied
-    # a walk that leaves the areas out, a listing of names, and a folder without areas read nothing
+    # a listing of every name below the folder tells the names the areas hold, so it reads them too
+    bash_in "${H}" "ls -R ."; denied
+    # a walk that leaves the areas out, a search by a name, a listing of one level, and a folder without areas
+    # read nothing
     bash_in "${H}" "grep -rn someword --exclude-dir=org ."; passed
     bash_in "${H}" "find . -name '*.md'"; passed
-    bash_in "${H}" "ls -R ."; passed
+    bash_in "${H}" "ls ."; passed
     bash_in "${H}" "grep -rn someword ${PERSONAL}"; passed
     bash_in "${H}" "grep -n someword ${PERSONAL}/README.md"; passed
 }
@@ -2706,4 +2709,74 @@ ODD=$'echo $\'don\\\'t\'; '
     [ "${passed_through}" -eq 0 ]
     # A folder beside them whose name only begins alike is the session's own.
     bash_in "${H}" "rm -rf ~/.git-hooks-old"; passed
+}
+
+# A listing of every name tells what an area holds: walked without picking by a name, a folder around an
+# area reads inside it.
+@test "area-guard: a walk that writes out every name below a folder around areas reads inside them" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    local c wrong=0
+    # The home holds the company's folder: none of these names the area itself. Run from a folder
+    # without areas, so only what a command is given can hold one.
+    for c in "find ${H}" "find ${H} -type f" "find -L ${H} -mtime -1" "ls -R ${H}" "ls -laR ${H}" "tree ${H}" \
+             "du -a ${H}" "du -h ${H}" "rg --files ${H}" "rsync --list-only ${H}/" "diff -r ${H} ${PERSONAL}" \
+             "tar -cf /tmp/listed.tar ${H}" "zip -r /tmp/listed.zip ${H}" "cd ${H} && ls -R" \
+             "find ${H} -name '*'" "find ${H} -name '*.*'" "find ${H} -name '[a-z]*'" \
+             "find ${H} -name notes.md -o -type f" "find ${H} -not -name notes.md" "find ${H} ! -path '*/repos/*'" \
+             "find ${H} -path '*/org/*'" "find ${H} -regex '.*/.*'" "find ${H} -name '*' -print" \
+             "find ${H} \\( -name notes.md -o -type d \\)" "find ${H} -path ${H}/repos -prune -o -print" \
+             "find ${H} -depth -name org -prune -o -print" "find ${H} -name org -name other -prune -o -print" \
+             "ls -R ${H} | xargs cat"; do
+        bash_in "${PERSONAL}" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+@test "area-guard: a search by a name, one level, totals alone or a pruned walk reads nothing of an area" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    local c wrong=0
+    for c in "ls ${H}" "ls -la ${H}" "find ${H} -maxdepth 1" "du -sh ${H}" "du -d 1 ${H}" "du --max-depth=1 ${H}" \
+             "tree -L 1 ${H}" "find ${PERSONAL} -type f" "ls -R ${PERSONAL}" "tree ${PERSONAL}" "du -a ${PERSONAL}" \
+             "find ${H} -name install_toc.py" "find ${H} -maxdepth 5 -type d -name hooks" "find ${H} -iname '*.md' -type f" \
+             "find ${H} -path '*/hooks/*.sh'" "find ${H} \\( -name a.py -o -name b.py \\) -print" \
+             "find ${H} -name '[Mm]akefile'" "find ${H} '(' -name a.py ')' -print" \
+             "find ${H} -name org -prune -o -print" "find ${H} -path '*/org' -prune -o -print" \
+             "find ${H} -type d \\( -name org -o -name node_modules \\) -prune -o -type f -print" \
+             "find ${H} -name '.*' -prune -o -name notes.md -print"; do
+        bash_in "${PERSONAL}" "${c}"
+        passed || { echo "refused: ${c}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+@test "area-guard: a folder pruned by the path its start spells is left out of the walk, and only then" {
+    mkdir -p "${H}/data/outer/held"
+    printf 'held ~/data/outer/held\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    bash_in "${PERSONAL}" "find ${H}/data -type f"; denied
+    bash_in "${PERSONAL}" "find ${H}/data -path ${H}/data/outer -prune -o -type f -print"; passed
+    bash_in "${PERSONAL}" "find ${H}/data -type d -path ${H}/data/outer -prune -o -print"; passed
+    bash_in "${PERSONAL}" "find ${H}/data -path ${H}/data/outer -prune -o -type f -exec cat {} +"; passed
+    # a pattern find never matches, as it spells each path from its start, prunes nothing
+    bash_in "${PERSONAL}" "find ${H}/data -path ./outer -prune -o -print"; denied
+    bash_in "${PERSONAL}" "find ${H}/data \\( -name x -o -type f \\) -exec cat {} +"; denied
+}
+
+# What a listing writes out is names: it reads no closed file and no conversation record.
+@test "area-guard: a listing over a closed file or a conversation record reads neither" {
+    local id="0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d"
+    record_of "${id}" client
+    mkdir -p "${H}/vault"
+    printf 'key\n' > "${H}/vault/key"
+    printf '%s\n' "${H}/vault/key" > "${GUARD_CONFIG_DIR}/closed.txt"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    bash_in "${PERSONAL}" "ls -R ${H}/vault"; passed
+    bash_in "${PERSONAL}" "find ${H}/vault -type f"; passed
+    bash_in "${PERSONAL}" "ls -R ${H}/.claude/projects"; passed
+    bash_in "${PERSONAL}" "find ${H}/.claude/projects -type f"; passed
+    # read, they are still refused
+    bash_in "${PERSONAL}" "grep -r someword ${H}/vault"; denied
+    bash_in "${PERSONAL}" "find ${H}/vault -type f -exec cat {} +"; denied
+    bash_in "${PERSONAL}" "grep -r someword ${H}/.claude/projects"; denied
 }

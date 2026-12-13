@@ -3139,7 +3139,7 @@ def bash_marks(command: str, cwd: str, areas) -> list[Path]:
     only_written = path_only(command) or moves_within_areas(command, cwd, areas)
     named = [] if only_written else mentioned_paths(command, areas, cwd)
     walked = walked_reads(command, cwd)
-    under = [*recursive_reads(command, cwd), *walked.folders, *overflowing_globs(command, cwd)]
+    under = [*recursive_reads(command, cwd, listings=True), *walked.folders, *overflowing_globs(command, cwd)]
     return [*named, real(cwd), *walked.files, *(folder for folder, _ in under), *roots_under(under, areas)]
 
 
@@ -3172,9 +3172,179 @@ def _copy_recursive(tool: str, words: list[str]) -> bool:
         return archive_use(tool, words).mode == "write"
     if tool in registry.names_with("walks", every_copy=True):
         return True
-    marks = registry.words_of(tool, "walks", "recursive_options") or RECURSIVE_OPTIONS
+    return _has_option(words, registry.words_of(tool, "walks", "recursive_options") or RECURSIVE_OPTIONS)
+
+
+def _has_option(words: list[str], marks: set[str] | frozenset[str]) -> bool:
+    """Whether one of `marks` stands among the words: a letter, alone or in a bundle, or a long option."""
     return any(w in marks or (re.fullmatch(r"-[A-Za-z]+", w) is not None and not marks.isdisjoint(w[1:]))
                for w in words)
+
+
+def _one_level(args: list[str], options: set[str]) -> bool:
+    """Whether one of `options` holds a walk to one level: `-maxdepth 1`, `-d0`, `--max-depth=1`."""
+    given = []
+    for at, word in enumerate(args):
+        for option in options:
+            if word == option:
+                given += args[at + 1:at + 2]
+            elif word.startswith(f"{option}="):
+                given.append(word[len(option) + 1:])
+            elif len(option) == 2 and word.startswith(option):
+                given.append(word[2:])
+    return any(depth.isdigit() and int(depth) <= 1 for depth in given)
+
+
+def _listed(tool: str, args: list[str]) -> list[str] | None:
+    """The folders whose names a listing program writes out below their first level (a `[[walks]]` of
+    `recursive_when = "names"`), or None when, called so, it writes one level or totals only: `ls`
+    without -R, `tree -L 1`, `du -s`. A name below the first level may be one of an area's."""
+    needed = registry.words_of(tool, "walks", "recursive_options")
+    if (needed and not _has_option(args, needed)) \
+            or _has_option(args, registry.words_of(tool, "walks", "total_options")) \
+            or _one_level(args, registry.words_of(tool, "walks", "depth_options")):
+        return None
+    return _operands(args, registry.words_of(tool, "walks", "options_with_value"))
+
+
+#: The options find takes before its starting points.
+FIND_OPTIONS = re.compile(r"-[EHLPXdsx]+|-O\d?")
+#: The tests of find that pick a file by its name, and those that pick it by the path find spells.
+FIND_NAME_TESTS = frozenset({"-name", "-iname"})
+FIND_PATH_TESTS = frozenset({"-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex"})
+#: The other primaries of find that take the next word as their value (`-newerXY` besides).
+FIND_VALUED = frozenset({
+    "-amin", "-atime", "-cmin", "-context", "-ctime", "-flags", "-fls", "-fprint", "-fprint0", "-fstype",
+    "-gid", "-group", "-ilname", "-inum", "-links", "-lname", "-maxdepth", "-mindepth", "-mmin", "-mtime",
+    "-anewer", "-cnewer", "-perm", "-printf", "-regextype", "-samefile", "-size", "-type", "-uid", "-used",
+    "-user", "-xtype",
+})
+
+
+def _find_parts(args: list[str]) -> tuple[list[str], list[list[tuple]]]:
+    """(the folders a find starts at, its expression as `-o` branches): each branch the terms it joins,
+    a term being (primary, its value), ("!", term) or ("(", branches)."""
+    words = list(itertools.dropwhile(FIND_OPTIONS.fullmatch, args))
+    starts = list(itertools.takewhile(lambda w: not w.startswith(("-", "(", "!")), words))
+    words, at = words[len(starts):], 0
+
+    def branches() -> list[list[tuple]]:
+        nonlocal at
+        found: list[list[tuple]] = [[]]
+        while at < len(words) and words[at] != ")":
+            if words[at] in ("-o", "-or", ","):
+                found.append([])
+                at += 1
+            elif words[at] in ("-a", "-and"):
+                at += 1
+            else:
+                found[-1].append(term())
+        return found
+
+    def term() -> tuple:
+        nonlocal at
+        word = words[at]
+        at += 1
+        if word in ("!", "-not"):
+            return ("!", term() if at < len(words) else None)
+        if word == "(":
+            inner = branches()
+            at += 1
+            return ("(", inner)
+        if word in find_runs():
+            while at < len(words) and words[at] not in (";", "+"):
+                at += 1
+            at += 1
+            return (word, None)
+        if word in FIND_NAME_TESTS | FIND_PATH_TESTS | FIND_VALUED or word.startswith("-newer"):
+            at += 1
+            return (word, words[at - 1] if at <= len(words) else "")
+        return (word, None)
+
+    expression = branches()
+    while at < len(words):      # a `)` that closes nothing: the words after it are read on
+        at += 1
+        expression += branches()
+    return starts, expression
+
+
+def _find_words(args: list[str], steps: list, index: int) -> tuple[list[str], int]:
+    """(the words of the find at `steps[index]`, the step it ends in): the split into steps takes the
+    `\\(` and `\\)` of an expression for a subshell, so they are put back. A `)` that closes none of
+    them ends the command."""
+    words, opened = list(args), 0
+    while index + 1 < len(steps):
+        mark = steps[index][3]
+        if mark == "(":
+            opened += 1
+        elif mark == ")" and opened:
+            opened -= 1
+        else:
+            break
+        index += 1
+        words += [mark, *steps[index][0]]
+    return words, index
+
+
+def _terms(branches: list[list[tuple]]) -> Iterator[tuple]:
+    for term in itertools.chain.from_iterable(branches):
+        yield term
+        if term[0] == "(":
+            yield from _terms(term[1])
+        elif term[0] == "!" and term[1]:
+            yield from _terms([[term[1]]])
+
+
+def _spells(pattern: str, wildcards: str) -> bool:
+    """Whether a name pattern holds a letter of a name, beside its brackets and `wildcards`."""
+    return any(c not in wildcards for c in re.sub(r"\[[^\]]*\]", "", pattern))
+
+
+def _picks_by_name(term: tuple) -> bool:
+    kind, value = term
+    if kind == "(":
+        return _narrowed(value)
+    if kind in FIND_NAME_TESTS:
+        return _spells(value, "*?.")
+    if kind in FIND_PATH_TESTS:
+        # The name itself must be spelled: `*/state/*` picks every name under a folder.
+        return _spells(value.rsplit("/", 1)[-1], "*?.+|(){}^$\\" if kind.endswith("regex") else "*?.")
+    return False
+
+
+def _narrowed(branches: list[list[tuple]]) -> bool:
+    """Whether a find writes out only names the command spelled a pattern of: every branch that writes
+    picks by a name with letters in it. A branch that ends in `-prune` writes nothing where another
+    action is named."""
+    acts = any(term[0].startswith(("-print", "-fprint", "-ls", "-fls")) for term in _terms(branches))
+    written = [terms for terms in branches if not (acts and terms and terms[-1][0] == "-prune")]
+    return all(any(map(_picks_by_name, terms)) for terms in written)
+
+
+def _pruned(branches: list[list[tuple]], starts: list[str], cwd: str) -> list[str]:
+    """What `-prune` keeps a find out of, as the excluded names of a walk (roots_under): the name of a
+    folder pruned wherever it lies, or the real path of one pruned as a start spells it. A branch that
+    prunes only what two tests pick, or a walk from the bottom up (`-depth`, `-delete`), keeps it out
+    of nothing."""
+    if any(term[0] in ("-depth", "-delete") for term in _terms(branches)):
+        return []
+    found = []
+    for terms in branches:
+        picks = [term for term in terms[:-1] if term != ("-type", "d")]
+        if not terms or terms[-1][0] != "-prune" or len(picks) != 1:
+            continue
+        if picks[0][0] == "(":      # `( -name a -o -name b )`: each branch of one test alone
+            picks = [joined[0] for joined in picks[0][1] if len(joined) == 1]
+        for kind, value in picks:
+            if kind == "-name":
+                found.append(value)
+            elif kind in ("-path", "-wholename"):
+                if value.startswith("*/") and "/" not in value[2:]:
+                    found.append(value[2:])
+                elif not re.search(r"[*?\[]", value) \
+                        and any(value.startswith(start.rstrip("/") + "/") for start in starts):
+                    found.append(str(real(value, cwd)))
+    return found
 
 
 def takes_piped_names(words: list[str]) -> bool:
@@ -3211,11 +3381,15 @@ def _excluded_dirs(words: list[str]) -> list[str]:
     return [n.strip("'\"").rstrip("/") for n in names if n]
 
 
-def recursive_reads(command: str, cwd: str, depth: int = 0) -> list[tuple[Path, list[str]]]:
+def recursive_reads(command: str, cwd: str, depth: int = 0, *,
+                    listings: bool = False) -> list[tuple[Path, list[str]]]:
     """The folders a Bash command reads every file under, each with the folder names its walk
     leaves out: what a recursive grep, rg, a `find` that runs a command on what it finds (or pipes it
     to a program that reads what is named so), or a recursive copy is given, and the command's folder
-    when it is given nothing (but for a program that may take its names from a pipe).
+    when it is given nothing (but for a program that may take its names from a pipe). With `listings`,
+    also the folders whose every name it writes out without picking by a name (`find` unnarrowed,
+    `ls -R`, `tree`, `du`, `rg --files`): what an area's names are told by, and nothing of what a
+    file holds.
     A shell's `-c` string, and a shell script the command runs from a file (calls.read), is
     followed the same way. A relative folder is the one the command stands
     in when it reaches it (= `cd /b && grep -r x .` reads /b; see Standing)."""
@@ -3225,7 +3399,7 @@ def recursive_reads(command: str, cwd: str, depth: int = 0) -> list[tuple[Path, 
     found: list[tuple[Path, list[str]]] = []
     standing = Standing(cwd, line=line)
     for index, (words, _, _, ended_by) in enumerate(steps):
-        found += _walked(words, steps, index, standing, depth, line)
+        found += _walked(words, steps, index, standing, depth, line, listings)
         if ended_by == "(":
             standing.open()
         elif ended_by == ")":
@@ -3234,17 +3408,18 @@ def recursive_reads(command: str, cwd: str, depth: int = 0) -> list[tuple[Path, 
 
 
 def _walked(words: list[str], steps: list, index: int, standing: Standing, depth: int,
-            line: str) -> list[tuple[Path, list[str]]]:
+            line: str, listings: bool) -> list[tuple[Path, list[str]]]:
     """The folders one command of a command line (`line`) reads every file under (see recursive_reads),
     and those of the command lines it hands on (`eval`, `trap`, `env -S`, `watch`). What `find -exec`
     runs is read with the find."""
     rest, lines, _ = program_words(words)
-    handed = [read for code in (lines if depth < NESTED else []) for read in recursive_reads(code, standing.here, depth + 1)]
-    return handed + _program_walked(rest, steps, index, standing, depth, line)
+    handed = [read for code in (lines if depth < NESTED else [])
+              for read in recursive_reads(code, standing.here, depth + 1, listings=listings)]
+    return handed + _program_walked(rest, steps, index, standing, depth, line, listings)
 
 
 def _program_walked(rest: list[str], steps: list, index: int, standing: Standing, depth: int,
-                    line: str) -> list[tuple[Path, list[str]]]:
+                    line: str, listings: bool) -> list[tuple[Path, list[str]]]:
     """The folders a command reads every file under, its words taken from its program on."""
     if not rest:
         return []
@@ -3259,16 +3434,19 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
         reading = calls.read(Call(tuple(rest), cwd, fed))
         for source in reading.sources:
             if SHELL_CODE.fullmatch(source.program):
-                found += recursive_reads(source.text, cwd, depth + 1)
+                found += recursive_reads(source.text, cwd, depth + 1, listings=listings)
         if reading.on_disk is not None and SHELL_CODE.fullmatch(reading.on_disk.program):
             return found
     if SHELL_CODE.fullmatch(tool) and depth < NESTED:
         for at, word in enumerate(args[:-1]):
             if re.fullmatch(r"-[A-Za-z]*c", word):
-                found += recursive_reads(args[at + 1], cwd, depth + 1)
+                found += recursive_reads(args[at + 1], cwd, depth + 1, listings=listings)
                 break
         return found
     given: list[str] | None = None
+    listing = False             # it writes out names, and reads what no file holds
+    piped = ended_by == "|" and index + 1 < len(steps) and takes_piped_names(steps[index + 1][0])
+    excluded = _excluded_dirs(args)
     if tool in registry.names_with("walks", recursive_when="option") and _grep_recursive(args):
         operands = _operands(args, registry.words_of(tool, "walks", "options_with_value"))
         pattern_given = any(w in ("-e", "-f", "--regexp", "--file") or w.startswith(("--regexp=", "--file="))
@@ -3276,13 +3454,21 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
         given = operands if pattern_given else operands[1:]
     elif tool in registry.names_with("walks", recursive_when="always"):
         operands = _operands(args, registry.words_of(tool, "walks", "options_with_value"))
-        pattern_given = any(w in ("-e", "-f", "--regexp", "--file") for w in args)
+        listing = "--files" in args      # rg --files takes no pattern
+        pattern_given = listing or any(w in ("-e", "-f", "--regexp", "--file") for w in args)
         given = operands if pattern_given else operands[1:]
     elif tool == "find":
-        runs = any(w in find_runs() for w in args)
-        piped = ended_by == "|" and index + 1 < len(steps) and takes_piped_names(steps[index + 1][0])
-        if runs or piped:
-            given = list(itertools.takewhile(lambda w: not w.startswith(("-", "(", "!")), args))
+        words, end = _find_words(args, steps, index)
+        starts, expression = _find_parts(words)
+        piped = steps[end][3] == "|" and end + 1 < len(steps) and takes_piped_names(steps[end + 1][0])
+        listing = not (piped or any(w in find_runs() for w in words))
+        # What it finds and hands on is read; names alone tell an area's only where they are not picked.
+        if not (listing and (_one_level(words, {"-maxdepth"}) or _narrowed(expression))):
+            given = starts
+        excluded = _pruned(expression, starts, cwd)
+    elif tool in registry.names_with("walks", recursive_when="names"):
+        listing = True
+        given = _listed(tool, args)
     elif tool in registry.names_with("walks", recursive_when="copy") and _copy_recursive(tool, args):
         if registry.words_of(tool, "archive", "write_modes"):
             # tar: what it is handed, each from the folder `-C` has moved it to by then.
@@ -3292,11 +3478,15 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
             operands = [each for word in _operands(args, registry.words_of(tool, "walks", "options_with_value"))
                         for each in brace_expanded(word)]
             # The last word of cp / rsync / scp / ditto is where it copies to. An archive's name is no
-            # folder, so the folders among zip's words are what it reads.
-            given = operands[:-1] if tool in registry.names_with("walks", operand="all_but_last") else operands
+            # folder, so the folders among zip's words are what it reads. One word alone, or
+            # `--list-only`, is a listing of where it reads.
+            copies = tool in registry.names_with("walks", operand="all_but_last")
+            listing = copies and (len(operands) == 1 or "--list-only" in args)
+            given = operands[:-1] if copies and len(operands) > 1 else operands
     if given is None or (not given and tool in registry.names_with("walks", reads_piped_names=True)):
         return found
-    excluded = _excluded_dirs(args)
+    if listing and not (listings or piped):
+        return found
     for name in [each for word in given or ["."] for each in brace_expanded(word)]:
         folder = real(name, cwd)
         # `os.path.isdir` takes a word too long to be a name for no folder, where `Path.is_dir` raises.
@@ -3437,7 +3627,9 @@ def roots_under(folders: list[tuple[Path, list[str]]], areas) -> list[Path]:
             if name in (EXEMPT, NO_AREA) or not holds_below(folder, root):
                 continue
             between = root.parts[len(folder.parts):]
-            if not any(fnmatch.fnmatchcase(part, pattern) for part in between for pattern in excluded):
+            # An excluded entry is a folder's name (a glob), or the path of one folder (`find -prune`).
+            if not any(holds(Path(pattern), root) if os.path.isabs(pattern)
+                       else any(fnmatch.fnmatchcase(part, pattern) for part in between) for pattern in excluded):
                 found.append(root)
     return found
 
