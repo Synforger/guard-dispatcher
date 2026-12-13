@@ -356,8 +356,11 @@ folders, at any depth:
 <root>/agents/<agent>/tiers/company/tiers/client-x/boundary.txt
 ```
 
-Nothing else is looked into (not a tier's records, a folder that starts with `_` or a hidden one),
-and the agent's own folder is not a tier. A link is not followed, whether it stands for an agent, a
+A tier set aside lies in the `_archive/` folder of the folder of tiers it came from
+(`<root>/agents/<agent>/tiers/company/tiers/_archive/client-x/boundary.txt`) and is still a tier, with
+the tiers inside it: its boundary stays where it was. Nothing else is looked into (not a tier's
+records, any other folder that starts with `_`, or a hidden one), and the agent's own folder is not a
+tier. A link is not followed, whether it stands for an agent, a
 tier or a folder of tiers: what it leads to, a repository or someone else's folder, declares nothing.
 The lines are those of `areas.txt`:
 
