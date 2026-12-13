@@ -314,16 +314,6 @@ PY
     [ "$(jq -c .areas "${AREA_GUARD_STATE}/s2.json")" = '["guide"]' ]
 }
 
-# record_of <session> [area ...] — a conversation record of a session that read inside the areas.
-record_of() {
-    local session="$1"
-    shift
-    mkdir -p "${H}/.claude/projects/-work"
-    printf '{"type": "user", "message": {"content": "notes of the session"}}\n' > "${H}/.claude/projects/-work/${session}.jsonl"
-    mkdir -p "${AREA_GUARD_STATE}"
-    jq -n '{areas: $ARGS.positional, tabs: {}}' --args "$@" > "${AREA_GUARD_STATE}/${session}.json"
-}
-
 @test "area-guard: a conversation record is read as inside what its session read" {
     local id="0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d"
     local record="${H}/.claude/projects/-work/${id}.jsonl"

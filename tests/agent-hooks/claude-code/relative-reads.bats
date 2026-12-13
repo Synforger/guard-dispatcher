@@ -134,6 +134,8 @@ EOF"
     done
     all refused 'rg client projects/acme/received' 'cp -R projects/acme/received /tmp/x' \
         'cat projects/*/many/*.txt'
+    # `-not -path acme` matches no path find spells, so this writes out every name below the client.
+    all refused 'cd projects && find . -not -path acme'
 }
 
 @test "relative reads: a record named by a relative name reads what its session read" {
@@ -149,7 +151,7 @@ EOF"
         'git commit -m "docs: say where projects/acme is kept" -- rules/always.md' \
         'git log -- rules/always.md' 'echo "the plan of acme"' \
         'cd projects && grep -rn client --exclude-dir=acme .' \
-        'find projects -name acme' 'cd projects && find . -not -path acme'
+        'find projects -name acme' 'cd projects && find . -name "*.md" -not -path acme'
 }
 
 @test "relative reads: a value grep takes in a word of its own is read as a folder the walk is given" {
