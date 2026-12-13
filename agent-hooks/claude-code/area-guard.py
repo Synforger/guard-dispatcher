@@ -3498,7 +3498,7 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
             # folder, so the folders among zip's words are what it reads.
             copies = tool in registry.names_with("walks", operand="all_but_last")
             given = operands[:-1] if copies else operands
-            if copies and len(operands) == 1:       # one word alone is listed, not copied to
+            if tool == "rsync" and len(operands) == 1:      # given one word, rsync lists it
                 written = operands
     walks = []
     if given is not None and (given or tool not in registry.names_with("walks", reads_piped_names=True)):

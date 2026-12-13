@@ -921,7 +921,7 @@ print(place == m.Path('${CASE_REPO}'), note)
              "find ${H} -name '[Mm]akefile'" "find ${H} '(' -name a.py ')' -print" \
              "find ${H} -name org -prune -o -print" "find ${H} -path '*/org' -prune -o -print" \
              "find ${H} -type d \\( -name org -o -name node_modules \\) -prune -o -type f -print" \
-             "find ${H} -name '.*' -prune -o -name notes.md -print"; do
+             "find ${H} -name '.*' -prune -o -name notes.md -print" "cp -R ${H}"; do
         bash_in "${PERSONAL}" "${c}"
         passed || { echo "refused: ${c}"; wrong=1; }
     done
