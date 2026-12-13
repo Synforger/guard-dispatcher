@@ -1004,7 +1004,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   inside a word (`"$( … )"`, backticks) or a `<( … )` is also read as commands of its own. A `cd` after
   `&&` or `||` may not have run once its list is over, so what follows is read from the folder before the
   list too. A folder the line links, copies or moves and then walks is read as its source too
-  (`ln -s <folder> later; cd later && grep -r x .`, `made_walks.py`). That, and a folder
+  (`ln -s <folder> later; cd later && grep -r x .`, `made_walks.py`), also with the link's name left out. The
+  names a `find` picks are read where a later `read`, `mapfile`, `for` or `xargs` takes them. A `cd` inside a
+  `<( … )` that a program takes as an option's value moves nothing of the line. That, and a folder
   `find -name` prunes, counts only where the pattern takes the name as the disk
   holds it: a case only areas.txt writes keeps nothing out.
   A walk that follows symlinks reads what the links below its folders lead to,
