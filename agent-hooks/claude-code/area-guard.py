@@ -5233,6 +5233,73 @@ def command_texts(command: str, depth: int = 0) -> list[str]:
     return texts
 
 
+#: Programs that run nothing they are handed or read: a quoted argument of one is a sentence, not a command.
+SENTENCE_TAKERS = HARMLESS_PROGRAMS | {"done", "fi", "for", "tabs"}
+#: Those, and programs that run no text either, though their words are paths: a line of these and of Python
+#: runs no sentence of the line.
+NO_TEXT_RUNNERS = SENTENCE_TAKERS | {"cp", "du", "git", "ls", "mkdir", "rm", "rmdir"}
+#: A `cp` option that lets a write of the copy reach what was copied, or names the destination elsewhere.
+CP_REACHES_BACK = re.compile(r"-[A-Za-z]*[lst][A-Za-z]*|--(?:link|symbolic-link|target-directory)(?:=.*)?")
+
+
+def commands_without_sentences(command: str) -> list[str] | None:
+    """Each command of a line with its sentences taken out (a quoted argument of SENTENCE_TAKERS, Python code on
+    the line, a heredoc's body), or None when the line may run one: a program that is not of NO_TEXT_RUNNERS or
+    Python, a command line handed on (`eval`, `trap`, `find -exec`), a git given a setting (`-c`), Python code on
+    the line that does more than compute and read or write files (stays_here), a heredoc fed to anything else
+    than Python and SENTENCE_TAKERS, or a file the line redirects into and hands to Python."""
+    line, fed = split_heredocs(spell_home(in_run_order(command)))
+    try:
+        steps = list(stepped_commands(line))
+    except ValueError:
+        return None
+    if not all(code_writes.python.stays_here(body) if calls.language_of(program) == "python"
+               else program in SENTENCE_TAKERS for program, body in fed):
+        return None
+    texts: list[str] = []
+    redirected: set[str] = set()        # the names of the files the line redirects into
+    handed: set[str] = set()            # the names of the words Python is handed
+    for words, redirects, here_string, _ in steps:
+        head, lines, nested = program_words(words)
+        tool = os.path.basename(head[0]) if head else ""
+        python = calls.language_of(tool) == "python"
+        if lines or nested or not (python or not head or (tool in NO_TEXT_RUNNERS and "/" not in head[0])) \
+                or (tool == "git" and "-c" in head):
+            return None
+        if python:
+            sentences = [code for flag, code in zip(head[1:], head[2:]) if re.fullmatch(r"-[A-Za-z]*c", flag)]
+            codes = [*sentences, *([here_string] if here_string is not None else [])]
+            if not all(code_writes.python.stays_here(code) for code in codes):
+                return None
+            handed.update(os.path.basename(word) for word in head[1:] if word not in sentences)
+        else:
+            sentences = words if not head or tool in SENTENCE_TAKERS else []
+        redirected.update(os.path.basename(target) for operator, target in redirects if ">" in operator)
+        kept = ["''" if word in sentences and any(map(str.isspace, word)) else word for word in words]
+        texts.append(" ".join([*kept, *(f"{operator} {target}" for operator, target in redirects)]))
+    return None if redirected & handed else texts
+
+
+def spells_marks_write(text: str, marks: str) -> bool:
+    """Whether a text spells a write or a removal of the marks (`marks`: how they are spelled): a redirection
+    into them, or a program that writes or removes followed by their name. A `cp` that only copies from them
+    (their name in a source, none in the destination) reads them."""
+    if re.search(rf">\s*\S*(?:{marks})", text):
+        return True
+    for verb in re.finditer(r"\b(rm|mv|cp|truncate|tee|touch|ln)\b", text):
+        rest = text[verb.start():]
+        if not re.match(rf"\w+\b[^|;&]*(?:{marks})", rest):
+            continue
+        words = re.split(r"[|;&\n]", rest.replace("\\\n", " "), maxsplit=1)[0].split()
+        words = list(itertools.takewhile(lambda word: ">" not in word, words))
+        operands = [word for word in words[1:] if not word.startswith("-")]
+        if not (verb[1] == "cp" and len(operands) > 1 and not re.search(marks, operands[-1])
+                and any(re.search(marks, word) for word in operands[:-1])
+                and not any(map(CP_REACHES_BACK.fullmatch, words[1:]))):
+            return True
+    return False
+
+
 # Any interpreter's code that names git together with a way to switch its hooks off. Only Python is
 # read for the command lines it runs; another language's code is held by these words alone.
 CODE_GIT_BYPASS = re.compile(r"--no-ver(?:i|if|ify)?\b|core\.hookspath|GIT_CONFIG_(?:PARAMETERS|COUNT|GLOBAL|SYSTEM)"
@@ -5280,9 +5347,10 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
     texts = command_texts(command)
     marks = "|".join(re.escape(name) for name in sorted(marks_names()))
     reached = guards_reached(command, cwd)
+    # The spelling is what holds where the paths do not tell; a sentence nothing runs is no command.
+    commands = commands_without_sentences(command)
     if reached == MARKS_REWRITE or any(
-            re.search(rf"\b(rm|mv|cp|truncate|tee|touch|ln)\b[^|;&]*(?:{marks})|>\s*\S*(?:{marks})", text)
-            for text in texts):
+            spells_marks_write(text, marks) for text in (texts if commands is None else commands)):
         return Refused(MARKS_REWRITE, operators=True)
     if reached == "switches the entry guard off" or any(
             re.search(r"\b(mv|cp|tee|touch|ln|install)\b[^|;&]*agent-off|>\s*\S*agent-off", text) for text in texts):
