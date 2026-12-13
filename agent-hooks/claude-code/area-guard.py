@@ -174,6 +174,7 @@ import work_reads  # noqa: E402
 import words_file  # noqa: E402
 from shell_commands import _tokens as shell_tokens, env_split, find_runs, option_runs, program_of, runner_option, with_inner_first, xargs_replace  # noqa: E402
 from shell_lines import CONTINUES, with_line_breaks  # noqa: E402
+from substitution_words import with_substitutions_held  # noqa: E402
 
 CONFIG = guard_places.settings_folder()
 AREAS = guard_places.setting("areas.txt")
@@ -1059,7 +1060,7 @@ Step = tuple[list[str], list[tuple[str, str]], str | None, str]
 def line_tokens(line: str) -> tuple[str, ...]:
     """The tokens of a command line, split once a call of the hook however many judgements read it.
     Raises ValueError on an unclosed quote."""
-    lexer = shlex.shlex(with_line_breaks(line), posix=True, punctuation_chars=True)
+    lexer = shlex.shlex(with_substitutions_held(with_line_breaks(line)), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = ""      # with_line_breaks left the comments out: a `#` inside a word (`$#`) is no comment
     return tuple(lexer)

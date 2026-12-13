@@ -1335,6 +1335,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   keeps one, or a folder that holds one, is refused too. Not read: a shell function defined in the same
   command and called by another name. What the operator types is not judged: the hook sees an agent's
   calls only.
+- An unquoted `$( … )`, backtick or process substitution stands among its command's words: what
+  follows its `)` belongs to the same call (`git -C $(pwd) push`, `X=$(pwd)/x git push`). A line
+  where a command goes on past one is read a second time with the substitution kept in its word
+  (`substitution_words.py`), beside the reading that cuts at its brackets, so that either one may
+  refuse it.
 - A commit or a push under a `HOME` or `XDG_CONFIG_HOME` the command moves (`HOME=… git push`,
   `export HOME=…`, `unset HOME`, `env -i`, `env -u HOME`, the same before a shell or a script that
   commits or pushes) is refused as a switch of the guards, unless it runs in a folder the command
@@ -2785,7 +2790,8 @@ agent-hooks/        entry points an AI agent calls before each tool:
                     boundary_keys.py, who may write a tier's boundary.txt,
                     local_doors.py, the endpoints of this machine given to
                     someone, order.py, the operator's order for a send, push_options.py,
-                    how a `git push` is read for a force, new_repositories.py, whether a
+                    how a `git push` is read for a force, substitution_words.py, a substitution
+                    kept in its command's words, new_repositories.py, whether a
                     command's git stays in the repositories it makes, config_home.py,
                     whether a command moves where git reads the operator's settings, peers.py,
                     another session as a destination, and children/, the
