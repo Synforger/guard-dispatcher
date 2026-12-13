@@ -1,4 +1,4 @@
-"""Whether the arguments of a `git push` force it, and which word is its repository, read as git reads them.
+"""Whether the arguments of a `git push` force it, and which repository they name, read as git reads them.
 
 area-guard.py hands over the words after `push` when it walks a command line to its sends
 (send_places). The words are read the way git's option parser reads them, so a value that only
@@ -37,6 +37,8 @@ EVERY_BRANCH_OPTIONS = ("--all", "--branches", "--mirror")
 DELETING_OPTIONS = ("--delete", "-d")
 #: A refspec of a deletion has nothing before its `:` (`:main`).
 DELETING_REFSPEC = ":"
+#: The option whose value is the repository, where no operand names one.
+REPOSITORY_OPTION = "--repo"
 
 
 @functools.cache
@@ -134,29 +136,41 @@ def skips_hooks(arguments: list[str]) -> bool:
 
 
 def remote(arguments: list[str]) -> str | None:
-    """The repository a `git push` names (its first operand), or None when it names none."""
-    return next((word for kind, word in words_of(arguments) if kind == "repository"), None)
+    """The repository a `git push` names: its first operand, else the last value of `--repo` (git takes the operand
+    over it), or None when it names none."""
+    words = list(words_of(arguments))
+    return next((word for kind, word in words if kind == "repository"), None) \
+        or next((word for kind, word in reversed(words) if kind == "repo"), None)
 
 
 def words_of(arguments: list[str]) -> Iterator[tuple[str, str]]:
     """Each word of a `git push` as (kind, word): an `option` (a short one as `-f`, a long one
     written out in full), a `negation` as written (`--no-verify`), the `repository` (the first
-    operand) or a `refspec` (the operands after it). The value of an option is not a word of its own."""
+    operand) or a `refspec` (the operands after it). The value of an option is not a word of its own,
+    but the one of `--repo`, given as `repo`."""
     takes_next = False
+    names_repository = False
     operands = 0
     options_end = False
     for word in arguments:
         if takes_next:
             takes_next = False
+            if names_repository:
+                names_repository = False
+                yield "repo", word
         elif not options_end and word == "--":
             options_end = True
         elif not options_end and word.startswith("--"):
-            name, has_value, _ = word.partition("=")
+            name, has_value, value = word.partition("=")
             if name.startswith(NEGATION):
                 yield "negation", name
             for found in long_options(name):
                 yield "option", found
             takes_next = not has_value and takes_value(name)
+            is_repository = long_options(name) == [REPOSITORY_OPTION]
+            names_repository = is_repository and not has_value
+            if is_repository and has_value:
+                yield "repo", value
         elif not options_end and word.startswith("-") and len(word) > 1:
             letters, takes_next = short_letters(word[1:])
             for letter in letters:

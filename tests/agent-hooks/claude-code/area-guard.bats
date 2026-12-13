@@ -219,6 +219,57 @@ hub_repo() {
     bash_in "${CASE_REPO}" "gh pr create --fill"; passed
 }
 
+# A session that read the client, in the client's repository whose origin is the client's own: what a push sends is
+# judged by where git really sends it.
+client_with_origin() {
+    read_case
+    origin "${CASE_REPO}" acme/pipeline
+    seed_visibility acme/pipeline private
+    PUBLIC=git@github.com:me/public-tool.git
+    BRANCH="$(git -C "${CASE_REPO}" symbolic-ref --short HEAD)"
+}
+
+@test "area-guard: a push is judged by the repository --repo names, unless an operand names one" {
+    client_with_origin
+    bash_in "${CASE_REPO}" "git push --repo=${PUBLIC}"; denied
+    bash_in "${CASE_REPO}" "git push --repo ${PUBLIC}"; denied
+    bash_in "${CASE_REPO}" "git push --repo=origin --repo=${PUBLIC}"; denied
+    bash_in "${CASE_REPO}" "git push --repo=${PUBLIC} -o ci.skip"; denied
+    bash_in "${CASE_REPO}" "git push --repo=${PUBLIC} origin ${BRANCH}"; passed
+    bash_in "${CASE_REPO}" "git push --repo=origin"; passed
+}
+
+@test "area-guard: a push is judged by the URL a branch's settings name, pushRemote before pushDefault before remote" {
+    client_with_origin
+    git -C "${CASE_REPO}" config "branch.${BRANCH}.remote" "${PUBLIC}"
+    bash_in "${CASE_REPO}" "git push"; denied
+    git -C "${CASE_REPO}" config remote.pushDefault origin
+    bash_in "${CASE_REPO}" "git push"; passed
+    git -C "${CASE_REPO}" config "branch.${BRANCH}.pushRemote" "${PUBLIC}"
+    bash_in "${CASE_REPO}" "git push"; denied
+    git -C "${CASE_REPO}" config "branch.${BRANCH}.pushRemote" origin
+    git -C "${CASE_REPO}" config remote.pushDefault "${PUBLIC}"
+    bash_in "${CASE_REPO}" "git push"; passed
+}
+
+@test "area-guard: a push is judged by the URL pushInsteadOf or insteadOf turns its word into" {
+    client_with_origin
+    git -C "${CASE_REPO}" config "url.${PUBLIC}.pushInsteadOf" gh:tool
+    git -C "${CASE_REPO}" config --add "url.${PUBLIC}.insteadOf" public
+    bash_in "${CASE_REPO}" "git push gh:tool ${BRANCH}"; denied
+    bash_in "${CASE_REPO}" "git push public ${BRANCH}"; denied
+    bash_in "${CASE_REPO}" "git push origin ${BRANCH}"; passed
+}
+
+@test "area-guard: a push goes to the only remote there is, whatever its name" {
+    client_with_origin
+    git -C "${CASE_REPO}" remote remove origin
+    git -C "${CASE_REPO}" remote add upstream "${PUBLIC}"
+    bash_in "${CASE_REPO}" "git push"; denied
+    git -C "${CASE_REPO}" remote set-url upstream git@github.com:acme/pipeline.git
+    bash_in "${CASE_REPO}" "git push"; passed
+}
+
 # --- each git runs where the command stands at that point -------------------
 
 @test "area-guard: a push after a cd elsewhere is judged by the repository it runs in" {
