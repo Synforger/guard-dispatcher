@@ -494,3 +494,35 @@ to_session() {
     write_as "${CHILD}" "${ID_CHILD}" "${TOOL_FIX}/a.py"
     passed
 }
+
+# --- the register read once a run ----------------------------------------------
+
+# asked <line> ... — run the lines as Python beside the register (`registry`), its folder that of the test.
+asked() {
+    printf '%s\n' 'import sys' "sys.path.insert(0, '${GUARD_ROOT}/agent-hooks/claude-code')" \
+        'from children import registry' "$@" > "${BATS_TEST_TMPDIR}/asked.py"
+    run python3 "${BATS_TEST_TMPDIR}/asked.py"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}
+
+@test "children: among many registered tabs a session's tab is the first by name that runs it now" {
+    asked "registry.save_session('ses_b', 'one')" \
+          "registry.save_session('ses_c', 'two')" \
+          "registry.save_session('ses_a', 'one')" \
+          "print(registry.tab_of('one'), registry.tab_of('two'), registry.tab_of('three'))" \
+          "registry.save_session('ses_c', 'three')" \
+          "print(registry.tab_of('two'), registry.tab_of('three'))"
+    [ "${output}" = $'ses_a ses_c None\nNone ses_c' ] || { echo "${output}"; return 1; }
+}
+
+@test "children: a register with no folder, or with a file that does not read, finds no tab by it" {
+    asked "print(registry.tab_of('one'))"
+    [ "${output}" = "None" ] || { echo "${output}"; return 1; }
+    mkdir -p "${AREA_GUARD_STATE}/tabs"
+    printf 'not json' > "${AREA_GUARD_STATE}/tabs/ses_a.json"
+    printf '["one"]' > "${AREA_GUARD_STATE}/tabs/ses_b.json"
+    printf '{"session": ["one"]}' > "${AREA_GUARD_STATE}/tabs/ses_c.json"
+    printf '{"session": "one"}' > "${AREA_GUARD_STATE}/tabs/ses_d.json"
+    asked "print(registry.tab_of('one'), registry.marks_of('one', {'client'}), registry.marks_of('two', set()))"
+    [ "${output}" = "ses_d {'client'} set()" ] || { echo "${output}"; return 1; }
+}
