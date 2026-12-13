@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # scripts/doctor.sh --machine: every repository of the machine, and which ones the guard does not
-# check, shown to a session only for the areas it reads.
+# check, shown to a session only for the areas it reads. And the plain run's line for a tier's
+# boundary.txt that is not read.
 #
 # A throwaway HOME holds a client area with three repositories and an exempt folder of notes whose
 # remote is a bare repository beside it, with no line in destinations.txt.
@@ -26,6 +27,42 @@ setup() {
     git init -q --bare "${H}/notes/backup.git"
     git -C "${H}/notes" remote add backup "${H}/notes/backup.git"
     DOCTOR="${GUARD_ROOT}/scripts/doctor.sh"
+}
+
+# A platform whose one agent holds the tiers: only a folder of tiers named `tiers` is read for boundaries.
+platform_with() {
+    export AGENT_PLATFORM_ROOT="${H}/platform"
+    AGENT="${AGENT_PLATFORM_ROOT}/agents/one"
+    mkdir -p "${AGENT}"
+    local file
+    for file in "$@"; do
+        mkdir -p "$(dirname "${AGENT}/${file}")"
+        printf 'client\n' > "${AGENT}/${file}"
+    done
+}
+
+# A tier's folder may be named after a client, so the line names the agent's folder, the old name and a count only.
+@test "doctor: counts the boundary.txt under an old name of the folders of tiers, naming no tier" {
+    platform_with projects/acme-co/boundary.txt projects/acme-two/boundary.txt tiers/acme-three/subprojects/b/boundary.txt
+    run bash "${DOCTOR}"
+    [[ "$output" == *"~/platform/agents/one: 2 boundary.txt under projects/ are not read, so their tiers stand outside every boundary: move them under tiers/"* ]]
+    [[ "$output" == *"~/platform/agents/one: 1 boundary.txt under subprojects/ is not read, so its tier stands outside every boundary: move it under tiers/"* ]]
+    [[ "$output" == *"find ~/platform/agents/one -name boundary.txt -path '*/projects/*'"* ]]
+    [[ "$output" != *"acme-"* ]]
+}
+
+@test "doctor: says nothing of a boundary.txt under tiers/" {
+    platform_with tiers/x/boundary.txt tiers/x/tiers/y/boundary.txt
+    run bash "${DOCTOR}"
+    [[ "$output" == *"global hooks dispatcher status"* ]]
+    [[ "$output" != *"under tiers/"* ]]
+}
+
+@test "doctor: says nothing of tiers where there is no boundary.txt" {
+    platform_with
+    run bash "${DOCTOR}"
+    [[ "$output" == *"global hooks dispatcher status"* ]]
+    [[ "$output" != *"under tiers/"* ]]
 }
 
 @test "doctor --machine: names each repository the guard does not check, and why" {
