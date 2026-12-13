@@ -2754,12 +2754,15 @@ def in_guard_clone(path: Path) -> bool:
 
 
 @functools.lru_cache(maxsize=None)
+@functools.lru_cache(maxsize=None)
 def deployed_file(path: Path) -> bool:
     """Whether a file is the guard's own as its deployment placed it: it lies in a deployed clone and holds
     what the clone's `refs/remotes/origin/develop` holds at the same path, as git reads both. So does a file the
     clone's HEAD holds while HEAD is in the history of origin/develop: a merge fetched (the startup check
     fetches) and not yet deployed (guard-update.sh) leaves the clone behind, and what it runs is still what
-    origin/develop once held. A file changed by hand there, or one origin never held, is not."""
+    origin/develop once held. A file changed by hand there, or one origin never held, is not.
+
+    Each file is asked of git once a call of the hook: several readers ask of every file a command runs."""
     import subprocess
 
     def git(*words: str) -> subprocess.CompletedProcess:
