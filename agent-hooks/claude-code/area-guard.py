@@ -277,6 +277,9 @@ RUNS_BODY = re.compile(rf"(?:\S*/)?(?:{SHELLS}|python[\d.]*|node|perl|ruby|osasc
 # Of those, the ones whose body is shell: the commands in it can send. The body of an interpreter of
 # another language is code the guard reads as that language (code_paths, code_writes), not as words.
 RUNS_SHELL_BODY = re.compile(rf"(?:\S*/)?(?:{SHELLS}|eval|xargs|source|\.)")
+# The ones whose body is code of another language: what the shell never reads as its own words. A file
+# written by `cat` or `tee` is not among them: a later `. file` reads it as shell.
+RUNS_OTHER_LANGUAGE_BODY = re.compile(rf"(?:\S*/)?(?:python[\d.]*|node|perl|ruby|osascript)")
 # The names a program reads its own standard input by.
 STDIN_FILES = {"/dev/stdin", "/dev/fd/0", "-"}
 # A `cat` inside a command or process substitution, up to where its heredoc opens.
@@ -429,6 +432,123 @@ def body_of(command: str, found: Heredoc) -> str:
     """A heredoc's body as what reads it takes it: a crontab's lines without the times they begin with."""
     body = command[found.line_end + 1:found.body_end]
     return CRON_TIME.sub("", body) if found.runner == "crontab" else body
+
+
+def strip_other_language_heredocs(command: str) -> str:
+    """The command without the bodies of the heredocs fed to a program that runs them as code of another language
+    (RUNS_OTHER_LANGUAGE_BODY): what is left is what a shell may run, a file's text written by a heredoc included."""
+    out, pos = [], 0
+    for line_end, body_end, program in heredocs(command):
+        out.append(command[pos:line_end + 1] if RUNS_OTHER_LANGUAGE_BODY.fullmatch(program) else command[pos:body_end])
+        pos = body_end
+    out.append(command[pos:])
+    return "".join(out)
+
+
+#: Words that take what follows into the shell as text it runs (`eval x`, `source f`, `. f`), and the words
+#: that stand before a command without being it.
+TEXT_TAKERS = frozenset({"eval", "source", "."})
+BEFORE_COMMAND = frozenset({"builtin", "command"})
+#: Builtins that give a name of the shell a value from what they read, with the short options of each whose value is
+#: the word after it (that word is no name). `printf` gives one by `-v NAME`, and `getopts` by its second operand.
+READ_SETTERS = {"read": "dinNptu", "mapfile": "dnOsuCc", "readarray": "dnOsuCc", "getopts": ""}
+#: Builtins whose `-n` makes a name a reference to another (`declare -n r=T`: setting `r` sets `T`).
+NAMEREF_PROGRAMS = frozenset({"declare", "typeset", "local"})
+
+
+def command_calls(command: str) -> list[list[str]] | None:
+    """The words of each call of a command (calls_of), or None when the command cannot be split."""
+    try:
+        return calls_of(shell_words(command, shell_only=True))
+    except ValueError:
+        return None
+
+
+def calls_of(words: list[str]) -> list[list[str]]:
+    """The words of each call of a command split into words, its program first, as the shell reads them: past the words
+    that stand before a program (keywords, `builtin`, `command`, assignments), each break (`;`, `&&`, `(`, `);`) starting
+    a call."""
+    breaks = outgoing_module().SHELL_BREAK
+    calls: list[list[str]] = [[]]
+    for word in words:
+        if word in breaks or word in KEYWORDS or set(word) <= set(";&|()"):     # `);` is two breaks glued
+            calls.append([])
+        elif calls[-1] or not (word in BEFORE_COMMAND or ASSIGNMENT.fullmatch(word)):
+            calls[-1].append(word)
+    return [call for call in calls if call]
+
+
+def shell_text_for_names(command: str) -> tuple[str, bool]:
+    """(the text of a command in which a loop or a builtin sets a name of the shell, whether the command takes text
+    into the shell as its own words). The text is the command without the heredocs of another language
+    (strip_other_language_heredocs), as such a body is code of that language and sets none; the whole command when
+    what is left takes text in with `eval`, `source` or `.` in the place of a command, which a body of another
+    language may have made."""
+    kept = strip_other_language_heredocs(command)
+    if kept == command:
+        return command, False
+    calls = command_calls(kept)
+    if calls is None:
+        return command, False
+    if any(call[0] in TEXT_TAKERS for call in calls):
+        return command, True
+    return kept, False
+
+
+def reference_targets(calls: list[list[str]]) -> list[str]:
+    """The names that `declare -n`, `typeset -n` and `local -n`, among the calls of a command (command_calls), make another name refer to: the word after the `=`
+    (without its index), or `$` for one that is spelled by an expansion or not given, which is no name known."""
+    targets: list[str] = []
+    for call in calls:
+        program, args = call[0], call[1:]
+        options = [word for word in args if word.startswith("-") and not word.startswith("--")]
+        if program not in NAMEREF_PROGRAMS or not any("n" in word for word in options):
+            continue
+        for word in args:
+            if word == "(":
+                break
+            if not word.startswith("-"):
+                target = word.partition("=")[2] if "=" in word else "$"
+                targets.append("$" if UNKNOWN.search(target) else target.partition("[")[0])
+    return targets
+
+
+def spelled_setter(calls: list[list[str]]) -> str | None:
+    """The builtin, among the calls of a command (command_calls), that gives a name a value and whose name word a substitution or a variable spells
+    (`declare "$(…)"`, `export $X`, `read "$X"`, `printf -v "$X"`, `mapfile "$X"`), or an `eval` of text that a substitution
+    or a variable spells (`eval "${W}RK=/else"`), or None: no text of the command says which name it sets. A word that
+    only the value of an option or an assignment spells is no name."""
+    for call in calls:
+        program, args = call[0], call[1:]
+        if program in DECLARES:
+            names = [word.partition("=")[0] for word in args if word != "("]
+        elif program in READ_SETTERS:
+            names, takes_value, operands = [], False, 0
+            for word in args:
+                if word == "(":
+                    break
+                if takes_value:
+                    takes_value = False
+                elif word.startswith("-") and word != "-":
+                    takes_value = not word.startswith("--") and word[-1] in READ_SETTERS[program]
+                elif program != "getopts" or (operands := operands + 1) > 1:
+                    names.append(word)
+        elif program == "printf" and "-v" in args[:-1]:
+            names = [args[args.index("-v") + 1]]
+        elif program == "eval":
+            names = args        # the text it runs may set any name
+        else:
+            continue
+        if any(UNKNOWN.search(name) for name in names):
+            return program
+    return None
+
+
+def other_language_text(command: str) -> str:
+    """The bodies of the heredocs fed to a program that runs them as code of another language, one after the other:
+    what strip_other_language_heredocs leaves out."""
+    return "\n".join(command[line_end + 1:body_end] for line_end, body_end, program in heredocs(command)
+                     if RUNS_OTHER_LANGUAGE_BODY.fullmatch(program))
 
 
 def strip_heredocs(command: str, *, shell_only: bool = False) -> str:
@@ -5135,7 +5255,14 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         elif w == ")" and standing.inside():
             lost, in_found = standing.close()
             moved = moved_outside.pop() if moved_outside else moved
-    new.check_code(_without_comments(command))
+    shell_text, takes_text_in = shell_text_for_names(command)
+    split = calls_of(words)     # the words read above: the line is split once
+    for target in reference_targets(split):
+        new.add_reference(target)
+    if spelling := spelled_setter(split):
+        new.add_outside(f"`{spelling}` sets a name only known as it runs")
+    new.check_code(_without_comments(command), _without_comments(shell_text),
+                   other_language_text(command) if takes_text_in else "")
     if new.has_own_config and not new.outside:
         found.extend((repo, []) for repo in fresh_pushes)
     else:

@@ -49,6 +49,8 @@ WORKTREE_VALUED = frozenset({"-b", "-B"})
 WORKTREE_VERBS = frozenset({"list", "lock", "prune", "remove", "unlock"})
 REMOTE_OPTIONS = frozenset({"-v", "--verbose", "-f", "--tags", "--no-tags", "--push", "--add", "--delete"})
 REMOTE_VERBS = frozenset({"get-url", "prune", "remove", "rename", "rm", "set-head", "show", "update"})
+#: A name that an expansion spells: no text of the line says which it is.
+UNKNOWN_NAME = re.compile(r"[$`]")
 #: A remote's name, as against a path or a URL.
 REMOTE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
 #: An address git reads as no path of this machine: one with a `:` before its first `/` (`host:path`,
@@ -67,6 +69,7 @@ class NewRepositories:
         self._made: set[Path] = set()       # the repositories the line has made so far
         self._named: set[str] = set()       # variables holding a place in a new folder
         self._remotes: set[str] = set()     # the names the line has given a remote
+        self._referred: list[str] = []      # the names a `declare -n` makes a name refer to
         self._outside: list[str] = []
         self._has_own_config = False
 
@@ -90,6 +93,10 @@ class NewRepositories:
             self._named.add(name)
         elif name in PLACE_VARIABLES and value != os.devnull:
             self._outside.append(f"{name}={value}")
+
+    def add_reference(self, target: str) -> None:
+        """A name the line makes another name refer to (`declare -n r=T`): setting `r` then sets `T`."""
+        self._referred.append(target)
 
     def add_call(self, places: Sequence[Path], settings: Sequence[str], sub: str, words: Sequence[str]) -> None:
         """One git call: the folders it works in (where it runs first), the values of its `-c`, its
@@ -116,19 +123,30 @@ class NewRepositories:
         elif sub != "config" or not self._only_harmless_config(words):
             self._outside.append(f"git {sub} {' '.join(words)}".rstrip())
 
-    def check_code(self, code: str) -> None:
-        """What the text of the line, its comments left out, says past its calls. A name holding a new
-        folder, or one of PLACE_VARIABLES, that a loop or a builtin also sets (`for T in …`, `read T`,
-        `T+=…`) may stand elsewhere when git runs; `unset` takes a variable of git's away, which leads
-        nowhere. And a config the line writes itself may move where git sends (REWRITES)."""
+    def check_code(self, code: str, shell_code: str, text_taken_in: str = "") -> None:
+        """What the text of the line, its comments left out, says past its calls. `shell_code` is the part
+        of `code` a shell may run: the body of a heredoc fed to python or another language says of
+        loops (`for each in …`) nothing of the shell's names, but a file's text a heredoc writes is
+        read as shell, since the command may read the file in (`. file`). `text_taken_in` is what such
+        bodies say, when the command takes text into the shell with `eval`, `source` or `.`. A name holding a
+        new folder, or one of PLACE_VARIABLES, that a loop, a builtin or an arithmetic of `shell_code` also sets
+        (`for T in …`, `read T`, `T+=…`, `(( T = … ))`, `let T=…`), or that `text_taken_in` assigns, may stand
+        elsewhere when git runs; `unset` takes a variable of git's away, which leads nowhere. And a config the
+        line writes itself, in any heredoc, may move where git sends (REWRITES)."""
         for name in sorted(self._named | PLACE_VARIABLES):
             setters = "for|select|read|mapfile|readarray|getopts|printf[ \t]+-v"
             if name not in PLACE_VARIABLES:
                 setters += "|unset"
             word = re.escape(name)
+            assigned = rf"(?<![\w$]){word}[ \t]*(?:[-+*/%&^|]|<<|>>)?=(?!=)"
             if re.search(rf"\b(?:{setters})\b[^;&|\n<>]*?(?<![$\w{{/.-]){word}(?![\w/.-])"
-                         rf"|(?<![\w$]){word}(?:\+=|\[[^\]\n]*\]=)", code):
+                         rf"|(?<![\w$]){word}(?:\+=|\[[^\]\n]*\]=)"
+                         rf"|(?:\(\(|\blet\b)(?:(?!\)\))[^\n;])*?{assigned}", shell_code) \
+                    or re.search(assigned, text_taken_in):
                 self._outside.append(f"{name} is also set by a loop or a builtin")
+        for target in self._referred:
+            if target in self._named | PLACE_VARIABLES or UNKNOWN_NAME.search(target):
+                self._outside.append(f"{target} is reached by a reference (`declare -n`), which sets it by another name")
         if found := REWRITES.search(code):
             self._outside.append(f"the command writes `{found.group(0)}`, which may move where git sends")
 

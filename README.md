@@ -1266,8 +1266,17 @@ step earlier, before each tool call, from the same `areas.txt`:
     (`git config`, `git -c`) any key but those of `user`, `commit`, `tag`, `advice`, `gc` and
     `protocol` and `init.defaultBranch` (not `init.templateDir`, which brings in hooks) nor writes `insteadOf`, `pushurl` or a `[url]`, `[include]` or `[remote]`
     section;
-  - it sends nothing through `gh`, and no loop or builtin (`for`, `read`, `printf -v`) sets a
-    name that holds a new folder or one of git's variables of places.
+  - it sends nothing through `gh`, and nothing sets a name that holds a new folder or one of git's
+    variables of places: no loop or builtin (`for`, `read`, `printf -v`), no arithmetic (`(( T = … ))`,
+    `$(( T += … ))`, `let T=…`), no reference to it (`declare -n r=T`, `typeset -n`, `local -n`; one to a
+    name that is spelled, or not given, counts too), and no setter (`declare`, `export`, `local`, `readonly`,
+    `typeset`, `read`, `mapfile`, `readarray`, `getopts`, `printf -v`) whose name word a substitution or a
+    variable spells, nor an `eval` of text that is spelled so, as no text of the command says which name
+    these set. A `for each in …` in the body of a heredoc fed to Python or another language sets no name of
+    the shell (the config text of such a heredoc is still read, as above); a file's text written by `cat` or
+    `tee` does, as the command may read it in (`. file`). When the command also takes text into the shell as
+    words (`eval`, `source`, `.`), the whole command is read, and a name assigned in such a body
+    (`WORK=/elsewhere`) is refused, as that body may have made the text.
 
   A subcommand or an option the guard does not know for this (`git submodule`, `--receive-pack`,
   `"$@"` in a function that wraps git) counts as going outside. The refusal names the first thing

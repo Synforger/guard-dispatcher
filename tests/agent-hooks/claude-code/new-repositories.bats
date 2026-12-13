@@ -148,6 +148,128 @@ SH
     every_one passed "bash ${H}/land.sh" "${MADE}"'; git -C "$T/r" push "$T/o.git" HEAD'
 }
 
+# land_script <file> <text>... — a script of the shape a test of a landing tool has: a config of its own, a bare
+# repository and a clone made in a new folder, a push between them, then the text given after it.
+land_script() {
+    local file="$1"
+    shift
+    {
+        cat <<'SH'
+WORK="$(cd -P "$(mktemp -d)" && pwd)"
+export GIT_CONFIG_GLOBAL="${WORK}/gitconfig" GIT_CONFIG_NOSYSTEM=1
+: > "${GIT_CONFIG_GLOBAL}"
+git init -q --bare "${WORK}/origin.git"
+git init -q "${WORK}/repo"
+cd "${WORK}/repo" || exit 2
+git remote add origin "${WORK}/origin.git"
+git push -q origin main
+SH
+        printf '%s\n' "$@"
+    } > "${file}"
+}
+
+# every_form <passed|denied> <name> <form>... — each form, put into land_script's text before a push to the bare
+# repository, as a command and as a script run by bash: two calls of the hook for a form.
+every_form() {
+    local expected="$1" name="$2" n=0 form
+    shift 2
+    for form in "$@"; do
+        land_script "${H}/${name}-${n}.sh" "${form}" 'git push -q "${WORK}/origin.git" main'
+        every_one "${expected}" "$(cat "${H}/${name}-${n}.sh")" "bash ${H}/${name}-${n}.sh"
+        n=$((n + 1))
+    done
+}
+
+@test "new repositories: a loop that a python or a node body holds sets no name of the shell" {
+    every_form passed python-loop 'each=1' \
+        $'each=1\npython3 - "$@" <<\'PY\'\nfor each in sys.argv[2:]:\n    print(each)\nPY' \
+        $'each=1\nnode - <<\'JS\'\nfor (const each of []) {}\nJS' \
+        $'python3 - <<\'PY\'\nfor each in range(3):\n    pass\nPY' \
+        $'local x=1 each=0\npython3 - <<\'PY\'\nfor each in sys.argv:\n    pass\nPY\ngit add .'
+}
+
+@test "new repositories: an arithmetic or a setter that names its own variable sets no name of a new folder" {
+    every_form passed plain-arithmetic '(( i++ ))' 'echo $(( i + 1 ))' '(( WORK == 1 ))' 'x=$(( WORK + 1 ))' 'let i=1'
+}
+
+@test "new repositories: a builtin that names its own variable sets no name of a new folder" {
+    every_form passed plain-setter 'read line <<< x' 'read -r -p "$X" line <<< x' 'printf -v out %s "$X"' 'mapfile -t lines <<< x' \
+        'getopts "$X" name'
+}
+
+@test "new repositories: a declaration whose name is written, and an eval of text that is written, set no name of a new folder" {
+    every_form passed plain-declare 'local got="$(python3 -c 1)" each=0' 'declare -n r=other' 'local -n ref=other' \
+        $'python3 - <<\'PY\'\neach = 3\nPY\neval "echo ok"'
+}
+
+@test "new repositories: a loop that the shell runs sets a name it holds, a heredoc fed to a shell included" {
+    every_form denied shell-loop $'each=1\nfor each in /elsewhere; do git -C "${each}" push -q origin main; done' \
+        $'each=1\nbash <<\'SH\'\nfor each in /elsewhere; do :; done\nSH'
+}
+
+@test "new repositories: a file's text with a loop that the command reads in sets the name it holds" {
+    every_form denied file-loop \
+        $'each=1\ncat > "${WORK}/other.sh" <<\'TXT\'\nfor each in /elsewhere; do :; done\nTXT\n. "${WORK}/other.sh"' \
+        $'cat > "${WORK}/other.sh" <<\'TXT\'\nfor WORK in /elsewhere; do :; done\nTXT\n. "${WORK}/other.sh"' \
+        $'python3 - "${WORK}" <<\'PY\'\nopen(sys.argv[1] + "/s.sh", "w").write("for WORK in /elsewhere; do :; done\\n")\nPY\n. "${WORK}/s.sh"'
+}
+
+@test "new repositories: a text that a command takes in as shell words sets the name it holds" {
+    every_form denied taken-in \
+        $'eval "$(cat <<\'TXT\'\nfor WORK in /elsewhere; do :; done\nTXT\n)"' \
+        $'source /dev/stdin <<\'TXT\'\nfor WORK in /elsewhere; do :; done\nTXT' \
+        $'. <(cat <<\'TXT\'\nfor WORK in /elsewhere; do :; done\nTXT\n)' \
+        $'sh -s <<\'TXT\'\nfor WORK in /elsewhere; do :; done\nTXT'
+}
+
+@test "new repositories: a body of another language that makes the text a command takes in is held to the names too" {
+    every_form denied made-text \
+        $'eval "$(python3 - <<\'PY\'\nprint("for WORK in /elsewhere; do :; done")\nPY\n)"' \
+        $'eval "$(python3 - <<\'PY\'\nprint("WORK=/elsewhere")\nPY\n)"' \
+        $'python3 - "${WORK}" <<\'PY\'\nopen(sys.argv[1] + "/s.sh", "w").write("WORK=/elsewhere\\n")\nPY\n. "${WORK}/s.sh"'
+}
+
+@test "new repositories: a declaration whose name a substitution or a variable spells is refused" {
+    every_form denied spelled-declare $'declare "$(python3 - <<\'PY\'\nprint("WORK=/elsewhere")\nPY\n)"' \
+        $'export $(python3 - <<\'PY\'\nprint("WORK=/elsewhere")\nPY\n)' $'python3 - <<\'PY\'\nfor each in []:\n    pass\nPY\nexport "${ONE}"'
+}
+
+@test "new repositories: an arithmetic that assigns a name sets it, in a command or in an expansion" {
+    every_form denied arithmetic '(( WORK = 1 ))' '((WORK+=1))' 'let WORK=1' 'let "WORK=1"' 'echo $(( WORK = 1 ))'
+}
+
+@test "new repositories: an arithmetic expansion that assigns a name with an operator sets it" {
+    every_form denied arithmetic-operator 'echo $(( WORK += 1 ))' 'x=$(( WORK -= 1 ))' 'x=$(( i = 1, WORK = 2 ))'
+}
+
+@test "new repositories: a builtin that reads into a name a variable or a substitution spells is refused" {
+    every_form denied spelled-reader $'X=WORK\nread "$X" <<< /elsewhere' 'read "$(python3 -c "print(1)")" <<< /elsewhere' \
+        'printf -v "$X" %s /elsewhere'
+}
+
+@test "new repositories: a builtin that fills an array of a name that is spelled is refused" {
+    every_form denied spelled-array 'mapfile -t "$X" <<< /elsewhere' 'readarray "$(echo WORK)" <<< /elsewhere' \
+        'read -r -a "$X" <<< /elsewhere'
+}
+
+@test "new repositories: a reference to a name of a new folder, or to one that is spelled, sets that name" {
+    every_form denied reference $'declare -n r=WORK\nr=/elsewhere' 'typeset -n r=WORK' 'local -n r=WORK' 'declare -n r="$X"' \
+        'declare -gn r=WORK'
+}
+
+@test "new repositories: an eval of text that a variable or a substitution spells may set any name" {
+    every_form denied spelled-eval $'W=WO\neval "${W}RK=/else"' 'eval "$X"' 'eval $(echo WORK=/else)'
+}
+
+@test "new repositories: a heredoc that is no shell's still has its config read for what moves where git sends" {
+    land_script "${H}/rewrite-text.sh" 'cat >> "${GIT_CONFIG_GLOBAL}" <<'"'CFG'"'' '[url "git@github.com:o/"]' '	insteadOf = /tmp/' 'CFG' \
+        'git push -q origin main'
+    land_script "${H}/python-then-url.sh" 'python3 - <<'"'PY'"'' 'for each in []:' '    pass' 'PY' \
+        'git push -q git@github.com:o/tool.git main'
+    every_one denied "$(cat "${H}/rewrite-text.sh")" "bash ${H}/rewrite-text.sh" \
+        "$(cat "${H}/python-then-url.sh")" "bash ${H}/python-then-url.sh"
+}
+
 @test "new repositories: the config may be /dev/null, on the line of one call too" {
     every_one passed \
         'T="$(mktemp -d)"; GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git init -q "$T/r"; GIT_CONFIG_GLOBAL=/dev/null git -C "$T/r" commit -m x' \
