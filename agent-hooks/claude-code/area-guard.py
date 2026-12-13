@@ -118,7 +118,6 @@ import os
 import re
 import shlex
 import string
-import subprocess
 import sys
 import unicodedata
 import urllib.parse
@@ -6527,6 +6526,7 @@ def judged_without_cdpath_too(judge: Callable[[], int]) -> Callable[[], int]:
             raise
         answer = printed.getvalue()
         if status == 0 and cdpath.took() and '"deny"' not in answer:
+            import subprocess   # only a call that went where CDPATH took it is judged again
             plain = subprocess.run([sys.executable, str(Path(__file__).resolve())], input=call, text=True,
                                    capture_output=True, env={**os.environ, cdpath.OFF: "1"}, check=True)
             if '"deny"' in plain.stdout:
