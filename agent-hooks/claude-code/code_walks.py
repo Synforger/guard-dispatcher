@@ -26,6 +26,7 @@ is read by the names it calls. Nothing here touches a file.
 from __future__ import annotations
 
 import ast
+import functools
 import os
 import re
 from collections.abc import Iterable
@@ -210,9 +211,11 @@ def _goes_through_links(call: ast.Call, function: str | None, method: str | None
     return False
 
 
+@functools.lru_cache(maxsize=None)
 def running_code(code: str) -> str:
     """The code without what never runs and names nothing it works with: its comments, and the
-    strings that stand alone as statements (docstrings). Code that does not parse is given whole."""
+    strings that stand alone as statements (docstrings). Code that does not parse is given whole.
+    The code alone decides it, so each code is written out once however many readers ask."""
     if _parsed(code) is None:
         return code
     tree = own_tree(code)       # statements are taken out of it

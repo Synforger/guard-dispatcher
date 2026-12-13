@@ -315,3 +315,24 @@ with guard.cdpath.without():
 print(taken, plain)'
     [ "${output}" = "['base/named'] ['named']" ]
 }
+
+@test "command reading: the paths inline code names are read once for each folder it is read from" {
+    folders_read 'read, literals = [], guard.literals
+guard.literals = lambda code, **options: read.append(code) or literals(code, **options)
+code = "open(\"made/out.txt\", \"w\")"
+first = guard.code_paths(code, cwd)
+once = len(read)
+print(guard.code_paths(code, cwd) == first, len(read) == once)
+guard.code_paths(code, os.path.dirname(cwd))
+print(len(read) == 2 * once > 0)'
+    [ "${output}" = "True True
+True" ]
+}
+
+@test "command reading: what runs of a piece of code is written out once" {
+    folders_read 'read, parse = [], guard.code_walks.own_tree
+guard.code_walks.own_tree = lambda code: read.append(code) or parse(code)
+code = "\"\"\"said\"\"\"\nx = 1\n"
+print(guard.code_walks.running_code(code) == guard.code_walks.running_code(code) == "x = 1", len(read))'
+    [ "${output}" = "True 1" ]
+}

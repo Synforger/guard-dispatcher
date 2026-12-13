@@ -1963,8 +1963,9 @@ def printed_only_pieces(code: str) -> set[str]:
     return pieces(code) - pieces(code_writes.python.without_printed_text(code))
 
 
+@functools.lru_cache(maxsize=None)
 def code_paths(code: str, cwd: str, *, relative: bool = True, known_writes: str = "",
-               printed_paths: bool = True) -> list[str]:
+               printed_paths: bool = True) -> tuple[str, ...]:
     """Every path inline code names (literals): an absolute or home path that stands by itself
     (standing), and, unless `relative` is False, a whole string that reads as a relative path (one
     word that holds a `/`, ends in an extension, or names something that exists in the command's
@@ -1975,7 +1976,10 @@ def code_paths(code: str, cwd: str, *, relative: bool = True, known_writes: str 
     `known_writes` is more source, the names a call known to write is handed as they stand: its
     relative names count even where `relative` is False. A path named more than once is listed once.
     With `printed_paths` False, a path pieced out of a sentence that Python code only prints is left
-    out (printed_only_pieces)."""
+    out (printed_only_pieces).
+
+    The arguments, the folders on disk and the home folder alone decide it, so a call of the hook
+    reads each code from each folder once however many readers ask."""
     found = []
     for source, counts_relative in ((code, relative), (known_writes, True)):
         hinted = bool(HOME_HINT.search(source))
@@ -1992,7 +1996,7 @@ def code_paths(code: str, cwd: str, *, relative: bool = True, known_writes: str 
                 continue
             if "/" in text or re.search(r"\.\w{1,8}$", text) or path_checks.exists(Path(cwd) / text, untold=True):
                 found.append(text)
-    return list(dict.fromkeys(found))
+    return tuple(dict.fromkeys(found))
 
 
 class Standing:
