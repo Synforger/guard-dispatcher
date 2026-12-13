@@ -1338,7 +1338,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   A path found as the command runs counts as such (`find -exec git push {}`, `fd -x git push`,
   `xargs -I{} git -C {} push`): as the address, or as the folder of a commit or a push. The folder
   of `find -execdir` / `-okdir` and of `cd {}` is such a folder, and `xargs` without `-I` adds what it
-  reads after the words: a `git push` under it that names no remote is held.
+  reads after the words: a `git push` under it that names no remote is held, and so is one under GNU
+  `parallel`, or under an `xargs` another program runs (`direnv exec . xargs`). A `gh` call that sends
+  from a found folder is held as well.
   A variable set to a folder `mktemp -d` makes (`T="$(mktemp -d)"`, and the same folder spelled
   with its links followed, `T="$(cd -P "$(mktemp -d)" && pwd)"`) is known as that new folder, and a
   commit there is judged where it lies. A push from it is refused as one from a folder not known,

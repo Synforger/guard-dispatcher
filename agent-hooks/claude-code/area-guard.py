@@ -1842,6 +1842,9 @@ UNKNOWN = re.compile(r"[$`]")
 #: How the reader of command words writes a path found as the command runs (`find -exec`, `fd -x`,
 #: `xargs -I{}`): a push that goes there, or is made from there, goes where only the run says.
 FOUND_PATH = "{}"
+#: The word put at the end of the line a program hands a shell where it adds what it reads there (GNU
+#: `parallel` with no `{}`): the address of a `git push` that names none is then told only by the run.
+ADDED_WORD = "${ADDED_INPUT}"
 
 
 def found_after(place: str, before: str | None) -> str | None:
@@ -4514,7 +4517,13 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                     if replace:
                         argv = [word.replace(replace, FOUND_PATH) for word in argv]
             else:
-                break
+                # What program_words reads past may hand on to an `xargs` (`direnv exec . xargs git push`).
+                program, handed_lines, _ = program_words(argv)
+                skipped = argv[:len(argv) - len(program)]
+                xargs = next((i for i, word in enumerate(skipped) if os.path.basename(word) == "xargs"), None)
+                if xargs is None or handed_lines:       # a line handed on is read as its own command below
+                    break
+                argv = argv[xargs:]
         if not argv:
             return
         if chdir is not None:
@@ -4573,6 +4582,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                 if sub in ("commit", "push"):
                     held_as_moved(under, places[:1])
 
+        if name in registry.names_with("code", appends_input=True):
+            lines = [line if "${PARALLEL_ARGUMENT}" in line else f"{line} {ADDED_WORD}" for line in lines]
         for code in lines:
             inner(code)
         # `find -execdir` / `-okdir` run their command in the folder of what is found.
@@ -4621,12 +4632,15 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                 elif flag == "--git-dir" and value:
                     git_dirs.append(real(value, str(repo)))
                     place = unknown(value, place)
-                if flag == "-C" and value:
+                if flag in ("-C", "--git-dir") and value:
                     stood_in = found_after(value, stood_in)
                 if flag in ("-C", "--work-tree", "--git-dir") and FOUND_PATH in value:
                     found_folder = value
                 i += 1
             sub, rest = (args[i], args[i + 1:]) if i < len(args) else ("", [])
+            # The added word tells the address alone: everything else is judged on the words written.
+            appends = appends or ADDED_WORD in rest
+            rest = [word for word in rest if word != ADDED_WORD]
             # `GIT_DIR=… git …` and `export GIT_WORK_TREE=…` move git as its options do.
             for name in ("GIT_DIR", "GIT_WORK_TREE"):
                 if name in gives or name in values:
@@ -4636,6 +4650,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                     if name == "GIT_WORK_TREE":
                         repo, place = real(given_to, str(here)), unknown(given_to, place)
                     else:
+                        stood_in = found_after(given_to, stood_in)
                         git_dirs.append(real(given_to, str(here)))
                         place = unknown(given_to, place)
             if sub and not place:
@@ -4671,6 +4686,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                     if deleted := push_options.deletes(rest):
                         forcing.append((repo, url, *deleted))
         elif name == "gh":
+            args = [a for a in args if a != ADDED_WORD]
             rest = [a for a in args if not a.startswith("-")]
             if rest[:1] == ["api"]:   # GET by default; it sends only with a body or a method
                 sends = any(re.match(r"-[XfF]|--(method|field|raw-field|input)(=|$)", a) for a in args)
@@ -4679,8 +4695,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                 sends = len(rest) >= 2 and rest[0] != "search" and rest[1] not in reading
             if sends:
                 new.add_outside("a gh call that sends")
-            if sends and lost:
-                unread.append(lost)
+            if sends and (lost or in_found):
+                unread.append(lost or in_found)
             elif sends:
                 found.append((here, ["--gh-argv-inline", *args]))
 

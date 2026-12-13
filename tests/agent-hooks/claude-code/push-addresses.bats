@@ -5,6 +5,9 @@
 load ../../_internal/helpers
 load _internal/area-guard
 
+# Here the reason is checked too, where a test names one.
+denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* && "${output}" == *"${1:-}"* ]]; }
+
 # A session that read the client, in the client's repository whose origin is the client's own: what a push sends is
 # judged by where git really sends it.
 client_with_origin() {
@@ -157,6 +160,43 @@ client_with_origin() {
                 "find . | xargs git push origin" "find . | xargs sh -c 'git push'" \
                 "find . -exec sh -c 'cd {} && git status' \;" "find . -exec sh -c '(cd {} && git status); git push' \;" \
                 "find . -exec sh -c 'cd {} && cd ${CASE_REPO} && git push' \;"; do
+        bash_in "${CASE_REPO}" "${call}"; passed || { echo "refused: ${call}: ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+# GNU `parallel` adds what it reads after the words where no `{}` of theirs takes it.
+@test "area-guard: a push under parallel or behind direnv's xargs that names no remote is held" {
+    client_with_origin
+    local call wrong=0
+    for call in "find . | parallel git push" "parallel git push ::: a b" "parallel -j 2 git push --repo=origin ::: a" \
+                "parallel 'git push' ::: a" "parallel git push -f ::: origin" "direnv exec . xargs git push" \
+                "find . | direnv exec . xargs -n1 git push"; do
+        bash_in "${CASE_REPO}" "${call}"; denied "address only known as it runs" || { echo "${call}: ${output}"; wrong=1; }
+    done
+    for call in "direnv exec . xargs -I{} git -C {} push" "find . | direnv exec . xargs -I% git -C % push"; do
+        bash_in "${CASE_REPO}" "${call}"; denied "from a folder only known as it runs" || { echo "${call}: ${output}"; wrong=1; }
+    done
+    for call in "find . | parallel git push origin" "parallel git push origin ::: ${BRANCH}" "parallel git status ::: a" \
+                "parallel git log ::: a b" "parallel git -C ${CASE_REPO} push origin ::: ${BRANCH}" \
+                "watch git push" "parallel sh -c 'git push' ::: a" "direnv exec . xargs git push origin" \
+                "direnv exec . xargs git log" "direnv exec . git push"; do
+        bash_in "${CASE_REPO}" "${call}"; passed || { echo "refused: ${call}: ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+# `gh` acts on the repository it stands in; a `--git-dir` written out names git's, wherever it stands.
+@test "area-guard: a gh send from a found folder is held, and a git dir written out is not one" {
+    client_with_origin
+    local call wrong=0
+    for call in "find . -execdir gh pr create \\;" "find . -okdir gh pr comment 1 --body x \\;" \
+                "find . -exec sh -c 'cd {} && gh pr create' \\;" "find . -execdir git --git-dir=.git push \\;"; do
+        bash_in "${CASE_REPO}" "${call}"; denied "from a folder only known as it runs" || { echo "${call}: ${output}"; wrong=1; }
+    done
+    for call in "find . -execdir gh pr view \\;" "find . -exec gh pr create --title x --body y \\;" \
+                "find . -execdir git --git-dir=${CASE_REPO}/.git push origin \\;" \
+                "find . -execdir env GIT_DIR=${CASE_REPO}/.git git push origin \\;"; do
         bash_in "${CASE_REPO}" "${call}"; passed || { echo "refused: ${call}: ${output}"; wrong=1; }
     done
     [ "${wrong}" -eq 0 ]
