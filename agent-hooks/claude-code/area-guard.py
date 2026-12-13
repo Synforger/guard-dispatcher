@@ -163,6 +163,7 @@ import session_state  # noqa: E402
 import syntax_checks  # noqa: E402
 import ticket_places  # noqa: E402
 import work_reads  # noqa: E402
+import words_file  # noqa: E402
 from shell_commands import _tokens as shell_tokens, env_split, find_runs, program_of, with_inner_first  # noqa: E402
 from shell_lines import CONTINUES, with_line_breaks  # noqa: E402
 
@@ -170,6 +171,10 @@ CONFIG = guard_places.settings_folder()
 AREAS = guard_places.setting("areas.txt")
 HANDOFF = guard_places.setting("handoff.txt")
 STATE = guard_places.marks_folder()
+# The tables of which words may go where, one per area (words_file.py): `<area>.txt` is read as a file
+# inside that area, and kept like the marks, beside them: an agent that wrote one could show itself
+# another area's words.
+WORD_TABLES = resolved(guard_places.word_tables_folder())
 # The operator's switch: while this file exists the entry guard passes every call. Installing or
 # updating the guard leaves it as it is, so switching off holds until the operator removes it.
 OFF = guard_places.setting("agent-off")
@@ -189,8 +194,6 @@ CORPUS = Path(__file__).resolve().parents[2] / "scanners/corpus/corpus-scan.py"
 HANDOFF_SCAN_SECONDS = 180
 SEND_SCAN = Path(__file__).resolve().parents[2] / "scanners/destinations/send-scan.py"
 ANON_SCAN = Path(__file__).resolve().parents[2] / "scanners/words/anon-scan.sh"
-#: The line a word-list refusal ends with: the command that prints which words may go where.
-WORDS_HINT = "which words may go where: python3 ~/.git-hooks/agent-hooks/claude-code/area-guard.py words"
 # How many word-list hits a refusal of a write shows; the rest are counted.
 SHOWN_WORD_HITS = 5
 EXEMPT = area_roles.EXEMPT
@@ -549,6 +552,14 @@ def load_carries() -> dict[str, list[str]]:
 
 
 def area_of(path: Path, areas) -> str | None:
+    """The innermost area holding path, or None. A file among WORD_TABLES lies in the area its name
+    begins with (`<area>.txt`, and `.<area>.txt.<pid>` while it is written), wherever the folder is
+    and in whatever case it is spelled (`holds`), and `_none.txt` in none: the table of an area that is
+    gone names no area a session may read."""
+    if len(path.parts) == len(WORD_TABLES.parts) + 1 and holds(WORD_TABLES, path):
+        if path.name == f"{words_file.NONE}.txt":
+            return None
+        return path.name.lstrip(".").partition(".txt")[0] or path.name
     for name, root in areas:
         if line_holds(name, root, path):
             return None if name == NO_AREA else name
@@ -3430,10 +3441,14 @@ def python_runs(command: str, cwd: str, depth: int = 0,
 
 def roots_under(folders: list[tuple[Path, list[str]]], areas) -> list[Path]:
     """The roots of the areas that lie inside the folders given, past the folder names each walk
-    leaves out (an area the folder itself is inside is named by the folder already)."""
+    leaves out (an area the folder itself is inside is named by the folder already), and the word
+    table of each area when the folder holds WORD_TABLES (area_of places each file there in its area)."""
+    tables = []
+    if WORD_TABLES.is_dir() and any(holds(folder, WORD_TABLES) for folder, _ in folders):
+        tables = [table for table in WORD_TABLES.iterdir() if table.name != f"{words_file.NONE}.txt"]
     found = []
     for folder, excluded in folders:
-        for name, root in areas:
+        for name, root in [*areas, *((None, table) for table in tables)]:
             if name in (EXEMPT, NO_AREA) or not holds_below(folder, root):
                 continue
             between = root.parts[len(folder.parts):]
@@ -4527,7 +4542,7 @@ def area_words_refusal(tool: str, args: dict, cwd: str, areas) -> str | None:
                                               if len(hits) > SHOWN_WORD_HITS else [])
             return (f"area-guard: this call writes into {target}, in {area}, a word {area}'s readers must not "
                     f"meet ({words.name}): rewrite it" + "".join(f"\n    {hit}" for hit in shown)
-                    + f"\n  {WORDS_HINT}")
+                    + f"\n  {words_hint()}")
     finally:
         os.unlink(fh.name)
     return None
@@ -4541,7 +4556,7 @@ def area_whole_edit_refusal(tool: str, args: dict, cwd: str, areas) -> str | Non
     if not (lists := area_word_lists([target], areas)):
         return None
     import area_edits   # loaded where it is used: it starts a scan, which most calls never do
-    return (why := area_edits.refusal(tool, args, target, lists)) and f"{why}\n  {WORDS_HINT}"
+    return (why := area_edits.refusal(tool, args, target, lists)) and f"{why}\n  {words_hint()}"
 
 
 def unread_interpreter(words: list[str], here: str, handed_on: bool) -> bool:
@@ -4971,9 +4986,116 @@ def has_remote(repo: Path) -> bool:
     return r.returncode != 0 or bool(r.stdout.strip())
 
 
+def may_send(repo: Path) -> bool:
+    """Whether a `git push` that resolves to no URL may still go somewhere from the repository: it has a remote, or its
+    settings rewrite URLs (`url.*`) or name the remote of a push by a URL or a path."""
+    top = repo_root(repo)
+    if top is None or has_remote(top):
+        return True
+    named = git_config(top, "--get-regexp", r"^(url\.|branch\..*\.(push)?remote$|remote\.pushdefault$)")
+    for line in named.splitlines():
+        key, _, value = line.partition(" ")
+        if key.startswith("url.") or ":" in value or "/" in value or (top / value).exists():
+            return True
+    return False
+
+
+#: Subcommands that give a repository nowhere new to send: they read it, change its working tree, index and HEAD,
+#: send, or fetch (keeps_remotes holds the words of `fetch` and `rebase` that do more). One in none of these (`remote`,
+#: `config`, `clone`, `bisect`, which runs a command, an alias) may.
+KEEPS_REMOTES = (clone_git.GIT_READS | clone_git.GIT_CHANGES_TREE | {"fetch", "push"}) - {"bisect"}
+#: What may give git somewhere to send past the words of its own calls: a variable it takes its settings or repository
+#: from, a file of its settings or remotes that the command names, a `gh repo` or `gh pr` call (which adds remotes), and
+#: a program that runs git with what it reads added to its words.
+MOVES_SETTINGS = re.compile(r"(?<![\w-])(?:GIT_[A-Z_]+|HOME|XDG_CONFIG_HOME)=|git/config|\.gitconfig"
+                            r"|\.git/(?:remotes|branches)|(?<![\w.-])gh\s+(?:repo|pr)\s|\b(?:xargs|parallel)\b.*\bgit\b")
+
+
+def keeps_remotes(command: str, cwd: str, depth: int = 0) -> bool:
+    """Whether nothing a command runs may give a repository somewhere to send before its `git push`: every git call of
+    the command, its shell scripts and its Python code runs in a folder that is told, with no setting of its own, is one
+    of KEEPS_REMOTES, and pushes to nothing but a plain remote name that is no folder."""
+    if any(MOVES_SETTINGS.search(text) for text in command_texts(command)):
+        return False
+    *_, git_calls, outside = send_places(command, cwd)
+    # send_places' own words for a git in a folder not told, and for a config the command writes
+    if any("only known as it runs" in reason or "may move where git sends" in reason for reason in outside):
+        return False
+    for repos, sub, args, configured in git_calls:
+        if configured or len(repos) > 1 or sub not in KEEPS_REMOTES:
+            return False
+        if sub == "fetch" and any(UNKNOWN.search(word) or word.startswith("--set-u") for word in args):
+            return False
+        if sub == "rebase" and any(word.startswith(("-x", "--ex")) for word in args):
+            return False
+        if sub == "push":
+            top = repo_root(repos[0]) or repos[0]
+            for kind, word in push_options.words_of(list(args)):
+                if word == "--repo":
+                    return False
+                # A word the shell fills in may be a URL. git reads a word that is no remote as a folder, and finds
+                # `<word>.git` for it too.
+                if kind == "repository" and (not new_repositories.REMOTE_NAME.fullmatch(word)
+                                             or any((top / f"{word}{end}").exists() for end in ("", ".git"))):
+                    return False
+    if depth >= NESTED:
+        return True
+    lines = [("\n".join(line for line in code.splitlines() if not line.lstrip().startswith("#")), here)
+             for program, code, here in ran_scripts(command, cwd) if SHELL_CODE.fullmatch(program)]
+    lines += [(line, here) for program, code, here in handed_code(command, cwd)
+              if calls.language_of(program) == "python" for line in code_writes.python.commands_run(code)]
+    return all(keeps_remotes(line, here, depth + 1) for line, here in lines)
+
+
+#: Programs a typed line may run beside a push that goes nowhere: they print, filter, test or set up the shell. One
+#: belongs here only when no word of it runs another command or writes a file of its own (a redirection is the shell's,
+#: and keeps_remotes reads where it leads), so `awk`, `sed`, `sort` and `uniq` do not.
+HARMLESS_PROGRAMS = frozenset({
+    "[", "[[", ":", "basename", "cat", "cd", "cut", "date", "dirname", "echo", "exit", "export", "false", "grep", "head",
+    "local", "printf", "pwd", "read", "return", "set", "shift", "tail", "test", "tr", "true", "wc"})
+
+
+def runs_only_known(command: str, cwd: str, depth: int = 0) -> bool:
+    """Whether the guard can answer for every program a typed line runs: git, a shell or Python file it reads, a shell's
+    or Python's code on the line, or one of HARMLESS_PROGRAMS. The code on the line is held to the same; what a script
+    file runs is not."""
+    written = spell_home(in_run_order(command))
+    line, fed = split_heredocs(written)
+    standing = Standing(cwd, line=line)
+    lines = [(body, cwd) for program, body in fed if SHELL_CODE.fullmatch(program)]
+    python_fed = any(calls.language_of(program) == "python" for program, _ in fed)
+    for words, _, here_string, ended_by in read_steps(line, written=written):
+        rest, handed, nested = program_words(words)
+        lines += [(code, standing.here) for code in [*handed, *map(shlex.join, nested)]]
+        if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
+            name, here = rest[0], standing.here
+            language = calls.language_of(os.path.basename(name))
+            sources = calls.read(Call(tuple(rest), here)).sources
+            if language == "shell" and "-c" in rest[1:-1]:
+                lines.append((rest[rest.index("-c") + 1], here))
+            elif language == "shell" and here_string is not None:
+                lines.append((here_string, here))
+            elif not (name == "git" or name in HARMLESS_PROGRAMS
+                      or sources and all(calls.language_of(each.program) in ("shell", "python") for each in sources)
+                      or language == "python" and ("-c" in rest[1:] or python_fed or here_string is not None)):
+                return False
+        if ended_by == "(":
+            standing.open()
+        elif ended_by == ")":
+            standing.close()
+    files = ran_scripts(command, cwd)
+    lines += [(each, here) for program, code, here in handed_code(command, cwd)
+              if calls.language_of(program) == "python" and (program, code, here) not in files
+              for each in code_writes.python.commands_run(code)]
+    return depth >= NESTED or all(runs_only_known(each, here, depth + 1) for each, here in lines)
+
+
 def marks_names() -> set[str]:
-    """How a path to the folder of marks may be spelled: the usual tails, and this machine's folder itself."""
-    return {".cache/area-guard", "state/guard/marks", str(STATE), str(real(STATE))}
+    """How a path to the folder of marks, or to the one of word tables beside it, may be spelled: the
+    usual tails, and this machine's folders themselves."""
+    return {".cache/area-guard", "state/guard/marks", str(STATE), str(real(STATE)),
+            f".cache/{guard_places.WORD_TABLES}", f"state/guard/{guard_places.WORD_TABLES}",
+            str(guard_places.word_tables_folder()), str(WORD_TABLES)}
 
 
 MARKS_REWRITE = "removes or rewrites the entry guard's marks"
@@ -4990,7 +5112,8 @@ def guards_reached(command: str, cwd: str) -> str | None:
     the spellings are: every Bash call is judged so, and reading the code of each file a line runs costs
     seconds for a large one."""
     written, removed, _ = named_with_folders(command, cwd, NESTED)
-    folders = {Path(os.path.abspath(STATE)), real(STATE)}
+    folders = {*(Path(os.path.abspath(p)) for p in (STATE, guard_places.word_tables_folder())),
+               real(STATE), WORD_TABLES}
     switches = {Path(os.path.abspath(OFF)), real(OFF)}
     hooks = {real(Path.home() / ".git-hooks"), real(Path.home() / ".git-hooks" / "agent-hooks")}
     for path in [*written, *removed]:
@@ -5129,22 +5252,25 @@ def skip_variable(command: str, outside: tuple[str, ...]) -> str | None:
     return None
 
 
-def bypass(command: str, cwd: str, areas, depth: int = 0) -> Refused | None:
+def bypass(command: str, cwd: str, areas, depth: int = 0,
+           outermost: tuple[str, str] | None = None) -> Refused | None:
     """Why a command switches the guards off or around, or None, and whose it is to do (Refused.operators):
     the hooks' own settings, a skip, a repository the hooks do not reach and the marks are the operator's
     own; the switch, the installed hooks and the trust in a repository's own hooks are the guard's tab's.
     A shell script the command runs from a file (ran_scripts) is
     held to the same lines, its comment lines left out: they are matched as text here. So is a
     command line Python code runs (code_writes.python.commands_run); another language's code that
-    names git and a way to switch its hooks off is held as it stands."""
+    names git and a way to switch its hooks off is held as it stands. `outermost` is the command and folder of the
+    whole call, which the lines read inside it are judged with (keeps_remotes, runs_only_known)."""
+    outermost = outermost or (command, cwd)
     for program, code, here in ran_scripts(command, cwd) if depth < NESTED else []:
         lines = "\n".join(line for line in code.splitlines() if not line.lstrip().startswith("#"))
-        if SHELL_CODE.fullmatch(program) and (reason := bypass(lines, here, areas, depth + 1)):
+        if SHELL_CODE.fullmatch(program) and (reason := bypass(lines, here, areas, depth + 1, outermost)):
             return reason
     for program, code, here in handed_code(command, cwd) if depth < NESTED else []:
         if calls.language_of(program) == "python":
             for line in code_writes.python.commands_run(code):
-                if reason := bypass(line, here, areas, depth + 1):
+                if reason := bypass(line, here, areas, depth + 1, outermost):
                     return reason._replace(reason=f"{reason.reason}, in a command the Python code runs")
             if found := code_writes.python.git_skip(code):
                 return Refused(f"Python code that runs git with {found}", operators=True)
@@ -5179,9 +5305,12 @@ def bypass(command: str, cwd: str, areas, depth: int = 0) -> Refused | None:
         # A machine with no areas still has the hooks' word scan to keep, so it is held to them too.
         if dest_args[:1] == ["--gh-argv-inline"] or (areas and area_of(target, areas) == EXEMPT):
             continue
-        # A commit stays in its repository; with no remote there is nowhere for it to go. A push
-        # (to a remote or a URL typed out) is still held to the hooks.
+        # A commit stays in its repository; with no remote there is nowhere for it to go. So is there for a push
+        # that resolves to no URL where nothing gives it one; every other push is held to the hooks.
         if not dest_args and not has_remote(target):
+            continue
+        if (dest_args == ["--dest", ""] and not may_send(target) and keeps_remotes(*outermost)
+                and runs_only_known(*outermost)):
             continue
         if reason := unguarded(target, scope=bool(areas)):
             return Refused(f"{repo_root(target)}: {reason}", operators=True)
@@ -5277,6 +5406,9 @@ def ask(argv: list[str]) -> int:
     `words`: the table of the words the word lists hold and where each may go, for the areas a
     session of `GUARD_WORK_FOLDER` may read (words_table). Exit 0.
 
+    `export-words`: write that table for each area, and for no area, into the folder of word tables
+    (export_words), where a session a word list stopped is pointed to read it. Exit 0.
+
     `reach`: the areas a session of `GUARD_WORK_FOLDER` may read inside, one name per line in name
     order; nothing when no work folder is named. Exit 0.
 
@@ -5295,7 +5427,11 @@ def ask(argv: list[str]) -> int:
             print(path, file=sys.stderr)
         return 1 if refused else 0
     if argv[:1] == ["words"]:
-        print(words_table(), end="")
+        print(words_table(reach(load_areas())), end="")
+        return 0
+    if argv[:1] == ["export-words"]:
+        written = export_words()
+        print(f"area-guard: wrote {len(written)} word tables into {WORD_TABLES}")
         return 0
     if argv[:1] == ["reach"]:
         names = reach(load_areas()) or set()
@@ -5303,8 +5439,8 @@ def ask(argv: list[str]) -> int:
             print("\n".join(sorted(names)))
         return 0
     if len(argv) < 3 or argv[0] != "may-write" or not argv[1]:
-        print("usage: area-guard.py may-write <session_id> <path>... | may-read <path>... | reach | words",
-              file=sys.stderr)
+        print("usage: area-guard.py may-write <session_id> <path>... | may-read <path>... | reach | words"
+              " | export-words", file=sys.stderr)
         return 2
     if OFF.exists():
         return 0
@@ -5335,37 +5471,95 @@ def ask(argv: list[str]) -> int:
     return 1 if refused or kept_here else 0
 
 
-def words_table() -> str:
-    """The table of the words the machine's lists hold and where each may go (word_table), for the
-    areas a session of `GUARD_WORK_FOLDER` may read: the lists, the destination lines and the area
-    names of the others are left out."""
+class WordSettings(NamedTuple):
+    """What the tables of which words may go where are built from, read once for every table a call writes."""
+
+    named: dict[str, list[Path]]                # areas.txt's areas by name, as corpus-scan.py reads them
+    machine: list[tuple[str, str, bool, tuple[str, ...]]]  # the machine's own destination lines
+    lists: dict[str, list[str]]                 # each word list's patterns: master's and each area's
+    enclosing: dict[str, set[str]]              # area -> the areas whose folders hold its folders
+
+
+@functools.cache
+def word_settings() -> WordSettings:
+    """The word lists, the destination lines and the areas, as the tables read them."""
     spec = importlib.util.spec_from_file_location("send_scan", SEND_SCAN)
     send = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(send)
     corpus = corpus_module()
     named = corpus.load_areas(AREAS)
-    visible = reach(load_areas())
-    shown = {name: roots for name, roots in named.items() if visible is None or name in visible}
     every = send.rules()
-    # rules() puts the lines each area keeps after the machine's own: those of the areas the
-    # session may read are taken again on their own.
+    # rules() puts the lines each area keeps after the machine's own: a table takes again only those
+    # of the areas it shows.
     kept_all = corpus.kept_destinations(named) if corpus.area_folders() else []
-    machine = every[:len(every) - len(kept_all)]
-    kept = corpus.kept_destinations(shown) if corpus.area_folders() else []
-    destinations = [(pattern, where) for pattern, where, *_ in [*machine, *kept]
-                    if where in (word_table.OUTSIDE, word_table.BLOCK) or where in shown]
     folder = guard_places.words_folder()
     lists = {}
     if (master := guard_places.master_words()).is_file():
         lists[word_table.MASTER] = word_table.words_of(master.read_text(encoding="utf-8").splitlines())
-    for name in shown:
+    for name in named:
         if (path := folder / f"{name}.txt").is_file():
             lists[name] = word_table.words_of(path.read_text(encoding="utf-8").splitlines())
     names = sorted(set(named) - corpus.UNSCANNED)
     roots = {name: [real(root) for root in named[name]] for name in names}
     enclosing = {inner: {outer for outer in names if outer != inner and all(
         any(holds(o, r) for o in roots[outer]) for r in roots[inner])} for inner in names}
-    return word_table.table(lists, destinations, names, visible, enclosing)
+    return WordSettings(named, every[:len(every) - len(kept_all)], lists, enclosing)
+
+
+def words_table(visible: set[str] | None) -> str:
+    """The table of the words the machine's lists hold and where each may go (word_table), for a
+    session that may read inside `visible` (None: every area): the lists, the destination lines and
+    the area names of the others are left out. `area-guard.py words` and the word tables
+    (export_words) both print it."""
+    settings = word_settings()
+    corpus = corpus_module()
+    shown = {name: roots for name, roots in settings.named.items() if visible is None or name in visible}
+    kept = corpus.kept_destinations(shown) if corpus.area_folders() else []
+    destinations = [(pattern, where) for pattern, where, *_ in [*settings.machine, *kept]
+                    if where in (word_table.OUTSIDE, word_table.BLOCK) or where in shown]
+    lists = {name: words for name, words in settings.lists.items() if name == word_table.MASTER or name in shown}
+    names = sorted(set(settings.named) - corpus.UNSCANNED)
+    return word_table.table(lists, destinations, names, visible, settings.enclosing)
+
+
+def table_reach(name: str, areas) -> set[str]:
+    """The areas a session working anywhere inside the area `name` may read whatever folder it works
+    in: those holding each folder of the area and those around them. What a work folder's own reads
+    file names is left out, as a session elsewhere in the area does not read there."""
+    roots = [root for area, root in areas if area == name]
+    return set.intersection(*(area_roles.reach_from(root, areas, ()) for root in roots)) if roots else {name}
+
+
+def export_words() -> list[Path]:
+    """Write the word table of every area (`<area>.txt`, what a session inside it may read) and of no
+    area (`_none.txt`) into WORD_TABLES, and remove the tables of areas that are gone; the tables written."""
+    areas = load_areas()
+    WORD_TABLES.mkdir(parents=True, exist_ok=True)
+    written = []
+    for name in sorted({area for area, _ in areas} - {EXEMPT, NO_AREA}):
+        written.append(save_table(WORD_TABLES / f"{name}.txt", words_table(table_reach(name, areas))))
+    written.append(save_table(WORD_TABLES / f"{words_file.NONE}.txt", words_table(set())))
+    for old in WORD_TABLES.glob("*.txt"):
+        if old not in written:
+            old.unlink()
+    return written
+
+
+def save_table(path: Path, text: str) -> Path:
+    """Write one table whole: a reader never meets half of it."""
+    partial = path.with_name(f".{path.name}.{os.getpid()}")
+    partial.write_text(text, encoding="utf-8")
+    os.replace(partial, path)
+    return path
+
+
+def words_hint() -> str:
+    """The line a word-list refusal ends with (words_file.hint), for the area the session works in."""
+    try:
+        named = corpus_module().load_areas(AREAS)
+    except Exception:  # noqa: BLE001 — areas that cannot be read place no session; the line names the folder
+        named = None
+    return words_file.hint(named)
 
 
 def child_guard() -> children.command.Guard:

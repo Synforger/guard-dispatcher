@@ -38,7 +38,7 @@ purpose, and a gap is counted against it (see *Scan guarantee*).
 | AI agent send (tool, network) | `agent-hooks/claude-code/outgoing.py` (called by the same hook) finds the send, `scanners/destinations/send-scan.py` judges it | what a tool sends to a service (MCP tools, Artifact) or a `curl` / `wget` sends with a body is scanned like a push, against the areas its declared destination is outside of; a destination can be blocked for sending outright |
 | AI agent message to another session | `agent-hooks/claude-code/peers.py` (called by the same hook, and by a client that relays messages) | a message is judged by where the receiving session has read: text of an area it has not read inside is refused, words of the sender's own pass, in every direction |
 | repair | `scanners/words/anon-fix.sh` | rewrites unpushed history in place (`git filter-repo`) so neither the leak nor the repair scar is published |
-| health | `scripts/doctor.sh` | reports unarmed repos, hooksPath overrides, word-list drift |
+| health | `scripts/doctor.sh` | reports unarmed repos, hooksPath overrides, word-list drift, a tier's `boundary.txt` under an old folder name (`projects`, `subprojects`, `orgs`), which is not read |
 | client health | `scripts/client-checks.sh --root <platform root>` | one line per judgement missing from the configuration of a client that relays messages and tickets (`agent_message_check`, `ticket_write_check`, ...), or not running `peers.py` with the options it needs; reads only, exit 1 when a line is printed, exit 0 on a machine without the client |
 
 Content scanning is **default-on for every repository** — the only way
@@ -140,6 +140,7 @@ for a place: `python3 _common/guard_places.py marks`).
 | `~/.config/anon-words/` (the word lists) | `<root>/config/guard/exit/words/` |
 | `~/.config/guard-dispatcher/weekly-audit.conf`, `known/` | `<root>/config/guard/audit/` |
 | `~/.cache/area-guard/` (the marks) | `<root>/state/guard/marks/` |
+| `~/.cache/word-tables/` (which words may go where, beside the marks) | `<root>/state/guard/word-tables/` |
 | `~/.local/state/guard-dispatcher/` (the audit's logs) | `<root>/state/guard/audit/` |
 | `~/.cache/guard-corpus/` (the tables of the areas' text) | `<root>/cache/guard/corpus/` |
 
@@ -1589,8 +1590,14 @@ step earlier, before each tool call, from the same `areas.txt`:
   exists, the entry guard passes every call. Installing or updating the guard
   leaves it alone, so a guard switched off stays off until the file is
   removed; `doctor.sh` reports it.
-  A commit in a repository with no remote is the one send let through there:
-  it stays in the repository and has nowhere to go. Its push is still refused.
+  A commit in a repository with no remote is let through there: it stays in the
+  repository and has nowhere to go. So is a push of one that resolves to no URL
+  and names no more than a plain remote, unless something may give it one first
+  (a setting that names a URL or a path, a call in the same command that may add
+  a remote, or a program on the command line that the guard cannot answer for);
+  a push to a URL or a path is still refused. A script file the line runs is
+  read for its git calls only: another program it runs before the push is not
+  judged.
 - **A handoff folder lets a marked session close.** A session that read in two
   areas that do not overlap may write inside neither, so it cannot even leave a
   note for the session that redoes its work. `handoff.txt` names, one per line,
@@ -1958,12 +1965,22 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   and one inside an area gets that area's own word list when the machine keeps
   one beside the master (`company.txt` next to `master.txt`: the company takes
   real names but not the operator's handles).
-- **Which words may go where**: `area-guard.py words` prints, from the word lists and
-  `destinations.txt`, each list with the destinations it is held to, and each word with the lists
-  that stop it and the places it passes. A send into an area takes that area's own list; a write
-  into its folders takes the lists of the areas around it too. A session is shown only the areas
-  it may read (`GUARD_WORK_FOLDER`): the lists, destination lines and names of the others are left
-  out. A word-list refusal (a send, a write into an area, a commit's scan) ends with the command.
+- **Which words may go where**: a table built from the word lists and `destinations.txt` gives
+  each list with the destinations it is held to, and each word with the lists that stop it and the
+  places it passes. A send into an area takes that area's own list; a write into its folders takes
+  the lists of the areas around it too. The guard writes one table per area into the folder of word
+  tables beside the marks (`<root>/state/guard/word-tables/` under a platform root, `~/.cache/word-tables/`
+  without one): `<area>.txt` shows that area and the areas around it, and `_none.txt` shows the
+  operator's list alone, for a session that works in no area. A word-list refusal (a send, a write
+  into an area, a commit's scan) ends with the file to read: the table of the innermost area that
+  holds the session's `GUARD_WORK_FOLDER`, or `_none.txt`. The scan of a commit, which does not read
+  the areas, names the folder and how the file in it is picked. A session opens a table as a file
+  inside its area, so it reads only the tables of the areas it may read, and writes or removes none
+  of them, as with the marks. The install writes the tables (`area-guard.py export-words`), and a
+  refusal writes them again when a word list, an areas file, a destinations file or a tier's
+  `boundary.txt` is newer than the table it names. `area-guard.py words` prints the table for the areas the shell's
+  `GUARD_WORK_FOLDER` may read, all of them with none named: it is the operator's to run, as an
+  agent does not run the guard's own code.
 - **Where a destination sits** is declared per machine in
   `$GUARD_CONFIG_DIR/destinations.txt`, first match winning:
 

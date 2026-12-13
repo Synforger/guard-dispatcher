@@ -752,7 +752,7 @@ record_of() {
 }
 
 # A commit stays in its repository. With no remote there is nowhere for it to go, so a repository
-# the hooks do not reach may still commit; its push is held as before.
+# the hooks do not reach may still commit, and may push where the push goes nowhere.
 @test "area-guard: a commit in a repository with no remote is not held to the hooks" {
     git -C "${COMPANY_REPO}" config guard.scope exempt
     agent Read file_path "${COMPANY_REPO}/notes.md"        # a company session, as the case that asked
@@ -762,12 +762,101 @@ record_of() {
     bash_in "${COMPANY_REPO}" "git commit -m x"; passed
 }
 
-@test "area-guard: a repository with no remote still cannot push past the hooks" {
+@test "area-guard: a repository with no remote still cannot push to a URL past the hooks" {
     git -C "${COMPANY_REPO}" config guard.scope exempt
     bash_in "${COMPANY_REPO}" "git push git@github.com:o/r.git HEAD"; denied
     [[ "${output}" == *"guard.scope = exempt"* ]]
     origin "${COMPANY_REPO}" o/r
     bash_in "${COMPANY_REPO}" "git commit -m x"; denied
+}
+
+# A repository with no remote, whose script commits what it is given and pushes where there is an upstream.
+local_only_repo() {
+    git -C "${COMPANY_REPO}" config guard.scope exempt
+    cat > "${COMPANY_REPO}/close.sh" <<'SCRIPT'
+#!/usr/bin/env bash
+git add -A -- "$@" && git commit -m close -- "$@"
+git rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1 || exit 0
+git fetch && git rebase --autostash '@{u}'
+git push
+SCRIPT
+}
+
+@test "area-guard: a push that has nowhere to go is not held to the hooks" {
+    local_only_repo
+    bash_in "${COMPANY_REPO}" "git push"; passed
+    bash_in "${COMPANY_REPO}" "git push origin master"; passed
+    bash_in "${H}" "git -C ${COMPANY_REPO} commit -m x && git -C ${COMPANY_REPO} push"; passed
+    bash_in "${COMPANY_REPO}" "bash close.sh notes.md"; passed
+    bash_in "${H}" "cd ${COMPANY_REPO} && echo closing; bash close.sh notes.md 2>&1 | tail -5"; passed
+}
+
+# The line that is typed runs only what the guard can answer for: git, a script file it reads, and programs that print,
+# filter or test.
+@test "area-guard: a program on the line the guard cannot answer for keeps the push held" {
+    local_only_repo
+    printf '\317\372\355\376\0\0\0\1' > "${COMPANY_REPO}/build"
+    chmod +x "${COMPANY_REPO}/build"
+    local line
+    for line in "make setup && git push origin master" "npm run x && git push" "./build && git push" \
+        "make setup && bash close.sh notes.md" "echo \$(make setup) && git push" \
+        "python3 -c 'import subprocess; subprocess.run([\"make\"])' && git push" \
+        "awk 'BEGIN{system(\"make setup\")}' && git push origin master" \
+        "sed -n 'e make setup' notes.md && git push origin master" \
+        "sort --compress-program=make notes.md && git push" "uniq notes.md copy.md && git push"; do
+        bash_in "${COMPANY_REPO}" "${line}"; denied
+    done
+}
+
+@test "area-guard: a push to a URL or a path is held in a repository with no remote" {
+    local_only_repo
+    mkdir -p "${COMPANY_REPO}/backup" "${COMPANY_REPO}/mirror.git"
+    local where
+    for where in git@github.com:o/r.git https://github.com/o/r.git "file://${H}/x.git" "${H}/x.git" \
+        ./backup . backup mirror --repo=git@github.com:o/r.git "--repo git@github.com:o/r.git" \
+        '"$URL" master' '$(cat url)' '`cat url`' '${1} master'; do
+        bash_in "${COMPANY_REPO}" "git push ${where}"; denied
+    done
+    origin "${COMPANY_REPO}" o/r
+    bash_in "${COMPANY_REPO}" "git push origin master"; denied
+    bash_in "${COMPANY_REPO}" "bash close.sh notes.md"; denied
+}
+
+@test "area-guard: a command that may give the repository somewhere to send keeps its push held" {
+    local_only_repo
+    local url=git@github.com:o/r.git line
+    for line in "git remote add origin ${url} && git push origin master" \
+        "git remote add origin ${url} && bash close.sh notes.md" \
+        "git config remote.origin.url ${url}; git push" \
+        "git -c remote.origin.url=${url} push origin master" \
+        "git fetch --set-upstream ${url} master && git push" \
+        "git publish && git push" \
+        "echo ${url} | command xargs git push" \
+        "env gh repo create o/r --source=. --remote=origin && git push origin master" \
+        "cd .git && printf '[remote \"o\"]\\n' >> config && cd .. && git push o" \
+        "echo ${url} | xargs git push" \
+        "git fetch \$OPTIONS && git push" \
+        "git rebase -x 'git remote add o ${url}' HEAD~1 && git push o" \
+        "gh repo create o/r --private --source=. --remote=origin && git push origin master" \
+        "echo url >> ~/.config/git/config && git push" \
+        "cd \"\$ELSEWHERE\" && git remote add origin ${url}; cd ${COMPANY_REPO} && git push" \
+        "printf '[remote \"o\"]\\n' >> .git/config && git push o" \
+        "HOME=${H}/other git push origin master" \
+        "python3 -c 'import os; os.system(\"git remote add o ${url}\")' && git push o"; do
+        bash_in "${COMPANY_REPO}" "${line}"; denied
+    done
+}
+
+@test "area-guard: settings that lead a push elsewhere keep it held in a repository with no remote" {
+    local_only_repo
+    local url=git@github.com:o/r.git key
+    for key in "branch.master.remote ${url}" "branch.master.pushRemote ${H}/x.git" "remote.pushDefault ." \
+        "url.${url}.insteadOf gh" "url.${url}.pushInsteadOf gh"; do
+        git -C "${COMPANY_REPO}" config ${key}
+        bash_in "${COMPANY_REPO}" "git push"; denied
+        git -C "${COMPANY_REPO}" config --unset "${key%% *}"
+    done
+    bash_in "${COMPANY_REPO}" "git push"; passed
 }
 
 @test "area-guard: the exempt notes are not held to it" {
