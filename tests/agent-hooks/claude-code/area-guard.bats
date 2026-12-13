@@ -2763,6 +2763,8 @@ ODD=$'echo $\'don\\\'t\'; '
 
 @test "area-guard: a sentence or a copy that only names the marks rewrites nothing" {
     local M="${AREA_GUARD_STATE}" c
+    printf 'print(1)\n' > "${H}/drv.py"
+    cp "${H}/drv.py" "${H}/other.py"
     for c in "cp -cR ${M} ${H}/copy/" \
              $'cat > snap.sh <<\'EOF\'\nls\nEOF\nbash snap.sh; rm -rf copy; mkdir -p copy; cp -cR '"${M} copy/marks" \
              $'python3 - <<\'PY\'\np = "drv.py"\ns = open(p).read().replace("x", "rm -r '"${M}"$'")\nopen(p, "w").write(s)\nPY\npython3 -I drv.py 2>&1 | tail -5' \
@@ -2778,6 +2780,7 @@ ODD=$'echo $\'don\\\'t\'; '
 
 @test "area-guard: a write of the marks a line can run is refused, however its text is carried" {
     local M="${AREA_GUARD_STATE}" c
+    printf 'print(1)\n' > "${H}/drv.py"
     for c in "rm -f ${M}/s1.json" "mv ${M}/s1.json ${H}/x.json" "cp ${H}/x.json ${M}/s1.json" "cp -cR ${H}/x ${M}" \
              "cp -al ${M} ${H}/linked" "cp -s ${M}/s1.json ${H}/linked" "cp -t ${M} ${H}/x.json" "echo x > ${M}/s1.json" \
              $'python3 - <<\'PY\'\nopen("x.sh", "w").write("rm -f '"${M}/s1.json"$'")\nPY\nbash x.sh' \
@@ -2796,7 +2799,13 @@ ODD=$'echo $\'don\\\'t\'; '
              "echo 'rm -f ${M}/s1.json' | python3 -Ic 'import os, sys; os.system(sys.stdin.read())'" \
              "tabs deck add task x --description \"\$(rm -f ${M}/s1.json)\"" \
              $'cat > n.txt <<EOF\n$(rm -f '"${M}/s1.json"$')\nEOF' \
-             "echo \"\`rm -f ${M}/s1.json\`\"" "/tmp/tabs 'rm -f ${M}/s1.json'"; do
+             "echo \"\`rm -f ${M}/s1.json\`\"" "/tmp/tabs 'rm -f ${M}/s1.json'" \
+             $'python3 - <<\'PY\'\nopen("later.py", "w").write("import os; os.system(\'rm -f '"${M}/s1.json"$'\')")\nPY\npython3 later.py' \
+             "echo 'rm -f ${M}/s1.json' | python3" \
+             "echo 'rm -f ${M}/s1.json' | python3 -" \
+             "echo 'rm -f ${M}/s1.json' | python3 /dev/stdin" \
+             "echo 'rm -f ${M}/s1.json' | python3 -i drv.py" \
+             "echo 'rm -f ${M}/s1.json' | xargs -0 python3 -c"; do
         bash_in "${H}" "${c}"
         { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
     done

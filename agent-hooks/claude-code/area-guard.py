@@ -5285,14 +5285,19 @@ SENTENCE_TAKERS = HARMLESS_PROGRAMS | {"done", "fi", "for", "tabs"}
 NO_TEXT_RUNNERS = SENTENCE_TAKERS | {"cp", "du", "git", "ls", "mkdir", "rm", "rmdir"}
 #: A `cp` option that lets a write of the copy reach what was copied, or names the destination elsewhere.
 CP_REACHES_BACK = re.compile(r"-[A-Za-z]*[lst][A-Za-z]*|--(?:link|symbolic-link|target-directory)(?:=.*)?")
+#: An option of Python that names what it runs (`-c`, `-m`), has it run its input afterwards (`-i`) or takes
+#: a value (`-W`, `-X`), with what is written onto it.
+PYTHON_OPTION = re.compile(r"-[^-cimWX]*([cimWX])(.*)", re.S)
 
 
-def commands_without_sentences(command: str) -> list[str] | None:
+def commands_without_sentences(command: str, cwd: str) -> list[str] | None:
     """Each command of a line with its sentences taken out (a quoted argument of SENTENCE_TAKERS, Python code on
     the line, a heredoc's body), or None when the line may run one: a program that is not of NO_TEXT_RUNNERS or
     Python, a command line handed on (`eval`, `trap`, `find -exec`), a git given a setting (`-c`), Python code on
     the line that does more than compute and read or write files (stays_here), a heredoc fed to anything else
-    than Python and SENTENCE_TAKERS, or a file the line redirects into and hands to Python."""
+    than Python and SENTENCE_TAKERS, a file the line redirects into and hands to Python, or Python that runs
+    what the guard has not seen: a script that is not there yet (the line may write it), a module (`-m`), code
+    from a pipe, its input after a script (`-i`), or words another program adds (`xargs`)."""
     line, fed = split_heredocs(spell_home(in_run_order(command)))
     try:
         steps = list(stepped_commands(line))
@@ -5304,7 +5309,10 @@ def commands_without_sentences(command: str) -> list[str] | None:
     texts: list[str] = []
     redirected: set[str] = set()        # the names of the files the line redirects into
     handed: set[str] = set()            # the names of the words Python is handed
-    for words, redirects, here_string, _ in steps:
+    # A `cd` to what cannot be read leads nowhere a script can be found.
+    standing = Standing(cwd, line=line, unknown_stays=False)
+    adds_words = registry.names_with_any(("runs_rest", "code", "code_file"), reads_text=True)
+    for words, redirects, here_string, ended_by in steps:
         head, lines, nested = program_words(words)
         tool = os.path.basename(head[0]) if head else ""
         python = calls.language_of(tool) == "python"
@@ -5317,11 +5325,43 @@ def commands_without_sentences(command: str) -> list[str] | None:
             if not all(code_writes.python.stays_here(code) for code in codes):
                 return None
             handed.update(os.path.basename(word) for word in head[1:] if word not in sentences)
+            if any(os.path.basename(word) in adds_words for word in words[:-len(head)]):
+                return None
+            # What it runs: the code of `-c`, else the script it names, else what its input holds.
+            ends = {target.lstrip("-") for operator, target in redirects if operator == "<<"}
+            rest = iter(word for word in head[1:] if word not in ends)
+            script, code_given = None, False
+            for word in rest:
+                if word == "-" or not word.startswith("-"):
+                    script = word
+                    break
+                if option := PYTHON_OPTION.fullmatch(word):
+                    letter, attached = option.groups()
+                    if letter in "im" or (letter == "c" and attached):
+                        return None
+                    value = attached or next(rest, None)
+                    if letter == "c":
+                        if value is None:
+                            return None
+                        code_given = True
+                        break
+            if not code_given:
+                sources = [script] if script not in (None, "-") \
+                    else [target for operator, target in redirects if operator == "<"]
+                if not all(os.path.isfile(from_folder(source, standing.here)) for source in sources) \
+                        or not (sources or ends or here_string is not None):
+                    return None
         else:
             sentences = words if not head or tool in SENTENCE_TAKERS else []
         redirected.update(os.path.basename(target) for operator, target in redirects if ">" in operator)
         kept = ["''" if word in sentences and any(map(str.isspace, word)) else word for word in words]
         texts.append(" ".join([*kept, *(f"{operator} {target}" for operator, target in redirects)]))
+        if head:
+            standing.move(tool, head[1:])
+        if ended_by == "(":
+            standing.open()
+        elif ended_by == ")":
+            standing.close()
     return None if redirected & handed else texts
 
 
@@ -5393,7 +5433,7 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
     marks = "|".join(re.escape(name) for name in sorted(marks_names()))
     reached = guards_reached(command, cwd)
     # The spelling is what holds where the paths do not tell; a sentence nothing runs is no command.
-    commands = commands_without_sentences(command)
+    commands = commands_without_sentences(command, cwd)
     if reached == MARKS_REWRITE or any(
             spells_marks_write(text, marks) for text in (texts if commands is None else commands)):
         return Refused(MARKS_REWRITE, operators=True)
