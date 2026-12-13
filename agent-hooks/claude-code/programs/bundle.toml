@@ -4,4 +4,3 @@ names = ["bundle"]
 [[runs_rest]]
 form = "subcommand"
 subcommands = ["exec"]
-runner = true

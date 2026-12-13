@@ -373,7 +373,8 @@ to_session() {
              "stdbuf -oL ${send}" "chronic ${send}" "unbuffer ${send}" "doas -u me ${send}" "sudo -u me ${send}" \
              "caffeinate -t 5 ${send}" "nice -n 5 ${send}" "xargs -n 1 ${send}" "builtin ${send}" "env -C ${H} ${send}" \
              "nohup ${send}" "command ${send}" "time ${send}" "exec ${send}" "FOO=1 timeout 5 ionice ${send}" \
-             "direnv exec ${H} ${send}" "arch -arm64 ${send}" "launchctl asuser 501 ${send}" "sudo -Eu me ${send}"; do
+             "direnv exec ${H} ${send}" "arch -arm64 ${send}" "launchctl asuser 501 ${send}" "sudo -Eu me ${send}" \
+             "uv run ${send}" "npx -y ${send}" "mise exec -- ${send}"; do
         bash_as "${CHILD}" "${ID_CHILD}" "${H}" "${c}"
         denied || { echo "not refused: ${c}"; return 1; }
     done

@@ -71,6 +71,68 @@ def verb_words(words: list[str]) -> int:
 
 
 @functools.cache
+def _subcommand_runners() -> frozenset[str]:
+    """The programs that run a command after a subcommand of theirs (`uv run`, `npm exec`) or as the
+    program of a package (`npx`), but for those that run it in a container, from the program table."""
+    return registry.names_with("runs_rest", form=("subcommand", "package")) \
+        - registry.names_with("runs_rest", container=True)
+
+
+@functools.cache
+def _line_takers() -> frozenset[str]:
+    """The programs that run no word of theirs, but hand the value of an option, wherever it stands, to
+    a shell (`su -c`)."""
+    return registry.names_with("code", anywhere=True)
+
+
+def _past_options(name: str, words: list[str], at: int, lines: list[str]) -> tuple[int, bool]:
+    """(the word after the options from `at`, whether `--` ended them) of a program that runs other
+    words; the command lines its options hand over are added to `lines`."""
+    handing = _line_options(name)
+    takes = registry.words_of(name, "runs_rest", "options_with_value") | handing
+    while at < len(words) and words[at].startswith("-") and words[at] != "-":
+        if words[at] == "--":
+            return at + 1, True
+        flag, value = runner_option(name, words[at])
+        at += 1
+        if flag in takes and value is None and at < len(words):
+            value = words[at]
+            at += 1
+        if flag in handing and value is not None:
+            lines.append(value)
+    return at, False
+
+
+def subcommand_words(words: list[str]) -> tuple[int, list[str]]:
+    """(how many words from the start of `words` stand before the command a program runs after its
+    subcommand or as a package, the command lines its options hand over). 0 where the program stays:
+    another subcommand, no command, or a file it runs itself (`runs_files`: `uv run x.py`)."""
+    name = os.path.basename(words[0])
+    if name not in _subcommand_runners():
+        return 0, []
+    lines: list[str] = []
+    at, dashed = _past_options(name, words, 1, lines)
+    subcommands = registry.words_of(name, "runs_rest", "subcommands")
+    if subcommands:
+        if at >= len(words) or words[at] not in subcommands:
+            return 0, []
+        at, dashed = _past_options(name, words, at + 1, lines)
+    if not dashed and name in registry.names_with("runs_rest", dashes=True):
+        # What stands before `--` is the program's own (`mise exec node@20 -- cmd`), options among it.
+        end = words.index("--", at) if "--" in words[at:] else len(words)
+        for place in range(at, end):
+            _past_options(name, words[:end], place, lines)
+        if end < len(words):
+            at = end + 1
+        elif lines:
+            return 0, list(dict.fromkeys(lines))
+    own = tuple(registry.words_of(name, "runs_rest", "runs_files"))
+    if at >= len(words) or words[at] == "-" or words[at].endswith(own):
+        at = 0
+    return at, list(dict.fromkeys(lines))
+
+
+@functools.cache
 def _joins() -> dict[str, tuple[frozenset[str], frozenset[str], frozenset[str]]]:
     """The programs that join the words after their options into one command line for a shell: (options
     that take a value, the options that run the words as they are instead, the words that end the
@@ -589,6 +651,18 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
             at += 2 if at + 2 < len(words) and words[at + 2] == "{" else 1   # `coproc NAME { ...; }`
         elif name in _verb_runners() and (before := verb_words(words[at:])):
             at += before
+        elif name in _subcommand_runners():
+            before, handed = subcommand_words(words[at:])
+            lines += handed
+            if not before:
+                break
+            at += before
+        elif name in _line_takers():
+            handed = []
+            for place in range(at + 1, len(words)):
+                _past_options(name, words, place, handed)
+            lines += dict.fromkeys(handed)
+            break
         elif name in _runs_next():
             valued, positional = _runs_next()[name]
             handing = _line_options(name)

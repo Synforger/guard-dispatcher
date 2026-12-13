@@ -39,7 +39,8 @@ form = "subcommand"               # absent: the words after the options. "subcom
                                   # `subcommands` (`npm exec`); "package": the program of a package (`npx`); "leading": a
                                   # fixed number of words (`words_taken`) after a `verb` (`direnv exec DIR cmd`)
 subcommands = ["exec"]            # the subcommands of `form = "subcommand"`
-runner = true                     # the subcommand runs a program of a package or a project (credentials.py reads this)
+runs_files = [".py"]              # `form = "subcommand"`: files the program runs itself, so it stays (`uv run x.py`)
+dashes = true                     # the command follows `--` where one stands (`mise exec TOOL -- cmd`)
 container = true                  # the command runs inside a container (`docker exec`)
 words_taken = 1                   # `form = "leading"`: the words that stand before the command
 verb = "exec"                     # `form = "leading"`: the word before them
@@ -61,6 +62,7 @@ shell_calls = "\\bsystem\\b"      # a pattern: the calls in its code that hand a
 uses_arguments = "ARGV"           # a pattern: how its code takes its arguments
 writes_calls = "\\bunlink\\b"     # a pattern: the calls in its code that write a file or run a program
 sends_in_code = true              # outgoing.py reads its code for what it sends
+anywhere = true                   # the value of `option` goes to a shell wherever it stands (`su -c`)
 reads_text = true
 in_this_shell = true
 hands_input = true

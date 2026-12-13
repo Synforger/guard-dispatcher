@@ -3867,8 +3867,6 @@ def python_runs(command: str, cwd: str, depth: int = 0,
             yield from python_runs(code, standing.here, depth + 1, source)
         if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
             here = standing.here
-            if os.path.basename(rest[0]) == "uv":      # `uv run [options] python3 ...`
-                rest = rest[next((at for at, word in enumerate(rest) if calls.language_of(word) == "python"), 0):]
             files = tuple(fed_files(redirects, steps[index - 1] if index else None))
             readings = calls.read(Call(tuple(rest), here, files)).sources
             for reading in readings:
@@ -6080,17 +6078,16 @@ def credential_change(command: str, cwd: str, depth: int = 0) -> Refused | None:
         for candidate in (rest, *(program_words(inner)[0] for inner in nested)):
             if found := credentials.change(candidate):
                 return Refused(found, credentials.is_own(candidate))
-        ran = credentials.past_runners(rest)
-        tool = os.path.basename(ran[0]) if ran else ""
+        tool = os.path.basename(rest[0]) if rest else ""
         if SHELL_CODE.fullmatch(tool):
-            flagged = [i for i, w in enumerate(ran[1:], 1) if re.fullmatch(r"-[A-Za-z]*c", w)]
-            lines = [*lines, *(ran[flagged[0] + 1:flagged[0] + 2] if flagged else [])]
-        lines = [*lines, *credentials.handed_lines(ran)]
+            flagged = [i for i, w in enumerate(rest[1:], 1) if re.fullmatch(r"-[A-Za-z]*c", w)]
+            lines = [*lines, *(rest[flagged[0] + 1:flagged[0] + 2] if flagged else [])]
+        lines = [*lines, *credentials.handed_lines(rest)]
         for line in lines if depth < NESTED else []:
             if reason := credential_change(line, cwd, depth + 1):
                 return reason
         home = real(str(Path.home()))
-        for word in credentials.changed_paths(ran):
+        for word in credentials.changed_paths(rest):
             kept = real(os.path.expanduser(word), cwd)
             if credentials.holds_credentials(kept, home):
                 return Refused(f"{tool} {word} takes away, moves or opens up what keeps a password, a key or a token",

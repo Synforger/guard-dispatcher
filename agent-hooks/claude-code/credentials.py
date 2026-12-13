@@ -70,7 +70,6 @@ LOGIN_WINDOW = re.compile(r"loginwindow|askforpassword", re.IGNORECASE)
 def change(words: list[str]) -> str | None:
     """What a simple command changes of how the operator signs in, or None. `words` start at the
     program, past what runs it (`sudo`, `env`, `xargs`: area-guard.py's program_words)."""
-    words = past_runners(words)
     if not words:
         return None
     program = os.path.basename(words[0]).lower()
@@ -94,7 +93,6 @@ def is_own(words: list[str]) -> bool:
     """Whether a simple command that `change` names changes the machine's or the operator's own
     sign-in: a password, a login window, a keychain, FileVault, Touch ID, a key of the operator's.
     `words` start at the program, past what runs it."""
-    words = past_runners(words)
     program = os.path.basename(words[0]).lower() if words else ""
     return program in OWN_PROGRAMS or program in _flagged(always=True)
 
@@ -108,29 +106,6 @@ def _told(program: str, key: str) -> frozenset[str]:
 def _flagged(**keys: bool) -> frozenset[str]:
     """The programs the program table marks under `changes_credential` with `keys` (`service=True`)."""
     return registry.names_with("changes_credential", **keys)
-
-
-def past_runners(words: list[str]) -> list[str]:
-    """The words from the program a package runner runs (`npx vercel login` -> `vercel login`)."""
-    for _ in range(4):
-        if not words:
-            return words
-        program = os.path.basename(words[0]).lower()
-        rest = words[1:]
-        if program in registry.names_with("runs_rest", form="package"):
-            words = _from_first_positional(rest)
-        elif program == "op" and rest[:1] == ["run"] and "--" in rest:
-            words = rest[rest.index("--") + 1:]
-        elif rest and _positional(rest)[:1] and _positional(rest)[0] in registry.words_of(program, "runs_rest", "subcommands", runner=True):
-            words = _from_first_positional(rest[rest.index(_positional(rest)[0]) + 1:])
-        else:
-            return words
-    return words
-
-
-def _from_first_positional(words: list[str]) -> list[str]:
-    at = next((i for i, w in enumerate(words) if not w.startswith("-")), len(words))
-    return words[at:]
 
 
 def _positional(args: list[str]) -> list[str]:
