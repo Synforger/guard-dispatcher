@@ -519,6 +519,26 @@ client_modules() {
     done
 }
 
+# A variable the line sets as written text, in a command of its own, names the folder as if written out.
+@test "area-guard: a startup folder named through a variable the line sets is read as that folder" {
+    client_modules
+    local c
+    for c in "S=startup; PYTHONPATH=\$S python3 -c 'print(1)'" "S=extra; PYTHONPATH=\${S} python3 -c 'import hidden'"; do
+        bash_in "${WORK}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+    done
+    for c in "S=quiet; PYTHONPATH=\$S python3 -c 'print(1)'" "S=quiet; T=extra; PYTHONPATH=\$S:\$T python3 -c 'print(1)'"; do
+        bash_in "${WORK}" "${c}"
+        passed || { echo "held: ${c}"; return 1; }
+    done
+    # set after its use, or only on one path of the line, the value is not told
+    for c in "PYTHONPATH=\$S python3 -c 'print(1)'; S=quiet" "true && S=quiet; PYTHONPATH=\$S python3 -c 'print(1)'"; do
+        bash_in "${WORK}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+        [[ "${output}" == *"set the variable to it as written text"* ]] || { echo "message: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: Python that would run what the guard has not read is held" {
     printf 'print(1)\n' > "${H}/reads.py"
     : > "${H}/only.pyc"
@@ -540,6 +560,15 @@ client_modules() {
         bash_in "${H}" "${c}"
         passed || { echo "held: ${c}"; return 1; }
     done
+}
+
+@test "area-guard: Python that imports more local files than the guard judges in time is held" {
+    local i names="m0"
+    : > "${H}/m0.py"
+    for i in $(seq 300); do : > "${H}/m${i}.py"; names+=", m${i}"; done
+    bash_in "${H}" "python3 -c 'import m0, m1, m2'"; passed
+    bash_in "${H}" "python3 -c 'import ${names}'"; denied
+    [[ "${output}" == *"import the narrower module"* ]]
 }
 
 @test "area-guard: a committed module of an agent's own tools is not judged as run, a changed one is" {

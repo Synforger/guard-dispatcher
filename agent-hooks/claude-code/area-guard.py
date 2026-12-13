@@ -889,7 +889,8 @@ def _joins(code: str, *, globs: bool = False) -> tuple[list[str], list[tuple[int
     return told, spans
 
 
-def _home_ends(code: str) -> list[tuple[int, bool]]:
+@functools.lru_cache(maxsize=None)
+def _home_ends(code: str) -> tuple[tuple[int, bool], ...]:
     """Where each saying of the home folder in `code` ends: a spelling of HOME_SAID, or a name one of
     them was given (`h = Path.home()` and later `h / "a"`). Each comes with whether what ends there is
     the home folder itself: not so for a name given anything glued onto it (`d = Path.home() / "a"`)."""
@@ -899,7 +900,7 @@ def _home_ends(code: str) -> list[tuple[int, bool]]:
         given[m.group(1)] = given.get(m.group(1), True) and not GLUE.match(code, m.end())
     for name, bare in given.items():
         ends += [(m.end(), bare) for m in re.finditer(rf"(?<![\w.]){re.escape(name)}\b(?!\s*[(=])", code)]
-    return sorted(ends)
+    return tuple(sorted(ends))
 
 
 def _string_pieces(pieces: list[str]) -> list[str]:
@@ -1849,6 +1850,15 @@ def with_values_held(text: str, line: str) -> str:
         return values[name] if name in values and set_before_use(name, line) else m.group(0)
 
     return VARIABLE.sub(written_out, text)
+
+
+def startup_value_held(value: str, command: str) -> str:
+    """`with_values_held` of a value of Python's startup variables. The bodies of heredocs are left out of the
+    line: they set no variable of the shell that runs the command."""
+    return with_values_held(value, split_heredocs(command)[0])
+
+
+calls.python_imports.with_values_held = startup_value_held
 
 
 def set_before_use(name: str, line: str) -> bool:
@@ -4071,7 +4081,8 @@ def unread_python_refusal(command: str, cwd: str) -> str | None:
     candidates: set[Path] = set()
     for found in python_imports_of(command, cwd):
         if found.unreadable:
-            return f"python would run what cannot be read ({found.unreadable[0]})"
+            why, _, remedy = found.unreadable[0].partition(": ")
+            return f"python would run what cannot be read ({why})" + (f": {remedy}" if remedy else "")
         candidates.update(map(real, found.candidates))
     if not candidates:
         return None
@@ -4079,7 +4090,8 @@ def unread_python_refusal(command: str, cwd: str) -> str | None:
         # A package's folder put in place brings its `__init__.py`; `*.pth` stands for every such file of the folder.
         if path in candidates or path / "__init__.py" in candidates \
                 or (path.suffix == ".pth" and path.parent / "*.pth" in candidates):
-            return f"python would run a file the same command writes ({path})"
+            return (f"python would run a file the same command writes ({path}): write the file in one command "
+                    f"and run it in the next, so what runs can be read")
     return None
 
 
@@ -6363,7 +6375,7 @@ def main() -> int:
         deny(f"area-guard: an agent does not write {why}: {CLONE_WHY}")
         return 0
     if tool == "Bash" and (why := unread_python_refusal(args.get("command", ""), cwd)):
-        deny(f"area-guard: {why}: write the file in one command and run it in the next, so what runs can be read")
+        deny(f"area-guard: {why}")
         return 0
     if tool == "Bash" and (why := public_ref_refusal(args.get("command", ""), cwd)):
         deny(f"area-guard: an agent does not run {why}: what that ref holds counts as public text, so it is "

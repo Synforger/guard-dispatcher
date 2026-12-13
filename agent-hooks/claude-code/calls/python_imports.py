@@ -24,8 +24,10 @@ from typing import NamedTuple
 from calls import texts
 from calls.languages import language_of
 
-#: The most local files one call's imports are followed to.
-MAX_FILES = 200
+#: How many imported files a call of the hook judges within five seconds, as measured on real command lines.
+FILES_JUDGED_IN_FIVE_SECONDS = 175
+#: The most local files one call's imports are followed to: a margin of a fifth under that measure.
+MAX_FILES = FILES_JUDGED_IN_FIVE_SECONDS * 4 // 5
 #: A variable of Python's as a word of the command line gives it (`PYTHONPATH=src python3`, `export …`, `env …`).
 STARTUP_ASSIGNMENT = re.compile(r"(PYTHON(?:PATH|STARTUP|HOME|USERBASE|WARNINGS|BREAKPOINT))=(.*)", re.S)
 #: The modules Python imports by itself as it starts.
@@ -49,6 +51,15 @@ class Imported(NamedTuple):
 
 #: What a call that starts no Python runs beside its code.
 NOTHING = Imported((), (), ())
+
+
+def _as_spelled(text: str, line: str) -> str:
+    return text
+
+
+#: A value with the variables written out whose value the command line leaves in no doubt, as
+#: (the value, the line). The guard hands in its own reading of them (area-guard.py, `with_values_held`).
+with_values_held = _as_spelled
 
 
 class Invocation(NamedTuple):
@@ -160,7 +171,7 @@ def of(words: tuple[str, ...], here: str, script: Path | None, codes: tuple[str,
     isolated = bool({"I", "P"} & called.flags)
     run_folder = None if isolated else script.parent if script is not None and called.module is None else Path(here)
     search = [folder for folder in (run_folder,) if folder is not None]
-    startup = reading.startup_folders(given)
+    startup = reading.startup_folders(given, command)
     search += startup.searched
     roots = [(0, name) for name in ([called.module, f"{called.module}.__main__"] if called.module else [])]
     for value in [*given.get("PYTHONWARNINGS", []), *called.warnings]:
@@ -218,7 +229,8 @@ class _Reading:
     def take(self, path: Path) -> None:
         """Read one file the call runs, and queue its own imports."""
         if len(self.files) >= MAX_FILES:
-            self.unreadable.append(f"its imports lead to more than {MAX_FILES} local files")
+            self.unreadable.append(f"its imports lead to more than {MAX_FILES} local files: import the narrower "
+                                   f"module the work needs")
             return
         text = texts.disk_text(path)
         if text is None:
@@ -227,17 +239,19 @@ class _Reading:
         self.files[path] = text
         self.queue.append((text, path.parent))
 
-    def startup_folders(self, given: dict[str, list[str]]) -> _Startup:
+    def startup_folders(self, given: dict[str, list[str]], command: str) -> _Startup:
         """Where the startup variables send Python, and the code it runs from there."""
         found = _Startup([], [])
         for name, values in given.items():
             for value in values:
-                written = os.path.expanduser(re.sub(r"\$(\{PWD\}|PWD\b)", lambda _: self.here, value))
+                written = with_values_held(value, command)
+                written = os.path.expanduser(re.sub(r"\$(\{PWD\}|PWD\b)", lambda _: self.here, written))
                 written = re.sub(r"\$(\{HOME\}|HOME\b)", lambda _: str(Path.home()), written)
                 if "$" in written or "`" in written:
-                    self.unreadable.append(f"{name} is filled in by the shell")
+                    self.unreadable.append(f"{name} is filled in by the shell: write the folder out, or set the "
+                                           f"variable to it as written text in a command of its own earlier in the line")
                 elif name == "PYTHONHOME":
-                    self.unreadable.append("PYTHONHOME swaps the standard library")
+                    self.unreadable.append("PYTHONHOME swaps the standard library: run Python without it")
                 elif name == "PYTHONPATH":
                     for entry in written.split(os.pathsep):
                         self._startup_folder(name, texts.resolved(entry or ".", self.here), found)
@@ -252,13 +266,13 @@ class _Reading:
                     if path.is_file():
                         self.take(path)
                     else:
-                        self.unreadable.append(f"{name} names {path}, which is not there")
+                        self.unreadable.append(f"{name} names {path}, which is not there: name a file that is there")
         return found
 
     def _startup_folder(self, name: str, folder: Path, found: _Startup) -> None:
         """A folder a startup variable names: it is searched, and its `.pth` files run their `import` lines."""
         if not folder.exists():
-            self.unreadable.append(f"{name} names {folder}, which is not there")
+            self.unreadable.append(f"{name} names {folder}, which is not there: name a folder that is there")
             return
         found.searched.append(folder)
         self.candidates[folder / "*.pth"] = None

@@ -312,19 +312,26 @@ DYNAMIC = frozenset({"eval", "exec", "compile", "getattr", "setattr", "delattr",
                      "breakpoint", "help"})
 
 
-def _writes_reader(code: str, tree: ast.Module) -> _Reader:
+@functools.lru_cache(maxsize=None)
+def _reader(code: str) -> _Reader:
+    """The one reading of `code`: every question of a call of the hook is asked of it, so each code is parsed and
+    its names read once, however many files a call runs and however often it asks. No question changes the tree.
+    Raises what parsing raises for code that does not parse."""
+    return _Reader(code, ast.parse(code))
+
+
+def _writes_reader(code: str) -> _Reader:
     """The reader of what `code` writes. A command that asks the guard's hook with `may-read` names no file it
     writes (see ASKS_THE_HOOK), so it is read as the command without the hook and the paths: its words are
     dropped from the tree, and the code is read again as the tree is written out, so that no part of what the
     result of the command is given to (`answer = subprocess.run(...)`) carries them back."""
-    reader = _Reader(code, tree)
-    asking = reader.asking_lists()
-    for line in asking:
-        line.elts = [line.elts[0], line.elts[2]]
-    if not asking:
+    reader = _reader(code)
+    if not reader.asking_lists():
         return reader
-    written = ast.unparse(tree)
-    return _Reader(written, ast.parse(written))
+    tree = ast.parse(code)      # a tree of its own: the words are dropped from it
+    for line in _Reader(code, tree).asking_lists():
+        line.elts = [line.elts[0], line.elts[2]]
+    return _reader(ast.unparse(tree))
 
 
 @functools.lru_cache(maxsize=None)
@@ -341,7 +348,7 @@ def written_code(code: str, *, known_writes_only: bool = False) -> str:
 
     A call of the hook reads each code once, though it asks of it more than once."""
     try:
-        reader = _writes_reader(code, ast.parse(code))
+        reader = _writes_reader(code)
     except (SyntaxError, ValueError):
         return code
     return reader.written(known_writes_only=known_writes_only)
@@ -365,7 +372,7 @@ def written_with_arguments(code: str, words: list[str]) -> str:
     try:
         tree = _Arguments(words).visit(ast.parse(code))
         filled = ast.unparse(tree)
-        reader = _writes_reader(filled, ast.parse(filled))
+        reader = _writes_reader(filled)
     except (SyntaxError, ValueError, RecursionError):
         return quoted
     parts = reader.written_targets()
@@ -381,7 +388,7 @@ def writes_where_unknown(code: str, words: list[str] | None = None) -> bool:
     hands its writing to what was not read (`writes_beyond_the_code`)."""
     try:
         filled = code if words is None else with_arguments(code, words)
-        reader = _writes_reader(filled, ast.parse(filled))
+        reader = _writes_reader(filled)
     except (SyntaxError, ValueError, RecursionError):
         return True
     return reader.writes_where_unknown() or reader.writes_where_read() or reader.writes_beyond_the_code()
@@ -393,11 +400,15 @@ def commands_run(code: str) -> list[str]:
     shell runs as it stands (`os.system("git push -n")`, `shell=True`), and the variables an `env=`
     mapping sets written before it (`GIT_CONFIG_COUNT=1 git push`). A word made of what the code holds
     is written out; one it does not hold is `_`. Code that does not parse runs nothing it can tell."""
+    return list(_commands_run(code))
+
+
+@functools.lru_cache(maxsize=None)
+def _commands_run(code: str) -> tuple[str, ...]:
     try:
-        tree = ast.parse(code)
+        return tuple(_reader(code).commands_run())
     except (SyntaxError, ValueError):
-        return []
-    return _Reader(code, tree).commands_run()
+        return ()
 
 
 def without_printed_text(code: str) -> str:
@@ -406,10 +417,10 @@ def without_printed_text(code: str) -> str:
     nothing. A path in such a sentence is told to the reader, not opened. Code that does not parse is
     given as it is."""
     try:
-        tree = ast.parse(code)
+        reader = _reader(code)
     except (SyntaxError, ValueError):
         return code
-    return _Reader(code, tree).without_printed_text()
+    return reader.without_printed_text()
 
 
 def git_skip(code: str) -> str | None:
@@ -421,10 +432,10 @@ def git_skip(code: str) -> str | None:
     with any such call that is handed git. Strings cut so that no one of them holds the word
     (`"--no-" + "verify"`) are not seen."""
     try:
-        tree = ast.parse(code)
+        reader = _reader(code)
     except (SyntaxError, ValueError):
         return None
-    return _Reader(code, tree).git_skip()
+    return reader.git_skip()
 
 
 def stays_here(code: str) -> bool:
@@ -441,10 +452,10 @@ def reaches_out(code: str) -> str | None:
     `open`, a path's method, one of the local writes of the program table, a function the code defines and does not rebind). A
     URL in such code is text it holds, not a place it reaches."""
     try:
-        tree = ast.parse(code)
+        reader = _reader(code)
     except (SyntaxError, ValueError):
         return "it does not parse as Python"
-    return _Reader(code, tree).reaches_out()
+    return reader.reaches_out()
 
 
 class _Reader:
