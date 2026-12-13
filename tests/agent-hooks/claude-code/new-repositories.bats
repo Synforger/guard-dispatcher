@@ -168,18 +168,35 @@ SH
     } > "${file}"
 }
 
-@test "new repositories: a loop that a python body or a file's text holds sets no name of the shell" {
+@test "new repositories: a loop that a python body holds sets no name of the shell" {
     land_script "${H}/python-loop.sh" 'each=1' 'python3 - "$@" <<'"'PY'"'' 'for each in sys.argv[2:]:' '    print(each)' 'PY' \
         'git push -q origin main'
-    land_script "${H}/text-loop.sh" 'each=1' 'cat > "${WORK}/other.sh" <<'"'TXT'"'' 'for each in /elsewhere; do read each; done' 'TXT' \
-        'git push -q origin main'
-    every_one passed "$(cat "${H}/python-loop.sh")" "bash ${H}/python-loop.sh" "$(cat "${H}/text-loop.sh")" "bash ${H}/text-loop.sh"
+    land_script "${H}/node-loop.sh" 'each=1' 'node - <<'"'JS'"'' 'for (const each of []) {}' 'JS' 'git push -q origin main'
+    land_script "${H}/only-push.sh" 'git push -q "${WORK}/origin.git" main'
+    every_one passed "$(cat "${H}/python-loop.sh")" "bash ${H}/python-loop.sh" "$(cat "${H}/node-loop.sh")" \
+        "bash ${H}/node-loop.sh" "$(cat "${H}/only-push.sh")" "bash ${H}/only-push.sh"
 }
 
 @test "new repositories: a loop that the shell runs sets a name it holds, a heredoc fed to a shell included" {
     land_script "${H}/shell-loop.sh" 'each=1' 'for each in /elsewhere; do git -C "${each}" push -q origin main; done'
     land_script "${H}/fed-loop.sh" 'each=1' 'bash <<'"'SH'"'' 'for each in /elsewhere; do :; done' 'SH' 'git push -q origin main'
     every_one denied "$(cat "${H}/shell-loop.sh")" "bash ${H}/shell-loop.sh" "$(cat "${H}/fed-loop.sh")" "bash ${H}/fed-loop.sh"
+}
+
+@test "new repositories: a file's text with a loop that the command reads in, in any way, sets the name it holds" {
+    local last='git push -q "${WORK}/origin.git" main'
+    land_script "${H}/written-then-sourced.sh" 'each=1' 'cat > "${WORK}/other.sh" <<'"'TXT'"'' 'for each in /elsewhere; do :; done' 'TXT' \
+        '. "${WORK}/other.sh"' "${last}"
+    land_script "${H}/written-for-work.sh" 'cat > "${WORK}/other.sh" <<'"'TXT'"'' 'for WORK in /elsewhere; do :; done' 'TXT' \
+        '. "${WORK}/other.sh"' "${last}"
+    land_script "${H}/eval-cat.sh" 'eval "$(cat <<'"'TXT'"'' 'for WORK in /elsewhere; do :; done' 'TXT' ')"' "${last}"
+    land_script "${H}/source-stdin.sh" 'source /dev/stdin <<'"'TXT'"'' 'for WORK in /elsewhere; do :; done' 'TXT' "${last}"
+    land_script "${H}/dot-process.sh" '. <(cat <<'"'TXT'"'' 'for WORK in /elsewhere; do :; done' 'TXT' ')' "${last}"
+    land_script "${H}/sh-s.sh" 'sh -s <<'"'TXT'"'' 'for WORK in /elsewhere; do :; done' 'TXT' "${last}"
+    every_one denied "$(cat "${H}/written-then-sourced.sh")" "bash ${H}/written-then-sourced.sh" \
+        "$(cat "${H}/written-for-work.sh")" "bash ${H}/written-for-work.sh" \
+        "$(cat "${H}/eval-cat.sh")" "bash ${H}/eval-cat.sh" "$(cat "${H}/source-stdin.sh")" "bash ${H}/source-stdin.sh" \
+        "$(cat "${H}/dot-process.sh")" "bash ${H}/dot-process.sh" "$(cat "${H}/sh-s.sh")" "bash ${H}/sh-s.sh"
 }
 
 @test "new repositories: a heredoc that is no shell's still has its config read for what moves where git sends" {

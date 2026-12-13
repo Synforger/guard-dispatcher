@@ -118,8 +118,9 @@ class NewRepositories:
 
     def check_code(self, code: str, shell_code: str) -> None:
         """What the text of the line, its comments left out, says past its calls. `shell_code` is the part
-        of `code` this shell runs: a heredoc fed to python or to a file is text, and what it says of
-        loops (`for each in …` of a python body) sets no name of the shell. A name holding a new
+        of `code` a shell may run: the body of a heredoc fed to python or another language says of
+        loops (`for each in …`) nothing of the shell's names, but a file's text a heredoc writes is
+        read as shell, since the command may read the file in (`. file`). A name holding a new
         folder, or one of PLACE_VARIABLES, that a loop or a builtin of `shell_code` also sets
         (`for T in …`, `read T`, `T+=…`) may stand elsewhere when git runs; `unset` takes a variable of
         git's away, which leads nowhere. And a config the line writes itself, in any heredoc, may move
