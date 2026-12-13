@@ -3532,15 +3532,10 @@ def _handed_links(readers: list[list[str]], expression: list[list[tuple]], start
         one = next(filter(None, map(_name_patterns, terms)), None)
         names = None if one is None or names is None else names + one
 
-    def takes(name: str, path: str) -> bool:
-        if any(path == entry[1:] if entry.startswith(PRUNED_PATH) else fnmatch.fnmatchcase(name, entry)
-               for entry in pruned):
-            return False        # find hands on nothing it prunes, nor anything below
-        if names is None or not os.path.islink(path):
-            return True
-        return any(fnmatch.fnmatchcase(name.lower() if fold else name, pattern.lower() if fold else pattern)
-                   for pattern, fold in names)
-
+    # find hands on nothing it prunes, nor anything below
+    skipped = tuple(entry for entry in pruned if not entry.startswith(PRUNED_PATH))
+    paths = tuple(entry[1:] for entry in pruned if entry.startswith(PRUNED_PATH))
+    picked = None if names is None else tuple(names)
     depth = next((value for kind, value in _terms(expression) if kind == "-maxdepth"), "")
     if depth == "0":
         return []
@@ -3550,7 +3545,7 @@ def _handed_links(readers: list[list[str]], expression: list[list[tuple]], start
         for word in brace_expanded(start):
             folder = real(word, cwd)
             if os.path.isdir(folder):
-                found += [real(each) for each in followed_links.handed(folder, takes, levels)
+                found += [real(each) for each in followed_links.handed(folder, picked, levels, skipped, paths)
                           if opened != {"files"} or os.path.isfile(each)]
     return found
 

@@ -4,6 +4,7 @@ of such a command or code."""
 
 from __future__ import annotations
 
+import fnmatch
 import functools
 import os
 from collections import deque
@@ -39,14 +40,26 @@ def targets(folder: Path) -> tuple[str, ...]:
     return _looked_through(folder, through=True)
 
 
-def handed(folder: Path, takes: Callable[[str, str], bool], levels: int | None) -> tuple[str, ...]:
-    """The real paths that the symlinks below `folder` lead to, no link gone through, down to `levels`
-    folders below it (None: all). `takes(name, path)` says which links and folders the walk comes to.
-    The nearest folders are looked through first, up to HANDED_ENTRIES_LOOKED_AT entries."""
+@functools.lru_cache(maxsize=None)
+def handed(folder: Path, names: tuple[tuple[str, bool], ...] | None, levels: int | None,
+           skipped_names: tuple[str, ...], skipped_paths: tuple[str, ...]) -> tuple[str, ...]:
+    """The real paths that the symlinks below `folder` lead to, no link gone through: of the links whose
+    name matches one of `names` (the pattern, whether case is left aside; None: of any name), down to
+    `levels` folders below it (None: all), past what is named by `skipped_names` (globs) or lies at
+    `skipped_paths`. The nearest folders are looked through first, up to HANDED_ENTRIES_LOOKED_AT
+    entries."""
+    def takes(entry: os.DirEntry) -> bool:
+        if entry.path in skipped_paths or any(fnmatch.fnmatchcase(entry.name, each) for each in skipped_names):
+            return False
+        if names is None or not entry.is_symlink():
+            return True
+        return any(fnmatch.fnmatchcase(entry.name.lower() if fold else entry.name,
+                                       pattern.lower() if fold else pattern) for pattern, fold in names)
+
     return _looked_through(folder, takes=takes, levels=levels)
 
 
-def _looked_through(folder: Path, *, takes: Callable[[str, str], bool] | None = None,
+def _looked_through(folder: Path, *, takes: Callable[[os.DirEntry], bool] | None = None,
                     levels: int | None = None, through: bool = False) -> tuple[str, ...]:
     """What the links met in a walk of `folder` lead to, nearest first; `through`: the walk goes on
     through a link to a folder, and more than is looked through is refused rather than left."""
@@ -72,7 +85,7 @@ def _looked_through(folder: Path, *, takes: Callable[[str, str], bool] | None = 
                         if through:
                             raise TooMuchToFollow
                         return tuple(dict.fromkeys(found))
-                    if takes is not None and not takes(entry.name, entry.path):
+                    if takes is not None and not takes(entry):
                         continue
                     if entry.is_symlink():
                         target = os.path.realpath(entry.path)
