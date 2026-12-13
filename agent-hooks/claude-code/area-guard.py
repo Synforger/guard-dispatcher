@@ -4968,10 +4968,10 @@ def may_send(repo: Path) -> bool:
 #: `config`, `clone`, `bisect`, which runs a command, an alias) may.
 KEEPS_REMOTES = (clone_git.GIT_READS | clone_git.GIT_CHANGES_TREE | {"fetch", "push"}) - {"bisect"}
 #: What may give git somewhere to send past the words of its own calls: a variable it takes its settings or repository
-#: from, a file of its settings or remotes that the command names, a `gh` call (which adds remotes), and a program that
-#: adds what it reads to a command's words.
+#: from, a file of its settings or remotes that the command names, a `gh repo` or `gh pr` call (which adds remotes), and
+#: a program that runs git with what it reads added to its words.
 MOVES_SETTINGS = re.compile(r"(?<![\w-])(?:GIT_[A-Z_]+|HOME|XDG_CONFIG_HOME)=|git/config|\.gitconfig"
-                            r"|\.git/(?:remotes|branches)|^(?:\S*/)?(?:gh|xargs|parallel)\s")
+                            r"|\.git/(?:remotes|branches)|(?<![\w.-])gh\s+(?:repo|pr)\s|\b(?:xargs|parallel)\b.*\bgit\b")
 
 
 def keeps_remotes(command: str, cwd: str, depth: int = 0) -> bool:

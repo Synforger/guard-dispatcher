@@ -762,6 +762,8 @@ SCRIPT
         "git -c remote.origin.url=${url} push origin master" \
         "git fetch --set-upstream ${url} master && git push" \
         "git publish && git push" \
+        "echo ${url} | command xargs git push" \
+        "env gh repo create o/r --source=. --remote=origin && git push origin master" \
         "cd .git && printf '[remote \"o\"]\\n' >> config && cd .. && git push o" \
         "echo ${url} | xargs git push" \
         "git fetch \$OPTIONS && git push" \
