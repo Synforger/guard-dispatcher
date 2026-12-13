@@ -423,6 +423,39 @@ PY
     done
 }
 
+@test "anon-scan: in a run of a binary a long word, and a prefix that looks ahead to a name, are found wherever they stand" {
+    mk_repo other
+    # the shape of the list's home-folder row: it ends at the slash and only looks ahead to the name,
+    # so a letter always follows what it hit; and a short word of the list beside them
+    printf '/home/(?=qzx)\nqzxlong\nqzx\n' > "${BATS_TEST_TMPDIR}/rows.txt"
+    python3 - "$(pwd)" <<'PY'
+import sys, zipfile
+folder = sys.argv[1]
+runs = {
+    "home": b"\0\1\2/home/qzx/agent-platform/x.py\0\377",
+    "url": b"\0\1\2file:///home/qzx/x.pdf\0\377",
+    "long": b"\0\1\2 q7qzxlongTools in it\0\377",
+    "short": b"\0\1\2q7qzxB>:62-)&#xy\0\377",
+}
+for name, data in runs.items():
+    open(f"{folder}/{name}.dat", "wb").write(data)
+    with zipfile.ZipFile(f"{folder}/{name}.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("weights.iff", data)
+PY
+    export ANON_WORDS_FILE="${BATS_TEST_TMPDIR}/rows.txt"
+    for name in home url long; do
+        for ext in dat zip; do
+            ANON_SCAN_PATHS="$(pwd)/${name}.${ext}" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+            [ "$status" -ne 0 ] || { echo "no hit in ${name}.${ext}"; return 1; }
+        done
+    done
+    # a short word between letters stays no hit while the long words are in the list
+    for ext in dat zip; do
+        ANON_SCAN_PATHS="$(pwd)/short.${ext}" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+        [ "$status" -eq 0 ] || { echo "hit in short.${ext}: ${output}"; return 1; }
+    done
+}
+
 @test "anon-scan: a word inside a file named .zip, .tar, .npy or .bin is found, and a form that keeps no text is passed by its name" {
     mk_repo other
     python3 - "$(pwd)" "${SENTINEL}" <<'PY'

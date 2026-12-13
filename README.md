@@ -2575,9 +2575,10 @@ contract:
   with `pdftotext` by the corpus scan). A `.zip`, a `.tar`, a `.npy` and a `.bin`
   keep the text put in them as it is, so they are read: a zip member by member,
   a file with a NUL in its first 8,000 bytes by the runs of text in it, where a
-  word counts only with no letter or digit going on from it on either side (the
-  bytes of weights and packed data hold three letters between letters by chance;
-  a path a build wrote has a symbol around the name). Pinned in
+  word of four characters or fewer counts only with no letter or digit going on
+  from it on either side (the bytes of weights and packed data hold three letters
+  between letters by chance; a path a build wrote has a symbol around the name),
+  and a longer word counts wherever it stands. Pinned in
   `tests/scanners/words/scanners.bats`.
 - **No push publishes** matching content: every outgoing commit is
   deep-scanned — all blobs (full diffs), the message, and the
