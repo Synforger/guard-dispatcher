@@ -17,6 +17,14 @@ _ENTER = re.compile(rf"[ \t\n]*cd[ \t]+{_PATH}[ \t]*(?:&&|;|\n)")
 # A check ends the command it is: what could run beside it (`|`, `&`) or write first (`> file`) is none.
 _CHECK = re.compile(rf"(?P<lead>[ \t\n]*)(?:/bin/|/usr/bin/)?(?:bash|sh|zsh|dash|ksh)[ \t]+(?:-n|-o[ \t]+noexec)"
                     rf"(?P<file>[ \t]+{_PATH}(?:[ \t]+2>&1)?[ \t]*)(?P<end>\Z|\n|;|&&|\|\|)")
+# A check wherever a command may begin, with a file or a word that stands for one.
+_LEFT = re.compile(r"(?:^|[;&|(\n]|\b(?:then|do|else)\b)[ \t]*(?:/bin/|/usr/bin/)?(?:bash|sh|zsh|dash|ksh)[ \t]+"
+                   r"(?:-n|-o[ \t]+noexec)[ \t]+(?=[^-\s;&|<>])")
+
+
+def left_as_run(line: str) -> bool:
+    """Whether `line`, as as_reads left it, still holds a syntax check: that one is judged as a run."""
+    return bool(_LEFT.search(line))
 
 
 def as_reads(command: str) -> str:

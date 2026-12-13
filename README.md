@@ -1247,7 +1247,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   text is read for the words above alone.
   Clearing the marks, creating the off switch and removing the hooks are read one command at a
   time, a command line handed on (`eval`, a shell's `-c` string, a heredoc fed to a shell) as
-  commands of its own; the text of a heredoc fed to anything else is none.
+  commands of its own; the text of a heredoc fed to anything else is none. A line held by the
+  spelling of the marks alone whose heredoc of Python writes a `.py` file is told to write that
+  file with the editor tool (Edit / Write) instead.
   The three are also held by where a command's paths lead, not only by how it spells them: a
   link to the folder of marks, to the switch or to the folder of the installed hooks, and a name
   relative to the folder the command stands in (its working folder, a `cd`, `env -C`), written,
@@ -1688,7 +1690,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   one after another, after a `cd` to a folder written out at most. Anywhere
   else (after another command, an assignment or a function, in a pipe, with
   another option) it is read as a run, since what stands before it can make
-  that name run the file. Not read: a module run by
+  that name run the file, and a refusal of a
+  call that holds one says to run the check as a call of its own. Not read: a module run by
   name (`python3 -m`), a program found on PATH by its bare name, what the code
   imports or starts in turn, a file over 512 KiB and one that is not text. A
   shell script's comment lines are not held to the lines about switching the

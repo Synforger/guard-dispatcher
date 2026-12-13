@@ -742,6 +742,23 @@ unchecked_scripts() {
     done
 }
 
+@test "script files: a refusal of a call whose syntax check is read as a run says how to run the check" {
+    unchecked_scripts
+    script send.sh 'cd "${SOMEWHERE}" && git push origin main'
+    local command hint="To check a script's syntax"
+    for command in "true; bash -n land.sh" "bash -n land.sh | head -3" "cd . && true && bash -n send.sh" \
+                   $'python3 - <<\'PY\'\nprint(1)\nPY\nbash -n send.sh 2>&1 | head -3' \
+                   'for f in land.sh; do bash -n "$f"; done; git commit --no-verify -m x'; do
+        bash_call "${command}"
+        { denied && [[ "${output}" == *"${hint}"* ]]; } || { echo "no hint: ${command}: ${output}"; return 1; }
+    done
+    for command in "bash land.sh" "bash send.sh" "bash -n w.sh; bash land.sh" \
+                   $'python3 - <<\'PY\'\nprint("; bash -n w.sh")\nPY\ngit commit --no-verify -m x'; do
+        bash_call "${command}"
+        { denied && [[ "${output}" != *"${hint}"* ]]; } || { echo "hint: ${command}: ${output}"; return 1; }
+    done
+}
+
 @test "script files: a syntax check still reads the file it is given and writes where it is sent" {
     script w.sh "echo hi"
     bash_call "cat ~/org/clients/acme/received/memo.md"; passed
