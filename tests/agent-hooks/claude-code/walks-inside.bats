@@ -53,3 +53,35 @@ from() {
     from "${H}/out" passed "ln -s ${H}/data/plain later; cd later && grep -r x ." "mkdir -p later && cd later && grep -r x ." \
         "( cd later; grep -r x . )"
 }
+
+@test "walks inside: a link is one wherever its ln stands, and with its name left out" {
+    beside_an_area
+    from "${H}/out" denied "ln -s ${H}/data; cd data && grep -r x ." "ln -s ${H}/data; grep -r x data/held" \
+        "cd /tmp; cd ${H}/out && ln -s ${H}/data; cd data && grep -r x ." \
+        "if true; then ln -s ${H}/data later; fi; cd later && grep -r x ." \
+        "for i in 1; do ln -s ${H}/data later; done; grep -r x later/held" \
+        "true && { ln -s ${H}/data later; }; cd later && grep -r x ."
+    from "${H}/out" passed "ln -s ${H}/data/plain; cd plain && grep -r x ." "if true; then ln -s ${H}/out later; fi; grep -r x later"
+}
+
+@test "walks inside: names a find picks are read where a later command takes them to open" {
+    beside_an_area
+    local pick="find ${H}/data -type f -name '*.md'"
+    from "${H}/out" denied "${pick} | while read f; do cat \"\$f\"; done" "while read f; do cat \"\$f\"; done < <(${pick})" \
+        "while read -r f; do head \"\$f\"; done < <(${pick})" "xargs cat < <(${pick})" "for f in \$(${pick}); do cat \"\$f\"; done" \
+        "mapfile -t files < <(${pick}); cat \"\${files[@]}\""
+    from "${H}/out" passed "${pick}" "${pick} | wc -l" "cat <(${pick})" "read answer; ${pick}" \
+        "while read f; do cat \"\$f\"; done < <(find ${H}/out -name x)"
+}
+
+# The session has read inside the client and stands in the public repository: a `cd` inside a `<( ... )` that
+# `xargs` takes its arguments from moves nothing of the line.
+@test "walks inside: a cd in the substitution xargs takes its arguments from leaves the line where it stood" {
+    read_case
+    origin "${CASE_REPO}" acme/pipeline
+    seed_visibility acme/pipeline private
+    local listed="xargs -a <(cd ${CASE_REPO} && ls)"
+    from "${PERSONAL}" denied "${listed} git push origin" "${listed} true; git push" "${listed} true && git push" \
+        "${listed} true; git commit -m x" "${listed} true; echo y > leak.txt" \
+        "${listed} true; cp ${CASE}/received/memo.md leak.md"
+}

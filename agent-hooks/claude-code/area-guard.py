@@ -1049,7 +1049,20 @@ def program_words(words: list[str]) -> tuple[list[str], list[str], list[list[str
     readers here hold them."""
     program, lines, nested = program_of(list(words))
     at = next((i for i in range(len(words) + 1) if list(words[i:]) == list(program[:len(words) - i])), len(words))
-    return list(words[at:]), list(lines), [list(inner) for inner in nested]
+    rest = list(words[at:])
+    if rest and os.path.basename(rest[0]) in MOVING and in_substitution_of(words[:at]):
+        rest = []
+    return rest, list(lines), [list(inner) for inner in nested]
+
+
+#: The commands that move where a command line stands.
+MOVING = frozenset({"cd", "popd", "pushd"})
+
+
+def in_substitution_of(leading: list[str]) -> bool:
+    """Whether the words that stand before a program open a `<( ... )` the program is inside of, taken as an
+    option's value (`xargs -a <(cd a && ...)`): a `cd` there is the substitution's own, and the line stays."""
+    return "<(" in leading or ">(" in leading
 
 
 #: A command of a line as stepped_commands gives it: (words, redirections, here-string, the operator
@@ -3680,6 +3693,12 @@ def recursive_reads(command: str, cwd: str, depth: int = 0, *,
 CONDITIONAL = frozenset({"&&", "||"})
 
 
+#: What takes the names another command writes out, to open them later: a `read` / `mapfile`, a `for` over a
+#: substitution, an `xargs` fed by a `<( ... )`.
+TAKES_NAMES = re.compile(r"(?<![\w-])(?:read|mapfile|readarray)(?![\w-])|\bfor[ \t]+\w+[ \t]+in\b[^;\n]*(?:\$\(|`)"
+                         r"|\bxargs\b[^;|\n]*<\(")
+
+
 def _line_walked(line: str, written: str, cwd: str, depth: int, listings: bool) -> list[tuple[Path, list[str]]]:
     """recursive_reads of one reading of a command line. A `cd` that runs only as the command before it came
     out may not have run once its list is over: what follows is read from the folder before the list too."""
@@ -3691,6 +3710,7 @@ def _line_walked(line: str, written: str, cwd: str, depth: int, listings: bool) 
     before, conditional, ended = standing.here, False, ""
     for index, (words, _, _, ended_by) in enumerate(steps):
         here = standing.here
+        made = made_walks.with_links(made, program_words(words)[0], here)
         found += _walked(words, steps, index, standing, depth, line, listings, made)
         conditional = conditional or (ended in CONDITIONAL and standing.here != here)
         ended = ended_by
@@ -3730,10 +3750,6 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
     if not rest:
         return []
     tool, args = os.path.basename(rest[0]), rest[1:]
-    # A `cd` inside a `<( ... )` that a program takes as an option's value (`xargs -a <(cd a && ...)`) is
-    # the substitution's own: the line stays where it stood.
-    if tool in ("cd", "pushd") and {"<(", ">("} & set(steps[index][0][:len(steps[index][0]) - len(rest)]):
-        return []
     if standing.move(tool, args):
         return []
     cwd = standing.here
@@ -3776,7 +3792,10 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
         starts, expression = _find_parts(words)
         piped = steps[end][3] == "|" and end + 1 < len(steps) and takes_piped_names(steps[end + 1][0])
         linked = starts or ["."]        # find goes through links below where it starts, nowhere else
-        if piped or any(w in find_runs() for w in words):
+        # What a later `read` or `for` takes is opened by name, however the find picks it.
+        closes = end + 1 < len(steps) and not steps[end + 1][0] and steps[end + 1][3] == ")"
+        taken = (steps[end][3] in ("|", ")") or closes) and TAKES_NAMES.search(line) is not None
+        if piped or taken or any(w in find_runs() for w in words):
             given = starts      # what it finds and hands on is read
             if not _follows_links(tool, words):
                 readers = program_words([rest[0], *words])[2] + ([steps[end + 1][0]] if piped else [])
@@ -4502,6 +4521,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         if not branches.live():
             return
         argv = [filled(w) for w in argv]
+        whole = argv
         assigned = argv[argv[0] in DECLARES:] if argv else []
         if assigned and all(ASSIGNMENT.fullmatch(w) for w in assigned):
             # `W=/a/b` alone on its command (or after export / local): later words may spell it $W.
@@ -4586,6 +4606,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         if name == "unset":
             for word in args:
                 moved = config_home.after_removing(moved, word)
+        if name in MOVING and in_substitution_of(whole):
+            return
         if name in ("cd", "pushd"):
             target = next((a for a in args if not a.startswith("-") or a == "-"), None)
             if name == "pushd":
