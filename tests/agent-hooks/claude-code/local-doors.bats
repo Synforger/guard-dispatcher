@@ -8,6 +8,7 @@
 # port 3456 is everyone's with its ways of making credentials blocked.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 MINE="http://127.0.0.1:3456/api/v1"
@@ -52,7 +53,6 @@ fetch() { call WebFetch "$(jq -n --arg u "$1" '{url: $u, prompt: "list the tasks
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
 # A refusal is told apart by its reason: a destinations.txt that cannot be read refuses every send too.
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* && "${output}" == *"$1"* ]]; }
 NOT_READABLE="this call reads inside company"
 NOT_WRITABLE="written only by a session that has read inside no area"
 BLOCKED="is blocked for sending and reading"

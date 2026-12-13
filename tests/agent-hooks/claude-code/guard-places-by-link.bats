@@ -6,6 +6,7 @@
 # A throwaway HOME holds the guard's folders, and a link to each.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 
@@ -34,7 +35,6 @@ bash_in() {
 }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ] || { echo "not passed: ${output}"; return 1; }; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 
 @test "guard places: the folder of marks is not written or emptied through a link or a relative name" {
     local c

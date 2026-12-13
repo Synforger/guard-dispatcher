@@ -8,6 +8,7 @@
 # folder sits outside every area, in the company and in the client.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 PEERS="${GUARD_ROOT}/agent-hooks/claude-code/peers.py"
@@ -38,7 +39,6 @@ call() {
 bash_call() { call Bash "$(jq -n --arg c "$1" '{command: $c}')"; }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 says_tabs() { [[ "${output}" == *'a ticket is written with `tabs ticket`'* ]]; }
 
 # --- a direct write into a tickets folder ------------------------------------------------------

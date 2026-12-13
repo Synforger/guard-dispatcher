@@ -8,6 +8,7 @@
 # guard keeps, and the tool repository the session works in.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 TRANSCRIPT_REASON="an order for a send is judged from it"
@@ -39,7 +40,6 @@ bash_call() {
 }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 says() { [[ "${output}" == *"$1"* ]] || { echo "${output}"; return 1; }; }
 
 # script <path> <text> — write a file of code (the path relative to the tool repository).
@@ -479,25 +479,20 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-
 @dataclass
 class Write:
     path: str
     tags: list = field(default_factory=list)
 
-
 @dataclass()
 class Count:
     total: int = 0
 
-
 def list_children(parent: Path) -> Iterator[Path]:
     return iter(sorted(parent.iterdir()))
 
-
 def count(parent: Path, lister) -> int:
     return len(list(lister(parent)))
-
 
 def main() -> None:
     folder = Path(sys.argv[1])
@@ -505,7 +500,6 @@ def main() -> None:
     write = Write(str(folder / "abc.jsonl"))
     stamp = datetime.fromtimestamp(folder.stat().st_mtime).replace(tzinfo=timezone.utc)
     print(seen, write, shlex.shlex(str(folder)), stamp)
-
 
 main()'
     bash_call "python3 count.py $(dirname "${TRANSCRIPT}")"

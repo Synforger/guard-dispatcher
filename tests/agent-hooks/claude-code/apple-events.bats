@@ -6,6 +6,7 @@
 # Claude Code sends before a tool runs.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 CHAT="bring the folding chairs and the blue cooler to the lake on sunday"
@@ -34,7 +35,6 @@ bash_call() {
 }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 
 @test "apple events: the applications a script names, AppleScript and JavaScript, each once in lower case" {
     run python3 -c "
