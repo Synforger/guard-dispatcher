@@ -4596,7 +4596,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             settings: list[str] = []
             moving: list[str] = []          # the call's settings that move a push, as git takes them
             untold = None                   # a setting that leaves where a push goes not told
-            found_folder = in_found         # a repository named by a path found as the command runs
+            found_folder = None             # a repository named by a path found as the command runs
+            stood_in = in_found             # the found folder stood in, which a `-C` written out leaves
             while i < len(args) and args[i].startswith("-"):
                 flag, eq, value = args[i].partition("=")
                 if flag in git_valued() and not eq:
@@ -4620,8 +4621,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                     git_dirs.append(real(value, str(repo)))
                     place = unknown(value, place)
                 if flag == "-C" and value:
-                    found_folder = found_after(value, found_folder)
-                elif flag in ("--work-tree", "--git-dir") and FOUND_PATH in value:
+                    stood_in = found_after(value, stood_in)
+                if flag in ("-C", "--work-tree", "--git-dir") and FOUND_PATH in value:
                     found_folder = value
                 i += 1
             sub, rest = (args[i], args[i + 1:]) if i < len(args) else ("", [])
@@ -4652,8 +4653,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             if sub in ("commit", "push"):
                 held_as_moved(under, (repo,))
             in_fresh = any(str(repo) == f or str(repo).startswith(f + "/") for f in fresh)
-            if sub in ("commit", "push") and (place or found_folder):
-                unread.append(place or found_folder)
+            if sub in ("commit", "push") and (place or found_folder or stood_in):
+                unread.append(place or found_folder or stood_in)
             elif sub == "push" and in_fresh:
                 fresh_pushes.append(repo)
             elif sub == "commit":

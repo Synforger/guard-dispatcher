@@ -123,7 +123,8 @@ client_with_origin() {
     done
     for call in "find . -exec git -C {} push \\;" "find . -exec git -C {} push origin main \\;" \
                 "fd . . -x git -C {} push" "fd . . -x git -C {//} commit -m x" "find . -exec git --git-dir={}/.git push \\;" \
-                "find . | xargs -I{} git -C {} push" "find . -exec env GIT_DIR={}/.git git push \\;"; do
+                "find . | xargs -I{} git -C {} push" "find . -exec env GIT_DIR={}/.git git push \\;" \
+                "find . -exec git -C {} -C /tmp push \\;"; do
         bash_in "${CASE_REPO}" "${call}"; denied "from a folder only known as it runs" || { echo "${call}: ${output}"; wrong=1; }
     done
     for call in "find . -exec git -C {} status \\;" "fd . . -x git -C {} log -1" "find . -name '*.py' -exec git add {} \\;" \
