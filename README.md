@@ -2196,6 +2196,15 @@ A blocked `local:` name holds for the endpoint, however its address is
 written: the host and the path are both read as what they reach, with no
 lookup on the network. An address no line blocks is judged as it is written.
 
+Python code that puts such an address together — an f-string, `%`, `.format`,
+strings added, a shell's `$PORT` — is held by the block lines too
+(`agent-hooks/claude-code/built_urls.py`): a port that is not in the text counts
+as the port of every block line. A path that is not in the text either is stopped
+only when a string of the code names the part of a blocked path before its first
+pattern (`/tickets`, `/pty`), so code is not stopped for merely calling this
+machine. Not seen: a host that is itself only known as the code runs, and a
+connection given its host and port apart (`HTTPConnection(host, port)`).
+
 A blocked `local:` name is closed to reads as well as sends: a fetch with no
 body, a WebSocket client that only listens, a WebFetch of the address. A
 blocked service out of this machine still takes reads.
@@ -2208,8 +2217,9 @@ client's documentation should list them.
 - `local:<port><path>` is a `curl` / `wget` / HTTPie call, a WebSocket
   client's (`websocat` / `wscat`), code written into the command (an
   `http://` or `ws://` address in it), or a WebFetch when a `local:` line
-  names its address, bound for the loopback host. A script file's own calls,
-  and a raw socket (`nc`, `/dev/tcp`), which names no path, are not seen.
+  names its address, bound for the loopback host. A file of code the command
+  hands to a program is read the same way. A raw socket (`nc`, `/dev/tcp`),
+  which names no path, is not seen.
   Neither is a browser tool's page, nor an MCP server on the port: those are
   named by the page's host and by the tool.
 - `tmux:<session>` is `tmux send-keys` / `send-prefix` / `paste-buffer` /

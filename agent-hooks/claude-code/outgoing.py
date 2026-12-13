@@ -100,6 +100,7 @@ from urllib.parse import unquote_plus, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import apple_events  # noqa: E402
+import built_urls  # noqa: E402
 import calls  # noqa: E402
 import code_writes  # noqa: E402
 import connected  # noqa: E402
@@ -279,6 +280,20 @@ def destinations_read_once(send_scan: Path):
     judged = send_scan_module(send_scan)
     judged.rules = functools.cache(judged.rules)
     return judged
+
+
+def composed_places(code: str, send_scan: Path) -> list[str]:
+    """The blocked `local:` names that addresses Python code puts together reach (built_urls). A
+    destinations.txt that cannot be read gives `local:?`, which the check then refuses for that."""
+    if "://" not in code:
+        return []
+    judged = destinations_read_once(send_scan)
+    try:
+        patterns = [pattern for pattern, where, *_ in judged.rules()
+                    if where == judged.BLOCK and pattern.lower().startswith(judged.LOCAL)]
+        return built_urls.blocked_names(code, patterns, lambda name: judged.where(name) == judged.BLOCK)
+    except judged.Broken:
+        return ["local:?"]
 
 
 def reads_by_path(url: str) -> bool:
@@ -1184,6 +1199,8 @@ def tmux_command(server: list[str], words: list[str]) -> list[Send]:
 
 
 CODE_FLAGS = {"-c", "-e", "--eval", "-E", "-r"}
+COMPOSED_BECAUSE = ("the Python code puts an address of this machine together with a port only known as it "
+                    "runs, which counts as the port of every block line")
 URL = re.compile(r"(?i)\b(?:https?|wss?|ftp)://[A-Za-z0-9.-]+(?::\d+)?(?:/[^\s'\"`\\)<>]*)?")
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(.*?)\n\s*\2\s*(?:\n|$)", re.S)
 
@@ -1327,6 +1344,9 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
         found += [name for u in local_names.in_code(code) for name in lines_here(u, send_scan)]
         for place in dict.fromkeys(p for p in found if p):
             out.append(Send(place, code, [], because=because))
+        if tool.startswith("python"):
+            out += [Send(place, code, [], because=COMPOSED_BECAUSE)
+                    for place in composed_places(code, send_scan) if place not in found]
     return out
 
 
