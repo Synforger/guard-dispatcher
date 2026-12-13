@@ -2200,6 +2200,18 @@ inside a client can tell the session that owns the tool, in its own words.
   # exit 0 passes, 1 refuses (one line why on stderr), 2 cannot judge
   ```
 
+- A receiver that works in a tier of the platform has read the boundary of that
+  tier even before it has read a document there, and a message that names the
+  tier (a restart envelope carries its path) is no leak to it. The receiver's
+  own process starts at the platform's root, so the client passes the tier's
+  folder with `--folder`: the area holding that folder most closely and the areas
+  around it count as read, but not the names its reads file gives; a folder
+  cut out of an area by an `_outside` line is in none of them, and an area
+  does not lie around a client whose folder is inside such a cut (the company
+  is not around a client kept in a folder it has cut out). Without
+  `--folder` only the areas the session has read inside count. The same
+  `--folder` goes with `--covers`.
+
 What the operator typed in a session is judged the way an agent's message is. A
 client that passes it on to another session asks with `--typed-in`:
 

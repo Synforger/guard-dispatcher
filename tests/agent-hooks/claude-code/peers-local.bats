@@ -458,6 +458,18 @@ tickets_setup() {
     [ "${status}" -eq 0 ]; [ "${output}" = "${OUTSIDE_PLACE}" ]
 }
 
+@test "peers.py --place-for: with --folder a folder cut out of the company sits outside it, and a client inside the cut one keeps its own place" {
+    tickets_setup
+    mkdir -p "${H}/org/pub/z/w"
+    printf '%s\n' 'company ~/org' '_outside ~/org/pub' 'client-z ~/org/pub/z' > "${GUARD_CONFIG_DIR}/areas.txt"
+    run python3 "${PEERS}" --place-for "${ID_PLAIN}" --folder "${H}/org/pub/w"
+    [ "${status}" -eq 0 ]; [ "${output}" = "${OUTSIDE_PLACE}" ]
+    run python3 "${PEERS}" --place-for "${ID_PLAIN}" --folder "${H}/org/pub/z/w"
+    [ "${status}" -eq 0 ]; [ "${output}" = "${H}/org/pub/z/tickets" ]
+    run python3 "${PEERS}" --place-for "${ID_PLAIN}" --folder "${H}/org"
+    [ "${status}" -eq 0 ]; [ "${output}" = "${COMPANY_PLACE}" ]
+}
+
 @test "peers.py --place-for: two areas side by side inside a third sit in the place of the innermost one around them" {
     tickets_setup
     printf '%s\n' 'beta ~/org/clients/beta' 'deep ~/org/clients/beta/sub' >> "${GUARD_CONFIG_DIR}/areas.txt"
