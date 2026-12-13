@@ -546,6 +546,37 @@ marks_code() {
     [ "${wrong}" -eq 0 ]
 }
 
+# `script <file> <command>` (BSD) and `script -c <line> <file>` (GNU) run a command: it is read as typed.
+@test "area-guard: a command script runs is read as the command typed by itself" {
+    mkdir -p "${H}/data/held"
+    printf 'held ~/data/held\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    local c wrong=0 walk="grep -r someword ${H}/data"
+    for c in "script -q l.txt find ${H}/data -type f" "script l.txt ${walk}" "script -q -F pipe -t 0 l.txt ${walk}" \
+             "script -aq /dev/null -- ${walk}" "nohup script -q l.txt ${walk}" "script -c '${walk}' l.txt" \
+             "script -qc '${walk}' /dev/null" "script --command='${walk}' l.txt" "script -q /dev/null -c '${walk}'" \
+             "script -t -c '${walk}' l.txt" "script -c 'cd ${H} && grep -r someword data'" "env -iS '${walk}'"; do
+        bash_in "${PERSONAL}" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    for c in "script -q l.txt" "script -q ${H}/data/notes.log" "script -q l.txt ls ${H}/data" \
+             "script -c 'ls ${H}/data' l.txt" "script -q l.txt grep -r someword ${PERSONAL}" "script -p l.txt"; do
+        bash_in "${PERSONAL}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+@test "area-guard: a write a command under script makes is held as the command typed by itself" {
+    read_case
+    local c
+    for c in "script -q /dev/null touch ${PERSONAL}/a.txt" "script -c 'echo x > ${PERSONAL}/a.txt' /dev/null" \
+             "script -qc 'touch ${PERSONAL}/a.txt' /dev/null"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+    done
+}
+
 # find holds -path against the path it spells, letter for letter: a pattern it never matches, or a
 # prune it never reaches, keeps nothing out of the listing.
 @test "area-guard: a prune find would not make keeps nothing out of a listing" {

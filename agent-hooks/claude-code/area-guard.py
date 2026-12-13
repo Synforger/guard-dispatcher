@@ -4324,8 +4324,9 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                 argv = argv[1:]
             # A wrapper's options that take the next word as their value (`env -u NAME`, `sudo -u USER`,
             # `nice -n 10`): that word is no command. `env -C DIR` also runs the command in DIR.
-            elif (wrapper := os.path.basename(argv[0])) in registry.runners():
-                argv = argv[1:]
+            elif (wrapper := os.path.basename(argv[0])) in registry.runners() \
+                    and (wrapper == "env" or not registry.words_of(wrapper, "code", "option")):
+                argv = argv[1:]        # one that hands on a line (`script -c`) is read by program_words
                 while argv and argv[0].startswith("-") and argv[0] != "-":
                     flag, eq, value = argv[0].partition("=")
                     valued = registry.runner_options_with_value(wrapper)

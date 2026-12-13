@@ -1129,7 +1129,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   stands before the command:
   a variable, and every program that runs the next words, read past its options
   as a send is (`sudo -u USER`, `timeout 5`, `nice -n 10`, `ionice`, `stdbuf`,
-  `xargs`, …). A command line handed on (`eval`, `trap`, `env -S`, `watch`, the
+  `script <file>`, `xargs`, …). A command line handed on (`eval`, `trap`, `env -S`, `script -c`, `watch`, the
   command after `find -exec`) is read as one standing alone, and the words an
   `echo` or a `printf` pipes into `xargs` are words of the command it runs.
   So is a command line code of another language hands to a shell: the ones
@@ -1266,7 +1266,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   is read.
   A command that runs the next one (`env`, `sudo`, `nice`, `xargs`, …) is read past its options,
   and an option that takes a value takes the next word (`env -u NAME`, `sudo -u USER`,
-  `nice -n 10`), so the send after it is still seen. `env -S '…'` is read as the words it splits,
+  `nice -n 10`), so the send after it is still seen. `env -S '…'` is read as the words it splits, `script -c '…'` as the line it runs,
   and `env -C DIR cmd` as `( cd DIR; cmd )`.
   Taking a repository's own `core.hooksPath` away (`--unset` in the repository's config) is not
   refused at all: it puts the repository back under the machine's hooks. The same unset in the
