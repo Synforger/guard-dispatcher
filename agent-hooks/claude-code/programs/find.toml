@@ -5,6 +5,7 @@ values = ["-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-r
 [[runs_rest]]
 option = ["-exec", "-execdir", "-ok", "-okdir"]
 ends = [";", "+"]
+placeholder = "\\{\\}"
 
 # Every name under the folders it starts at, where its expression picks by no name.
 [[walks]]

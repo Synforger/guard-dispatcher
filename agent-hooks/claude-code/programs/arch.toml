@@ -1,7 +1,5 @@
-# arch: runs a command
+# arch: runs the words after its options as a command, for the architecture they name
 names = ["arch"]
 
 [[runs_rest]]
-form = "leading"
-words_taken = 0
-options_with_value = ["-arch", "-e"]
+options_with_value = ["-arch", "-d", "-e"]

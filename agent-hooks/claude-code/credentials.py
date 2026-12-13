@@ -119,8 +119,6 @@ def past_runners(words: list[str]) -> list[str]:
         rest = words[1:]
         if program in registry.names_with("runs_rest", form="package"):
             words = _from_first_positional(rest)
-        elif program in registry.names_with("runs_rest", form="leading") and (after := _after_leading(program, rest)) is not None:
-            words = after
         elif program == "op" and rest[:1] == ["run"] and "--" in rest:
             words = rest[rest.index("--") + 1:]
         elif rest and _positional(rest)[:1] and _positional(rest)[0] in registry.words_of(program, "runs_rest", "subcommands", runner=True):
@@ -128,28 +126,6 @@ def past_runners(words: list[str]) -> list[str]:
         else:
             return words
     return words
-
-
-def _after_leading(program: str, rest: list[str]) -> list[str] | None:
-    """The command a leading runner runs, or None when it runs none (`direnv allow`, `script` alone)."""
-    leading = next(entry for entry in registry.entries(program, "runs_rest") if entry.get("form") == "leading")
-    verb, taken = leading.get("verb"), leading["words_taken"]
-    valued = registry.words_of(program, "runs_rest", "options_with_value", form="leading")
-    words, skip = [], False
-    for i, word in enumerate(rest):
-        if skip:
-            skip = False
-        elif word.startswith("-") and not words:
-            skip = word in valued
-        else:
-            words = rest[i:]
-            break
-    if verb is not None:
-        if words[:1] != [verb]:
-            return None
-        words = words[1:]
-    words = words[taken:]
-    return words or None
 
 
 def _from_first_positional(words: list[str]) -> list[str]:

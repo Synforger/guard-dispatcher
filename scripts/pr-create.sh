@@ -50,8 +50,8 @@ if [ -z "${REPO_ROOT}" ]; then
     exit 2
 fi
 
-GUARD_ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SCANNER="${GUARD_ROOT}/scanners/words/anon-scan.sh"
+REPO_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCANNER="${REPO_DIR}/scanners/words/anon-scan.sh"
 if [ ! -f "${SCANNER}" ]; then
     echo "error: anon-scan.sh not found in the guard checkout" >&2
     exit 2

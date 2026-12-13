@@ -167,7 +167,7 @@ import syntax_checks  # noqa: E402
 import ticket_places  # noqa: E402
 import work_reads  # noqa: E402
 import words_file  # noqa: E402
-from shell_commands import _tokens as shell_tokens, env_split, find_runs, program_of, with_inner_first  # noqa: E402
+from shell_commands import _tokens as shell_tokens, env_split, find_runs, option_runs, program_of, runner_option, with_inner_first  # noqa: E402
 from shell_lines import CONTINUES, with_line_breaks  # noqa: E402
 
 CONFIG = guard_places.settings_folder()
@@ -2384,7 +2384,8 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
                 gone = [o for o in operands[:-1] if not REMOTE.match(o)]
                 removed.extend((o, here) for o in gone)
                 folder_orders.extend((o, here, ABOVE_HOME) for o in gone)
-        elif tool in FIND_NAMES and (roots := find_deletes(args)):
+        elif (roots := find_deletes(args) if tool in FIND_NAMES else
+              search_deletes(tool, args) if tool in registry.names_with("walks", recursive_when="search") else []):
             removed.extend((root, here) for root in roots)
             folder_orders.extend((root, here, ABOVE_HOME) for root in roots)
         elif tool in registry.names_with("archive") and (unpacked := unpacks_into(tool, args)) is not None:
@@ -3551,6 +3552,24 @@ def _handed_links(readers: list[list[str]], expression: list[list[tuple]], start
     return found
 
 
+def _search_parts(tool: str, args: list[str],
+                  runs: list[tuple[int, list[str]]]) -> tuple[list[str], list[str], list[str]]:
+    """(the words of a search before the first command it runs, its operands among them, the folders it
+    starts at): the first operand is the pattern (`recursive_when = "search"`)."""
+    before = args[:runs[0][0] - 1] if runs else args      # option_runs counts from the program
+    operands = _operands(before, registry.words_of(tool, "walks", "options_with_value"))
+    return before, operands, operands[1:] or ["."]
+
+
+def search_deletes(tool: str, args: list[str]) -> list[str]:
+    """The folders a search (`fd`) takes away what it finds in, by a command it runs, else nothing."""
+    runs = option_runs(tool, [tool, *args])
+    deletes = any(program_words(command)[0][:1]
+                  and os.path.basename(program_words(command)[0][0]) in registry.names_with("removes", operand="all")
+                  for _, command in runs)
+    return _search_parts(tool, args, runs)[2] if deletes else []
+
+
 def _sent_folders(tool: str, args: list[str]) -> list[str] | None:
     """The folders a service's tool sends every file under (`recursive_when = "send"`: `aws s3 sync`,
     `rclone copy`), or None when, called so, it sends no whole folder."""
@@ -3700,15 +3719,13 @@ def _program_walked(rest: list[str], steps: list, index: int, standing: Standing
     elif tool in registry.names_with("walks", recursive_when="send"):
         given = _sent_folders(tool, args)
     elif tool in registry.names_with("walks", recursive_when="search"):
-        runs = registry.words_of(tool, "walks", "run_options")
-        at = next((at for at, word in enumerate(args) if word in runs), None)
-        operands = _operands(args[:at], registry.words_of(tool, "walks", "options_with_value"))
-        starts = operands[1:] or ["."]
-        if at is not None or piped:
+        runs = option_runs(tool, rest)
+        before, operands, starts = _search_parts(tool, args, runs)
+        if runs or piped:
             given = starts
-            if not _follows_links(tool, args[:at]):
-                reader = args[at + 1:] if at is not None else steps[index + 1][0]
-                through = _handed_links([reader], [[]], starts, cwd, [])
+            if not _follows_links(tool, before):
+                readers = [command for _, command in runs] or [steps[index + 1][0]]
+                through = _handed_links(readers, [[]], starts, cwd, [])
         elif not operands or operands[0] in registry.words_of(tool, "walks", "all_patterns"):
             written = starts
     elif tool in registry.names_with("walks", recursive_when="copy") and _copy_recursive(tool, args):
@@ -4456,10 +4473,10 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                     and (wrapper == "env" or not registry.words_of(wrapper, "code", "option")):
                 argv = argv[1:]        # one that hands on a line (`script -c`) is read by program_words
                 while argv and argv[0].startswith("-") and argv[0] != "-":
-                    flag, eq, value = argv[0].partition("=")
-                    valued = registry.runner_options_with_value(wrapper)
-                    if flag in valued and not eq and len(argv) > 1:
+                    flag, value = runner_option(wrapper, argv[0])
+                    if flag in registry.runner_options_with_value(wrapper) and value is None and len(argv) > 1:
                         value, argv = argv[1], argv[1:]
+                    value = value or ""
                     if wrapper == "env":
                         under = config_home.after_env_option(under, flag, value)
                     if wrapper == "env" and flag in registry.words_of("env", "runs_rest", "chdir_options") and value:

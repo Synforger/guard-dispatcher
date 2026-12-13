@@ -546,6 +546,67 @@ marks_code() {
     [ "${wrong}" -eq 0 ]
 }
 
+# A command behind a program that runs the next words is held as the command typed by itself.
+@test "area-guard: a command behind direnv, arch, launchctl or a bundle of sudo's options is read as typed" {
+    mkdir -p "${H}/data/held"
+    printf 'held ~/data/held\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    local before c wrong=0
+    for before in "direnv exec ${H}" "arch -arm64" "arch -arm64e" "arch -arch x86_64" "launchctl asuser 501" \
+                  "sudo -Eu root" "sudo -nHuroot" "sudo launchctl asuser 501 sudo -Eu me" "env -iu NAME"; do
+        for c in "grep -r someword ${H}/data" "find ${H}/data -exec cat {} +"; do
+            bash_in "${PERSONAL}" "${before} ${c}"
+            denied || { echo "passed: ${before} ${c}"; wrong=1; }
+        done
+        bash_in "${PERSONAL}" "${before} grep -r someword ${PERSONAL}"
+        passed || { echo "refused: ${before} grep of its own folder: ${output}"; wrong=1; }
+    done
+    # no command follows: the program's own words
+    for c in "direnv allow ${H}" "direnv exec ${H}" "launchctl list" "arch"; do
+        bash_in "${PERSONAL}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+@test "area-guard: a write behind direnv, arch, launchctl or a bundle of sudo's options is held as typed" {
+    read_case
+    local before wrong=0
+    for before in "direnv exec ${H}" "arch -arm64" "launchctl asuser 501" "sudo -Eu root"; do
+        bash_in "${H}" "${before} touch ${PERSONAL}/a.txt"
+        denied || { echo "passed: ${before} touch"; wrong=1; }
+        bash_in "${H}" "${before} touch ${CASE}/received/a.txt"
+        passed || { echo "refused: ${before} touch of its own: ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+# What `fd -x` runs is read as what `find -exec` runs: each command gets the same answer under both.
+@test "area-guard: a command fd runs on what it finds is judged as one find runs" {
+    mkdir -p "${H}/data/held" "${H}/walk"
+    printf 'held ~/data/held\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    printf 'x\n' > "${PERSONAL}/a.txt"
+    read_case
+    local run wrong=0 one other
+    for run in "git -C ${PERSONAL} push" "touch ${PERSONAL}/b.txt" "sed -i s/a/b/ ${PERSONAL}/a.txt" \
+               "rm" "gh auth login" "git commit --no-verify -m x" "touch ${CASE}/received/b.txt" "echo"; do
+        bash_in "${PERSONAL}" "find ${H}/walk -exec ${run} {} \\;"; one="${status}:${output:+said}"
+        for c in "fd . ${H}/walk -x ${run}" "fd . ${H}/walk -X ${run}" "fd . ${H}/walk --exec ${run}" \
+                 "fd . ${H}/walk --exec-batch ${run}" "fd -H . ${H}/walk -x ${run} {} \\;"; do
+            bash_in "${PERSONAL}" "${c}"
+            other="${status}:${output:+said}"
+            [ "${other}" = "${one}" ] || { echo "find ${one}, not ${other}: ${c}"; wrong=1; }
+        done
+    done
+    for c in "fd . ${H}/walk -x sh -c 'git -C ${PERSONAL} push'" "fd -Hx touch ${PERSONAL}/b.txt" \
+             "fd . ${H}/walk --exec=touch ${PERSONAL}/b.txt" "fd . ${PERSONAL} -x rm" \
+             "fd . ${PERSONAL} -X sudo rm"; do
+        bash_in "${PERSONAL}" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
 # `script <file> <command>` (BSD) and `script -c <line> <file>` (GNU) run a command: it is read as typed.
 @test "area-guard: a command script runs is read as the command typed by itself" {
     mkdir -p "${H}/data/held"
