@@ -4980,12 +4980,14 @@ def guards_reached(command: str, cwd: str) -> str | None:
     switches = {Path(os.path.abspath(OFF)), real(OFF)}
     hooks = {real(Path.home() / ".git-hooks"), real(Path.home() / ".git-hooks" / "agent-hooks")}
     for path in [*written, *removed]:
-        if path in folders or any(folder in path.parents for folder in folders):
+        if any(holds(folder, path) for folder in folders):
             return MARKS_REWRITE
     for path in written:
         if any(same_file(path, switch) for switch in switches):
             return "switches the entry guard off"
-    return HOOKS_REMOVED if any(path in hooks for path in removed) else None
+    # The folder itself in whatever case either is written: as deep as the place, and held by it.
+    return HOOKS_REMOVED if any(len(path.parts) == len(hook.parts) and holds(hook, path)
+                                for path in removed for hook in hooks) else None
 
 
 def setting_area(path: Path) -> str | None:
@@ -5545,7 +5547,7 @@ def main() -> int:
     if written.endswith("/agent-off") and (why := owner_refusal()):
         deny(f"area-guard: an agent does not switch the entry guard off: {why}")
         return 0
-    if tool in WRITES and any(name in written for name in marks_names()):
+    if tool in WRITES and any(name.casefold() in written.casefold() for name in marks_names()):
         deny("area-guard: an agent does not rewrite the entry guard's marks")
         return 0
     if (home := work_folder()) is not None:
