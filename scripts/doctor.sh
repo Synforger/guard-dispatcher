@@ -95,6 +95,7 @@ check_global() {
 
     check_agent "${areas}"
     check_local_names
+    check_old_tiers
 }
 
 # The names a proxy gives this machine's endpoints (local-names.txt) against what it serves now: a line
@@ -109,6 +110,14 @@ check_local_names() {
         *) printf '%s\n' "${said}" | while IFS= read -r line; do printf '  %s✗%s %s\n' "${RED}" "${NC}" "${line}"; done
            findings=$((findings + 1)) ;;
     esac
+}
+
+# A tier's boundary.txt under an old name of the folders of tiers is not read (old_tier_check): told in one line each,
+# and no finding, since nothing of the installation is wrong.
+check_old_tiers() {
+    local said
+    said="$(python3 "${GUARD_ROOT}/scripts/_internal/old_tier_check.py")"
+    [ -z "${said}" ] || printf '%s\n' "${said}" | while IFS= read -r line; do printf '  %s!%s %s\n' "${YEL}" "${NC}" "${line}"; done
 }
 
 # The copy of what the entry guard runs inside (install.sh lays it out of the clone). A clone that
