@@ -128,6 +128,51 @@ all_pass() {
     call mcp__files__upload "$(jq -n --arg f "${RUN}/config.yml" '{file_path: $f}')"; closed
 }
 
+@test "closed: a relative name after a cd, a pushd, a chain of cds or a subshell is read from where the line stands" {
+    all_closed "cd ${H}/board && cat run/config.yml" "cd ~/board && cat run/config.yml" \
+        "pushd ${H}/board >/dev/null && cat run/config.yml" "cd ${H} && cd board && cat run/config.yml" \
+        "cd ${H}/board/run && cd .. && cat run/config.yml" "cd ${H}/board; cd run; cd -; cat run/config.yml" \
+        "( cd ${H}/board/run; cat config.yml )" "(cd ${H}/board; cat run/config.yml)" \
+        "cd ${H}/board && sqlite3 run/service.db .dump" "cd ${H}/board/run && cat < config.yml"
+    all_pass "cd ${H}/board/run && cd - >/dev/null; cat run/config.yml" "( cd ${H}/board/run; cat service.log )" \
+        "cd ${H}/board && cat run/service.log"
+}
+
+@test "closed: a relative file: URI is the file it names, with what follows its ? left out" {
+    CWD="${H}/board" all_closed "sqlite3 'file:run/service.db?mode=ro' .dump" "sqlite3 file:run/config.yml?mode=ro .dump" \
+        "sqlite3 -readonly 'file:run/service.db?mode=ro&immutable=1' .dump" "sqlite3 'file:run/config.yml#part' .dump"
+    all_closed "cd ${H}/board && sqlite3 \"file:run/config.yml?mode=ro\" 'select 1'" \
+        "cd ~/board && sqlite3 'file:run/service.db?mode=ro' .dump" \
+        "cd ${H}/board && python3 -c \"import sqlite3; sqlite3.connect('file:run/config.yml?mode=ro', uri=True)\""
+    all_pass "cd ${H}/board && sqlite3 'file:run/service.log?mode=ro' 'select 1'"
+}
+
+@test "closed: a file: URI that names the file by its whole path is the file, whatever follows its ?" {
+    all_closed "sqlite3 \"file:${RUN}/config.yml?mode=ro\" 'select 1'" "sqlite3 'file://${RUN}/config.yml?mode=ro' 'select 1'" \
+        "sqlite3 \"file:\$HOME/board/run/config.yml?mode=ro\" 'select 1'" "sqlite3 'file:${RUN}/service.db?mode=ro&immutable=1' .dump" \
+        "python3 -c \"import sqlite3; sqlite3.connect('file:${RUN}/config.yml?mode=ro', uri=True)\""
+    all_pass "sqlite3 'file:${RUN}/service.log?mode=ro' 'select 1'"
+}
+
+@test "closed: a relative name of a call that -C, --directory or --chdir moves is read from the folder it moves to" {
+    all_closed "git -C ${RUN} hash-object config.yml" "git -C ${H}/board hash-object run/config.yml" \
+        "cd ${H}/board && git -C run hash-object config.yml" "cd ${H} && git -C board -C run hash-object config.yml" \
+        "make -C ${RUN} -f config.yml" "make -f run/config.yml -C ${H}/board" "make --directory=${H}/board -f run/config.yml" \
+        "gmake -C${H}/board -f run/config.yml" "env -C ${RUN} cat config.yml" "env --chdir=${H}/board cat run/config.yml" \
+        "env -C ${RUN} rm config.yml" "env -C ${RUN} sh -c 'cat config.yml'" "tar -C ${RUN} -cf ${H}/work/x.tar config.yml"
+    all_pass "git -C ${RUN} hash-object service.log" "make -C ${RUN} -f service.log" "env -C ${RUN} cat service.log" \
+        "git -C ${H}/work status" "git commit -C HEAD"
+}
+
+@test "closed: code run after a cd from a heredoc reads a relative name from where the cd went" {
+    all_closed "cd ${H}/board; python3 - <<'PY'
+print(open('run/config.yml').read())
+PY" "cd ${H}/board; python3 - <<'PY'
+import sqlite3
+sqlite3.connect('file:run/service.db?mode=ro', uri=True)
+PY"
+}
+
 @test "closed: the other files of the folder, its listing, and starting the service stay as they were" {
     all_pass "cat ${RUN}/service.log" "ls -la ${RUN}" "cd ${RUN} && cat service.log" "cat ${H}/board/bot.key" \
         "curl -H \"Authorization: Bearer \$(cat ${H}/board/bot.key)\" http://127.0.0.1:3456/x" \

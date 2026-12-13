@@ -216,6 +216,12 @@ def runner_words_before(name: str, /) -> int:
     return max((entry.get("words_before", 0) for entry in entries(name, "runs_rest")), default=0)
 
 
+def chdir_options(name: str, /) -> frozenset[str]:
+    """The options that run a program, or what it runs, in another folder (`env -C`, `git -C`, `make -C`):
+    those a row of any kind lists under `chdir_options`."""
+    return frozenset().union(*(words_of(name, kind, "chdir_options") for kind in KINDS))
+
+
 def entries(name: str, kind: str, *, language: str = "") -> tuple[Mapping[str, Any], ...]:
     """The entries of `kind` a program has; empty when it has none or is unknown."""
     found = row(name, language=language)

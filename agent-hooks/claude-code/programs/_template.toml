@@ -31,7 +31,7 @@ words_before = 1                  # words after the options that are the program
 option = ["-exec"]                # the options that run the words after them (`find`), up to `ends`
 ends = [";", "+"]                 # the words that end what an option runs
 replace_options = ["-I"]          # options that name the string replaced by what is read (`xargs`)
-chdir_options = ["-C"]            # options that run the command in another folder (`env -C`)
+chdir_options = ["-C"]            # options that run the command in another folder (`env -C`; a row of any kind may carry it: `git -C`, `make -C`)
 form = "subcommand"               # absent: the words after the options. "subcommand": the words after a subcommand of
                                   # `subcommands` (`npm exec`); "package": the program of a package (`npx`); "leading": a
                                   # fixed number of words (`words_taken`) after an optional `verb` (`direnv exec DIR cmd`)
