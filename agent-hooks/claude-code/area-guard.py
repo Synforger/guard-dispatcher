@@ -268,6 +268,9 @@ RUNS_BODY = re.compile(rf"(?:\S*/)?(?:{SHELLS}|python[\d.]*|node|perl|ruby|osasc
 # Of those, the ones whose body is shell: the commands in it can send. The body of an interpreter of
 # another language is code the guard reads as that language (code_paths, code_writes), not as words.
 RUNS_SHELL_BODY = re.compile(rf"(?:\S*/)?(?:{SHELLS}|eval|xargs|source|\.)")
+# The ones whose body is code of another language: what the shell never reads as its own words. A file
+# written by `cat` or `tee` is not among them: a later `. file` reads it as shell.
+RUNS_OTHER_LANGUAGE_BODY = re.compile(rf"(?:\S*/)?(?:python[\d.]*|node|perl|ruby|osascript)")
 # The names a program reads its own standard input by.
 STDIN_FILES = {"/dev/stdin", "/dev/fd/0", "-"}
 # A `cat` inside a command or process substitution, up to where its heredoc opens.
@@ -420,6 +423,57 @@ def body_of(command: str, found: Heredoc) -> str:
     """A heredoc's body as what reads it takes it: a crontab's lines without the times they begin with."""
     body = command[found.line_end + 1:found.body_end]
     return CRON_TIME.sub("", body) if found.runner == "crontab" else body
+
+
+def strip_other_language_heredocs(command: str) -> str:
+    """The command without the bodies of the heredocs fed to a program that runs them as code of another language
+    (RUNS_OTHER_LANGUAGE_BODY): what is left is what a shell may run, a file's text written by a heredoc included."""
+    out, pos = [], 0
+    for line_end, body_end, program in heredocs(command):
+        out.append(command[pos:line_end + 1] if RUNS_OTHER_LANGUAGE_BODY.fullmatch(program) else command[pos:body_end])
+        pos = body_end
+    out.append(command[pos:])
+    return "".join(out)
+
+
+#: Words that take what follows into the shell as text it runs (`eval x`, `source f`, `. f`), and the words
+#: that stand before a command without being it.
+TEXT_TAKERS = frozenset({"eval", "source", "."})
+BEFORE_COMMAND = frozenset({"builtin", "command"})
+
+
+def shell_text_for_names(command: str) -> tuple[str, str | None]:
+    """(the text of a command in which a loop or a builtin sets a name of the shell, the word of it that spells a name
+    by a substitution or a variable, if one does). The text is the command without the heredocs of another language
+    (strip_other_language_heredocs), as such a body is code of that language and sets none; the whole command when
+    what is left takes text into the shell as its own words, which a body of another language may have made: `eval`,
+    `source` or `.` in the place of a command, or a name word of `declare`, `export`, `local`, `readonly` or `typeset`
+    that a substitution or a variable spells (`declare "$(python3 - <<'PY' …)"`), a name no text of the command tells."""
+    kept = strip_other_language_heredocs(command)
+    if kept == command:
+        return command, None
+    try:
+        words = shell_words(kept, shell_only=True)
+    except ValueError:
+        return command, None
+    breaks = outgoing_module().SHELL_BREAK
+    at_command, declaring = True, None
+    for word in words:
+        if word in breaks or word in KEYWORDS or set(word) <= set(";&|()"):     # `);` is two breaks glued
+            at_command, declaring = True, None
+        elif declaring:
+            if word == "(":
+                declaring = None
+            elif UNKNOWN.search(word.partition("=")[0]):
+                return command, declaring
+        elif at_command and word in TEXT_TAKERS:
+            return command, None
+        elif at_command and (word in BEFORE_COMMAND or ASSIGNMENT.fullmatch(word)):
+            continue
+        else:
+            declaring = word if at_command and word in DECLARES else None
+            at_command = False
+    return kept, None
 
 
 def strip_heredocs(command: str, *, shell_only: bool = False) -> str:
@@ -2384,6 +2438,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     standing = Standing(cwd)
     values: dict[str, str] = {}
     fresh_places: set[str] = set()      # the new places `$(mktemp ...)` makes, with fresh_temporary
+    kept_places: list[list[Path]] = []  # kept_roots, read once and only when a value has a literal head
     handed: set[tuple[str, str, str, bool]] = set()
 
     reads_tmpdir = only_reads_tmpdir(command)
@@ -2444,6 +2499,11 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
                         (place for place in fresh_places if value.startswith(f"{place}/")), None)):
                     # a name made under that folder (`f="$D/${n}.yml"`) lies in it, whatever the rest says
                     values[name] = f"{place}/{FRESH_FOLDER_NAME}"
+                elif fresh_temporary and not leaves_fresh_folder(value) \
+                        and (head := literal_head_folder(value)) is not None and not holds_kept_place(head, kept_places):
+                    # a name made under a folder the line spells out (`L=/a/b/${TICKET}.log`) lies in that folder,
+                    # unless a boundary or a place the guard keeps lies below it: the name may be there
+                    values[name] = head if head.endswith(f"/{FRESH_FOLDER_NAME}") else f"{head}/{FRESH_FOLDER_NAME}"
                 elif UNKNOWN.search(value):
                     values.pop(name, None)
                 else:
@@ -4651,6 +4711,76 @@ def leaves_fresh_folder(path: str) -> bool:
     return ".." in names[at + 1:]
 
 
+def literal_head_folder(value: str) -> str | None:
+    """The folder an absolute value that holds a part not read (`/a/b/${TICKET}.log`, `/a/b/$(date)`) is
+    spelled to lie in: what stands before the first such part, up to the last `/` of it; so the name the
+    value makes is one under that folder, whatever the rest says (as fresh_places reads a new temporary
+    folder). None for a value read whole, one that is not absolute (a relative name, one that starts with
+    a variable or a substitution), one whose folder is only the root, and one that goes up by a `..` after the
+    part not read (`/a/${X}/../../b`): where it comes out is not told."""
+    unread = UNKNOWN.search(value)
+    if unread is None or not value.startswith("/") or ".." in value[unread.start():].split("/"):
+        return None
+    return value[:unread.start()].rpartition("/")[0] or None
+
+
+def kept_roots() -> list[Path]:
+    """The folders a name made below a folder may not be taken to lie outside of: the root of each area (not
+    `_outside`), the guard's deployed clones and settings, the folders it keeps its marks, word tables, audit
+    logs and corpus in, and the agents' folder (a tier's boundary lies in one). AreasBroken when the areas
+    cannot be read."""
+    roots = [root for name, root in load_areas() if name != NO_AREA]
+    roots += [*deployed_clones(str(Path.home())), real(CONFIG)]
+    roots += [real(folder) for folder in (guard_places.marks_folder(), guard_places.word_tables_folder(),
+                                          guard_places.audit_logs_folder(), guard_places.corpus_folder(),
+                                          guard_places.agents_folder()) if folder is not None]
+    return roots
+
+
+def holds_kept_place(folder: str, cache: list[list[Path]]) -> bool:
+    """Whether a boundary or a place the guard keeps (kept_roots), or the folder of transcripts, lies strictly
+    below `folder`, in any case it is spelled, or is where a link directly in `folder` leads (the name made
+    there may be that link: the place it leads to, a folder holding one, or one inside one). A name made there is
+    not told to lie outside them (a new temporary folder has none below it, so what lies under it is told). A
+    broken areas.txt holds the same. A link deeper down is not looked for. `cache` holds kept_roots once read."""
+    where = real(folder)
+    try:
+        if not cache:
+            cache.append(kept_roots())
+    except AreasBroken:
+        return True
+    roots = cache[0]
+    return any(lies_below(place, roots) for place in (where, *linked_from(where))) \
+        or any(lies_in(place, roots) for place in linked_from(where))
+
+
+def linked_from(folder: Path) -> list[Path]:
+    """Where each link directly in `folder` leads, as it is spelled once its links are followed; none for a
+    folder that is not there (a link cannot be in it) or cannot be read."""
+    try:
+        with os.scandir(folder) as entries:
+            return [real(Path(entry.path)) for entry in entries if entry.is_symlink()]
+    except OSError:
+        return []
+
+
+def lies_below(folder: Path, roots: list[Path]) -> bool:
+    """Whether one of `roots`, or the folder of transcripts, lies strictly below `folder` (or the folder holds
+    the transcripts), in any case it is spelled."""
+    if holds_transcripts(folder, ABOVE_HOME):
+        return True
+    above = [part.casefold() for part in folder.parts]
+    return any(len(root.parts) > len(above) and [part.casefold() for part in root.parts[:len(above)]] == above
+               for root in roots)
+
+
+def lies_in(path: Path, roots: list[Path]) -> bool:
+    """Whether `path` is one of `roots` or inside one, in any case it is spelled."""
+    below = [part.casefold() for part in path.parts]
+    return any(len(below) >= len(root.parts) and below[:len(root.parts)] == [part.casefold() for part in root.parts]
+               for root in roots)
+
+
 #: A redirection among the words of a command (`2>/dev/null`), and one whose file is the word after it.
 REDIRECTION_WORD = re.compile(r"(?:\d*|&)[<>]")
 BARE_REDIRECTION = re.compile(r"(?:\d*|&)(?:>>?|<)")
@@ -5118,7 +5248,10 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         elif w == ")" and standing.inside():
             lost, in_found = standing.close()
             moved = moved_outside.pop() if moved_outside else moved
-    new.check_code(_without_comments(command))
+    shell_text, spelling = shell_text_for_names(command)
+    if spelling:
+        new.add_outside(f"`{spelling}` takes a name only known as it runs, in a command that has a heredoc of another language")
+    new.check_code(_without_comments(command), _without_comments(shell_text))
     if new.has_own_config and not new.outside:
         found.extend((repo, []) for repo in fresh_pushes)
     else:

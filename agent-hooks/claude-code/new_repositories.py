@@ -116,18 +116,22 @@ class NewRepositories:
         elif sub != "config" or not self._only_harmless_config(words):
             self._outside.append(f"git {sub} {' '.join(words)}".rstrip())
 
-    def check_code(self, code: str) -> None:
-        """What the text of the line, its comments left out, says past its calls. A name holding a new
-        folder, or one of PLACE_VARIABLES, that a loop or a builtin also sets (`for T in …`, `read T`,
-        `T+=…`) may stand elsewhere when git runs; `unset` takes a variable of git's away, which leads
-        nowhere. And a config the line writes itself may move where git sends (REWRITES)."""
+    def check_code(self, code: str, shell_code: str) -> None:
+        """What the text of the line, its comments left out, says past its calls. `shell_code` is the part
+        of `code` a shell may run: the body of a heredoc fed to python or another language says of
+        loops (`for each in …`) nothing of the shell's names, but a file's text a heredoc writes is
+        read as shell, since the command may read the file in (`. file`). A name holding a new
+        folder, or one of PLACE_VARIABLES, that a loop or a builtin of `shell_code` also sets
+        (`for T in …`, `read T`, `T+=…`) may stand elsewhere when git runs; `unset` takes a variable of
+        git's away, which leads nowhere. And a config the line writes itself, in any heredoc, may move
+        where git sends (REWRITES)."""
         for name in sorted(self._named | PLACE_VARIABLES):
             setters = "for|select|read|mapfile|readarray|getopts|printf[ \t]+-v"
             if name not in PLACE_VARIABLES:
                 setters += "|unset"
             word = re.escape(name)
             if re.search(rf"\b(?:{setters})\b[^;&|\n<>]*?(?<![$\w{{/.-]){word}(?![\w/.-])"
-                         rf"|(?<![\w$]){word}(?:\+=|\[[^\]\n]*\]=)", code):
+                         rf"|(?<![\w$]){word}(?:\+=|\[[^\]\n]*\]=)", shell_code):
                 self._outside.append(f"{name} is also set by a loop or a builtin")
         if found := REWRITES.search(code):
             self._outside.append(f"the command writes `{found.group(0)}`, which may move where git sends")
