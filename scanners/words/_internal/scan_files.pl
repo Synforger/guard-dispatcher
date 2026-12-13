@@ -39,15 +39,6 @@ my $ZIP = "PK\x03\x04";
 
 my $pattern = NFKC(decode("UTF-8", $ENV{ANON_PATTERN} // ""));
 my $re = qr/(?i)$pattern/;
-# In a run of a binary a short word counts only where no ASCII letter or digit goes on from it on
-# either side: weights and packed data hold twelve printable bytes by chance, and the letters of a
-# short word fall between letters in them (in 100 MB of random bytes, three-letter words did; a
-# longer one did not). A path a build wrote into a binary has a symbol around the name. A word
-# longer than this is found wherever it stands: a long match is no chance, and a pattern that stops
-# before the name it looks ahead to (a home folder's prefix) is followed by a letter by its shape.
-# A line of a text file is read without this, as a word may be part of a longer one there.
-my $SHORT_WORD = 4;
-my $ALNUM = qr/[A-Za-z0-9]/;
 my $SHOW_MATCH = $ENV{ANON_SHOW_MATCH} // "";
 binmode STDOUT, ":encoding(UTF-8)";
 binmode STDERR, ":encoding(UTF-8)";
@@ -66,31 +57,11 @@ sub unreadable {
     $found = 1;
 }
 
-# The word the match of $re at $begin..$end in $folded hit, a tab, and the text around it
-# (ANON_SHOW_MATCH).
+# The word a match of $re in $folded hit, a tab, and the text around it (ANON_SHOW_MATCH).
 sub matched {
-    my ($folded, $begin, $end) = @_;
-    my $from = $begin > $LEAD ? $begin - $LEAD : 0;
-    return substr($folded, $begin, $end - $begin) . "\t" . substr($folded, $from, $SHOWN);
-}
-
-# Where the first hit of $re in a run of a binary is, as (begin, end), or () when there is none:
-# a match of more than $SHORT_WORD characters, or a shorter one with no ASCII letter or digit next
-# to it. Every way $re can match is tried, so a short word that stands apart is found even where a
-# longer reading of the pattern at the same place is not; the search stops at the first such hit, so
-# a long run of printable bytes is not walked to its end once one is found.
-my ($try_begin, @first_hit);
-sub first_hit {
     my ($folded) = @_;
-    @first_hit = ();
-    $folded =~ /(?:(?{ $try_begin = pos() })(?:$re)(?{
-        my $end = pos();
-        @first_hit = ($try_begin, $end) if !@first_hit
-            && ($end - $try_begin > $SHORT_WORD
-                || (($try_begin == 0 || substr($folded, $try_begin - 1, 1) !~ $ALNUM)
-                    && substr($folded, $end, 1) !~ $ALNUM));
-    })(?(?{ !@first_hit })(*FAIL)))/;
-    return @first_hit;
+    my $from = $-[0] > $LEAD ? $-[0] - $LEAD : 0;
+    return substr($folded, $-[0], $+[0] - $-[0]) . "\t" . substr($folded, $from, $SHOWN);
 }
 
 sub scan_lines {
@@ -101,7 +72,7 @@ sub scan_lines {
         my $text = decode("UTF-8", $line);
         my $folded = NFKC($text);
         next unless $folded =~ $re;
-        report($label, $n, $SHOW_MATCH ? matched($folded, $-[0], $+[0]) : $text);
+        report($label, $n, $SHOW_MATCH ? matched($folded) : $text);
     }
 }
 
@@ -121,9 +92,9 @@ sub scan_runs {
         for my $run (sort { $a->[0] <=> $b->[0] } @runs) {
             $count++;
             my $folded = NFKC($run->[1]);
-            my ($begin, $end) = first_hit($folded) or next;
-            my $from = $begin > $LEAD ? $begin - $LEAD : 0;
-            report($label, "text $count", $SHOW_MATCH ? matched($folded, $begin, $end) : substr($folded, $from, $SHOWN));
+            next unless $folded =~ $re;
+            my $from = $-[0] > $LEAD ? $-[0] - $LEAD : 0;
+            report($label, "text $count", $SHOW_MATCH ? matched($folded) : substr($folded, $from, $SHOWN));
         }
     };
     while (defined(my $chunk = $next_chunk->())) {
