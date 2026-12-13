@@ -51,6 +51,13 @@ platform_with() {
     [[ "$output" != *"acme-"* ]]
 }
 
+@test "doctor: counts the boundary.txt under an old name inside a tier set aside in _archive/" {
+    platform_with tiers/_archive/gone/projects/a/boundary.txt tiers/x/tiers/_archive/gone/subprojects/b/boundary.txt
+    run bash "${DOCTOR}"
+    [[ "$output" == *"~/platform/agents/one: 1 boundary.txt under projects/ is not read"* ]]
+    [[ "$output" == *"~/platform/agents/one: 1 boundary.txt under subprojects/ is not read"* ]]
+}
+
 @test "doctor: says nothing of a boundary.txt under tiers/" {
     platform_with tiers/x/boundary.txt tiers/x/tiers/y/boundary.txt
     run bash "${DOCTOR}"

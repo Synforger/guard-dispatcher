@@ -671,3 +671,22 @@ published() {
     bash_in "${H}" "git -C ${SRC} fetch https://gh-alias/o/r.git ${spec}"
     denied || { echo "an https host was read as an alias: ${output}"; return 1; }
 }
+
+# A deployed program names the paths that keep a sign-in to judge by them: what it names as it runs is the
+# guard at work. The same code anywhere else, or changed by hand there, is the agent's.
+@test "guard clone: the paths a deployed program names as it runs change no sign-in" {
+    local body='import sys
+from pathlib import Path
+import places
+places.look(str(Path.home()) + "/.ssh/id_rsa")'
+    deploy agent-hooks/tables.py "${body}"
+    printf '%s\n' "${body}" > "${OTHER}/tables.py"
+    bash_in "${H}" "python3 ${G}/agent-hooks/tables.py"; passed
+    bash_in "${H}" "python3 ${OTHER}/tables.py"
+    denied && [[ "${output}" == *"how the operator signs in"* ]]
+    bash_in "${H}" "python3 -c 'open(\"${H}/.ssh/id_rsa\", \"w\")'"
+    denied && [[ "${output}" == *"how the operator signs in"* ]]
+    printf '\n# changed\n' >> "${G}/agent-hooks/tables.py"
+    bash_in "${H}" "python3 ${G}/agent-hooks/tables.py"
+    denied && [[ "${output}" == *"how the operator signs in"* ]]
+}

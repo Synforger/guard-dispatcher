@@ -282,6 +282,63 @@ area_words() {
     done
 }
 
+# a tool that lands a pull request: its script names a word of the area (a launchd label), and it writes only
+# files a new temporary folder holds (the workflows it reads from the forge), the way a folder in the area
+# would not be written
+listening_script() {
+    local body="$1"
+    mkdir -p "${H}/tmp"
+    cat > "${H}/tmp/land.sh" <<SH
+label="handlename"
+listening() {
+    local paths folder path file
+    local -a files=()
+    paths="\$(gh api repos -q '.[]')" || return
+    folder="\$(mktemp -d)"
+    while IFS= read -r path; do
+        [ -n "\${path}" ] || continue
+${body}
+        files+=("\${file}")
+    done <<< "\${paths}"
+    rm -rf "\${folder}"
+}
+listening
+SH
+}
+
+@test "area-guard: a script that writes files into a new temporary folder is not held to the area's words, whatever names the file" {
+    area_words
+    local body
+    for body in '        file="${folder}/${#files[@]}.yml"; gh api "${path}" > "${file}" || rm -f "${file}"' \
+                '        file="${folder}/${#path}.yml"; gh api "${path}" > "${file}"' \
+                '        file="${folder}/${#files[*]}.yml"; gh api "${path}" > "${file}"' \
+                '        file="${folder}/${name}.yml"; gh api "${path}" > "${file}"' \
+                '        file="${folder}/a.yml"; gh api "${path}" > "${file}"'; do
+        listening_script "${body}"
+        bash_in "${COMPANY_REPO}" "bash ${H}/tmp/land.sh"
+        passed || { echo "refused: ${body}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a script that writes where no new temporary folder lies, or where the environment's TMPDIR puts it in the area, is held to the area's words" {
+    area_words
+    local body
+    for body in '        file="${path}.yml"; gh api "${path}" > "${file}"' \
+                '        file="${#files[@]}.yml"; gh api "${path}" > "${file}"'; do
+        listening_script "${body}"
+        bash_in "${COMPANY_REPO}" "bash ${H}/tmp/land.sh"
+        denied || { echo "passed: ${body}"; return 1; }
+    done
+    listening_script '        file="${folder}/${#files[@]}.yml"; gh api "${path}" > "${file}"'
+    sed -i.bak 's|folder="$(mktemp -d)"|folder=.|' "${H}/tmp/land.sh"
+    bash_in "${COMPANY_REPO}" "bash ${H}/tmp/land.sh"
+    denied
+    listening_script '        file="${folder}/${#files[@]}.yml"; gh api "${path}" > "${file}"'
+    mkdir -p "${COMPANY_REPO}/t"
+    TMPDIR="${COMPANY_REPO}/t" bash_in "${COMPANY_REPO}" "bash ${H}/tmp/land.sh"
+    denied
+}
+
 @test "area-guard: the file a program reads is read for the area's words where its name can reach the area" {
     area_words
     mkdir -p "${H}/tmp/agents-handlename"
@@ -482,4 +539,68 @@ all_denied() {
     all_denied "cd ${S} && python3 where.py > ${COMPANY_REPO}/f" \
                "cd ${S} && git rev-parse --show-toplevel > ${COMPANY_REPO}/f" \
                "cd ${S} && python3 gen.py > ${COMPANY_REPO}/o.txt"
+}
+
+# a variable the line sets to a path outside the area (a scratch folder), then writes through: the name that
+# follows it is not known (`${TICKET}`, `${file}`), yet it lies under that folder, not in the folder the line stands in
+@test "area-guard: a name made under a literal folder the line sets lies in that folder, whatever the rest of it says" {
+    area_words
+    mkdir -p "${H}/scratch"
+    local command
+    for command in "L=${H}/scratch/\${TICKET}.log; echo handlename > \"\$L\"" \
+                   "D=${H}/scratch/x; mkdir -p \"\$D\"; for file in a b; do echo handlename > \"\$D/\${file}\"; done" \
+                   "D=${H}/scratch; f=\"\$D/\${n}.yml\"; echo handlename > \"\$f\"" \
+                   "D=~/scratch; echo handlename > \"\$D/\${n}\""; do
+        bash_in "${COMPANY_REPO}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a value with no literal head, or one whose head lies in the area, is still read where the line stands" {
+    area_words
+    local command
+    for command in "D=${COMPANY_REPO}/out; echo handlename > \"\$D/\${n}\"" \
+                   "L=${COMPANY_REPO}/out/\${TICKET}.log; echo handlename > \"\$L\"" \
+                   "D=out/\${n}; echo handlename > \"\$D\"" \
+                   "D=\$(pwd)/x; echo handlename > \"\$D\"" \
+                   "D=\${X}/x; echo handlename > \"\$D\""; do
+        bash_in "${COMPANY_REPO}" "${command}"
+        denied || { echo "passed: ${command}"; return 1; }
+    done
+}
+
+# the folder a value spells before its unread part may hold a boundary below it (the home holds the areas, the platform's
+# root holds the agents' folders): a name made there may be in it, so the line is read where it stands, as written
+@test "area-guard: a name made under a folder that holds an area, a guarded place or the agents' folder below it is read where the line stands" {
+    area_words
+    mkdir -p "${H}/platform/agents/one"
+    local command
+    for command in "D=~/\${X}; echo handlename > \"\$D/f\"" \
+                   "D=${H}/\${X}/f; echo handlename > \"\$D\"" \
+                   "D=${H}/org/clients/\${n}; echo handlename > \"\$D\"" \
+                   "D=${H}/org/\${n}; echo handlename > \"\$D\""; do
+        bash_in "${COMPANY_REPO}" "${command}"
+        denied || { echo "passed: ${command}"; return 1; }
+    done
+    export AGENT_PLATFORM_ROOT="${H}/platform"
+    bash_in "${COMPANY_REPO}" "D=${H}/platform/\${X}/f; echo handlename > \"\$D\""
+    denied
+}
+
+# the folder a value spells may be left again: by a `..` after the part not read, or by a link directly in it
+@test "area-guard: a name made under a folder from which a .. after the unread part, or a link in the folder, leads into an area is read where the line stands" {
+    area_words
+    mkdir -p "${H}/scratch"
+    ln -s "${COMPANY_REPO}" "${H}/scratch/link"
+    local command
+    for command in "D=${H}/scratch/\${X}/../../org; echo handlename > \"\$D/f\"" \
+                   "D=${H}/scratch/\${X}; echo handlename > \"\$D/f\"" \
+                   "D=${H}/scratch/\${X}; cd \"\$D\" && echo handlename > f" \
+                   "D=${H}/scratch/link/\${X}; echo handlename > \"\$D\""; do
+        bash_in "${COMPANY_REPO}" "${command}"
+        denied || { echo "passed: ${command}"; return 1; }
+    done
+    rm "${H}/scratch/link"
+    bash_in "${COMPANY_REPO}" "D=${H}/scratch/\${X}; echo handlename > \"\$D/f\""
+    passed
 }

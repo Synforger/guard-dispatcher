@@ -164,6 +164,62 @@ all_pass() {
         "git -C ${H}/work status" "git commit -C HEAD"
 }
 
+@test "closed: a folder that holds a listed file, named from where -C moves a call, is taken whole all the same" {
+    all_closed "env -C ${H}/board grep -r key run" "git -C ${H}/board grep --no-index -r key run" "env --chdir=${H}/board rg key run" \
+        "env -C ${H}/board cp -R run x" "env -C ${H}/board tar -czf ${H}/work/x.tgz run" \
+        "env -C ${H}/board rsync -a run/ ${H}/work/x/" "env -C ${H}/board ln -s run l" "env -C ${H}/board rm -rf run" \
+        "env -C ${H}/board mv run x" "cd ${H} && env -C board grep -r key run" "env -C ${H} env -C board grep -r key run" \
+        "env -C ${H}/board sh -c 'grep -r key run'" "env -C ${H}/board find run -type f -exec cat {} +" \
+        "env -C ${H}/board tar -cf ${H}/work/x.tar -C run ." "env -C ${H}/board python3 -c \"import os; list(os.walk('run'))\"" \
+        "env -C ${H}/board python3 -c \"import shutil; shutil.copytree('run', 'x')\"" \
+        "git -C ${H}/board grep --no-index key run" "git -C ${H}/board/run grep --no-index key"
+}
+
+@test "closed: a script of the folder -C moves a call to, and a name fed to its program, are read from that folder" {
+    printf 'cat %s/config.yml\n' "${RUN}" > "${H}/board/take.sh"
+    printf 'print(open("%s/config.yml").read())\n' "${RUN}" > "${H}/board/take.py"
+    printf 'echo hello\n' > "${H}/board/hello.sh"
+    all_closed "env -C ${H}/board bash take.sh" "env -C ${H}/board python3 take.py" "env -C ${H}/board xargs cat <<< run/config.yml"
+    all_pass "env -C ${H}/board bash hello.sh" "env -C ${H}/board xargs cat <<< run/service.log" "env -C ${H}/board cat < run/service.log"
+}
+
+@test "closed: git grep reads what git tracks, so a closed file counts only where git tracks it, or is told to look at untracked files" {
+    all_pass "git grep key -- ${RUN}" "git -C ${H}/board grep key run"       # no repository: git grep reads nothing there
+    all_closed "git grep --no-index key -- ${RUN}" "git -C ${H}/board grep --no-index key run"
+    git -C "${H}/board" init -q
+    printf 'key\n' > "${H}/board/notes.md"
+    git -C "${H}/board" add notes.md
+    all_pass "git -C ${H}/board grep key" "git -C ${H}/board grep key -- run" "cd ${H}/board && git grep -n key -- ." \
+        "git -C ${H}/board grep -r key run" "git -C ${H}/board grep -e key -- run"
+    all_closed "git -C ${H}/board grep --untracked key -- run" "git -C ${H}/board grep --no-index key run" \
+        "cd ${H}/board && git grep --untracked key"
+    git -C "${H}/board" add -f run/config.yml
+    all_closed "git -C ${H}/board grep key" "git -C ${H}/board grep key -- run" "cd ${H}/board && git grep -n key -- ."
+    all_pass "git -C ${H}/board grep key -- notes.md" "git -C ${H}/board grep key -- run/service.log"
+}
+
+@test "closed: git grep in a folder that is no repository reads nothing, unless it is told not to look for one" {
+    CWD="${H}/board" all_pass "git grep key -- ." "git -C ${H}/board grep key -- ." "git grep -n -i key -- run"
+    CWD="${H}/board" all_closed "git grep --no-index key -- ." "git -C ${H}/board grep --no-index key -- ."
+}
+
+@test "closed: git -C moves git grep alone, so a folder the line stands in is no folder it searches" {
+    git -C "${H}/work" init -q
+    printf 'key\n' > "${H}/work/notes.md"
+    git -C "${H}/work" add notes.md
+    CWD="${RUN}" all_pass "git -C ${H}/work grep -n -i key -- ." "git -C ${H}/work -c color.ui=never grep key"
+    CWD="${H}" all_pass "git -C ${H}/work grep -n key -- ."
+    CWD="${H}/board" all_closed "env -C ${H}/board grep -r key run" "env -C ${H}/board cp -R run x"
+}
+
+@test "closed: a folder with no listed file in it is taken from where -C moves a call as before, and the next call stands where it did" {
+    mkdir -p "${H}/board/docs"
+    all_pass "env -C ${H}/board grep -r key docs" "git -C ${H}/board grep -r key docs" "env -C ${H}/board cp -R docs x" \
+        "env -C ${H}/board tar -czf ${H}/work/x.tgz docs" "env -C ${H}/board rm -rf docs" \
+        "env -C ${H}/board python3 -c \"import os; list(os.walk('docs'))\"" "git -C ${H}/work grep key" \
+        "env -C ${H}/board true && grep -r key run" "env -C ${H}/board true; cp -R run x" "git -C ${H}/board status; rm -rf run"
+}
+
 @test "closed: code run after a cd from a heredoc reads a relative name from where the cd went" {
     all_closed "cd ${H}/board; python3 - <<'PY'
 print(open('run/config.yml').read())

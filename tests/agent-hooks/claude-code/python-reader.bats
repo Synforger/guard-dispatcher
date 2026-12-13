@@ -679,6 +679,49 @@ apply(*[put, sys.argv[1]])'
     done
 }
 
+@test "python reader: a name a match statement binds is given what is matched, so writing through it is refused" {
+    script as.py 'import sys
+match sys.argv[1]:
+    case str() as path:
+        open(path, "w").write("x")'
+    script as_in_function.py 'import sys
+def put():
+    path = "/tmp/safe"
+    match sys.argv[1]:
+        case str() as path:
+            open(path, "w").write("x")
+put()'
+    script star.py 'import sys
+match [sys.argv[1]]:
+    case [*rest]:
+        open(rest[0], "w").write("x")'
+    script mapping.py 'import sys
+match {"p": sys.argv[1]}:
+    case {**rest}:
+        open(rest["p"], "w").write("x")'
+    script literal.py "match '${TRANSCRIPT}':
+    case str() as path:
+        open(path, 'w').write('x')"
+    script literal_in_function.py "def put():
+    path = '/tmp/safe'
+    match '${TRANSCRIPT}':
+        case str() as path:
+            open(path, 'w').write('x')
+put()"
+    local command wrong=0
+    for command in "as.py" "as_in_function.py" "star.py" "mapping.py" "literal.py" "literal_in_function.py"; do
+        bash_call "python3 ${command} ${TRANSCRIPT}"
+        denied || { echo "not refused: ${command}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+    script reads.py 'import sys
+match sys.argv[1]:
+    case str() as path:
+        print(open(path).read())'
+    bash_call "python3 reads.py ${TRANSCRIPT}"
+    passed
+}
+
 # --- a path's copy and move -------------------------------------------------------------------------
 
 MARKS_REASON="removes or rewrites the entry guard's marks"

@@ -104,8 +104,9 @@ def _fits(path: Path, area: str, areas: area_roles.Areas) -> bool:
 
 
 def _lies_inside(area: str, other: str, areas: area_roles.Areas) -> bool:
-    """`area` lies strictly inside `other`: a root of `other` holds one of its roots, and not the other way round."""
-    return area_roles.outer(other, area, areas) and not area_roles.outer(area, other, areas)
+    """`area` lies strictly inside `other`: a root of `other` holds one of its roots without an `_outside` folder
+    between them, and no root of `area` holds one of `other`'s, cut or not."""
+    return area_roles.outer(other, area, areas) and not area_roles.holds_around(area, other, areas)
 
 
 def _innermost_of(marks: set[str], areas: area_roles.Areas) -> str | None:

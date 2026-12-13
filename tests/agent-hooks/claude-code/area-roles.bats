@@ -145,3 +145,29 @@ LINES
     [[ "${output}" == *"this call reads inside hub (it cannot be checked: the list meetings could not be checked"* ]]
     [[ "${output}" == *"tabs send gatherer"* ]]
 }
+
+@test "area roles: outer stops at an _outside folder between two areas, holds_around does not" {
+    run python3 -c "
+import sys; sys.path[:0] = ['${GUARD_ROOT}/agent-hooks/claude-code', '${GUARD_ROOT}/_common']
+from pathlib import Path
+import area_roles
+org = Path('/org')
+areas = [('company', org), ('_outside', org / 'pub'), ('client-z', org / 'pub/z'), ('client-y', org / 'y')]
+print(area_roles.outer('company', 'client-z', areas), area_roles.holds_around('company', 'client-z', areas),
+      area_roles.outer('company', 'client-y', areas), area_roles.outer('client-z', 'company', areas))"
+    [ "${output}" = "False True True False" ]
+}
+
+@test "area roles: a session that read the company and a client cut out of it does not remove in another client" {
+    # the removal rule asks which marks no other mark lies inside; the cut must not make the company one of them
+    run python3 -c "
+import sys, importlib.util; sys.path[:0] = ['${GUARD_ROOT}/agent-hooks/claude-code']
+from pathlib import Path
+spec = importlib.util.spec_from_file_location('area_guard', '${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py')
+guard = importlib.util.module_from_spec(spec); spec.loader.exec_module(guard)
+org = Path('${H}/org')
+areas = [('company', org), ('_outside', org / 'pub'), ('client-z', org / 'pub/z'), ('client-y', org / 'y')]
+print(guard.may_remove(org / 'y/old.txt', {'company', 'client-z'}, areas),
+      guard.may_remove(org / 'y/old.txt', {'company'}, areas))"
+    [ "${output}" = "False True" ]
+}

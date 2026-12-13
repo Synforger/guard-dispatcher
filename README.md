@@ -341,6 +341,11 @@ clone's root); a place that an area holds inside such a folder (a tier declared 
 `boundary.txt`, a folder an `areas.txt` line opens) is still compared. What follows the path in a line is still
 compared, and an identifier shape inside the path is still the area's.
 
+An id that names a conversation record of this machine's Claude Code (a `<id>.jsonl` file under `~/.claude*/projects/*/`,
+one `.claude*` folder for each account) is fine to send anywhere: a session that closes writes the id of its own
+conversation into the records its tier keeps, and the notes of an area copy them. Only the names of the files are read;
+an id with no record there (one a client's document holds) and the text around an id are still compared.
+
 #### A boundary declared in a tier
 
 Under a platform root, an agent's folder is a tree of tiers, and a tier that is a boundary can
@@ -356,8 +361,11 @@ folders, at any depth:
 <root>/agents/<agent>/tiers/company/tiers/client-x/boundary.txt
 ```
 
-Nothing else is looked into (not a tier's records, a folder that starts with `_` or a hidden one),
-and the agent's own folder is not a tier. A link is not followed, whether it stands for an agent, a
+A tier set aside lies in the `_archive/` folder of the folder of tiers it came from
+(`<root>/agents/<agent>/tiers/company/tiers/_archive/client-x/boundary.txt`) and is still a tier, with
+the tiers inside it: its boundary stays where it was. Nothing else is looked into (not a tier's
+records, any other folder that starts with `_`, or a hidden one), and the agent's own folder is not a
+tier. A link is not followed, whether it stands for an agent, a
 tier or a folder of tiers: what it leads to, a repository or someone else's folder, declares nothing.
 The lines are those of `areas.txt`:
 
@@ -1391,7 +1399,18 @@ step earlier, before each tool call, from the same `areas.txt`:
   it holds reads (`cat`, `sed`, `sort`, `head` or `tail` of one file, …) not at all. The commands after, which
   put nothing there, are not read for the list; a line with a command in that stretch that acts later
   (sent to the background, a trap, a function, an `exec` that opens a file) is read whole. A word of
-  the list is refused before it is written, with the words it met. An Edit, a MultiEdit or a
+  the list is refused before it is written, with the words it met. A file or folder a variable set to
+  `$(mktemp …)` names is a new temporary place, outside the area, so what is written there (`> "$file"`
+  after `file="$folder/${#files[@]}.yml"`, however the name is made) is not read for the list, unless
+  the command or a script it runs names `TMPDIR` or fills that variable another way (`read`, a `for`
+  loop, `+=`); where the environment's `TMPDIR` lies in the area, it is a place in it. A variable the
+  command sets to an absolute value whose tail it cannot read (`L=/scratch/x/${TICKET}.log`, `f="$D/${n}.yml"`
+  after `D=/scratch`) names a file under the folder that value spells before the unread part (`/scratch/x`),
+  by the same rule, unless a boundary or a place the guard keeps (an area's root, the guard's clone and settings,
+  the agents' folder, the transcripts) lies below that folder (`D=~/${X}`), or a link directly in it leads to one, or
+  the value goes up by a `..` after the part not read (`/a/${X}/../b`): the name may be there, so it is read where
+  the command stands, as a value with no such head (a relative or a `$X`-first one) is. A link deeper down is not
+  looked for. An Edit, a MultiEdit or a
   NotebookEdit is held to it as the whole file it leaves as well, not the text it writes alone: the
   file as it is and as it will be are both read, and the call is refused when a word of the list
   stands in more places in the second than in the first (a word the file holds already, and keeps, is
@@ -1872,8 +1891,15 @@ glob, braces, a variable set on the same line, a link that leads there, a `file:
 URI with or without its `?` part, a relative name after a `cd`, or one that
 `git -C`, `make -C` or `env -C` reads from the folder it moves to), writes it,
 removes it or hands it to a program. So is a call that takes a whole folder
-holding one without naming it: a recursive search or copy, an archive, code
-that walks the folder, `ln`, `mv`, `rm -r`, and a `Grep` of the folder. The
+holding one without naming it: a recursive search or copy, an archive, code that
+walks the folder, `ln`, `mv`, `rm -r`, and a `Grep` of the folder; the folder is
+read from where the call stands and, for that call alone, from the folder
+`git -C` or `env -C` moves it to; `git grep` under `git -C` is read from that
+folder alone, as git runs only there. `git grep` reads only what git tracks, so it
+is refused only where git tracks a listed file under what it searches (or cannot
+say what it tracks, or is told to look at untracked files: `--untracked`,
+`--no-index`); a listed file git does not track is not read by it, and in a folder
+that is no repository it reads nothing (unless `--no-index`). The
 other files beside a listed one are used as before, and listing the folder's
 names passes (`ls`, `Glob`). The refusal names the table and nothing of the
 file. A line that cannot be read refuses every call but one on the table.
@@ -1886,9 +1912,7 @@ search: a recursive search of any folder above it is refused.
 
 Not seen: a path put together only while the command runs; a program the guard
 does not know to read a whole folder (`aws s3 sync <folder>`, a backup tool, a
-container's mount); a recursive search, copy, link, move or removal of a
-folder that holds a listed file, when the folder is named from where `env -C` or
-`git -C` has moved the call; a recursive copy or an unpacking *into* the folder; and
+container's mount); a recursive copy or an unpacking *into* the folder; and
 what the service itself prints or serves.
 
 #### What an agent sends out
@@ -2199,6 +2223,25 @@ inside a client can tell the session that owns the tool, in its own words.
   python3 ~/.git-hooks/agent-hooks/claude-code/peers.py --to <session id | name> --text <file>
   # exit 0 passes, 1 refuses (one line why on stderr), 2 cannot judge
   ```
+
+- A receiver that works in a tier of the platform has read the boundary of that
+  tier even before it has read a document there, and a message that names the
+  tier (a restart envelope carries its path) is no leak to it. The receiver's
+  own process starts at the platform's root, so the client passes the tier's
+  folder with `--folder`: the area holding that folder most closely and the areas
+  around it count as read, but not the names its reads file gives; a folder
+  cut out of an area by an `_outside` line is in none of them, and an area
+  does not lie around a client whose folder is inside such a cut (the company
+  is not around a client kept in a folder it has cut out). Without
+  `--folder` only the areas the session has read inside count. The same
+  `--folder` goes with `--covers`.
+  The receiver also knows where it works, so with `--folder` the path of that
+  folder is taken out of the text before it is scanned (a scanned copy; the
+  message is not changed): whole, with `~`, or cut from the left at the edge of
+  a name, from two names on (the form a restart envelope carries). That path is
+  a copy of no one's document, even when a document of an area around the
+  receiver writes it. A neighbouring tier's path, a path whose last name goes on
+  and a folder below it are not taken out.
 
 What the operator typed in a session is judged the way an agent's message is. A
 client that passes it on to another session asks with `--typed-in`:
@@ -2574,8 +2617,16 @@ contract:
   `.exe`) and a `.pdf` (its body is a compressed stream; a document is read
   with `pdftotext` by the corpus scan). A `.zip`, a `.tar`, a `.npy` and a `.bin`
   keep the text put in them as it is, so they are read: a zip member by member,
-  a file with a NUL in its first 8,000 bytes by the runs of text in it. Pinned
-  in `tests/scanners/words/scanners.bats`.
+  a file with a NUL in its first 8,000 bytes by the runs of text in it, where a
+  word of four characters or fewer counts only with no letter or digit going on
+  from it on either side (the bytes of weights and packed data hold three letters
+  between letters by chance; a path a build wrote has a symbol around the name),
+  and a longer word counts wherever it stands. The matches in a run are taken
+  from the left, one place at a time: where the reading the word list's pattern
+  chooses first does not count, the other readings of the pattern at that same
+  place are tried in the pattern's order and the first that counts is the hit;
+  nothing is tried across places. Pinned in
+  `tests/scanners/words/scanners.bats`.
 - **No push publishes** matching content: every outgoing commit is
   deep-scanned — all blobs (full diffs), the message, and the
   author/committer name+email — and the pushed branch or tag name is
@@ -2672,6 +2723,38 @@ contract:
   innermost area holding it, `-` for one outside every area, so its findings
   reach the sessions that read there. `area-guard.py reach` prints the areas a
   session of `GUARD_WORK_FOLDER` may read inside, one per line, to match against.
+- **A finding a fixed scanner no longer reports is looked at again with
+  `scripts/weekly-audit.sh --recheck [<repo>...]`.** A weekly log is the record
+  of one run and is never rewritten, so the finding stays in it until the next
+  run. `--recheck` audits again, with today's guard, the repositories the
+  newest weekly run that reached its `=== done:` line reported
+  (`scripts/_internal/audit_recheck.py` reads it), or only the ones named; a
+  repository the weekly audit does not cover is refused. Each is scanned as the
+  weekly run scans it: the same settings, the same known record (`ACCEPT_BEFORE`
+  included, made in a scratch folder when the weekly run would make it) and the
+  same area. It changes nothing the weekly run keeps: no weekly log, known
+  record, incremental state or `MESSAGE_DIR` report, and it takes no decision as
+  the operator's (that is `--accept`). With `ACCEPT_REPORTED=1` the known record
+  already holds what the weekly run reported, so a recheck shows what the next
+  weekly run would report. Exit: 0 all clean, 1 findings remain, 2 no settings,
+  no finished weekly run, or a repository named that the audit does not cover.
+  The result is a log of its own, `recheck-<UTC time>.log` (`2026-12-14T03-10-00Z`),
+  in the folder of the weekly logs; `weekly-audit-*.log` does not match it, so it is
+  never taken for a run:
+
+  ```
+  recheck of weekly-audit-2026-12-13.log at 2026-12-14T03:10:00Z
+  left out: <repo> (not audited now)
+  --- <repo> (<sweep>[, known findings accepted[ before <time>]], area <name>) ---
+  <what the scan printed>
+  --- <repo>: clean ---                  (or `--- <repo>: FINDINGS ---`)
+  === done: <n> repo(s) with findings ===
+  ```
+
+  The first line names the log the run came from; a `left out:` line is a
+  repository of that run the audit no longer covers; each repository opens and
+  ends as in a weekly log. A log with no `=== done:` line stopped half way and is
+  not a result. Pinned in `tests/scripts/weekly-recheck.bats`.
 - **A GitHub source that cannot be fetched is reported as a finding, never
   as clean.** The audit settles reachability once before scanning and falls
   back to the keyring credential when an environment token cannot see the

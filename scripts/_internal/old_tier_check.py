@@ -4,13 +4,12 @@ Prints one line per agent and old name, with how many, and nothing when there is
 A line names no tier: a tier's folder may be named after a client, and doctor.sh runs in conversations that do not
 read that area.
 
-It walks as tier_files.walk does (agents, then folders of tiers, nothing else entered, no link followed), the old
-names included.
+It walks as tier_files.walk does (agents, then folders of tiers and the `_archive/` of each, nothing else entered, no
+link followed), the old names included.
 """
 
 from __future__ import annotations
 
-import os
 import sys
 from collections import Counter
 from pathlib import Path
@@ -28,9 +27,16 @@ def below(folder: Path) -> list[Path]:
     """The folders in `folder` that may be agents, folders of tiers or tiers: no link, not hidden, not set aside
     with `_`. Empty when it cannot be listed."""
     try:
-        with os.scandir(folder) as entries:
-            return sorted(Path(entry.path) for entry in entries
-                          if entry.is_dir(follow_symlinks=False) and not entry.name.startswith((".", "_")))
+        return [folder / name for name, is_folder in sorted(tier_files.scan(folder).items())
+                if is_folder and tier_files.is_tier_name(name)]
+    except OSError:
+        return []
+
+
+def tiers_below(holder: Path) -> list[Path]:
+    """The tiers a folder of tiers (under any of its names) holds, those set aside in its `_archive/` too."""
+    try:
+        return tier_files.tiers_in(holder)
     except OSError:
         return []
 
@@ -48,7 +54,7 @@ def unread(agents: Path) -> Counter[tuple[Path, str]]:
             name = holder.name.casefold()
             if name in tier_files.TIER_FOLDERS or name in OLD_TIER_FOLDERS:
                 passed = old or (name if name in OLD_TIER_FOLDERS else None)
-                pending += [(tier, agent, passed) for tier in below(holder)]
+                pending += [(tier, agent, passed) for tier in tiers_below(holder)]
     return counts
 
 

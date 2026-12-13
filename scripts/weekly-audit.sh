@@ -41,6 +41,26 @@
 # Archives are not audited: a repository under a folder named `archive` or `_archive` is left out
 # (`left out: <folder> (archive)` in the log), as kept and no longer worked in.
 #
+# Looking again (weekly-audit.sh --recheck [<repo>...]):
+#   A weekly log is the record of one run and is not rewritten, so a finding the guard stopped
+#   reporting since (a false match fixed in a scanner) stays in it until the next run. --recheck
+#   audits again, with today's guard, the repositories that run reported (the newest weekly run that
+#   reached its `=== done:` line; scripts/_internal/audit_recheck.py reads it), or only the ones named
+#   (a repository the weekly audit does not cover is refused). Each is scanned as a weekly run scans
+#   it: the same settings, the same known record (ACCEPT_BEFORE included) and the same area. It
+#   changes nothing the weekly run keeps: no weekly log, no known record, no incremental state, no
+#   MESSAGE_DIR report, and no operator decision is taken as made (that is --accept). The result is
+#   its own log, `recheck-<UTC time>.log` in the weekly logs' folder (not matched by weekly-audit-*.log,
+#   so it is never taken for a run):
+#     recheck of <weekly log file name> at <UTC time, 2026-12-14T03:10:00Z>
+#     left out: <repo> (not audited now)               (a repository of that run the audit no longer covers)
+#     --- <repo> (<sweep>[, known findings accepted[ before <time>]], area <name>) ---   (as in a weekly log)
+#     <what the scan printed, for a repository with findings>
+#     --- <repo>: clean ---    or    --- <repo>: FINDINGS ---
+#     === done: <n> repo(s) with findings ===
+#   With ACCEPT_REPORTED=1 the known record already holds what the weekly run reported, so a recheck
+#   shows what the next weekly run would report.
+#
 # Output:
 #   - full log:  $HOME/.local/state/guard-dispatcher/weekly-audit-<date>.log
 #                (<root>/state/guard/audit/ under a platform root). Each repository
@@ -50,8 +70,9 @@
 #
 # Exit:
 #   0 = all audited repos clean (or nothing to audit)
-#   1 = findings in at least one repo (report written if MESSAGE_DIR set)
-#   2 = configuration missing / invalid
+#   1 = findings in at least one repo (report written if MESSAGE_DIR set; --recheck writes none)
+#   2 = configuration missing / invalid (--recheck: also no finished weekly run to look at, or a
+#       repository named that the audit does not cover)
 # =============================================================================
 
 set -uo pipefail
@@ -92,11 +113,21 @@ if [ "${1:-}" = "--if-due" ] && [ $# -eq 1 ]; then
     shift
     python3 "${GUARD_ROOT}/scripts/_internal/audit_due.py" "${STATE_DIR}" || exit 0
 fi
+# weekly-audit.sh --recheck [<repo>...] — the run again, for the repositories the last weekly run reported,
+# into a log of its own (see the header). The repositories named are read after the configuration is.
+recheck=0
+if [ "${1:-}" = "--recheck" ]; then
+    recheck=1
+    shift
+    recheck_named=("$@")
+    set --
+fi
 # The run itself takes no other argument: one mistyped (a `--help`) would otherwise start a full audit.
 if [ $# -gt 0 ]; then
     echo "usage: weekly-audit.sh                                      (the audit, now)" >&2
     echo "       weekly-audit.sh --if-due                             (the audit, when the week's run is due)" >&2
     echo "       weekly-audit.sh --accept [--as-of <UTC time>] <repo>...  (record known findings)" >&2
+    echo "       weekly-audit.sh --recheck [<repo>...]                (the repositories the last run reported, again, into recheck-<UTC time>.log)" >&2
     exit 2
 fi
 
@@ -159,14 +190,8 @@ if [ "${#repos[@]}" -eq 0 ]; then
     exit 2
 fi
 
-mkdir -p "${STATE_DIR}/audit-state"
-stamp="$(date +%Y-%m-%d)"
-log="${STATE_DIR}/weekly-audit-${stamp}.log"
-
-# Incremental GitHub scanning: per-repo state files remember the last
-# successful sweep; GitHub-side sources then only walk records created or
-# updated since. The first Sunday of each month runs a full walk anyway,
-# as a belt-and-suspenders against anything the incremental filter missed.
+# The first Sunday of each month runs a full walk, as a belt-and-suspenders against anything the
+# incremental filter missed; the other runs walk GitHub-side sources only from the last clean run.
 run_started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 full_sweep=0
 if [ "$(date +%d)" -le 7 ]; then
@@ -175,6 +200,111 @@ fi
 
 findings=0
 summary=""
+scratch=""
+
+# scan_repo <index> <apply> — one repository, as the weekly audit scans it, into the output: its
+# heading, what the scan printed, and `--- <repo>: clean ---` or `--- <repo>: FINDINGS ---`.
+# Incremental GitHub scanning: a per-repo state file remembers the last successful sweep, and
+# GitHub-side sources then only walk records created or updated since. With <apply> 1 (the weekly
+# run) the state, the known record and --next-known are written; with 0 (--recheck) they are only
+# read, and a record the settings ask to be made as of ACCEPT_BEFORE goes into a scratch folder.
+# Returns 0 clean, 1 findings, 2 not a repository (nothing printed).
+scan_repo() {
+    local repo="${repos[$1]}" area="${repo_areas[$1]}" apply="$2"
+    local state_file since_args=() sweep known known_note="" recorded="" record_to
+    [ -d "${repo}" ] || return 2
+    git -C "${repo}" rev-parse --git-dir >/dev/null 2>&1 || return 2
+
+    state_file="${STATE_DIR}/audit-state/$(basename "${repo}").last"
+    if [ "${full_sweep}" -eq 0 ] && [ -f "${state_file}" ]; then
+        since_args=(--github-since "$(cat "${state_file}")")
+    fi
+    sweep="${since_args[1]:-full}"
+    known="${KNOWN_DIR}/$(basename "${repo}").known"
+    record_to="${known}"
+    [ "${apply}" = 1 ] || record_to="${scratch}/$(basename "${repo}").known"
+    [ -f "${known}" ] && recorded="$(sed -n 's/^since //p' "${known}" | head -1)"
+    if [ -n "${ACCEPT_BEFORE:-}" ] && { [ -z "${recorded}" ] || [[ "${recorded}" < "${ACCEPT_BEFORE}" ]]; }; then
+        since_args+=(--record-known "${record_to}" --as-of "${ACCEPT_BEFORE}")
+        known_note=", known findings accepted before ${ACCEPT_BEFORE}"
+    elif [ -f "${known}" ]; then
+        since_args+=(--known "${known}")
+        known_note=", known findings accepted"
+    fi
+    if [ "${apply}" = 1 ] && [ "${ACCEPT_REPORTED:-0}" = 1 ]; then
+        since_args+=(--next-known "${known}")
+    fi
+
+    echo ""
+    echo "--- ${repo} (${sweep}${known_note}, area ${area}) ---"
+    if (cd "${repo}" && bash "${SCANNER}" ${since_args[@]+"${since_args[@]}"}) 2>&1; then
+        echo "--- ${repo}: clean ---"
+        [ "${apply}" = 1 ] && printf '%s' "${run_started}" > "${state_file}"
+        return 0
+    fi
+    echo "--- ${repo}: FINDINGS ---"
+    findings=$((findings + 1))
+    summary="${summary}- ${repo}
+"
+    return 1
+}
+
+# repo_index <path> — the index in repos[] of the repository at that path (the same folder under
+# another spelling included), empty when the audit does not cover it.
+repo_index() {
+    local want i
+    want="$(cd "$1" 2>/dev/null && pwd -P)" || want="$1"
+    for i in "${!repos[@]}"; do
+        if [ "$(cd "${repos[$i]}" 2>/dev/null && pwd -P)" = "${want}" ]; then
+            echo "${i}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+if [ "${recheck}" = 1 ]; then
+    source_lines="$(python3 "${GUARD_ROOT}/scripts/_internal/audit_recheck.py" "${STATE_DIR}")" || exit 2
+    source_log="$(printf '%s\n' "${source_lines}" | head -1)"
+    reported=()
+    while IFS= read -r repo; do
+        reported+=("${repo}")
+    done < <(printf '%s\n' "${source_lines}" | tail -n +2)
+    chosen=()
+    gone=()
+    if [ "${#recheck_named[@]}" -gt 0 ]; then
+        for repo in "${recheck_named[@]}"; do
+            index="$(repo_index "${repo}")" || { echo "error: ${repo} is not a repository of the weekly audit" >&2; exit 2; }
+            chosen+=("${index}")
+        done
+    else
+        for repo in ${reported[@]+"${reported[@]}"}; do
+            if index="$(repo_index "${repo}")"; then chosen+=("${index}"); else gone+=("${repo}"); fi
+        done
+    fi
+    scratch="$(mktemp -d -t weekly-recheck.XXXXXX)" || exit 2
+    trap 'rm -rf "${scratch}"' EXIT
+    stamp="$(date -u +%Y-%m-%dT%H-%M-%SZ)"
+    log="${STATE_DIR}/recheck-${stamp}.log"
+    {
+        echo "recheck of ${source_log} at ${run_started}"
+        for repo in ${gone[@]+"${gone[@]}"}; do
+            echo "left out: ${repo} (not audited now)"
+        done
+        for i in ${chosen[@]+"${chosen[@]}"}; do
+            scan_repo "${i}" 0
+        done
+        echo ""
+        echo "=== done: ${findings} repo(s) with findings ==="
+    } >> "${log}" 2>&1
+    echo "recheck written: ${log}"
+    [ "${findings}" -eq 0 ] && exit 0
+    exit 1
+fi
+
+mkdir -p "${STATE_DIR}/audit-state"
+stamp="$(date +%Y-%m-%d)"
+log="${STATE_DIR}/weekly-audit-${stamp}.log"
 
 {
     echo "=== weekly anon audit: ${stamp} ($(date '+%H:%M:%S')) ==="
@@ -182,40 +312,7 @@ summary=""
         echo "left out: ${repo}"
     done
     for i in "${!repos[@]}"; do
-        repo="${repos[$i]}"
-        [ -d "${repo}" ] || continue
-        git -C "${repo}" rev-parse --git-dir >/dev/null 2>&1 || continue
-
-        state_file="${STATE_DIR}/audit-state/$(basename "${repo}").last"
-        since_args=()
-        if [ "${full_sweep}" -eq 0 ] && [ -f "${state_file}" ]; then
-            since_args=(--github-since "$(cat "${state_file}")")
-        fi
-        sweep="${since_args[1]:-full}"
-        known="${KNOWN_DIR}/$(basename "${repo}").known"
-        known_note=""
-        recorded=""
-        [ -f "${known}" ] && recorded="$(sed -n 's/^since //p' "${known}" | head -1)"
-        if [ -n "${ACCEPT_BEFORE:-}" ] && { [ -z "${recorded}" ] || [[ "${recorded}" < "${ACCEPT_BEFORE}" ]]; }; then
-            since_args+=(--record-known "${known}" --as-of "${ACCEPT_BEFORE}")
-            known_note=", known findings accepted before ${ACCEPT_BEFORE}"
-        elif [ -f "${known}" ]; then
-            since_args+=(--known "${known}")
-            known_note=", known findings accepted"
-        fi
-        [ "${ACCEPT_REPORTED:-0}" = 1 ] && since_args+=(--next-known "${known}")
-
-        echo ""
-        echo "--- ${repo} (${sweep}${known_note}, area ${repo_areas[$i]}) ---"
-        if (cd "${repo}" && bash "${SCANNER}" ${since_args[@]+"${since_args[@]}"}) 2>&1; then
-            echo "--- ${repo}: clean ---"
-            printf '%s' "${run_started}" > "${state_file}"
-        else
-            echo "--- ${repo}: FINDINGS ---"
-            findings=$((findings + 1))
-            summary="${summary}- ${repo}
-"
-        fi
+        scan_repo "${i}" 1
     done
     echo ""
     echo "=== done: ${findings} repo(s) with findings ==="
