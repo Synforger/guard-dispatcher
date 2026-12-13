@@ -148,6 +148,49 @@ SH
     every_one passed "bash ${H}/land.sh" "${MADE}"'; git -C "$T/r" push "$T/o.git" HEAD'
 }
 
+# land_script <file> <text>... — a script of the shape a test of a landing tool has: a config of its own, a bare
+# repository and a clone made in a new folder, a push between them, then the text given after it.
+land_script() {
+    local file="$1"
+    shift
+    {
+        cat <<'SH'
+WORK="$(cd -P "$(mktemp -d)" && pwd)"
+export GIT_CONFIG_GLOBAL="${WORK}/gitconfig" GIT_CONFIG_NOSYSTEM=1
+: > "${GIT_CONFIG_GLOBAL}"
+git init -q --bare "${WORK}/origin.git"
+git init -q "${WORK}/repo"
+cd "${WORK}/repo" || exit 2
+git remote add origin "${WORK}/origin.git"
+git push -q origin main
+SH
+        printf '%s\n' "$@"
+    } > "${file}"
+}
+
+@test "new repositories: a loop that a python body or a file's text holds sets no name of the shell" {
+    land_script "${H}/python-loop.sh" 'each=1' 'python3 - "$@" <<'"'PY'"'' 'for each in sys.argv[2:]:' '    print(each)' 'PY' \
+        'git push -q origin main'
+    land_script "${H}/text-loop.sh" 'each=1' 'cat > "${WORK}/other.sh" <<'"'TXT'"'' 'for each in /elsewhere; do read each; done' 'TXT' \
+        'git push -q origin main'
+    every_one passed "$(cat "${H}/python-loop.sh")" "bash ${H}/python-loop.sh" "$(cat "${H}/text-loop.sh")" "bash ${H}/text-loop.sh"
+}
+
+@test "new repositories: a loop that the shell runs sets a name it holds, a heredoc fed to a shell included" {
+    land_script "${H}/shell-loop.sh" 'each=1' 'for each in /elsewhere; do git -C "${each}" push -q origin main; done'
+    land_script "${H}/fed-loop.sh" 'each=1' 'bash <<'"'SH'"'' 'for each in /elsewhere; do :; done' 'SH' 'git push -q origin main'
+    every_one denied "$(cat "${H}/shell-loop.sh")" "bash ${H}/shell-loop.sh" "$(cat "${H}/fed-loop.sh")" "bash ${H}/fed-loop.sh"
+}
+
+@test "new repositories: a heredoc that is no shell's still has its config read for what moves where git sends" {
+    land_script "${H}/rewrite-text.sh" 'cat >> "${GIT_CONFIG_GLOBAL}" <<'"'CFG'"'' '[url "git@github.com:o/"]' '	insteadOf = /tmp/' 'CFG' \
+        'git push -q origin main'
+    land_script "${H}/python-then-url.sh" 'python3 - <<'"'PY'"'' 'for each in []:' '    pass' 'PY' \
+        'git push -q git@github.com:o/tool.git main'
+    every_one denied "$(cat "${H}/rewrite-text.sh")" "bash ${H}/rewrite-text.sh" \
+        "$(cat "${H}/python-then-url.sh")" "bash ${H}/python-then-url.sh"
+}
+
 @test "new repositories: the config may be /dev/null, on the line of one call too" {
     every_one passed \
         'T="$(mktemp -d)"; GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git init -q "$T/r"; GIT_CONFIG_GLOBAL=/dev/null git -C "$T/r" commit -m x' \

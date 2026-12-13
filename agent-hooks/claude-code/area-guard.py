@@ -5101,7 +5101,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         elif w == ")" and standing.inside():
             lost, in_found = standing.close()
             moved = moved_outside.pop() if moved_outside else moved
-    new.check_code(_without_comments(command))
+    new.check_code(_without_comments(command), _without_comments(strip_heredocs(command, shell_only=True)))
     if new.has_own_config and not new.outside:
         found.extend((repo, []) for repo in fresh_pushes)
     else:
