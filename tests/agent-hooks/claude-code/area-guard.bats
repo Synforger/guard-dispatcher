@@ -2801,3 +2801,43 @@ ODD=$'echo $\'don\\\'t\'; '
         { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
     done
 }
+
+# --- reading the marks is not rewriting them --------------------------------
+
+# marks_code <line> — s.py in the home: a mark as `m`, the marks as `fs`, then the line. The line writes
+# its strings in double quotes, so that the code goes into `python3 -c '...'` as it stands.
+marks_code() {
+    mkdir -p "${AREA_GUARD_STATE}"
+    printf 'import glob, json, os, shutil\nfrom pathlib import Path\nm = "%s/s1.json"\nfs = glob.glob("%s/*.json")\n%s\n' \
+        "${AREA_GUARD_STATE}" "${AREA_GUARD_STATE}" "$1" > "${H}/s.py"
+}
+
+@test "area-guard: code that only reads the marks passes, a lambda that only reads them too" {
+    local line
+    for line in 'print(sum(1 for f in fs if json.load(open(f))))' \
+                'print(sum(1 for f in fs if (lambda d: d.get("areas") if isinstance(d, dict) else d)(json.load(open(f)))))' \
+                'areas = lambda d: d.get("areas"); print([areas(json.load(open(f))) for f in fs])' \
+                'print(list(map(lambda f: json.load(open(f)), fs)))' \
+                'print(list(filter(lambda f: Path(f).read_text(), fs)), (lambda f: open(f, "rb").read())(m))'; do
+        marks_code "${line}"
+        bash_in "${H}" "python3 s.py"; passed || { echo "refused as a file: ${line}: ${output}"; return 1; }
+        bash_in "${H}" "python3 -c '$(cat "${H}/s.py")'"; passed || { echo "refused: ${line}: ${output}"; return 1; }
+    done
+    bash_in "${H}" "cat ${AREA_GUARD_STATE}/s1.json"; passed
+}
+
+@test "area-guard: code that writes or removes a mark is refused, through a lambda too" {
+    local line
+    for line in 'open(m, "w")' 'os.remove(m)' 'Path(m).write_text("{}")' 'shutil.rmtree(os.path.dirname(m))' \
+                '(lambda p: os.remove(p))(m)' '(lambda p: open(p, "w"))(m)' '(lambda p, how: open(p, how))(m, "w")' \
+                '(lambda p: Path(p).write_text("{}"))(m)' '(lambda p: Path(p).replace("x"))(m)' \
+                'drop = lambda p: Path(p).unlink(); drop(m)' 'list(map(lambda p: os.remove(p), fs))' \
+                'list(map(os.remove, fs))' '(lambda g: g(m))(os.remove)' 'open((lambda d: d)(m), "w")' \
+                'q = (lambda d: d)(m); os.remove(q)' '(lambda p: (q := p))(m); open(q, "w")' \
+                'f = lambda d: d; f = os.remove; f(m)' '(lambda p: p.unlink)(Path(m))()' \
+                '(lambda d: d)(os.remove)(m)' '(lambda d: d)(open)(m, "w")'; do
+        marks_code "${line}"
+        bash_in "${H}" "python3 -c '$(cat "${H}/s.py")'"
+        { denied && [[ "${output}" == *"entry guard's marks"* ]]; } || { echo "passed: ${line}: ${output}"; return 1; }
+    done
+}
