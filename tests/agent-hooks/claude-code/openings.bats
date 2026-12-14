@@ -57,11 +57,11 @@ relayed() { run python3 -c "import sys; sys.path.insert(0, '${ORDER_DIR}'); impo
     printf '*\n' > "${GUARD_CONFIG_DIR}/agent-writes.txt"
     event="$(jq -n --arg f "${GUARD_CONFIG_DIR}/openings.txt" \
         '{session_id: "s1", tool_name: "Write", tool_input: {file_path: $f, content: ">Sent by the client\n"}, cwd: "/", hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
     [ "${status}" -eq 0 ] && [ -z "${output}" ]
     event="$(jq -n --arg f "${GUARD_CONFIG_DIR}/orders.txt" \
         '{session_id: "s1", tool_name: "Write", tool_input: {file_path: $f, content: "送って\n"}, cwd: "/", hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
     [[ "${output}" == *'"permissionDecision": "deny"'* ]]
 }
 
@@ -70,7 +70,7 @@ hook() {
     local event
     event="$(jq -n --arg t "$1" --argjson i "$2" --arg c "${H}" \
         '{session_id: "s1", tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 writes() { hook Write "$(jq -n --arg f "$1" --arg c "$2" '{file_path: $f, content: $c}')"; }
 shell() { hook Bash "$(jq -n --arg c "$1" '{command: $c}')"; }
@@ -84,7 +84,7 @@ shells() {
         jq -n --arg m "${command}" --arg c "${H}" \
             '{session_id: "s1", tool_name: "Bash", tool_input: {command: $m}, cwd: $c, hook_event_name: "PreToolUse"}' \
             > "${out}/${n}.event"
-        python3 "${HOOK}" < "${out}/${n}.event" > "${out}/${n}.answer" &
+        hook_entry "${HOOK}" < "${out}/${n}.event" > "${out}/${n}.answer" &
         waited+=($!)
     done
     for n in "${waited[@]}"; do wait "${n}" || return 1; done
@@ -158,7 +158,7 @@ after_saying() {
     event="$(jq -n --arg f "$1" --arg t "${TYPED}" --arg c "${H}" \
         '{session_id: "s1", tool_name: "Write", tool_input: {file_path: $f, content: "a\n"}, transcript_path: $t,
           cwd: $c, hook_event_name: "PreToolUse"}')"
-    GUARD_HOOK_DEADLINE_S=8 run python3 "${HOOK}" <<< "${event}"
+    GUARD_HOOK_DEADLINE_S=8 run hook_entry "${HOOK}" <<< "${event}"
 }
 
 @test "openings: an include that names no file to read gives no line, and the rest stands" {
@@ -207,7 +207,7 @@ adds() {
     event="$(jq -n --arg f "$1" --rawfile before "$1" --argjson line "$2" --arg c "${H}" --arg s "${3:-s1}" \
         '{session_id: $s, tool_name: "Write", tool_input: {file_path: $f, content: ($before + $line + "\n")},
           cwd: $c, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 
 @test "openings: a line that would not be read is not added under the grant: it is the guard's tab's to add" {

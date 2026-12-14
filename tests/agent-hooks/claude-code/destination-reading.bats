@@ -28,7 +28,7 @@ bash_call() {
     local event
     event="$(jq -n --arg c "$1" --arg d "${H}/repos/tool" \
         '{session_id: "s1", tool_name: "Bash", tool_input: {command: $c}, cwd: $d, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
@@ -45,7 +45,7 @@ judged() {
         jq -n --arg c "${command}" --arg d "${H}/repos/tool" \
             '{session_id: "s1", tool_name: "Bash", tool_input: {command: $c}, cwd: $d, hook_event_name: "PreToolUse"}' \
             > "${out}/${n}.event"
-        python3 "${HOOK}" < "${out}/${n}.event" > "${out}/${n}.answer" &
+        hook_entry "${HOOK}" < "${out}/${n}.event" > "${out}/${n}.answer" &
         waited+=($!)
     done
     for n in "${waited[@]}"; do wait "${n}" || return 1; done

@@ -44,7 +44,7 @@ runs() {
     event="$(jq -n --arg c "$1" --arg cwd "${CALLED_FROM:-${H}/platform}" --arg t "${T}" \
         '{session_id: "s1", tool_name: "Bash", tool_input: {command: $c}, cwd: $cwd, hook_event_name: "PreToolUse",
           transcript_path: $t}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 relayed() { printf '%s\n<agent-message from="tools" session="ses_2">\n%s\n</agent-message>' "${NEAR}" "$1"; }
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }

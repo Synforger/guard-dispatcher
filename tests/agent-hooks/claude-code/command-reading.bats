@@ -34,7 +34,7 @@ judged() {
         jq -n --arg m "${command}" --arg c "${REPO}" \
             '{session_id: "s1", tool_name: "Bash", tool_input: {command: $m}, cwd: $c, hook_event_name: "PreToolUse"}' \
             > "${out}/${n}.event"
-        python3 "${HOOK}" < "${out}/${n}.event" > "${out}/${n}.answer" &
+        hook_entry "${HOOK}" < "${out}/${n}.event" > "${out}/${n}.answer" &
         waited+=($!)
     done
     for n in "${waited[@]}"; do wait "${n}" || return 1; done

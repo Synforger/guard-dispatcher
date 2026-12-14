@@ -46,7 +46,7 @@ before() {
     local event
     event="$(jq -n --arg t "$1" --argjson i "$2" --arg u "$3" --arg c "${H}" \
         '{session_id: "s1", tool_name: $t, tool_input: $i, tool_use_id: $u, cwd: $c, hook_event_name: "PreToolUse"}')"
-    python3 "${HOOK}" <<< "${event}"
+    hook_entry "${HOOK}" <<< "${event}"
 }
 # search <call id> — a search the entry guard narrows.
 search() { [[ "$(before "${SEARCH}" '{"keywords": ["release"]}' "$1")" == *updatedInput* ]]; }

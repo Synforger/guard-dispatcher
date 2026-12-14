@@ -36,7 +36,7 @@ call() {
     local event
     event="$(jq -n --arg t "$1" --argjson i "$2" --arg c "${CWD:-${H}/work}" \
         '{session_id: "s1", tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 bash_call() { call Bash "$(jq -n --arg c "$1" '{command: $c}')"; }
 

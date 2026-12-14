@@ -41,9 +41,9 @@ call() {
     event="$(jq -n --arg s "${SESSION}" --arg t "$2" --argjson i "$3" --arg c "${H}/agent" \
         '{session_id: $s, tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: "PreToolUse"}')"
     if [ -n "$1" ]; then
-        GUARD_WORK_FOLDER="$1" run python3 "${HOOK}" <<< "${event}"
+        GUARD_WORK_FOLDER="$1" run hook_entry "${HOOK}" <<< "${event}"
     else
-        run python3 "${HOOK}" <<< "${event}"
+        run hook_entry "${HOOK}" <<< "${event}"
     fi
 }
 read_table() { call "$1" Read "$(jq -n --arg f "${TABLES}/$2" '{file_path: $f}')"; }

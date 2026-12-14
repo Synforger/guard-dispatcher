@@ -36,7 +36,7 @@ call() {
     local event
     event="$(jq -n --arg t "$1" --argjson i "$2" --arg c "${H}/repos/tool" \
         '{session_id: "s1", tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 write() { call Write "$(jq -n --arg f "$1" --arg c "$2" '{file_path: $f, content: $c}')"; }
 # after [duration ms] [session] — run the after-call check on a Bash call that took that long.

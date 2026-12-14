@@ -202,16 +202,18 @@ leak_in_history() {
     git rm -q "$1.txt" && commit_bypassing_hooks "chore: drop $1"
 }
 
-# A test that runs the entry guard (`python3 <area-guard.py>` with a call on stdin) runs it as the settings entry
-# does: through the fail_closed.py beside it, which loads the guard as a module. A script run directly is compiled
-# again at every start (the guard's 7,600 lines take about 50 ms); a module is compiled once and kept, so a call of the
-# guard takes about 140 ms and not 190 ms. What the guard says and the status it ends with are the same: run
-# directly, it too runs its own `main` through fail_closed.run. A subcommand (`marks`, `may-write`, ...), any other
-# script and `python3 -c` are run as they are.
-python3() {
-    if [ "$#" -eq 1 ] && [ "${1##*/}" = "area-guard.py" ] && [ -f "${1%/*}/fail_closed.py" ]; then
-        command python3 "${1%/*}/fail_closed.py" "$1"
+# hook_entry <area-guard.py> [argument...] — the entry guard for a test that feeds it a call on stdin, run as the settings
+# entry runs it: through the fail_closed.py beside it, which loads the guard as a module. A script run directly is
+# compiled again at every start (the guard's 7,600 lines take about 50 ms); a module is compiled once and kept, so a
+# call of the guard takes about 140 ms and not 190 ms. What the guard says and the status it ends with are the same: run
+# directly, it too runs its own `main` through fail_closed.run. With an argument after the file (a subcommand: `marks`,
+# `may-write`, ...) the guard is run as it is, for its subcommands are not the settings entry's. It is a function of its
+# own and not a `python3` that takes the name over: `command -v python3` and a program put in the background
+# (`python3 server.py &`, whose `$!` a test kills) would meet the function, not the program.
+hook_entry() {
+    if [ "$#" -eq 1 ] && [ -f "${1%/*}/fail_closed.py" ]; then
+        python3 "${1%/*}/fail_closed.py" "$1"
     else
-        command python3 "$@"
+        python3 "$@"
     fi
 }

@@ -42,7 +42,7 @@ bash_in() {
     local event
     event="$(jq -n --arg c "$2" --arg d "$1" \
         '{session_id: "s1", tool_name: "Bash", tool_input: {command: $c}, cwd: $d, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }

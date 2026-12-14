@@ -109,7 +109,7 @@ call() {
     local event
     event="$(jq -n --arg t "$1" --argjson i "$2" --arg c "${H}" --arg s "${3:-s1}" \
         '{session_id: $s, tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 marks() { jq -r '.areas | join(",")' "${AREA_GUARD_STATE}/$1.json" 2>/dev/null; }
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }

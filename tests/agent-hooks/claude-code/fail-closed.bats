@@ -145,9 +145,9 @@ for asked in (None, "5", "100000", "-1", "x"):
 
 @test "fail-closed: a settings entry that names the hook itself refuses on a failure too" {
     raising agent-hooks/claude-code/order.py
-    run python3 "${HOOK}" <<< "$(event Write file_path "\"${REPO}/a.txt\"")"
+    run hook_entry "${HOOK}" <<< "$(event Write file_path "\"${REPO}/a.txt\"")"
     refused_for "RuntimeError at agent-hooks/claude-code/order.py:"
-    run python3 "${HOOK}" <<< "$(event Read file_path "\"${REPO}/a.txt\"")"
+    run hook_entry "${HOOK}" <<< "$(event Read file_path "\"${REPO}/a.txt\"")"
     passed
 }
 

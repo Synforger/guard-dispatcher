@@ -38,7 +38,7 @@ edit_call() {
     event="$(jq -n --arg tool "$1" --argjson input "$2" --arg cwd "${TOOL}" \
         '{session_id: "s1", tool_name: $tool, tool_input: $input, cwd: $cwd, tool_use_id: "toolu_e",
           hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 # edit <file> <old> <new> — an Edit of a file, before it runs.
 edit() {
