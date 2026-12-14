@@ -515,14 +515,18 @@ client_modules() {
         "bash -c \"python3 -c 'import leaks'\"" "PYTHONPATH=extra python3 -c 'import hidden'" \
         "python3 -c 'import sys; sys.path.insert(0, \"extra\"); import hidden'" \
         "env X=1 python3 -c 'import leaks'" "uv run python -c 'import leaks'" "conda run -n e python -c 'import leaks'" \
-        "find . -maxdepth 0 -exec python3 -c 'import leaks' \\;"; do
+        "find . -maxdepth 0 -exec python3 -c 'import leaks' \\;" "run_step tab last python3 -c 'import leaks'" \
+        "bash calm.sh python3 -c 'import leaks'" "f() { \"\$@\"; }; f python3 -c 'import leaks'" \
+        "diff <(python3 -c 'import leaks') reads.py"; do
         bash_in "${WORK}" "${c}"
         denied || { echo "passed: ${c}"; return 1; }
     done
-    # a Python's name among a program's arguments starts none, so it reads no variable from its own folder
+    # a Python's name a program only names starts none, so it reads no variable from that command's folder
     for c in "python3 -c 'import reads'" "python3 -c 'import os, json'" "python3 -I -c 'import leaks'" \
         "python3 -c 'import hidden'" "echo python3; cd extra; PYTHONPATH=../quiet python3 -c 'print(1)'" \
-        "ls /usr/bin/python3; cd extra && PYTHONPATH=\$PWD/../quiet python3 -c 'print(1)'"; do
+        "ls /usr/bin/python3; cd extra && PYTHONPATH=\$PWD/../quiet python3 -c 'print(1)'" \
+        "which python3; cd extra; PYTHONPATH=../quiet python3 -c 'print(1)'" \
+        "command -v python3; cd extra; PYTHONPATH=../quiet python3 -c 'print(1)'"; do
         bash_in "${WORK}" "${c}"
         passed || { echo "held: ${c}"; return 1; }
     done

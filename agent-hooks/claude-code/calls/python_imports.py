@@ -32,9 +32,10 @@ FILES_JUDGED_IN_FIVE_SECONDS = 175
 MAX_FILES = FILES_JUDGED_IN_FIVE_SECONDS * 4 // 5
 #: A variable of Python's as an assignment of the command line sets it (`PYTHONPATH=src python3`, `export …`, `env …`).
 STARTUP_ASSIGNMENT = re.compile(r"(PYTHON(?:PATH|STARTUP|HOME|USERBASE|WARNINGS|BREAKPOINT))=(.*)", re.S)
-#: The programs that run the words after them which shell_commands does not read past: the first Python among their
-#: words is the one they start.
-LAUNCHERS = frozenset({"conda", "flock", "hatch", "pdm", "pipenv", "pyenv", "rye", "sandbox-exec", "setsid"})
+#: The programs that never run their arguments: a Python's name among them starts nothing. The list is closed, so
+#: that a program it does not know -- a shell function, a script that runs what it is handed -- is read as it was.
+NAMES_ONLY = frozenset({"[", "cat", "diff", "echo", "egrep", "fgrep", "file", "grep", "head", "ls", "pgrep", "printf",
+                        "read", "rg", "stat", "tail", "test", "type", "wc", "which"})
 #: The modules Python imports by itself as it starts.
 STARTUP_MODULES = ("sitecustomize", "usercustomize")
 #: A word of options before the code: its letters, then one that takes the rest or the next word.
@@ -77,16 +78,14 @@ class Invocation(NamedTuple):
 
 
 def invocation(words: Sequence[str]) -> Invocation | None:
-    """What the words of a call say of the Python it starts, or None when it starts none: the program it runs, past
-    what runs the next words (shell_commands.program_of), is a Python. A Python's name among a program's arguments
-    (`echo python3`, `ls /usr/bin/python3`) starts nothing."""
-    words = program_of(list(words))[0]
-    if not words:
+    """What the words of a call say of the Python it starts, or None when it starts none: none of them names a
+    Python, or the program they run is one that only names what it is handed (NAMES_ONLY: `echo python3`,
+    `ls /usr/bin/python3`)."""
+    program = program_of(list(words))[0]
+    if program and os.path.basename(program[0]) in NAMES_ONLY:
         return None
-    at = 0
-    if os.path.basename(words[0]) in LAUNCHERS:
-        at = next((index for index, word in enumerate(words) if language_of(word) == "python"), 0)
-    if language_of(words[at]) != "python":
+    at = next((index for index, word in enumerate(words) if language_of(word) == "python"), None)
+    if at is None:
         return None
     flags: set[str] = set()
     warnings: list[str] = []

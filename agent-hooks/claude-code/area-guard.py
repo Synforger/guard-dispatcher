@@ -4748,6 +4748,16 @@ def ssh_hostname(host: str) -> str:
     return names[0] if done.returncode == 0 and names else host
 
 
+#: The options of `command` that only say what a name stands for.
+LOOKS_UP = re.compile(r"-p*[vV][pvV]*")
+
+
+def only_looked_up(leading: list[str]) -> bool:
+    """Whether the words before a program ask only what its name stands for (`command -v python3`), so that
+    nothing is started."""
+    return any(word == "command" and LOOKS_UP.fullmatch(option) for word, option in zip(leading, leading[1:]))
+
+
 @functools.lru_cache(maxsize=None)
 def python_imports_of(command: str, cwd: str, depth: int = 0) -> tuple[calls.python_imports.Imported, ...]:
     """What each Python call a command makes runs beside its own code, following where the command stands, a shell's
@@ -4765,9 +4775,10 @@ def python_imports_of(command: str, cwd: str, depth: int = 0) -> tuple[calls.pyt
                 found += python_imports_of(code, here, depth + 1)
         if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
             fed = tuple(fed_files(redirects, steps[index - 1] if index else None))
+            looked_up = only_looked_up(words[:len(words) - len(rest)])
             for here in places:
                 reading = calls.read(Call(tuple(rest), here, fed))
-                if reading.imports != calls.python_imports.NOTHING:
+                if reading.imports != calls.python_imports.NOTHING and not looked_up:
                     found.append(reading.imports)
                 shells = [source.text for source in reading.sources if SHELL_CODE.fullmatch(source.program)]
                 if reading.on_disk is None and SHELL_CODE.fullmatch(os.path.basename(rest[0])):
