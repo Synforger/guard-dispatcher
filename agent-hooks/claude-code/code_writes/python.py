@@ -300,14 +300,25 @@ def _not_the_guard_hook(source: str) -> bool:
 is_the_guard_hook = _not_the_guard_hook
 
 
-def _may_write(words: list[str]) -> bool:
+def _may_write(words: list[str], own_environment: bool) -> bool:
     """The check the guard replaces: any command may write what it is handed."""
     return False
 
 
 #: Whether the words of a command the code runs as a list, its program first, only read (a `git config` of one
-#: key): its words then name no file it writes. area-guard.py sets it once, as it is loaded.
+#: key, `otool -L`, a `git rev-parse`), told whether to take only what reads whatever its variables are: its
+#: words then name no file it writes. area-guard.py sets it once, as it is loaded.
 only_reads = _may_write
+
+
+def _may_stand_in() -> bool:
+    """The check the guard replaces: a file of this machine may run where the code imports a standard module."""
+    return False
+
+
+#: Whether every standard module a Python call of the line imports is the standard one, no file of the folders it
+#: looks in standing under its name. area-guard.py sets it once, as it is loaded.
+standard_imports_hold = _may_stand_in
 #: Decorators that hand a function on to be called as it is, and write nothing of their own.
 WRAPPING_DECORATORS = frozenset({"functools.cache", "functools.lru_cache", "functools.cached_property"})
 #: Attributes of the values known calls give (a path, a match, a date, a stat, an open file, a number,
@@ -1171,14 +1182,13 @@ class _Reader:
             return [*call.args[:1], *(k.value for k in call.keywords if k.arg == "file")] if _writes(call, 1) else []
         if name is not None and (name in self._functions or _pure(name)):
             return []
+        if name == "shutil.which" and self._runs_as_spelled():     # it only looks a program up
+            return []
         if name is not None and (RUNS_COMMAND.fullmatch(name) or RUNS_COMMAND_TOO.fullmatch(name)):
             first = call.args[0] if call.args else None
             words = first.elts[1:] if isinstance(first, (ast.List, ast.Tuple)) and first.elts \
                 else [first] if first is not None else []
-            if known_writes_only and isinstance(first, (ast.List, ast.Tuple)) \
-                    and not any(isinstance(each, ast.Starred) for each in first.elts) \
-                    and not any(k.arg in ("shell", None) for k in call.keywords) \
-                    and only_reads([self._word(each) for each in first.elts]):
+            if self._runs_reading_list(call, known_writes_only=known_writes_only):
                 return []
             return [*words, *call.args[1:], *(k.value for k in call.keywords if k.arg != "env")]
         # `Path.copy(source, target)`, called off the class, writes as the path's own method does
@@ -1187,6 +1197,98 @@ class _Reader:
                 and not (owner in PATH_CLASSES and method in PATH_TRANSFERS):
             return []
         return args
+
+    def _runs_reading_list(self, call: ast.Call, *, known_writes_only: bool) -> bool:
+        """Whether `call` runs a command handed as a list that only reads (only_reads). Where only the calls known
+        to write are counted, a list written there with no `shell=` or `**` is one only_reads takes with variables
+        of its own (a `git config`). Any other counts only in a plain code (_plain): one of LIST_RUNNERS handed the
+        list alone, written there or by a name one statement gives it and nothing else uses, and no option but
+        PLAIN_RUN_KEYWORDS."""
+        first = call.args[0] if call.args else None
+        if known_writes_only and _spelled_list(first) and not any(k.arg in ("shell", None) for k in call.keywords) \
+                and only_reads([self._word(each) for each in first.elts], True):
+            return True
+        if isinstance(first, ast.Name):
+            first = self._given_alone(first.id)
+        return _spelled_list(first) and self._dotted(call.func) in LIST_RUNNERS and len(call.args) == 1 \
+            and all(k.arg in PLAIN_RUN_KEYWORDS for k in call.keywords) and self._runs_as_spelled() \
+            and only_reads([self._held_word(each) for each in first.elts], False)
+
+    def _runs_as_spelled(self) -> bool:
+        """Whether a call of the code does what its words say: the code is plain (_plain) and what it imports of
+        the standard library is what runs (standard_imports_hold, asked each time: it depends on the line)."""
+        return self._plain and standard_imports_hold()
+
+    def _given_alone(self, name: str) -> ast.expr | None:
+        """What the one statement that gives `name` a value gives it, where that statement gives it to `name` alone
+        (`a = b = [...]` leaves the list a second name) and `name` is read once (_used_once)."""
+        if not self._used_once(name):
+            return None
+        return next((node.value for node in self._nodes if isinstance(node, ast.Assign) and len(node.targets) == 1
+                     and isinstance(node.targets[0], ast.Name) and node.targets[0].id == name), None)
+
+    def _held_word(self, node: ast.expr) -> str:
+        """The string `node` is: written there, or given alone to a name nothing else binds; else `_`."""
+        if isinstance(node, ast.Name) and self._counts.get(node.id) == 1:
+            node = next((given.value for given in self._nodes if isinstance(given, ast.Assign)
+                         and any(isinstance(to, ast.Name) and to.id == node.id for to in given.targets)), node)
+        return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else "_"
+
+    @functools.cached_property
+    def _plain(self) -> bool:
+        """Whether nothing in the code can make a run of a list do other than the list spells: it imports only
+        PLAIN_IMPORTS and binds each imported name once, looks no name up by a string and runs none (DYNAMIC, a
+        dunder, `sys.modules`), reads no frame, writes or removes no attribute, hands no module on as a value and
+        leaves the environment as it found it."""
+        if self._changes_environment or any(self._counts.get(name) != 1 for name in self._modules):
+            return False
+        roots = {id(node.value) for node in self._nodes if isinstance(node, ast.Attribute)}
+        for node in self._nodes:
+            if isinstance(node, ast.Import):
+                if any(alias.name not in PLAIN_IMPORTS for alias in node.names):
+                    return False
+            elif isinstance(node, ast.ImportFrom):
+                if node.level or node.module not in PLAIN_IMPORTS or any(
+                        alias.name == "*" or _reaches_in(alias.name)
+                        or node.module == "sys" and alias.name not in SYS_DATA for alias in node.names):
+                    return False
+            elif isinstance(node, ast.Name):
+                if node.id in DYNAMIC or node.id.startswith("__") and node.id not in PLAIN_DUNDERS:
+                    return False
+                if self._modules.get(node.id) in PLAIN_IMPORTS and id(node) not in roots:
+                    return False
+            elif isinstance(node, ast.Attribute):
+                owner, _, rest = (self._dotted(node) or "").partition(".")
+                if not isinstance(node.ctx, ast.Load) or _reaches_in(node.attr) \
+                        or owner == "sys" and rest.partition(".")[0] not in SYS_DATA:
+                    return False
+        return True
+
+    @functools.cached_property
+    def _changes_environment(self) -> bool:
+        """Whether the code may change the variables the commands it runs inherit: it calls or hands on `os.putenv`
+        or `os.unsetenv`, or names `os.environ` in any way but one that only reads it (a write, a `del`, another
+        name for it, handing it to a function), or takes every name of `os` (`from os import *`)."""
+        if any(isinstance(node, ast.ImportFrom) and node.module in ("os", "posix")
+               and any(alias.name == "*" for alias in node.names) for node in self._nodes):
+            return True
+        read: set[int] = set()              # the nodes standing where they are only read
+        for node in self._nodes:
+            if isinstance(node, ast.Attribute) and node.attr in ENVIRON_READS:
+                read.add(id(node.value))
+            elif isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
+                read.add(id(node.value))
+            elif isinstance(node, ast.Compare) and all(isinstance(op, (ast.In, ast.NotIn)) for op in node.ops):
+                read.update(map(id, node.comparators))
+            elif isinstance(node, ast.Call) and self._dotted(node.func) == "dict":
+                read.update(map(id, node.args))
+            elif isinstance(node, ast.Dict):
+                read.update(id(value) for key, value in zip(node.keys, node.values) if key is None)
+            elif isinstance(node, (ast.For, ast.comprehension)):
+                read.add(id(node.iter))
+        return any(named in ENVIRON_SETTERS or named in ENVIRONS and id(node) not in read
+                   for node in self._nodes if isinstance(node, (ast.Name, ast.Attribute))
+                   for named in [self._dotted(node)])
 
     def _run_on(self, call: ast.Call) -> list[ast.AST]:
         """What a writing function handed to `call` may be run on: the other arguments and a method's receiver.
@@ -2036,6 +2138,39 @@ def _held_by_module(name: str) -> bool:
 #: environment the later subprocesses run in (`GIT_CONFIG_GLOBAL`, a `GUARD_*` switch), so they stay calls the guard
 #: does not know.
 ENVIRON_READS = frozenset({"get", "keys", "items", "values", "copy", "__contains__"})
+#: The names of the environment a program's commands inherit, and of the calls that set it past them.
+ENVIRONS = frozenset({"os.environ", "os.environb", "posix.environ"})
+ENVIRON_SETTERS = frozenset({"os.putenv", "os.unsetenv", "posix.putenv", "posix.unsetenv"})
+#: The calls whose run of a list is taken for what the list spells, and the options that leave it so.
+LIST_RUNNERS = frozenset({"subprocess.run", "subprocess.check_output", "subprocess.check_call", "subprocess.call",
+                          "subprocess.Popen"})
+PLAIN_RUN_KEYWORDS = frozenset({"capture_output", "text", "universal_newlines", "encoding", "errors", "check",
+                                "stdout", "stderr", "stdin", "input", "timeout", "cwd"})
+#: What a plain code imports (_Reader._plain): modules that hand it no frame, no loader and no memory.
+PLAIN_IMPORTS = frozenset({"collections", "datetime", "fnmatch", "glob", "hashlib", "itertools", "json", "os",
+                           "os.path", "pathlib", "re", "shutil", "subprocess", "sys", "textwrap", "time"})
+#: What of `sys` a plain code reads: data and the streams.
+SYS_DATA = frozenset({"argv", "executable", "exit", "maxsize", "platform", "prefix", "stderr", "stdin", "stdout",
+                      "version", "version_info"})
+#: The names a module keeps another under that reaches what a plain code may not (`os.sys`, `shutil.os`).
+OTHER_MODULES = frozenset({"builtins", "ctypes", "gc", "importlib", "inspect", "modules", "os", "shutil",
+                           "subprocess", "sys"})
+PLAIN_DUNDERS = frozenset({"__doc__", "__file__", "__name__"})
+#: What moves the code to another folder, where an import then looks.
+FOLDER_CHANGERS = frozenset({"chdir", "fchdir"})
+#: The attributes that lead to a frame and what it holds (`gen.gi_frame.f_back.f_locals`).
+FRAME_FIELD = re.compile(r"(?:f|gi|cr|ag|tb)_\w+")
+
+
+def _reaches_in(name: str) -> bool:
+    """Whether an attribute or a name imported from a module leads to another module or to what a module hides."""
+    return name in OTHER_MODULES | FOLDER_CHANGERS or name.startswith("_") and name not in PLAIN_DUNDERS \
+        or FRAME_FIELD.fullmatch(name) is not None
+
+
+def _spelled_list(node: ast.AST | None) -> bool:
+    """Whether `node` is a list or tuple written out, with no `*` in it."""
+    return isinstance(node, (ast.List, ast.Tuple)) and not any(isinstance(each, ast.Starred) for each in node.elts)
 
 
 def _part_of_module_value(name: str) -> bool:

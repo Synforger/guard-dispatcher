@@ -4830,6 +4830,73 @@ def python_imports_of(command: str, cwd: str, depth: int = 0) -> tuple[calls.pyt
     return distinct(found)
 
 
+def standard_imports_hold() -> bool:
+    """Whether each standard module the Python calls of the line being judged import is the standard one
+    (code_writes.python.standard_imports_hold); no when no line is judged."""
+    judged = calls.line.current()
+    return judged is not None and not stands_in_for_standard(judged.command, judged.here)
+
+
+@functools.lru_cache(maxsize=None)
+def stands_in_for_standard(command: str, cwd: str) -> bool:
+    """Whether a Python call of a command may run a file of this machine where its code imports a standard module:
+    a folder it looks in holds a file or package under such a name (`json.py`; `selectors.py`, which `import
+    subprocess` imports), its startup or an import of it leads to a local file, or nothing tells where it looks.
+    Read once a command: no file changes while it is judged."""
+    if not stands_where_told(command, cwd):
+        return True
+    imported = python_imports_of(command, cwd)
+    if not imported or any(found.files or found.unreadable for found in imported):
+        return True
+    folders = {spot.parent for found in imported for spot in found.candidates}
+    # Python looks beside the file a link leads to, not beside the link
+    folders |= {real(source.file).parent for source, _ in ran_scripts_with_arguments(command, cwd) if source.file}
+    return any(holds_standard_name(folder) for folder in folders)
+
+
+#: A `cd` to a folder written out, at the head of a command line.
+LEADING_CD = re.compile(r"\s*cd[ \t]+([\w~./][\w~./+@-]*)[ \t]*(?:&&|;|\n)")
+#: What moves a call to another folder, or has Python taken from elsewhere, where the reading may not follow it.
+MAY_MOVE = re.compile(r"(?<![\w-])(?:cd|chdir|pushd|popd|eval|source)(?![\w-])|(?:\A|[;&|(\n])\s*\.\s"
+                      r"|(?<!\S)(?:-[A-Za-z]*C|--chdir|--directory|--cwd|-execdir|-okdir)"
+                      r"|PYTHON(?:HOME|USERBASE|PYCACHEPREFIX|PLATLIBDIR)")
+
+
+def stands_where_told(command: str, cwd: str) -> bool:
+    """Whether every call of a command stands in a folder the reading is sure of: nothing moves it (MAY_MOVE), in
+    the line or in a shell script it runs, but a `cd` at the head of the line to a folder that is there."""
+    lead = LEADING_CD.match(command)
+    if lead and not os.path.isdir(os.path.join(cwd, os.path.expanduser(lead[1]))):
+        return False
+    texts = [command[lead.end():] if lead else command,
+             *(source.text for source, _ in ran_scripts_with_arguments(command, cwd)
+               if SHELL_CODE.fullmatch(source.program))]
+    return not any(MAY_MOVE.search(text) for text in texts)
+
+
+def holds_standard_name(folder: Path) -> bool:
+    """Whether a folder holds a module file or a package named as a module of the standard library, or cannot be
+    listed (a zip on PYTHONPATH)."""
+    try:
+        entries = list(os.scandir(folder))
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    for entry in entries:
+        name, _, rest = entry.name.partition(".")
+        if name not in sys.stdlib_module_names:
+            continue
+        if rest.rpartition(".")[2] in ("py", "pyc", "so", "pyd"):
+            return True
+        if not rest and any(Path(entry.path).glob("__init__.*")):
+            return True
+    return False
+
+
+code_writes.python.standard_imports_hold = standard_imports_hold
+
+
 def arrives_on(candidate: Path, arrival: Arrival) -> bool:
     """Whether what `arrival` puts in place may be `candidate`, a file Python would run."""
     spots = (candidate, *candidate.parents) if arrival.whole_tree else (candidate,)
@@ -6348,7 +6415,33 @@ def reads_git_config(words: list[str]) -> bool:
     return words[at:at + 1] == ["config"] and not config_writes(*config_arguments(words[at + 1:]))
 
 
-code_writes.python.only_reads = reads_git_config
+#: The folders a program named by its whole path is the machine's own.
+SYSTEM_BINARIES = frozenset({"", "/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"})
+
+
+def reads_only(words: list[str], own_environment: bool) -> bool:
+    """Whether the words of one command code runs as a list, its program first, write no file: a `git config` that
+    only reads, or, unless `own_environment` asks for no more than that, a program no word of which writes (the
+    table's `writes_nothing`) or a git subcommand that reads. A word the code does not hold is `_`."""
+    if reads_git_config(words):
+        return True
+    program = words[0] if words else ""
+    if own_environment or os.path.dirname(program) not in SYSTEM_BINARIES:
+        return False
+    name = os.path.basename(program)
+    if name != "git":
+        return name in registry.names_with("reads", writes_nothing=True)
+    at = 1
+    while words[at:at + 1] == ["-C"]:     # any other option before the subcommand may run a program (`-c`)
+        at += 2
+    subcommand, rest = "".join(words[at:at + 1]), words[at + 1:]
+    if subcommand in registry.words_of("git", "reads", "subcommands", writes_nothing=True):
+        return True
+    return subcommand in registry.words_of("git", "reads", "subcommands", writes_nothing_when_told=True) \
+        and not any(word == "_" or word.startswith(("-o", "--output")) for word in rest)
+
+
+code_writes.python.only_reads = reads_only
 
 
 def git_config(repo: Path, *args: str) -> str:

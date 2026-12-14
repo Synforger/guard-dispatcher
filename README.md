@@ -1197,7 +1197,20 @@ step earlier, before each tool call, from the same `areas.txt`:
   command (`subprocess.run`, `os.system`) counts what it is handed, as a program
   the guard does not know may write any path it is given, but for the program
   itself (the first word of a list) and the variables it sets (`env=`); its
-  command line is also read as one typed into Bash. What the command gave back
+  command line is also read as one typed into Bash. A list that only reads names
+  no file: a `git config` that reads, and, in a plain script, what `subprocess`
+  runs from a list written out (or given to a name used nowhere else), with no
+  option but the ones that capture, check, feed or time it and its `cwd=`. A
+  plain script imports only a few standard modules, looks nothing up by a
+  string, writes to no attribute, leaves its environment as it found it and
+  runs where no file stands under a standard module's name, in a command that
+  moves to no other folder but by a `cd` to a written path at its head.
+  Such a list names no file when it runs a program no word of which writes
+  (`cat`, `head`, `tail`, `ls`,
+  `otool`, `readlink`, `realpath`, `stat`), a git subcommand that writes none
+  (`rev-parse`, `rev-list`, `cat-file`, `ls-files`, `ls-tree`, `merge-base`,
+  `for-each-ref`, `show-ref`) and `diff`, `log`, `show` or `status` with every
+  word written out and no `--output`. What the command gave back
   (`.stdout`, `.returncode`) is a value and names no file. A name the code
   rebinds (loops over, takes as a parameter, binds twice) is a call the guard
   does not know, whatever it is spelled; a name one plain assignment alone
