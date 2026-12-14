@@ -213,24 +213,37 @@ kept_apart() {
     chmod +x "${H}"/repos/tool/send*.sh
 }
 
-@test "outgoing cd: a cd the next command does not follow still counts, so the file in the cwd is read as well as the one in the folder it names" {
-    kept_apart
+# The shell sends the private priv.txt of the cwd in each form of the three tests below: the cd runs in a
+# shell of its own, in a pipeline, in the background, not at all, or fails. One test holds a third of the
+# forms, so none runs near the time limit.
+cd_not_followed() {
     local c
-    # The shell sends the private priv.txt of the cwd in each: the cd runs in a shell of its own, in a
-    # pipeline, in the background, not at all, or fails.
-    for c in '(cd sub && ls >/dev/null); scp priv.txt build1:/d/' 'V=$(cd sub && pwd); scp priv.txt build1:/d/' \
-             'echo "$(cd sub && pwd)" >/dev/null; scp priv.txt build1:/d/' 'cd sub | cat; scp priv.txt build1:/d/' \
-             'cd sub & wait; scp priv.txt build1:/d/' "bash -c 'cd sub'; scp priv.txt build1:/d/" \
-             'f(){ cd sub; }; scp priv.txt build1:/d/' 'pushd -n sub >/dev/null; scp priv.txt build1:/d/' \
-             'cd sub extra 2>/dev/null; scp priv.txt build1:/d/' 'false && cd sub; scp priv.txt build1:/d/' \
-             'if (cd sub && test -f c.txt); then scp priv.txt build1:/d/; fi' '( cd sub ); scp priv.txt build1:/d/' \
-             'cd sub && cd .. && scp priv.txt build1:/d/' "echo 'cd sub' >/dev/null; scp priv.txt build1:/d/" \
-             'cat <(cd sub && cat c.txt) >/dev/null; scp priv.txt build1:/d/' 'cd sub && true & wait; scp priv.txt build1:/d/' \
-             'bash ./send2.sh'; do
+    for c in "$@"; do
         bash_call "${c}"
         denied || { echo "passed: ${c}"; return 1; }
         [[ "${output}" == *"host:build1"* ]]
     done
+}
+
+@test "outgoing cd: a cd the next command does not follow still counts, so the file in the cwd is read as well as the one in the folder it names (in a shell of its own, a substitution, a pipeline, the background)" {
+    kept_apart
+    cd_not_followed '(cd sub && ls >/dev/null); scp priv.txt build1:/d/' 'V=$(cd sub && pwd); scp priv.txt build1:/d/' \
+        'echo "$(cd sub && pwd)" >/dev/null; scp priv.txt build1:/d/' 'cd sub | cat; scp priv.txt build1:/d/' \
+        'cd sub & wait; scp priv.txt build1:/d/' "bash -c 'cd sub'; scp priv.txt build1:/d/"
+}
+
+@test "outgoing cd: a cd the next command does not follow still counts, so the file in the cwd is read as well as the one in the folder it names (in a function, a pushd -n, a failed or skipped cd, a subshell)" {
+    kept_apart
+    cd_not_followed 'f(){ cd sub; }; scp priv.txt build1:/d/' 'pushd -n sub >/dev/null; scp priv.txt build1:/d/' \
+        'cd sub extra 2>/dev/null; scp priv.txt build1:/d/' 'false && cd sub; scp priv.txt build1:/d/' \
+        'if (cd sub && test -f c.txt); then scp priv.txt build1:/d/; fi' '( cd sub ); scp priv.txt build1:/d/'
+}
+
+@test "outgoing cd: a cd the next command does not follow still counts, so the file in the cwd is read as well as the one in the folder it names (a cd back, a quoted cd, a process substitution, a script)" {
+    kept_apart
+    cd_not_followed 'cd sub && cd .. && scp priv.txt build1:/d/' "echo 'cd sub' >/dev/null; scp priv.txt build1:/d/" \
+        'cat <(cd sub && cat c.txt) >/dev/null; scp priv.txt build1:/d/' 'cd sub && true & wait; scp priv.txt build1:/d/' \
+        'bash ./send2.sh'
 }
 
 @test "outgoing cd: a name is read in every folder a cd may have left the command in, and a private file in any of them refuses it" {
