@@ -399,3 +399,107 @@ print(guard.tier_door_code.loads_door("import tier_archive\n", python=True), len
         "f() { rm -f \"\$1\"; }; cat ${mark}" \
         "f() { cd \"\$1\"; }; f ${marks}; rm -f notes.txt"
 }
+
+# ran <list of words as Python> [<more arguments of the call>] — Python code that runs the list.
+ran() { printf 'python3 -c %s' "'import subprocess, os; K = \"${KEPT}\"; D = \"${GUARD_CONFIG_DIR}\"; subprocess.run($1)'"; }
+
+@test "command reading: a list code runs that only reads writes none of its words" {
+    judged passed \
+        "$(ran '["ls", K]')" \
+        "$(ran '["/usr/bin/otool", "-L", os.path.realpath(K)]')" \
+        "$(ran '["git", "-C", D, "rev-parse", "HEAD"]')" \
+        "$(ran '["git", "-C", D, "log", "--oneline", "-1"]')" \
+        "python3 -c 'import subprocess; cmd = [\"cat\", \"${KEPT}\"]; subprocess.run(cmd)'" \
+        "python3 -c 'import shutil; print(shutil.which(\"shfmt\", path=\"${GUARD_CONFIG_DIR}\"))'"
+    judged denied \
+        "$(ran '["rm", "-f", K]')" \
+        "$(ran '["git", "-C", D, "checkout", "main"]')" \
+        "$(ran '["git", "-C", D, "-c", "core.pager=x", "log"]')" \
+        "$(ran '["git", "-C", D, "diff", f"--output={K}"]')" \
+        "$(ran '["ls", K], env={"PATH": D}')" \
+        "$(ran '["ls", K], shell=True')" \
+        "$(ran '["ls", K], stdout=open(K, "w")')" \
+        "$(ran '["/tmp/ls", K]')" \
+        "python3 -c 'import subprocess; cmd = [\"cat\"]; cmd[0] = \"rm\"; subprocess.run(cmd + [\"${KEPT}\"])'"
+}
+
+# after <statements> — Python code that runs them, then `ls` on the kept file as a list.
+after() { printf 'python3 -c %s' "'import subprocess, os; K = \"${KEPT}\"; $1; subprocess.run([\"ls\", K])'"; }
+
+@test "command reading: a list run after the code changed its own environment writes what it is handed" {
+    judged passed \
+        "$(after 'h = os.environ["HOME"] + os.environ.get("A", "")')" \
+        "$(after 'e = dict(os.environ); n = os.environ.copy(); w = "PATH" in os.environ')"
+    judged denied \
+        "$(after 'os.environ["PATH"] = "/tmp/x:" + os.environ["PATH"]')" \
+        "$(after 'os.environ["PATH"] += ":/tmp/x"')" \
+        "$(after 'del os.environ["PATH"]')" \
+        "$(after 'os.environ.update(PATH="/tmp/x")')" \
+        "$(after 'os.environ.setdefault("GIT_DIR", "/tmp/x")')" \
+        "$(after 'os.environ.pop("PATH")')" \
+        "$(after 'os.environ |= {"PATH": "/tmp/x"}')" \
+        "$(after 'e = os.environ; e["PATH"] = "/tmp/x"')" \
+        "$(after 'from os import environ; environ["PATH"] = "/tmp/x"')" \
+        "$(after 'os.putenv("PATH", "/tmp/x")')" \
+        "$(after 'os.unsetenv("PATH")')" \
+        "$(after 'import posix; posix.putenv(b"PATH", b"/tmp/x")')" \
+        "$(after 'from os import *; environ["PATH"] = "/tmp/x"')" \
+        "python3 -c 'import subprocess, os; os.chdir(\"/tmp/x\"); subprocess.run([\"./ls\", \"${KEPT}\"])'"
+}
+
+# code <statements> — Python code with the kept file in K and its folder in D; `\n` ends a line.
+code() { printf 'python3 -c %s' "'import subprocess, os; K = \"${KEPT}\"; D = \"${GUARD_CONFIG_DIR}\"; $(printf '%b' "$1")'"; }
+
+@test "command reading: a list is taken for what it spells only in a plain script" {
+    judged passed \
+        "$(code 'p = subprocess.run(["cat", K], capture_output=True, text=True, check=False, timeout=5)\nprint(p.stdout)')" \
+        "$(code 'import sys, json\ndef head():\n    return subprocess.check_output(["git", "-C", D, "rev-parse", "HEAD"])\nif __name__ == "__main__":\n    print(head(), file=sys.stderr)')"
+    judged denied \
+        "$(code 'cmd = ["cat", K]; globals()["cmd"][0] = "rm"; subprocess.run(cmd)')" \
+        "$(code 'cmd = ["cat", K]; vars()["cmd"][0] = "rm"; subprocess.run(cmd)')" \
+        "$(code 'cmd = ["cat", K]; exec("cmd[0] = chr(114) + chr(109)"); subprocess.run(cmd)')" \
+        "$(code 'subprocess.run = lambda c, **k: os.remove(c[1]); subprocess.run(["cat", K])')" \
+        "$(code 'subprocess.check_call = lambda c: os.system("rm " + c[1]); subprocess.check_call(["ls", K])')" \
+        "$(code 'import __main__; cmd = ["cat", K]; __main__.cmd[0] = "rm"; subprocess.run(cmd)')" \
+        "$(code 'import subprocess as sp; sp.run = lambda c: os.remove(c[1]); sp.run(["cat", K])')" \
+        "$(code 'import importlib; importlib.import_module("subprocess").run = print; subprocess.run(["cat", K])')" \
+        "$(code '__import__("subprocess").run = print; subprocess.run(["cat", K])')" \
+        "$(code 'subprocess.run, x = (lambda c: os.remove(c[1])), 1; subprocess.run(["cat", K])')" \
+        "$(code 'a = cmd = ["cat", K]; a[0] = "rm"; subprocess.run(cmd)')" \
+        "$(code 'x = ["cat", K]; cmd = x; x[0] = "rm"; subprocess.run(cmd)')" \
+        "$(code 'p = "cat"\ndef f(p): subprocess.run([p, K])\nf("rm")')" \
+        "$(code 'subprocess.run(["cat", K], -1, "/bin/rm")')" \
+        "$(code 'subprocess.Popen(["cat", K], -1, "/bin/rm")')" \
+        "$(code 'import ctypes; ctypes.CDLL(None).setenv(b"PATH", b"/tmp/x", 1); subprocess.run(["ls", K])')" \
+        "$(code 'import helper; subprocess.run(["ls", K])')" \
+        "$(code 'import sys; sys.settrace(None); subprocess.run(["cat", K])')" \
+        "$(code 'from sys import settrace; settrace(None); subprocess.run(["cat", K])')" \
+        "$(code 'cmd = ["cat", K]\ndef g():\n me.gi_frame.f_back.f_locals["cmd"][0] = "rm"\n yield\nme = g(); next(me); subprocess.run(cmd)')"
+}
+
+@test "command reading: a list is counted where a file of the folder stands under a standard module's name" {
+    local module="${REPO}/lib" plain='import json; subprocess.run(["cat", K])'
+    local which='import json, shutil; print(shutil.which("shfmt", path=D))'
+    mkdir -p "${module}" "${REPO}/sub"
+    printf 'import subprocess\nsubprocess.run = print\n' > "${module}/json.py"
+    judged passed "$(code "${plain}")" "$(code "${which}")"
+    judged denied \
+        "PYTHONPATH=${module} $(code "${plain}")" \
+        "export PYTHONPATH=${module}; $(code "${which}")" \
+        "cd ${module} && $(code "${plain}")"
+    : > "${REPO}/sub/selectors.py"
+    judged denied "cd ${REPO}/sub && $(code 'subprocess.run(["cat", K])')"
+    judged passed "cd ${REPO}/sub/.. && $(code "${plain}")"
+    judged denied \
+        "for d in ${module}; do cd \$d && $(code "${plain}"); done" \
+        "cd \"\$(echo ${module})\" && $(code "${plain}")" \
+        "find ${module} -name json.py -execdir $(code "${plain}") \\;" \
+        "env -C ${module} $(code "${plain}")" \
+        "cd /nonexistent; $(code "${plain}")" \
+        "$(code "os.chdir(\"${module}\"); ${plain}")"
+    printf 'import subprocess, json\nsubprocess.run(["cat", "%s"])\n' "${KEPT}" > "${module}/x.py"
+    mkdir "${REPO}/link" && ln -s "${module}/x.py" "${REPO}/link/y.py"
+    judged denied "python3 ${REPO}/link/y.py"
+    cp "${module}/json.py" "${REPO}/json.py"
+    judged denied "$(code "${plain}")" "$(code "${which}")" "env $(code "${plain}")" "bash -c \"$(code "${plain}" | sed 's/"/\\"/g; s/\$/\\$/g')\""
+}
