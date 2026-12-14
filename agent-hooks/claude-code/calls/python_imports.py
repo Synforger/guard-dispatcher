@@ -22,7 +22,7 @@ from typing import NamedTuple
 
 from calls import texts
 from calls.languages import language_of
-from calls.shell_assignments import assignments
+from calls.shell_assignments import steps
 from shell_commands import program_of
 from syntax_trees import parsed, walked_of
 
@@ -45,6 +45,8 @@ IMPORT_LINE = re.compile(r"(?:^|;)[ \t]*(?:from[ \t]+(\.*[\w.]*)[ \t]+import\b|i
                          re.M)
 #: The folder a call stands in as the shell spells it; with `-P` (the group), as it is with its links followed.
 HERE_SPELLED = re.compile(r"\$\{PWD\}|\$PWD\b|\$\(\s*pwd(\s+-P)?\s*\)|`\s*pwd(\s+-P)?\s*`")
+#: A folder a `cd` names that the line's text does not tell: an expansion or a pattern stands in it.
+UNTOLD_FOLDER = re.compile(r"[$`*?\[]")
 #: The calls that import the module a literal names.
 IMPORTING_CALLS = frozenset({"__import__", "import_module", "run_module", "find_spec"})
 
@@ -115,10 +117,29 @@ def startup_variables(command: str) -> dict[str, list[str]]:
     """The values the command line sets each variable of Python's startup to, in any of its commands
     (shell_assignments: a word the shell takes as an assignment, and no other)."""
     given: dict[str, list[str]] = {}
-    for word in assignments(command):
-        if found := STARTUP_ASSIGNMENT.fullmatch(word):
+    for step in steps(command):
+        if step.kind == "set" and (found := STARTUP_ASSIGNMENT.fullmatch(step.word)):
             given.setdefault(found[1], []).append(found[2])
     return given
+
+
+def filled_where_called(word: str, command: str) -> bool:
+    """Whether a spelling of the folder in the assignment `word` stands for the folder the call it reaches stands in:
+    the shell fills it where the assignment stands, so no move of `command` (a `cd`, an `eval` or a `source` that
+    may hold one) may fall between the two, and every `cd` must tell its folder. A value that spells it only through
+    another variable (`word` holds no spelling) was filled where that one was set, so no move at all is allowed."""
+    read = list(steps(command))
+    moves = [step for step in read if step.kind == "move"]
+    if any(UNTOLD_FOLDER.search(with_values_held(step.word, command)) for step in moves):
+        return False
+    last_move = max((at for at, step in enumerate(read) if step.kind in ("move", "opaque")), default=-1)
+    if not HERE_SPELLED.search(word):
+        return last_move < 0
+    set_at = [at for at, step in enumerate(read) if step.kind == "set" and step.word == word]
+    if set_at and last_move > set_at[0]:
+        return False
+    # a line handed on and a function's body run in an order the reading does not tell
+    return not moves or not (any(read[at].handed for at in set_at) or any(step.kind == "function" for step in read))
 
 
 def imported_names(code: str) -> tuple[list[tuple[int, str]], list[str]]:
@@ -258,8 +279,11 @@ class _Reading:
         for name, values in given.items():
             for value in values:
                 written = with_values_held(value, command)
-                written = HERE_SPELLED.sub(
-                    lambda found_here: os.path.realpath(self.here) if any(found_here.groups()) else self.here, written)
+                # the reading of the values writes `$PWD` out too: judge the spelling the line holds, then fill it
+                if HERE_SPELLED.search(value) or HERE_SPELLED.search(written):
+                    written = HERE_SPELLED.sub(lambda found_here: os.path.realpath(self.here)
+                                               if any(found_here.groups()) else self.here, written) \
+                        if filled_where_called(f"{name}={value}", command) else value
                 written = os.path.expanduser(written)
                 written = re.sub(r"\$(\{HOME\}|HOME\b)", lambda _: str(Path.home()), written)
                 if "$" in written or "`" in written:

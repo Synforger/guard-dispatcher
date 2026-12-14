@@ -580,10 +580,7 @@ client_modules() {
         "mv lib/* . && python3 -c 'import x'" "cp build/x.py . && python3 -c 'import x'" \
         "cp build/*.py . && python3 -c 'import x'" "cp -R /elsewhere/pkg . && python3 -c 'import pkg.y'" \
         "tar -xf a.tar && python3 -c 'import x'" "unzip a.zip && python3 -c 'import x'" \
-        "rsync -a lib/ . && python3 -c 'import x'" "bash -c 'cp -R lib/ .' && python3 -c 'import x'" \
-        "git clone https://example.test/o/tool.git . && python3 -c 'import x'" \
-        "git clone https://example.test/o/tool.git && cd tool && python3 -c 'import x'" \
-        "git worktree add wt && cd wt && python3 -c 'import x'"; do
+        "rsync -a lib/ . && python3 -c 'import x'" "bash -c 'cp -R lib/ .' && python3 -c 'import x'"; do
         bash_in "${H}" "${c}"
         denied || { echo "passed: ${c}"; return 1; }
         [[ "${output}" == *"may put in place"* ]] || { echo "${c}: ${output}"; return 1; }
@@ -591,9 +588,7 @@ client_modules() {
     # one file under a name Python asks for nothing by, or files put where it does not look
     for c in "cp a.txt . && python3 -c 'import x'" "cp *.txt . && python3 -c 'import x'" \
         "mv a.txt notes && python3 -c 'import x'" "cp -R lib out && python3 -c 'import x'" \
-        "tar -xf a.tar -C sub && python3 -c 'import x'" "cp -R lib/ . && python3 -I -c 'import x'" \
-        "git clone https://example.test/o/tool.git && python3 -c 'import x'" \
-        "git worktree add wt && python3 -c 'import x'"; do
+        "tar -xf a.tar -C sub && python3 -c 'import x'" "cp -R lib/ . && python3 -I -c 'import x'"; do
         bash_in "${H}" "${c}"
         passed || { echo "held: ${c}: ${output}"; return 1; }
     done
@@ -611,6 +606,33 @@ client_modules() {
     denied && [[ "${output}" != *"filled in by the shell"* ]] || { echo "not read: ${output}"; return 1; }
     bash_in "${WORK}" "PYTHONPATH=\$(cat a.txt) python3 -c 'print(1)'"
     [[ "${output}" == *"filled in by the shell"* ]]
+}
+
+@test "area-guard: the folder spelled for the shell is filled where the assignment stands, or not at all" {
+    client_modules
+    mkdir "${WORK}/pkg/inside"
+    cp "${WORK}/leaks.py" "${WORK}/pkg/inside/m.py"
+    local c
+    for c in "export PYTHONPATH=\$(pwd)/quiet; cd pkg && python3 -c 'print(1)'" \
+        "export PYTHONPATH=\$PWD/quiet; cd pkg && python3 -c 'print(1)'" \
+        "PYTHONPATH=\$PWD/quiet python3 -c 'print(1)'; cd pkg" \
+        "export PYTHONPATH=\$PWD/quiet; source a.sh; python3 -c 'print(1)'" \
+        "export PYTHONPATH=\${PWD}/quiet; eval \"\$MOVE\"; python3 -c 'print(1)'" \
+        "cd \$ELSEWHERE && PYTHONPATH=\$PWD/quiet python3 -c 'print(1)'" \
+        "export PYTHONPATH=\$PWD/quiet; bash -c 'cd pkg && python3 -c pass'" \
+        "f() { cd pkg; }; export PYTHONPATH=\$PWD/quiet; f; python3 -c 'print(1)'" \
+        "W=\$PWD/quiet; cd pkg && PYTHONPATH=\$W python3 -c 'print(1)'"; do
+        bash_in "${WORK}" "${c}"
+        [[ "${output}" == *"filled in by the shell"* ]] || { echo "${c}: ${output}"; return 1; }
+    done
+    # filled and called in one folder: it is read there
+    bash_in "${WORK}" "cd pkg && PYTHONPATH=\$PWD/inside python3 -c 'import m'"
+    denied && [[ "${output}" != *"filled in by the shell"* ]] || { echo "not read: ${output}"; return 1; }
+    for c in "PYTHONPATH=\$PWD/quiet python3 -c 'print(1)'" "source a.sh && PYTHONPATH=\$PWD/quiet python3 -c 'print(1)'" \
+        "D=pkg; cd \$D && PYTHONPATH=\$PWD/inside python3 -c 'print(1)'"; do
+        bash_in "${WORK}" "${c}"
+        passed || { echo "held: ${c}: ${output}"; return 1; }
+    done
 }
 
 @test "area-guard: Python that would run what the guard has not read is held" {

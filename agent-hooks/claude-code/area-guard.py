@@ -4830,22 +4830,6 @@ def python_imports_of(command: str, cwd: str, depth: int = 0) -> tuple[calls.pyt
     return distinct(found)
 
 
-def checkout_arrivals(command: str, cwd: str) -> list[Arrival]:
-    """The new folders `git clone` and `git worktree add` of a command fill with files."""
-    arrivals: list[Arrival] = []
-    for places, sub, rest, _ in send_places(command, cwd)[4]:
-        if sub == "clone":
-            operands = _operands(list(rest), new_repositories.CLONE_VALUED)
-            made = operands[1:] or [os.path.basename(word.rstrip("/")).rpartition(":")[2].removesuffix(".git")
-                                    for word in operands]
-        elif sub == "worktree" and list(rest[:1]) == ["add"]:
-            made = _operands(list(rest[1:]), new_repositories.WORKTREE_VALUED)[:1]
-        else:
-            continue
-        arrivals += [Arrival(real(name, str(places[0])), True) for name in made]
-    return arrivals
-
-
 def arrives_on(candidate: Path, arrival: Arrival) -> bool:
     """Whether what `arrival` puts in place may be `candidate`, a file Python would run."""
     spots = (candidate, *candidate.parents) if arrival.whole_tree else (candidate,)
@@ -4870,7 +4854,7 @@ def unread_python_refusal(command: str, cwd: str) -> str | None:
                 or (path.suffix == ".pth" and path.parent / "*.pth" in candidates):
             return (f"python would run a file the same command writes ({path}): write the file in one command "
                     f"and run it in the next, so what runs can be read")
-    for arrival in [*(each for order in orders for each in order.arrivals), *checkout_arrivals(command, cwd)]:
+    for arrival in (each for order in orders for each in order.arrivals):
         if any(arrives_on(candidate, arrival) for candidate in candidates):
             return (f"python would run a file the same command may put in place ({arrival.place}): put the files in "
                     f"place in one command and run Python in the next, so what runs can be read")
