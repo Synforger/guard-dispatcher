@@ -7,10 +7,6 @@
 load ../../_internal/helpers
 load _internal/area-guard
 
-# What runs after a runner's subcommand, as the program of a package, or as the line of `su -c` is read
-# as the command typed by itself. Each call of the hook takes a quarter of a second or more, a test has a
-# limit of seconds, and the tables are long: so each table is split over tests that take a part of it.
-
 # runner_case — the folder an area holds, a script that reads it, and a session that works in a personal repository.
 runner_case() {
     mkdir -p "${H}/data/held"
@@ -43,7 +39,7 @@ commands_are() {
     [ "${wrong}" -eq 0 ]
 }
 
-@test "area-guard: a command a package runner runs is read as typed: uv, npm, npx and pnpm" {
+@test "area-guard: a command a package runner runs is read as typed: uv, npm and npx" {
     runner_case
     runs_as_typed "uv run" "uv run --with x -qp 3.12" "uv --directory ${H} run" "npm exec --" "npm x" "npx -y" "npx -p pkg"
 }
