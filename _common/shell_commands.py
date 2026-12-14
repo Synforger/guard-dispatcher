@@ -309,8 +309,10 @@ def _run(words: list[Word], stdin: tuple[str, str] | None, depth: int, values: d
 # line break; a heredoc's redirect is followed by ("heredoc", [body]), filled when its line ends.
 # Each command line inside a word or a heredoc body follows it as ("inner", code).
 
-def _tokens(line: str, held: list[tuple[int, str]] | None = None) -> list[tuple]:
-    """The line's tokens. `held` takes each command line inside, with where the command holding it starts."""
+def _tokens(line: str, held: list[tuple[int, str]] | None = None,
+            places: list[tuple[int, int]] | None = None) -> list[tuple]:
+    """The line's tokens. `held` takes each command line inside, with where the command holding it starts;
+    `places` takes, for each token, where the text it was read from starts and ends."""
     tokens: list[tuple] = []
     inner: list[str] = []
     pending: list[tuple[bool, str, bool, list]] = []   # (tabs stripped, delimiter, quoted, body)
@@ -332,6 +334,7 @@ def _tokens(line: str, held: list[tuple[int, str]] | None = None) -> list[tuple]
             continue
         if opened is None and char not in "\n#":
             opened = at
+        begun = at
         if char == "\n":
             at = _bodies(line, at + 1, pending, inner) if pending else at + 1
             hold(inner)
@@ -351,6 +354,8 @@ def _tokens(line: str, held: list[tuple[int, str]] | None = None) -> list[tuple]
                 (char != "&" or op.startswith("&>")):
             if tokens and tokens[-1][0] == "word" and word_end == at and tokens[-1][1].isdigit():
                 tokens.pop()   # the fd of `2>`
+                if places is not None:
+                    places.pop()
             at += len(op)
             if op in ("<<", "<<-"):
                 while at < size and line[at] in " \t":
@@ -372,6 +377,8 @@ def _tokens(line: str, held: list[tuple[int, str]] | None = None) -> list[tuple]
             hold(inner)
             inner.clear()
             word_end = at
+        if places is not None:
+            places += [(begun, at)] * (len(tokens) - len(places))
     return tokens
 
 
