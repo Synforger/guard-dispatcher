@@ -515,6 +515,7 @@ class _Reader:
         self._assigned: dict[str, list[tuple[ast.AST, ast.AST]]] = {}        # name -> (the target, the value) given
         # what _values_at works out, each only for a name it is asked about
         self._bodies: list[tuple[tuple[int, int], tuple[int, int], ast.FunctionDef | ast.AsyncFunctionDef]] | None = None
+        self._standing: dict[tuple[int, int], ast.FunctionDef | ast.AsyncFunctionDef | None] = {}   # _function_at
         self._own_names: dict[int, set[str]] = {}                           # a function -> names it alone holds
         self._own_values: dict[tuple[int, str], list[ast.AST]] = {}          # (function, name) -> values given there
         self._functions: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
@@ -898,7 +899,10 @@ class _Reader:
                                     each) for each in walked_of(self._tree, ast.FunctionDef, ast.AsyncFunctionDef)),
                                   key=lambda b: b[0])
         at = (line, node.col_offset)
-        return next((function for first, last, function in reversed(self._bodies) if first <= at < last), None)
+        if at not in self._standing:        # asked for each read of a name: each place is looked up once
+            self._standing[at] = next((function for first, last, function in reversed(self._bodies)
+                                       if first <= at < last), None)
+        return self._standing[at]
 
     def _values_at(self, node: ast.AST, key: str) -> list[ast.AST] | None:
         """The values the name `key`, read at `node`, may hold: in a function that alone holds it, those given

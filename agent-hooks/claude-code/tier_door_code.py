@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import ast
 import re
-import warnings
+
+from syntax_trees import parsed, walked_of
 
 #: The modules behind the door, as a word in code that is not read by its syntax.
 DOOR_WORDS = re.compile(r"\btier_archive(?:_plan|_checks)?\b")
@@ -33,7 +34,7 @@ def loads_door(code: str, *, python: bool) -> bool:
     tree = _parsed(code) if python else None
     if tree is None:
         return bool(DOOR_WORDS.search(code))
-    return any(_loads(node) for node in ast.walk(tree))
+    return any(_loads(node) for node in walked_of(tree, ast.Import, ast.ImportFrom, ast.Call))
 
 
 def _loads(node: ast.AST) -> bool:
@@ -57,8 +58,6 @@ def _is_string(node: ast.AST, pattern: re.Pattern[str]) -> bool:
 
 def _parsed(code: str) -> ast.Module | None:
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            return ast.parse(code)
+        return parsed(code)
     except (SyntaxError, ValueError, RecursionError):
         return None

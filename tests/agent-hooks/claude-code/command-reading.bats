@@ -344,3 +344,33 @@ code = "open(\"made/out.txt\", \"w\")"
 print(guard.literals(code) == guard.literals(code), len(read))'
     [ "${output}" = "True 1" ]
 }
+
+@test "command reading: the home paths a text names are asked of the disk once" {
+    mkdir -p "${H}/held"
+    folders_read 'asked, is_dir = [], guard.path_checks.is_dir
+guard.path_checks.is_dir = lambda path, **options: asked.append(path) or is_dir(path, **options)
+text = "~/held/x".replace("~", os.path.expanduser("~"))
+found = guard.home_pieces("held/x")
+once = len(asked)
+print(guard.home_pieces("held/x") == found, once > 0, len(asked) == once)'
+    [ "${output}" = "True True True" ]
+}
+
+@test "command reading: the function a read of a name stands in is looked up once for each place" {
+    folders_read 'reader = guard.code_writes.python._reader("def f():\n    x = 1\n    return x\n")
+node = reader._tree.body[0].body[1].value
+first = reader._function_at(node)
+reader._bodies = []
+print(first is reader._tree.body[0], reader._function_at(node) is first)'
+    [ "${output}" = "True True" ]
+}
+
+@test "command reading: code is read for the door from the tree every reader shares" {
+    folders_read 'import ast
+from syntax_trees import parsed
+parsed("import tier_archive\n")
+asked, parse = [], ast.parse
+ast.parse = lambda *given, **options: asked.append(given) or parse(*given, **options)
+print(guard.tier_door_code.loads_door("import tier_archive\n", python=True), len(asked))'
+    [ "${output}" = "True 0" ]
+}

@@ -2095,12 +2095,14 @@ def code_flags(tool: str) -> frozenset[str]:
     return registry.words_of(name, "code", "option", interpreter=True)
 
 
-def home_pieces(text: str) -> list[str]:
+@functools.lru_cache(maxsize=None)
+def home_pieces(text: str) -> tuple[str, ...]:
     """The paths under the home folder that the runs of path pieces inside `text` may name: those
-    whose folder is there."""
-    return [path for m in PATH_PIECES.finditer(text)
-            if (path := os.path.join(str(Path.home()), m.group(1)))
-            and path_checks.is_dir(Path(path).parent, untold=True)]
+    whose folder is there. The text, the home folder and the folders on disk alone decide it, so a call of the hook
+    asks each text once."""
+    return tuple(path for m in PATH_PIECES.finditer(text)
+                 if (path := os.path.join(str(Path.home()), m.group(1)))
+                 and path_checks.is_dir(Path(path).parent, untold=True))
 
 
 def printed_only_pieces(code: str) -> set[str]:
