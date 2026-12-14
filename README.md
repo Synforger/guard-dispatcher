@@ -1358,8 +1358,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   `launchctl asuser`). Taking away, moving away or opening up (`rm`, `trash`, `mv`, `chmod`) a file that
   keeps one, or a folder that holds one, is refused too. A shell function the command defines is read
   where it is defined, and its body once more behind each call of it with the call's words in place
-  (`$1`, `$@`, `$*`, a loop over them), whatever the function is called. Not read: a function a sourced
-  file defines, and the calls past the 200th body of one command. What the operator types is not
+  (`$1`, `$@`, `$*`, a loop over them), whatever the function is called. Not filled: a function a script
+  file or a sourced file defines, and the calls past the 200th body of one command. What the operator types is not
   judged: the hook sees an agent's calls only.
 - An unquoted `$( … )`, backtick or process substitution stands among its command's words: what
   follows its `)` belongs to the same call (`git -C $(pwd) push`, `X=$(pwd)/x git push`). A line

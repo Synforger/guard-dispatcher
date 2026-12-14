@@ -3,7 +3,8 @@ in_run_order, so every reader of a line reads it. Pure: it reads no file.
 
 A function's body is read where it is defined, its `$1` as a variable, and the words a call hands it are then part of
 no command (`f() { rm -f "$1"; }; f <path>`). So behind each call the body is written once more with those words in
-place, in parentheses, which give back the folder and the variables: the line reads as it did, and more.
+place, in parentheses, which give back the folder and the variables: the line reads as it did, and more. Only the
+functions the command line itself defines are filled; a script file the line runs keeps its own as they are read.
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ NAME = re.compile(r"[^=\s$`'\"(){}]+")
 QUOTED_ONE = re.compile(r'"\$(\{[1-9]\}|[1-9])"')
 #: `for f; do`: a loop over the words of the call.
 LOOPS_OVER_WORDS = re.compile(r"\bfor\s+\w+\s*(?:;|\n)\s*do\b")
+#: A function a command line defines, `name()` or `function name`, wherever in it (a `-c` string, a heredoc).
+DEFINED = re.compile(r"(?<![^\s;&|(){}'\"`])([^=\s$`'\"(){};&|<>]+)[ \t]*\([ \t]*\)|\bfunction[ \t]+([^\s(){};&|<>]+)")
 #: What closes each way a function's body opens.
 CLOSERS = {"{": "}", "(": ")"}
 
@@ -99,9 +102,10 @@ def _commands(tokens: list[_Token]) -> list[list[_Token]]:
 
 
 class _Filling:
-    """One line's calls, filled: the functions defined so far and how many bodies have been written."""
+    """One line's calls, filled: the names to fill and how many bodies have been written."""
 
-    def __init__(self) -> None:
+    def __init__(self, names: frozenset[str] | None) -> None:
+        self.names = names      # the functions to fill; None for every one
         self.written = 0
 
     def fill(self, line: str, functions: dict[str, str], depth: int) -> str:
@@ -117,7 +121,8 @@ class _Filling:
                 continue
             name, opener, closer = defined
             added += self._calls(line, tokens[start:at], functions, depth)
-            functions[name] = line[tokens[opener].end:tokens[closer].start]
+            if self.names is None or name in self.names:
+                functions[name] = line[tokens[opener].end:tokens[closer].start]
             at = start = closer + 1
         added += self._calls(line, tokens[start:], functions, depth)
         for place, text in sorted(added, reverse=True):
@@ -173,10 +178,16 @@ class _Filling:
         return "".join(texts)
 
 
+def defined_names(command: str) -> frozenset[str]:
+    """The name of each function `command` defines."""
+    return frozenset(found[1] or found[2] for found in DEFINED.finditer(command))
+
+
 @functools.lru_cache(maxsize=256)
-def with_calls_filled(line: str) -> str:
+def with_calls_filled(line: str, names: frozenset[str] | None = None) -> str:
     """`line` with the body of each function it defines written once more behind each call of it, the call's words
-    in place. A line that defines no function is given back as it is."""
-    if not DEFINES.search(line):
+    in place: of the functions `names` holds, or every one where none are given. A line with none is given back as
+    it is."""
+    if (names is not None and not names) or not DEFINES.search(line):
         return line
-    return _Filling().fill(line, {}, 0)
+    return _Filling(names).fill(line, {}, 0)

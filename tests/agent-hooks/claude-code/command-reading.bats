@@ -390,7 +390,9 @@ print(guard.tier_door_code.loads_door("import tier_archive\n", python=True), len
         "f() { eval \"\$1\"; }; f \"rm -f ${mark}\"" \
         "f() {"$'\n'"  rm -f \"\$1\" # gone"$'\n'"}"$'\n'"f ${mark} && echo done" \
         "f() ( rm -f \"\$1\" ); f ${mark}" \
-        "D=${marks}; f() { rm -f \"\$1\"; }; f \"\$D/s2.json\""
+        "D=${marks}; f() { rm -f \"\$1\"; }; f \"\$D/s2.json\"" \
+        "bash -c 'f() { rm -f \"\$1\"; }; f ${mark}'" \
+        "cat > s.sh <<'END'"$'\n''f() { rm -f "$1"; }'$'\n'"f ${mark}"$'\n'"END"$'\n'"bash s.sh"
     judged passed \
         "f() { echo \"\$1\"; }; f hello" \
         "f() { rm -f \"\$1\"; }; f notes.txt" \
