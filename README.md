@@ -1436,10 +1436,14 @@ step earlier, before each tool call, from the same `areas.txt`:
   may have written to, for the words of that area's list, and tells the agent which files hold them
   and in which list (the words themselves are not printed). The files stay where they are. The
   notice says that files changed during the call, not that its code wrote them: another hand may
-  have changed them at the same time. Here a file has changed when its modification time or its change
-  time lies in the call, so a file renamed in, copied with its old time kept, or set back to an old
-  one is told as well (a file left for the operator is judged by its modification time alone: the
-  operator who opens, renames or gives another mode to a file they were handed has not written it).
+  have changed them at the same time. Here a file has changed when its modification time lies in the
+  window (from the last call the check looked after, so that what a command left running wrote after it
+  is seen) and is not ahead of now, or its change time lies in the call itself, so a file renamed in,
+  copied with its old time kept, or set back to an old one by the call is told as well. A library an
+  earlier call unpacked (a wheel, a bottle: the old or future time of its archive, the change time of that
+  call) is not told by the next call that writes another file. (A file left for the operator is judged by
+  its modification time alone: the operator who opens, renames or gives another mode to a file they were
+  handed has not written it.)
   The places are the folder a path the command names as written (or a script is
   handed as its destination) is, in full; the folder of a file it names, with all that is under it
   where code runs and only the files in it for a copy; and, when the code writes where it does not
