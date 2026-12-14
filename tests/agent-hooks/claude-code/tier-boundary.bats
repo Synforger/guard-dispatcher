@@ -553,34 +553,92 @@ python_takes_away_nothing() {
         "python3 -c \"print('abc'.replace('a', 'b'))\""
 }
 
-@test "tier-boundary: Python that moves or removes a tier's folder, or one above it, takes the machine's key as a mv does" {
+# python_case — the state the tests below start from: a session no area holds, so that only the key of the boundary stands
+# between a call and the tier, and the keys of both areas given.
+python_case() {
     tiers_alone
-    unset GUARD_WORK_FOLDER     # a session no area holds: only the key of the boundary stands between it and the tier
+    unset GUARD_WORK_FOLDER
     mkdir -p "${CO}/pages" "${H}/scratch"
     grants 'areas/co' 'areas/shop'
-    local command folder n=0     # each call in a session of its own: a call that passed has read inside the area it names
-    for folder in "${CO}" "${AGENT}/tiers"; do
-        while IFS= read -r command; do
-            runs "s$((n += 1))" "${command}"
-            denied || { echo "passed: ${command}"; false; }
-        done < <(python_takes_away "${folder}")
-    done
+}
+
+# python_refused <folder> <first> <last> — the <first>th to the <last>th call of python_takes_away, each refused. Each call is in
+# a session of its own: a call that passed has read inside the area it names.
+python_refused() {
+    local command n=0
+    while IFS= read -r command; do
+        runs "s$((n += 1))" "${command}"
+        denied || { echo "passed: ${command}"; return 1; }
+    done < <(python_takes_away "$1" | sed -n "$2,$3p")
+}
+
+# python_passes <folder> <first> <last> — the same calls with the machine's key, each let through.
+python_passes() {
+    local command n=0
+    grants 'areas.txt'
+    while IFS= read -r command; do
+        runs "s$((n += 1))" "${command}"
+        passed || { echo "refused with the machine's key: ${command}: ${output}"; return 1; }
+    done < <(python_takes_away "$1" | sed -n "$2,$3p")
+}
+
+@test "tier-boundary: Python that moves or removes a tier's folder takes the machine's key as a mv does: part 1" {
+    python_case
+    python_refused "${CO}" 1 6
+}
+
+@test "tier-boundary: Python that moves or removes a tier's folder takes the machine's key as a mv does: part 2" {
+    python_case
+    python_refused "${CO}" 7 12
+}
+
+@test "tier-boundary: Python that moves or removes a folder above a tier takes the machine's key as a mv does: part 1" {
+    python_case
+    python_refused "${AGENT}/tiers" 1 6
+}
+
+@test "tier-boundary: Python that moves or removes a folder above a tier takes the machine's key as a mv does: part 2" {
+    python_case
+    python_refused "${AGENT}/tiers" 7 12
+}
+
+@test "tier-boundary: Python in a heredoc takes the machine's key as a mv does, and a stored program is judged by the words it is handed" {
+    python_case
+    local command
     printf -v command '%s\n' "python3 - <<'PY'" "import os" "os.rename('${CO}', '${AGENT}/tiers/co-old')" "PY"
-    runs "s$((n += 1))" "${command}"; denied
+    runs s1 "${command}"; denied
+    # a stored program renames paths it takes in as it runs (`os.replace(temporary, path)`): the words it is handed are judged, not it
+    printf 'import os\nos.replace(os.environ["A"], os.environ["B"])\n' > "${H}/store.py"
+    runs s2 "python3 ${H}/store.py"; passed
+}
+
+@test "tier-boundary: Python that moves or removes no tier's boundary.txt is not refused" {
+    python_case
+    local command n=0
     while IFS= read -r command; do
         runs "s$((n += 1))" "${command}"
         passed || { echo "refused: ${command}: ${output}"; false; }
     done < <(python_takes_away_nothing)
-    # a stored program renames paths it takes in as it runs (`os.replace(temporary, path)`): the words it is handed are judged, not it
-    printf 'import os\nos.replace(os.environ["A"], os.environ["B"])\n' > "${H}/store.py"
-    runs "s$((n += 1))" "python3 ${H}/store.py"; passed
-    grants 'areas.txt'
-    for folder in "${CO}" "${AGENT}/tiers"; do
-        while IFS= read -r command; do
-            runs "s$((n += 1))" "${command}"
-            passed || { echo "refused with the machine's key: ${command}: ${output}"; false; }
-        done < <(python_takes_away "${folder}")
-    done
+}
+
+@test "tier-boundary: Python that moves or removes a tier's folder passes with the machine's key: part 1" {
+    python_case
+    python_passes "${CO}" 1 6
+}
+
+@test "tier-boundary: Python that moves or removes a tier's folder passes with the machine's key: part 2" {
+    python_case
+    python_passes "${CO}" 7 12
+}
+
+@test "tier-boundary: Python that moves or removes a folder above a tier passes with the machine's key: part 1" {
+    python_case
+    python_passes "${AGENT}/tiers" 1 6
+}
+
+@test "tier-boundary: Python that moves or removes a folder above a tier passes with the machine's key: part 2" {
+    python_case
+    python_passes "${AGENT}/tiers" 7 12
 }
 
 @test "tier-boundary: a folder that brings a boundary.txt into the agents' folder takes the machine's key" {

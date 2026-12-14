@@ -101,3 +101,13 @@ write_text() {
           hook_event_name: "PreToolUse"}')"
     run python3 "${HOOK}" <<< "${event}"
 }
+
+# session_files — the guard's send settings and a session's transcript, as the machine keeps them.
+session_files() {
+    TRANSCRIPT="${H}/.claude/projects/-home-tool/s1.jsonl"
+    mkdir -p "$(dirname "${TRANSCRIPT}")/memory" "${H}/.claude-work/projects/p"
+    : > "${TRANSCRIPT}"
+    : > "${H}/.claude-work/projects/p/other.jsonl"
+    printf '*slack* company order\n' > "${GUARD_CONFIG_DIR}/destinations.txt"
+    printf 'send it\n' > "${GUARD_CONFIG_DIR}/orders.txt"
+}
