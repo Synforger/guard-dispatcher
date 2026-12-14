@@ -47,8 +47,9 @@ A message that passes is kept as words of the area its sender works for, when th
 (`--from SESSION`, or the session of `--typed-in`) and the folder it works in (`--from-folder`): the prints
 of its text are added under that area (`relayed_text.py`), and the corpus scan leaves out a hit on them
 when text goes to that area (a receiver that copied the message into its documents is not then taken for
-their owner). Only a sender that works in one area and has read inside no other is kept; what is not kept
-is said on stderr, and the judgement is the same either way.
+their owner). Only a sender that works in one area and has read inside no other is kept, and of its text
+only what no other area's tables hold yet (a sentence quoted from another area's documents is theirs);
+what is not kept is said on stderr, and the judgement is the same either way.
 
     peers.py --to SESSION --text FILE --from SESSION --from-folder FOLDER
 
@@ -96,6 +97,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -324,6 +326,25 @@ def relayed_prints(payload: Path) -> set[int]:
     return found
 
 
+def without_text_of_other_areas(prints: set[int], area: str) -> set[int]:
+    """`prints` less those a table of an area other than `area` already holds: a sentence of another area's
+    documents is not the sender's own words, however it came into the message (quoted from what the sender was
+    told). The sender's own sentence is not in those tables when it is relayed, only in a copy made after. The
+    tables are the ones on disk, which the judgement of the message has just used: a walk is not waited for, and
+    while one runs, or a table is not built, what the tables hold is not known: LookupError."""
+    module = corpus_module()
+    areas = module.load_areas()
+    tables = module.load(areas, refresh=False, deadline=time.time() + module.LOOKUP_ROOM)
+    if unbuilt := sorted(name for name in areas if name not in module.UNSCANNED and name not in tables):
+        raise LookupError(f"the tables of {', '.join(unbuilt)} are not built yet, so what they hold is not known")
+    with module.lock_file(wait=False) as free:
+        if not free:
+            raise LookupError("a walk of the tables is running, so what they hold is not known yet")
+    others = [table for name, held in tables.items() if name != area and name not in module.UNSCANNED
+              for table in held if len(table)]
+    return {value for value in prints if not any(module.present(table, value) for table in others)}
+
+
 def record_relay(sender: str, folder: Path, payload: Path) -> str:
     """Keep the prints of a message that passed, as the words of the area `sender` works for, so that the
     sender's own commit of them is not taken for a copy of a receiver's document. The empty string when they
@@ -333,7 +354,10 @@ def record_relay(sender: str, folder: Path, payload: Path) -> str:
         area, why = relaying_area(sender, folder)
         if area is None:
             return why
-        relayed_text.record(area, relayed_prints(payload))
+        own_words = without_text_of_other_areas(relayed_prints(payload), area)
+        if not own_words:
+            return "all of it is text of another area's documents already"
+        relayed_text.record(area, own_words)
     except Exception as error:  # noqa: BLE001 -- whatever fails here, the message has passed and stays passed
         return f"the prints could not be kept: {type(error).__name__}: {error}"
     return ""

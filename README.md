@@ -2325,7 +2325,11 @@ python3 ~/.git-hooks/agent-hooks/claude-code/peers.py --to <receiver> --text <fi
 
 Only a sender that works in exactly one area and has read inside no other is
 kept: a session that read another area's documents may be copying them, and
-what it relays is no one's own. What is kept are the prints of the text (hashes
+what it relays is no one's own. Of its text only what no other area's tables
+hold yet is kept: a sentence quoted from another area's documents is theirs,
+whoever relays it. The tables are the ones on disk, read when the message has
+passed; while a walk of them runs, or one is not built, nothing is kept. What
+is kept are the prints of the text (hashes
 of its normalized runs and lines, never the words), one file a day for each
 area under `relayed/` in the folder of the marks, which an agent may not
 write. A day holds at most 200,000 prints and a file older than 14 days is

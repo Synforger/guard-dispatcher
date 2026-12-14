@@ -459,12 +459,17 @@ AREAS
 
 # --- a message that passes is kept as words of its sender's area ---------------------------
 
+CORPUS_SCAN="${GUARD_ROOT}/scanners/corpus/corpus-scan.py"
+
 # relay <to> <args> ... — peers.py judges the words of OWN_TEXT sent to session <to>, with the sender named by <args>.
+# The tables are walked first and stand fresh (the fixtures rebuild them at every scan), as on a machine whose last
+# walk is not a day old.
 relay() {
     printf '%s\n' "${OWN_TEXT}" > "${BATS_TEST_TMPDIR}/message.txt"
     local to="$1"
     shift
-    run python3 "${PEERS}" --to "${to}" --text "${BATS_TEST_TMPDIR}/message.txt" "$@"
+    python3 "${CORPUS_SCAN}" --walk >/dev/null 2>&1
+    GUARD_CORPUS_MAX_AGE=3600 run python3 "${PEERS}" --to "${to}" --text "${BATS_TEST_TMPDIR}/message.txt" "$@"
 }
 
 @test "peers: a message that passes is kept as words of the area its sender works for, as prints and not as words" {
@@ -507,6 +512,39 @@ relay() {
     relay "${ID_COMPANY}" --from "${ID_CLIENT}" --from-folder "${H}/org/clients/acme"
     [ "${status}" -eq 0 ]
     [[ "${output}" == *"the prints could not be kept"* ]]
+}
+
+@test "peers: a sentence another area's documents already hold is not kept as the sender's own words" {
+    printf '%s\n' "${COMPANY_TEXT}" > "${BATS_TEST_TMPDIR}/message.txt"
+    python3 "${CORPUS_SCAN}" --walk >/dev/null 2>&1
+    GUARD_CORPUS_MAX_AGE=3600 run python3 "${PEERS}" --to "${ID_COMPANY}" --text "${BATS_TEST_TMPDIR}/message.txt" \
+        --from "${ID_CLIENT}" --from-folder "${H}/org/clients/acme"
+    [ "${status}" -eq 0 ]
+    # nothing of the run prints is kept: only the two prints of the whole line, which no table of a document holds
+    [ "$(wc -c < "${AREA_GUARD_STATE}"/relayed/client/*.q)" -le 16 ]
+}
+
+@test "peers: a message is not kept while a walk of the tables runs, and passes as before" {
+    python3 "${CORPUS_SCAN}" --walk >/dev/null 2>&1
+    local lock holder tries=0
+    lock="$(ls "${GUARD_CORPUS_CACHE}"/prints-*/build.lock)"
+    python3 -c 'import fcntl, sys, time
+handle = open(sys.argv[1], "a+")
+fcntl.flock(handle, fcntl.LOCK_EX)
+print("held", flush=True)
+time.sleep(30)' "${lock}" > "${BATS_TEST_TMPDIR}/held" &
+    holder=$!
+    until grep -q held "${BATS_TEST_TMPDIR}/held" || [ "${tries}" -ge 100 ]; do
+        tries=$((tries + 1))
+        python3 -c 'import time; time.sleep(0.1)'
+    done
+    printf '%s\n' "${OWN_TEXT}" > "${BATS_TEST_TMPDIR}/message.txt"
+    GUARD_CORPUS_MAX_AGE=3600 run python3 "${PEERS}" --to "${ID_COMPANY}" --text "${BATS_TEST_TMPDIR}/message.txt" \
+        --from "${ID_CLIENT}" --from-folder "${H}/org/clients/acme"
+    kill "${holder}"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"a walk of the tables is running"* ]]
+    [ ! -e "${AREA_GUARD_STATE}/relayed" ]
 }
 
 @test "peers: a call that names no sender folder keeps nothing, as before" {
