@@ -135,7 +135,7 @@ def reasons(event: dict, session: str, began: Callable[[], float]) -> tuple[list
         walk_started = time.monotonic()
         changed, walked = call_changes.changed_files_within(
             mark.walks, since, hidden=True, deadline=walk_started + WALK_LIMIT_S, skipping=mark.skips + unwalked,
-            stamp=call_changes.change_ns, tally=tally)
+            stamp=call_changes.change_ns, tally=tally, arrived_since=call_changes.call_started(event))
         if at:
             check_deadline += time.monotonic() - walk_started
         found, cut = _judged(session, mark, changed, walked, tally.files, check_deadline)
