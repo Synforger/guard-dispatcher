@@ -3000,12 +3000,14 @@ def in_guard_clone(path: Path) -> bool:
     return any(clone == path or clone in path.parents for clone in deployed_clones(str(Path.home())))
 
 
+@functools.lru_cache(maxsize=None)
 def deployed_file(path: Path) -> bool:
     """Whether a file is the guard's own as its deployment placed it: it lies in a deployed clone and holds
     what the clone's `refs/remotes/origin/develop` holds at the same path, as git reads both. So does a file the
     clone's HEAD holds while HEAD is in the history of origin/develop: a merge fetched (the startup check
     fetches) and not yet deployed (guard-update.sh) leaves the clone behind, and what it runs is still what
-    origin/develop once held. A file changed by hand there, or one origin never held, is not."""
+    origin/develop once held. A file changed by hand there, or one origin never held, is not.
+    A call of the hook asks once a path: many readers ask, and no file changes while it is judged."""
     path = real(path)
     for clone in deployed_clones(str(Path.home())):
         if clone not in path.parents:
