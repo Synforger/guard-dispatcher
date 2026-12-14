@@ -456,3 +456,101 @@ AREAS
     scan "client,nowhere"
     [ "${status}" -eq 2 ]
 }
+
+# --- a message that passes is kept as words of its sender's area ---------------------------
+
+CORPUS_SCAN="${GUARD_ROOT}/scanners/corpus/corpus-scan.py"
+
+# relay <to> <args> ... — peers.py judges the words of OWN_TEXT sent to session <to>, with the sender named by <args>.
+# The tables are walked first and stand fresh (the fixtures rebuild them at every scan), as on a machine whose last
+# walk is not a day old.
+relay() {
+    printf '%s\n' "${OWN_TEXT}" > "${BATS_TEST_TMPDIR}/message.txt"
+    local to="$1"
+    shift
+    python3 "${CORPUS_SCAN}" --walk >/dev/null 2>&1
+    GUARD_CORPUS_MAX_AGE=3600 run python3 "${PEERS}" --to "${to}" --text "${BATS_TEST_TMPDIR}/message.txt" "$@"
+}
+
+@test "peers: a message that passes is kept as words of the area its sender works for, as prints and not as words" {
+    relay "${ID_COMPANY}" --from "${ID_CLIENT}" --from-folder "${H}/org/clients/acme"
+    [ "${status}" -eq 0 ]
+    [ "$(ls "${AREA_GUARD_STATE}/relayed")" = "client" ]
+    [ "$(wc -c < "${AREA_GUARD_STATE}"/relayed/client/*.q)" -gt 0 ]
+    ! grep -q "page builder" "${AREA_GUARD_STATE}"/relayed/client/*.q
+}
+
+@test "peers: the session the operator typed in is the sender when no sender is named" {
+    relay "${ID_COMPANY}" --typed-in "${ID_CLIENT}" --from-folder "${H}/org/clients/acme"
+    [ "${status}" -eq 0 ]
+    [ -s "$(ls "${AREA_GUARD_STATE}"/relayed/client/*.q)" ]
+}
+
+@test "peers: a message that is refused is kept nowhere" {
+    printf '%s\n' "${COMPANY_TEXT}" > "${BATS_TEST_TMPDIR}/message.txt"
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${BATS_TEST_TMPDIR}/message.txt" --from "${ID_COMPANY}" --from-folder "${H}/org"
+    [ "${status}" -eq 1 ]
+    [ ! -e "${AREA_GUARD_STATE}/relayed" ]
+}
+
+@test "peers: a sender that has read inside another area is not kept, and the message passes as before" {
+    relay "${ID_COMPANY}" --from "${ID_BOTH}" --from-folder "${H}/org/clients/acme"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"not kept as words of the sender's area: the sender has read inside company"* ]]
+    [ ! -e "${AREA_GUARD_STATE}/relayed" ]
+}
+
+@test "peers: a sender whose folder lies in no area is not kept" {
+    relay "${ID_COMPANY}" --from "${ID_CLIENT}" --from-folder "${H}/repos/tool"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"its folder lies in no one area"* ]]
+    [ ! -e "${AREA_GUARD_STATE}/relayed" ]
+}
+
+@test "peers: prints that cannot be kept never change the judgement of the message" {
+    printf 'not a folder\n' > "${AREA_GUARD_STATE}/relayed"
+    relay "${ID_COMPANY}" --from "${ID_CLIENT}" --from-folder "${H}/org/clients/acme"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"the prints could not be kept"* ]]
+}
+
+@test "peers: a sentence another area's documents already hold is not kept as the sender's own words" {
+    printf '%s\n' "${COMPANY_TEXT}" > "${BATS_TEST_TMPDIR}/message.txt"
+    python3 "${CORPUS_SCAN}" --walk >/dev/null 2>&1
+    GUARD_CORPUS_MAX_AGE=3600 run python3 "${PEERS}" --to "${ID_COMPANY}" --text "${BATS_TEST_TMPDIR}/message.txt" \
+        --from "${ID_CLIENT}" --from-folder "${H}/org/clients/acme"
+    [ "${status}" -eq 0 ]
+    # nothing of the run prints is kept: only the two prints of the whole line, which no table of a document holds
+    [ "$(wc -c < "${AREA_GUARD_STATE}"/relayed/client/*.q)" -le 16 ]
+}
+
+@test "peers: a message is not kept while a walk of the tables runs, and passes as before" {
+    python3 "${CORPUS_SCAN}" --walk >/dev/null 2>&1
+    local lock holder tries=0
+    lock="$(ls "${GUARD_CORPUS_CACHE}"/prints-*/build.lock)"
+    python3 -c 'import fcntl, sys, time
+handle = open(sys.argv[1], "a+")
+fcntl.flock(handle, fcntl.LOCK_EX)
+print("held", flush=True)
+time.sleep(30)' "${lock}" > "${BATS_TEST_TMPDIR}/held" &
+    holder=$!
+    until grep -q held "${BATS_TEST_TMPDIR}/held" || [ "${tries}" -ge 100 ]; do
+        tries=$((tries + 1))
+        python3 -c 'import time; time.sleep(0.1)'
+    done
+    printf '%s\n' "${OWN_TEXT}" > "${BATS_TEST_TMPDIR}/message.txt"
+    GUARD_CORPUS_MAX_AGE=3600 run python3 "${PEERS}" --to "${ID_COMPANY}" --text "${BATS_TEST_TMPDIR}/message.txt" \
+        --from "${ID_CLIENT}" --from-folder "${H}/org/clients/acme"
+    kill "${holder}"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"a walk of the tables is running"* ]]
+    [ ! -e "${AREA_GUARD_STATE}/relayed" ]
+}
+
+@test "peers: a call that names no sender folder keeps nothing, as before" {
+    relay "${ID_COMPANY}" --from "${ID_CLIENT}"
+    [ "${status}" -eq 0 ]
+    relay "${ID_COMPANY}"
+    [ "${status}" -eq 0 ]
+    [ ! -e "${AREA_GUARD_STATE}/relayed" ]
+}

@@ -155,6 +155,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_internal"))
 import guard_places  # noqa: E402
+import relayed_text  # noqa: E402
 from path_forms import composed, holds, holds_below, line_holds, named_by, resolved  # noqa: E402
 from own_conversations import own_conversation_ids, without_own_conversation_ids  # noqa: E402
 from own_paths import without_own_paths  # noqa: E402
@@ -2870,9 +2871,14 @@ def outgoing(span: str) -> list[tuple[str, str]]:
     return lines
 
 
-def hit(line: str, tables: list[array], allowed: list[str] = (), public: array = array("Q")) -> tuple[str, str] | None:
+def hit(line: str, tables: list[array], allowed: list[str] = (), public: array = array("Q"),
+        relayed: array = array("Q")) -> tuple[str, str] | None:
     """("line", text) when a sent line is a whole line of an area's code or data, ("run", run) when
     it holds a run of the area's prose, else None.
+
+    A run or a line whose print is among `relayed` (what the sessions of the area the line goes to passed
+    on to other sessions, relayed_text.py) is that area's own words, whoever copied it into a document
+    since: it is no hit.
 
     Phrases that are fine to send are taken out of the line first, so a run reaching one character
     past an allowed phrase is not a hit either. A whole line all of whose runs are public text (a
@@ -2898,10 +2904,11 @@ def hit(line: str, tables: list[array], allowed: list[str] = (), public: array =
 
     for kind in ("row", "line"):
         whole = line_print(line, kind)
-        if whole is not None and any(present(t, whole) for t in tables) and not is_public():
+        if (whole is not None and any(present(t, whole) for t in tables) and not present(relayed, whole)
+                and not is_public()):
             return kind, normalize(line)
     run = next((w for w in windows(line) if len(CONTENT.findall(w)) >= RUN_CONTENT
-                and any(present(t, digest(w)) for t in tables)), None)
+                and any(present(t, digest(w)) for t in tables) and not present(relayed, digest(w))), None)
     return ("run", run) if run else None
 
 
@@ -3164,6 +3171,8 @@ def main(argv: list[str] | None = None) -> int:
     own_roots = [root for n in own if n not in UNSCANNED for root in areas.get(n, [])]
     # The id of a conversation of this machine's Claude Code is the machine's own record, whoever the line goes to.
     own_ids = own_conversation_ids([line for _, _, line in lines], Path.home())
+    # The words the sessions of the areas this goes to relayed are those areas' own, wherever a receiver copied them.
+    relayed = relayed_text.load(n for n in own if n not in UNSCANNED)
     shaped = [without_own_conversation_ids(without_own_paths(line, written_from(group, sender), own_roots), own_ids)
               for group, _, line in lines]
     # A place of an `_exempt` folder or of a public clone that no area holds is nobody's text, whoever the
@@ -3182,7 +3191,7 @@ def main(argv: list[str] | None = None) -> int:
         results = []
         for (group, where, line), text, shape_text in zip(lines, compared, shaped):
             match = next((m.group(0) for p in shapes if (m := p.search(shape_text))), None)
-            found_here = ("shape", match) if match else (hit(text, tables, fine, public) if tables else None)
+            found_here = ("shape", match) if match else (hit(text, tables, fine, public, relayed) if tables else None)
             results.append((group, where, line, found_here))
         for _, where, line, what in keep_blocks(results, CODE_LINES):
             if what:

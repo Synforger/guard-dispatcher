@@ -140,6 +140,7 @@ for a place: `python3 _common/guard_places.py marks`).
 | `~/.config/anon-words/` (the word lists) | `<root>/config/guard/exit/words/` |
 | `~/.config/guard-dispatcher/weekly-audit.conf`, `known/` | `<root>/config/guard/audit/` |
 | `~/.cache/area-guard/` (the marks) | `<root>/state/guard/marks/` |
+| `~/.cache/area-guard/relayed/` (the prints of text each area's sessions relayed, inside the marks) | `<root>/state/guard/marks/relayed/` |
 | `~/.cache/word-tables/` (which words may go where, beside the marks) | `<root>/state/guard/word-tables/` |
 | `~/.local/state/guard-dispatcher/` (the audit's logs) | `<root>/state/guard/audit/` |
 | `~/.cache/guard-corpus/` (the tables of the areas' text) | `<root>/cache/guard/corpus/` |
@@ -2310,6 +2311,35 @@ It passes unless it names an area the receiver has not read inside, or copies
 its documents. What the session it was typed in has read does not hold it back:
 an instruction to every session that names nothing reaches each of them. The
 same goes for `--to-place`.
+
+A message that passes is also kept as words of the area its sender works for.
+A receiver in another area may copy it into its own documents (a journal, a
+note), and the sender's own commit of the same words would then look like a
+copy of the receiver's documents. A client that names the sender and the
+folder it works in has the guard keep the message:
+
+```sh
+python3 ~/.git-hooks/agent-hooks/claude-code/peers.py --to <receiver> --text <file> --from <the sending session> --from-folder <its working folder>
+# `--typed-in <session>` names the sender too, when the text is what the operator typed there
+```
+
+Only a sender that works in exactly one area and has read inside no other is
+kept: a session that read another area's documents may be copying them, and
+what it relays is no one's own. Of its text only what no other area's tables
+hold yet is kept: a sentence quoted from another area's documents is theirs,
+whoever relays it. The tables are the ones on disk, read when the message has
+passed; while a walk of them runs, or one is not built, nothing is kept. What
+is kept are the prints of the text (hashes
+of its normalized runs and lines, never the words), one file a day for each
+area under `relayed/` in the folder of the marks, which an agent may not
+write. A day holds at most 200,000 prints and a file older than 14 days is
+removed. The corpus scan leaves out a hit whose print the areas the text goes
+to relayed, whoever copied it elsewhere; a sentence of a document that none of
+them relayed stays caught. Only what is relayed from then on is covered, never
+what a receiver already copied. The judgement of the message is the same
+whether it is kept or not (what is not kept is said on stderr). Only the client
+names a sender: an agent's Bash command that runs `peers.py` with
+`--from-folder` is refused.
 
 #### Tickets: where a request between sessions is kept
 
