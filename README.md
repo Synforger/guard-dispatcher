@@ -1198,9 +1198,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   the guard does not know may write any path it is given, but for the program
   itself (the first word of a list) and the variables it sets (`env=`); its
   command line is also read as one typed into Bash. A list that only reads names
-  no file: a `git config` that reads, and, with no `env=`, `shell=` or
-  `executable=` and where the code leaves its own environment as it found it
-  (no write to `os.environ`, no other name for it, no `os.putenv`), a program no word of which writes (`cat`, `head`, `tail`, `ls`,
+  no file: a `git config` that reads, and, in a plain script, what `subprocess`
+  runs from a list written out (or given to a name used nowhere else), with no
+  option but the ones that capture, check, feed or time it and its `cwd=`. A
+  plain script imports only a few standard modules, looks nothing up by a
+  string, writes to no attribute and leaves its environment as it found it.
+  Such a list names no file when it runs a program no word of which writes
+  (`cat`, `head`, `tail`, `ls`,
   `otool`, `readlink`, `realpath`, `stat`), a git subcommand that writes none
   (`rev-parse`, `rev-list`, `cat-file`, `ls-files`, `ls-tree`, `merge-base`,
   `for-each-ref`, `show-ref`) and `diff`, `log`, `show` or `status` with every

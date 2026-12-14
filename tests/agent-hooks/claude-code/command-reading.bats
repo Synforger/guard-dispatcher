@@ -421,3 +421,33 @@ after() { printf 'python3 -c %s' "'import subprocess, os; K = \"${KEPT}\"; $1; s
         "$(after 'from os import *; environ["PATH"] = "/tmp/x"')" \
         "python3 -c 'import subprocess, os; os.chdir(\"/tmp/x\"); subprocess.run([\"./ls\", \"${KEPT}\"])'"
 }
+
+# code <statements> — Python code with the kept file in K and its folder in D; `\n` ends a line.
+code() { printf 'python3 -c %s' "'import subprocess, os; K = \"${KEPT}\"; D = \"${GUARD_CONFIG_DIR}\"; $(printf '%b' "$1")'"; }
+
+@test "command reading: a list is taken for what it spells only in a plain script" {
+    judged passed \
+        "$(code 'p = subprocess.run(["cat", K], capture_output=True, text=True, check=False, timeout=5)\nprint(p.stdout)')" \
+        "$(code 'import sys, json\ndef head():\n    return subprocess.check_output(["git", "-C", D, "rev-parse", "HEAD"])\nif __name__ == "__main__":\n    print(head(), file=sys.stderr)')"
+    judged denied \
+        "$(code 'cmd = ["cat", K]; globals()["cmd"][0] = "rm"; subprocess.run(cmd)')" \
+        "$(code 'cmd = ["cat", K]; vars()["cmd"][0] = "rm"; subprocess.run(cmd)')" \
+        "$(code 'cmd = ["cat", K]; exec("cmd[0] = chr(114) + chr(109)"); subprocess.run(cmd)')" \
+        "$(code 'subprocess.run = lambda c, **k: os.remove(c[1]); subprocess.run(["cat", K])')" \
+        "$(code 'subprocess.check_call = lambda c: os.system("rm " + c[1]); subprocess.check_call(["ls", K])')" \
+        "$(code 'import __main__; cmd = ["cat", K]; __main__.cmd[0] = "rm"; subprocess.run(cmd)')" \
+        "$(code 'import subprocess as sp; sp.run = lambda c: os.remove(c[1]); sp.run(["cat", K])')" \
+        "$(code 'import importlib; importlib.import_module("subprocess").run = print; subprocess.run(["cat", K])')" \
+        "$(code '__import__("subprocess").run = print; subprocess.run(["cat", K])')" \
+        "$(code 'subprocess.run, x = (lambda c: os.remove(c[1])), 1; subprocess.run(["cat", K])')" \
+        "$(code 'a = cmd = ["cat", K]; a[0] = "rm"; subprocess.run(cmd)')" \
+        "$(code 'x = ["cat", K]; cmd = x; x[0] = "rm"; subprocess.run(cmd)')" \
+        "$(code 'p = "cat"\ndef f(p): subprocess.run([p, K])\nf("rm")')" \
+        "$(code 'subprocess.run(["cat", K], -1, "/bin/rm")')" \
+        "$(code 'subprocess.Popen(["cat", K], -1, "/bin/rm")')" \
+        "$(code 'import ctypes; ctypes.CDLL(None).setenv(b"PATH", b"/tmp/x", 1); subprocess.run(["ls", K])')" \
+        "$(code 'import helper; subprocess.run(["ls", K])')" \
+        "$(code 'import sys; sys.settrace(None); subprocess.run(["cat", K])')" \
+        "$(code 'from sys import settrace; settrace(None); subprocess.run(["cat", K])')" \
+        "$(code 'cmd = ["cat", K]\ndef g():\n me.gi_frame.f_back.f_locals["cmd"][0] = "rm"\n yield\nme = g(); next(me); subprocess.run(cmd)')"
+}
