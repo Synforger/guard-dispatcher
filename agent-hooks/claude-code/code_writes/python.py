@@ -80,7 +80,6 @@ _PATH_FUNCTIONS = ("join", "basename", "dirname", "exists", "lexists", "isfile",
 #: The functions of the standard modules that write no file they are handed a path for and run no
 #: command or code, by module. No name that starts with `_` is listed.
 _MODULE_FUNCTIONS = {
-    "shutil": ("which",),
     "re": ("compile", "match", "search", "fullmatch", "sub", "subn", "split", "findall", "finditer", "escape"),
     "fnmatch": ("fnmatch", "fnmatchcase", "filter", "translate"),
     "glob": ("glob", "iglob", "escape"),
@@ -310,6 +309,16 @@ def _may_write(words: list[str], own_environment: bool) -> bool:
 #: key, `otool -L`, a `git rev-parse`), told whether to take only what reads whatever its variables are: its
 #: words then name no file it writes. area-guard.py sets it once, as it is loaded.
 only_reads = _may_write
+
+
+def _may_stand_in() -> bool:
+    """The check the guard replaces: a file of this machine may run where the code imports a standard module."""
+    return False
+
+
+#: Whether every standard module a Python call of the line imports is the standard one, no file of the folders it
+#: looks in standing under its name. area-guard.py sets it once, as it is loaded.
+standard_imports_hold = _may_stand_in
 #: Decorators that hand a function on to be called as it is, and write nothing of their own.
 WRAPPING_DECORATORS = frozenset({"functools.cache", "functools.lru_cache", "functools.cached_property"})
 #: Attributes of the values known calls give (a path, a match, a date, a stat, an open file, a number,
@@ -1173,6 +1182,8 @@ class _Reader:
             return [*call.args[:1], *(k.value for k in call.keywords if k.arg == "file")] if _writes(call, 1) else []
         if name is not None and (name in self._functions or _pure(name)):
             return []
+        if name == "shutil.which" and self._runs_as_spelled():     # it only looks a program up
+            return []
         if name is not None and (RUNS_COMMAND.fullmatch(name) or RUNS_COMMAND_TOO.fullmatch(name)):
             first = call.args[0] if call.args else None
             words = first.elts[1:] if isinstance(first, (ast.List, ast.Tuple)) and first.elts \
@@ -1200,8 +1211,13 @@ class _Reader:
         if isinstance(first, ast.Name):
             first = self._given_alone(first.id)
         return _spelled_list(first) and self._dotted(call.func) in LIST_RUNNERS and len(call.args) == 1 \
-            and all(k.arg in PLAIN_RUN_KEYWORDS for k in call.keywords) and self._plain \
+            and all(k.arg in PLAIN_RUN_KEYWORDS for k in call.keywords) and self._runs_as_spelled() \
             and only_reads([self._held_word(each) for each in first.elts], False)
+
+    def _runs_as_spelled(self) -> bool:
+        """Whether a call of the code does what its words say: the code is plain (_plain) and what it imports of
+        the standard library is what runs (standard_imports_hold, asked each time: it depends on the line)."""
+        return self._plain and standard_imports_hold()
 
     def _given_alone(self, name: str) -> ast.expr | None:
         """What the one statement that gives `name` a value gives it, where that statement gives it to `name` alone
@@ -2140,13 +2156,15 @@ SYS_DATA = frozenset({"argv", "executable", "exit", "maxsize", "platform", "pref
 OTHER_MODULES = frozenset({"builtins", "ctypes", "gc", "importlib", "inspect", "modules", "os", "shutil",
                            "subprocess", "sys"})
 PLAIN_DUNDERS = frozenset({"__doc__", "__file__", "__name__"})
+#: What moves the code to another folder, where an import then looks.
+FOLDER_CHANGERS = frozenset({"chdir", "fchdir"})
 #: The attributes that lead to a frame and what it holds (`gen.gi_frame.f_back.f_locals`).
 FRAME_FIELD = re.compile(r"(?:f|gi|cr|ag|tb)_\w+")
 
 
 def _reaches_in(name: str) -> bool:
     """Whether an attribute or a name imported from a module leads to another module or to what a module hides."""
-    return name in OTHER_MODULES or name.startswith("_") and name not in PLAIN_DUNDERS \
+    return name in OTHER_MODULES | FOLDER_CHANGERS or name.startswith("_") and name not in PLAIN_DUNDERS \
         or FRAME_FIELD.fullmatch(name) is not None
 
 

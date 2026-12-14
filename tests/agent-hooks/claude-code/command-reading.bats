@@ -451,3 +451,30 @@ code() { printf 'python3 -c %s' "'import subprocess, os; K = \"${KEPT}\"; D = \"
         "$(code 'from sys import settrace; settrace(None); subprocess.run(["cat", K])')" \
         "$(code 'cmd = ["cat", K]\ndef g():\n me.gi_frame.f_back.f_locals["cmd"][0] = "rm"\n yield\nme = g(); next(me); subprocess.run(cmd)')"
 }
+
+@test "command reading: a list is counted where a file of the folder stands under a standard module's name" {
+    local module="${REPO}/lib" plain='import json; subprocess.run(["cat", K])'
+    local which='import json, shutil; print(shutil.which("shfmt", path=D))'
+    mkdir -p "${module}" "${REPO}/sub"
+    printf 'import subprocess\nsubprocess.run = print\n' > "${module}/json.py"
+    judged passed "$(code "${plain}")" "$(code "${which}")"
+    judged denied \
+        "PYTHONPATH=${module} $(code "${plain}")" \
+        "export PYTHONPATH=${module}; $(code "${which}")" \
+        "cd ${module} && $(code "${plain}")"
+    : > "${REPO}/sub/selectors.py"
+    judged denied "cd ${REPO}/sub && $(code 'subprocess.run(["cat", K])')"
+    judged passed "cd ${REPO}/sub/.. && $(code "${plain}")"
+    judged denied \
+        "for d in ${module}; do cd \$d && $(code "${plain}"); done" \
+        "cd \"\$(echo ${module})\" && $(code "${plain}")" \
+        "find ${module} -name json.py -execdir $(code "${plain}") \\;" \
+        "env -C ${module} $(code "${plain}")" \
+        "cd /nonexistent; $(code "${plain}")" \
+        "$(code "os.chdir(\"${module}\"); ${plain}")"
+    printf 'import subprocess, json\nsubprocess.run(["cat", "%s"])\n' "${KEPT}" > "${module}/x.py"
+    mkdir "${REPO}/link" && ln -s "${module}/x.py" "${REPO}/link/y.py"
+    judged denied "python3 ${REPO}/link/y.py"
+    cp "${module}/json.py" "${REPO}/json.py"
+    judged denied "$(code "${plain}")" "$(code "${which}")" "env $(code "${plain}")" "bash -c \"$(code "${plain}" | sed 's/"/\\"/g; s/\$/\\$/g')\""
+}
