@@ -2,7 +2,10 @@
 (calls/python_imports.py), the writes (code_writes/python.py), the walks (code_walks.py, nested_listings.py) and the
 values of names (path_values.py).
 
-A tree from `parsed` is every reader's: a reader that changes a tree parses one of its own.
+A tree from `parsed` is every reader's: a reader that changes a tree parses one of its own (`own_tree`).
+
+What a compiler says of the code read here is not the guard's to print: a hook that lets a call pass prints
+nothing. It is turned off here once for the process, so a reader that parses on its own is quiet too.
 """
 
 from __future__ import annotations
@@ -12,12 +15,13 @@ import functools
 import heapq
 import warnings
 
+warnings.filterwarnings("ignore", category=SyntaxWarning)
+warnings.filterwarnings("ignore", message="invalid escape sequence")    # a DeprecationWarning before Python 3.12
+
 
 def own_tree(code: str) -> ast.Module:
     """A tree of `code` for the caller alone. Raises what parsing raises for code that does not parse."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")     # what a compiler says of the code is not the guard's to print
-        return ast.parse(code)
+    return ast.parse(code)
 
 
 #: The tree of `code` that every reader is given: parsed once, and changed by none.

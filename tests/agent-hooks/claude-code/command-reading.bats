@@ -503,3 +503,18 @@ code() { printf 'python3 -c %s' "'import subprocess, os; K = \"${KEPT}\"; D = \"
     cp "${module}/json.py" "${REPO}/json.py"
     judged denied "$(code "${plain}")" "$(code "${which}")" "env $(code "${plain}")" "bash -c \"$(code "${plain}" | sed 's/"/\\"/g; s/\$/\\$/g')\""
 }
+
+@test "command reading: a command that passes prints nothing, whatever escapes its Python holds" {
+    local command n=0
+    printf '%s\n' 'import sys' 'print("a\;b", sys.argv[1:])' > "${REPO}/escapes.py"
+    for command in "python3 -c 'print(\"a\;b\")'" "python3 escapes.py" "python3 escapes.py x y" \
+            "python3 - x <<'EOF'"$'\n'"print(\"a\;b\")"$'\n'"EOF"; do
+        n=$((n + 1))
+        jq -n --arg m "${command}" --arg c "${REPO}" \
+            '{session_id: "s1", tool_name: "Bash", tool_input: {command: $m}, cwd: $c, hook_event_name: "PreToolUse"}' \
+            > "${BATS_TEST_TMPDIR}/${n}.event"
+        hook_entry "${HOOK}" < "${BATS_TEST_TMPDIR}/${n}.event" > "${BATS_TEST_TMPDIR}/${n}.printed" 2>&1
+        [ ! -s "${BATS_TEST_TMPDIR}/${n}.printed" ] \
+            || { echo "printed for: ${command}"; cat "${BATS_TEST_TMPDIR}/${n}.printed"; return 1; }
+    done
+}

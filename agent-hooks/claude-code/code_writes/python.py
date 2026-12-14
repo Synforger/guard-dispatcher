@@ -62,7 +62,7 @@ import warnings
 from collections.abc import Iterator
 
 from programs import registry
-from syntax_trees import parsed, walked, walked_of
+from syntax_trees import own_tree, parsed, walked, walked_of
 
 #: Standard modules whose import runs nothing but the module itself. Importing one names no function as
 #: known: a module is not pure as a whole, since a function that runs a command
@@ -364,7 +364,7 @@ def _writes_reader(code: str) -> _Reader:
     reader = _reader(code)
     if not reader.asking_lists():
         return reader
-    tree = ast.parse(code)      # a tree of its own: the words are dropped from it
+    tree = own_tree(code)       # a tree of its own: the words are dropped from it
     for line in _Reader(code, tree).asking_lists():
         line.elts = [line.elts[0], line.elts[2]]
     return _reader(ast.unparse(tree))
@@ -417,7 +417,7 @@ def with_arguments(code: str, words: list[str]) -> str:
     """`code` with `sys.argv[n]` (and a slice of it) written out as the word of `words` it stands for, or
     `code` as it is when it does not parse."""
     try:
-        return ast.unparse(_Arguments(words).visit(ast.parse(code)))
+        return ast.unparse(_Arguments(words).visit(own_tree(code)))
     except (SyntaxError, ValueError, RecursionError):
         return code
 
@@ -429,7 +429,7 @@ def written_with_arguments(code: str, words: list[str]) -> str:
     the code holds: `open(args.out, "w")`), or does not parse, every word is a part too."""
     quoted = "\n".join(repr(word) for word in words)
     try:
-        tree = _Arguments(words).visit(ast.parse(code))
+        tree = _Arguments(words).visit(own_tree(code))
         filled = ast.unparse(tree)
         reader = _writes_reader(filled)
     except (SyntaxError, ValueError, RecursionError):
