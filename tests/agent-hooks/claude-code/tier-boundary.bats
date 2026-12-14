@@ -522,6 +522,67 @@ grants() { printf '%s\n' "$@" > "${GUARD_CONFIG_DIR}/agent-writes.txt"; }
     done
 }
 
+# The calls of Python that take a folder away from where it is, by the names the program table gives them and by the
+# names code binds them to: a move, a replace, a rename of a path, a removal; and a source the code does not hold.
+python_takes_away() {
+    local folder="$1" moved="$1-old"
+    printf '%s\n' \
+        "python3 -c \"import os; os.rename('${folder}', '${moved}')\"" \
+        "python3 -c \"import os; os.replace('${folder}', '${moved}')\"" \
+        "python3 -c \"import os; os.renames('${folder}', '${moved}')\"" \
+        "python3 -c \"import shutil; shutil.move('${folder}', '${moved}')\"" \
+        "python3 -c \"import shutil; shutil.rmtree('${folder}')\"" \
+        "python3 -c \"from pathlib import Path; Path('${folder}').rename('${moved}')\"" \
+        "python3 -c \"from pathlib import Path; Path('${folder}').replace('${moved}')\"" \
+        "python3 -c \"from os import rename; rename('${folder}', '${moved}')\"" \
+        "python3 -c \"from os import rename as put_away; put_away('${folder}', '${moved}')\"" \
+        "python3 -c \"import shutil as sh; sh.move('${folder}', '${moved}')\"" \
+        "python3 -c \"from pathlib import Path; held = Path('${folder}'); held.rename(held.with_name('kept'))\"" \
+        "python3 -c \"import os; src = os.environ['SRC']; os.rename(src, src + '.old')\""
+}
+
+# What Python moves or removes without a tier's boundary.txt in it or below it: a file of a tier, a folder of it that holds
+# no boundary, a folder outside the tiers, and text a name only stands for.
+python_takes_away_nothing() {
+    printf '%s\n' \
+        "python3 -c \"import os; os.rename('${CO}/notes.md', '${CO}/notes.old')\"" \
+        "python3 -c \"from pathlib import Path; Path('${SHOP}/notes.md').rename('${SHOP}/notes.old')\"" \
+        "python3 -c \"import shutil; shutil.move('${CO}/pages', '${CO}/pages-old')\"" \
+        "python3 -c \"import shutil; shutil.rmtree('${H}/scratch')\"" \
+        "python3 -c \"import os; os.replace('${H}/scratch/a', '${H}/scratch/b')\"" \
+        "python3 -c \"print('abc'.replace('a', 'b'))\""
+}
+
+@test "tier-boundary: Python that moves or removes a tier's folder, or one above it, takes the machine's key as a mv does" {
+    tiers_alone
+    unset GUARD_WORK_FOLDER     # a session no area holds: only the key of the boundary stands between it and the tier
+    mkdir -p "${CO}/pages" "${H}/scratch"
+    grants 'areas/co' 'areas/shop'
+    local command folder n=0     # each call in a session of its own: a call that passed has read inside the area it names
+    for folder in "${CO}" "${AGENT}/tiers"; do
+        while IFS= read -r command; do
+            runs "s$((n += 1))" "${command}"
+            denied || { echo "passed: ${command}"; false; }
+        done < <(python_takes_away "${folder}")
+    done
+    printf -v command '%s\n' "python3 - <<'PY'" "import os" "os.rename('${CO}', '${AGENT}/tiers/co-old')" "PY"
+    runs "s$((n += 1))" "${command}"; denied
+    while IFS= read -r command; do
+        runs "s$((n += 1))" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; false; }
+    done < <(python_takes_away_nothing)
+    # a stored program renames paths it takes in as it runs (`os.replace(temporary, path)`): the words it is handed are judged, not it
+    printf 'import os\nos.replace(os.environ["A"], os.environ["B"])\n' > "${H}/store.py"
+    runs "s$((n += 1))" "python3 ${H}/store.py"; passed
+    grants 'areas.txt'
+    for folder in "${CO}" "${AGENT}/tiers"; do
+        while IFS= read -r command; do
+            runs "s$((n += 1))" "${command}"
+            passed || { echo "refused with the machine's key: ${command}: ${output}"; false; }
+        done < <(python_takes_away "${folder}")
+    done
+}
+
 @test "tier-boundary: a folder that brings a boundary.txt into the agents' folder takes the machine's key" {
     tiers_alone
     export GUARD_WORK_FOLDER="${PERSONAL}"

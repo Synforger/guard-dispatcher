@@ -2539,6 +2539,10 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
                 written.append((path, base))
                 # code that only looks the config folders up (`glob(home / ".claude*")`) changes none of them
                 folder_orders.append((path, base, RECORDS))
+            # only code that moves or removes something is read again for those paths
+            if is_python and (taken := code_writes.python.taken_away_code(code)):
+                removed.extend((path, base) for path in code_paths(
+                    taken, base, relative=not from_file, known_writes=taken if from_file else "", printed_paths=printed_paths))
             for line in code_command_lines(tool, code) if depth < NESTED else []:
                 inner = named_with_folders(line, base, depth + 1, deployed_code=deployed_code,
                                            fresh_temporary=fresh_temporary, printed_paths=printed_paths)
@@ -3061,8 +3065,21 @@ def boundaries_touched(tool: str, args: dict, cwd: str, written: str, transcript
     wrote, removed = [*wrote, *by_argument], list(removed)
     by_git, gone_by_git = git_changed(command, cwd)
     wrote, removed = [*wrote, *by_git], [*removed, *gone_by_git]
+    if takes_away_unknown(command, cwd):
+        removed.append(guard_places.agents_folder())
     copies = [file for copy in copies_of(command, cwd) for file in boundary_keys.copied(*copy)]
     return list(dict.fromkeys([*boundary_keys.touched(wrote, removed), *copies]))
+
+
+def takes_away_unknown(command: str, cwd: str) -> bool:
+    """Whether Python code the command itself holds (`python3 -c`, a heredoc, a here-string) moves away or removes a
+    path the code does not hold (`os.rename(os.environ["SRC"], dst)`): any tier's folder may be it, so it is judged
+    as `mv` of the agents' folder is. A file of code is not asked: a stored program renames paths it takes in as it
+    runs all the time (`os.replace(temporary, self.path)`), and the guard judges what it is handed by its words."""
+    ran = ran_scripts_with_arguments(command, cwd)
+    run_codes = {source.text for source, _ in ran}
+    return any(code_writes.python.takes_away_where_unknown(code) for program, code, _ in handed_code(command, cwd)
+               if code not in run_codes and calls.language_of(program) == "python")
 
 
 def git_changed(command: str, cwd: str) -> tuple[list[Path], list[Path]]:
