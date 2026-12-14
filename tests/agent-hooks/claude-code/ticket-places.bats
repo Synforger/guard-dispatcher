@@ -141,6 +141,20 @@ says_tabs() { [[ "${output}" == *'a ticket is written with `tabs ticket`'* ]]; }
     done
 }
 
+@test "tickets: peers.py is not run by an agent with --from-folder, which keeps a message as words of its sender's area" {
+    local other=11111111-1111-4111-8111-111111111111
+    for line in "--to ${other} --text ${H}/m.txt --from s1 --from-folder ${H}" "--to ${other} --text ${H}/m.txt --from-folder=${H}" \
+                "--to ${other} --text ${H}/m.txt --typed-in s1 --from-f ${H}"; do
+        bash_call "python3 ${PEERS} ${line}"
+        denied || { echo "passed: ${line}"; return 1; }
+        [[ "${output}" == *"only the client that relays the message says who sent it"* ]]
+    done
+    for line in "--to ${other} --text ${H}/m.txt --from s1" "--to ${other} --text ${H}/m.txt --folder ${H}"; do
+        bash_call "python3 ${PEERS} ${line}"
+        passed || { echo "refused: ${line}"; return 1; }
+    done
+}
+
 @test "tickets: the listing is read as a command, wherever it stands in the line" {
     bash_call "cd ${GUARD_ROOT} && python3 agent-hooks/claude-code/peers.py --places | sort"
     denied

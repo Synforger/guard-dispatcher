@@ -43,6 +43,15 @@ not read it.
 
     peers.py --to SESSION --text FILE --typed-in SESSION    FILE is what the operator typed there
 
+A message that passes is kept as words of the area its sender works for, when the client names the sender
+(`--from SESSION`, or the session of `--typed-in`) and the folder it works in (`--from-folder`): the prints
+of its text are added under that area (`relayed_text.py`), and the corpus scan leaves out a hit on them
+when text goes to that area (a receiver that copied the message into its documents is not then taken for
+their owner). Only a sender that works in one area and has read inside no other is kept; what is not kept
+is said on stderr, and the judgement is the same either way.
+
+    peers.py --to SESSION --text FILE --from SESSION --from-folder FOLDER
+
 A session addresses another by the role it holds (`roles.txt` among an area's own settings: a name
 and the folder the session works in), and a relaying client shows that name in place of a hidden
 one. A role is shown only to a session that reads inside the area keeping it:
@@ -96,6 +105,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import area_roles  # noqa: E402
 import guard_places  # noqa: E402
 from path_forms import resolved  # noqa: E402
+import relayed_text  # noqa: E402
 import ticket_places  # noqa: E402
 import work_reads  # noqa: E402
 from children import registry  # noqa: E402
@@ -289,6 +299,46 @@ def judge(to: str, payload: Path, work_folder: Path | None = None) -> tuple[int,
     return status, why
 
 
+def relaying_area(sender: str, folder: Path) -> tuple[str | None, str]:
+    """(the area the words of `sender` are its own for, why there is none): the one area holding the folder
+    `sender` works in most closely, when `sender` has read inside no other area. A session that has read
+    elsewhere may be copying what it read, so the text it relays is no area's own."""
+    areas = area_pairs(corpus_module().load_areas())
+    inner = area_roles.innermost(resolved(folder), areas)
+    if len(inner) != 1:
+        return None, "its folder lies in no one area"
+    read_elsewhere = set(marks(sender)) - inner
+    if read_elsewhere:
+        return None, "the sender has read inside " + ", ".join(sorted(read_elsewhere))
+    return next(iter(inner)), ""
+
+
+def relayed_prints(payload: Path) -> set[int]:
+    """The prints of the text in `payload` as the corpus scan takes them: every run, and every whole line as
+    a line of code and as a row of data."""
+    module = corpus_module()
+    text = payload.read_text(encoding="utf-8", errors="replace")
+    found = set(module.fingerprints(text))
+    for line in text.splitlines():
+        found.update(value for kind in ("row", "line") if (value := module.line_print(line, kind)) is not None)
+    return found
+
+
+def record_relay(sender: str, folder: Path, payload: Path) -> str:
+    """Keep the prints of a message that passed, as the words of the area `sender` works for, so that the
+    sender's own commit of them is not taken for a copy of a receiver's document. The empty string when they
+    are kept, else the line why not. A message is delivered or refused by the judgement alone: a failure here
+    only leaves the text uncovered."""
+    try:
+        area, why = relaying_area(sender, folder)
+        if area is None:
+            return why
+        relayed_text.record(area, relayed_prints(payload))
+    except Exception as error:  # noqa: BLE001 -- whatever fails here, the message has passed and stays passed
+        return f"the prints could not be kept: {type(error).__name__}: {error}"
+    return ""
+
+
 @functools.cache
 def corpus_module():
     """The private-document scan as a module: the areas are parsed in that one place."""
@@ -432,6 +482,10 @@ def main() -> int:
     parser.add_argument("--typed-in", metavar="SESSION", help="the session the operator typed in (its id, or "
                         "its name). With --place-for the areas it has read inside count towards the folder; with "
                         "--to and --to-place it is accepted and the text is judged like any message")
+    parser.add_argument("--from", dest="sender", metavar="SESSION", help="with --to --text: the session that "
+                        "sends the message (its id); with --from-folder, a message that passes is kept as words "
+                        "of the area that session works for")
+    parser.add_argument("--from-folder", type=Path, help="the folder the sending session works in")
     parser.add_argument("--roles", action="store_true", help="print the roles a session working in --folder "
                         "may see, one `<role>\\t<folder>` per line")
     parser.add_argument("--folder", type=Path, help="with --roles: the folder the viewing session works in; "
@@ -482,6 +536,10 @@ def main() -> int:
     status, why = judge(args.to, args.text, args.folder)
     if why:
         print(f"peers: {why}", file=sys.stderr)
+    sender = args.sender or args.typed_in
+    if status == 0 and sender and args.from_folder:
+        if not_kept := record_relay(sender, args.from_folder, args.text):
+            print(f"peers: not kept as words of the sender's area: {not_kept}", file=sys.stderr)
     return status
 
 

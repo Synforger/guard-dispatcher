@@ -10,6 +10,7 @@ With `AGENT_PLATFORM_ROOT` set, everything sits under that root, in a folder per
     <root>/config/guard/exit/         allow.txt, destinations.txt, orders.txt, openings.txt, words/
     <root>/config/guard/audit/        weekly-audit.conf, known/
     <root>/state/guard/marks/         what each session has read
+    <root>/state/guard/marks/relayed/ the prints of the text each area's sessions relayed (relayed_text.py)
     <root>/state/guard/word-tables/   which words may go where, one table per area (words_file.py)
     <root>/state/guard/audit/         the weekly audit's logs
     <root>/cache/guard/corpus/        the tables of the areas' text
@@ -31,6 +32,8 @@ from pathlib import Path
 ROOT_VARIABLE = "AGENT_PLATFORM_ROOT"
 #: The folder of the word tables, beside the folder of the marks.
 WORD_TABLES = "word-tables"
+#: The folder of the prints of relayed text, inside the folder of the marks.
+RELAYED = "relayed"
 
 #: Each setting by the name it has in the flat folder, and where it sits under `<root>/config/guard/`.
 SETTINGS = {
@@ -129,6 +132,12 @@ def marks_folder() -> Path:
     if named or root is None:
         return Path(named or Path.home() / ".cache/area-guard")
     return root / "state/guard/marks"
+
+
+def relayed_folder() -> Path:
+    """Where the prints of the text each area's sessions relayed are kept, one folder per area: inside the
+    folder of the marks, which an agent may not write into."""
+    return marks_folder() / RELAYED
 
 
 def word_tables_folder() -> Path:

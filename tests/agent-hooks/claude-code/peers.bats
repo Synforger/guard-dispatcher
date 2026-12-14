@@ -456,3 +456,63 @@ AREAS
     scan "client,nowhere"
     [ "${status}" -eq 2 ]
 }
+
+# --- a message that passes is kept as words of its sender's area ---------------------------
+
+# relay <to> <args> ... — peers.py judges the words of OWN_TEXT sent to session <to>, with the sender named by <args>.
+relay() {
+    printf '%s\n' "${OWN_TEXT}" > "${BATS_TEST_TMPDIR}/message.txt"
+    local to="$1"
+    shift
+    run python3 "${PEERS}" --to "${to}" --text "${BATS_TEST_TMPDIR}/message.txt" "$@"
+}
+
+@test "peers: a message that passes is kept as words of the area its sender works for, as prints and not as words" {
+    relay "${ID_COMPANY}" --from "${ID_CLIENT}" --from-folder "${H}/org/clients/acme"
+    [ "${status}" -eq 0 ]
+    [ "$(ls "${AREA_GUARD_STATE}/relayed")" = "client" ]
+    [ "$(wc -c < "${AREA_GUARD_STATE}"/relayed/client/*.q)" -gt 0 ]
+    ! grep -q "page builder" "${AREA_GUARD_STATE}"/relayed/client/*.q
+}
+
+@test "peers: the session the operator typed in is the sender when no sender is named" {
+    relay "${ID_COMPANY}" --typed-in "${ID_CLIENT}" --from-folder "${H}/org/clients/acme"
+    [ "${status}" -eq 0 ]
+    [ -s "$(ls "${AREA_GUARD_STATE}"/relayed/client/*.q)" ]
+}
+
+@test "peers: a message that is refused is kept nowhere" {
+    printf '%s\n' "${COMPANY_TEXT}" > "${BATS_TEST_TMPDIR}/message.txt"
+    run python3 "${PEERS}" --to "${ID_PLAIN}" --text "${BATS_TEST_TMPDIR}/message.txt" --from "${ID_COMPANY}" --from-folder "${H}/org"
+    [ "${status}" -eq 1 ]
+    [ ! -e "${AREA_GUARD_STATE}/relayed" ]
+}
+
+@test "peers: a sender that has read inside another area is not kept, and the message passes as before" {
+    relay "${ID_COMPANY}" --from "${ID_BOTH}" --from-folder "${H}/org/clients/acme"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"not kept as words of the sender's area: the sender has read inside company"* ]]
+    [ ! -e "${AREA_GUARD_STATE}/relayed" ]
+}
+
+@test "peers: a sender whose folder lies in no area is not kept" {
+    relay "${ID_COMPANY}" --from "${ID_CLIENT}" --from-folder "${H}/repos/tool"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"its folder lies in no one area"* ]]
+    [ ! -e "${AREA_GUARD_STATE}/relayed" ]
+}
+
+@test "peers: prints that cannot be kept never change the judgement of the message" {
+    printf 'not a folder\n' > "${AREA_GUARD_STATE}/relayed"
+    relay "${ID_COMPANY}" --from "${ID_CLIENT}" --from-folder "${H}/org/clients/acme"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"the prints could not be kept"* ]]
+}
+
+@test "peers: a call that names no sender folder keeps nothing, as before" {
+    relay "${ID_COMPANY}" --from "${ID_CLIENT}"
+    [ "${status}" -eq 0 ]
+    relay "${ID_COMPANY}"
+    [ "${status}" -eq 0 ]
+    [ ! -e "${AREA_GUARD_STATE}/relayed" ]
+}
