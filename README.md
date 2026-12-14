@@ -1093,7 +1093,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   strings a `.claude…` folder, `projects` and a `jsonl` ending reads the records under
   each such folder, or under the projects' folders it also names (a sentence and a
   regular expression name none of them). Not
-  read: what a module the code imports walks, and code of another language.
+  read: what an installed package walks, and code of another language.
 
   A glob names the first 64 files it matches; one that matches more, in a command or
   in code, also reads everything under the folder it starts in (`~/a` for
@@ -1777,9 +1777,21 @@ step earlier, before each tool call, from the same `areas.txt`:
   else (after another command, an assignment or a function, in a pipe, with
   another option) it is read as a run, since what stands before it can make
   that name run the file, and a refusal of a
-  call that holds one says to run the check as a call of its own. Not read: a module run by
-  name (`python3 -m`), a program found on PATH by its bare name, what the code
-  imports or starts in turn, a file over 512 KiB and one that is not text. A
+  call that holds one says to run the check as a call of its own. Not read: a
+  program found on PATH by its bare name, what the code starts in turn, an
+  installed package, a file over 512 KiB and one that is not text. What a Python
+  call runs beside its own code is read as its file is: the modules it imports,
+  or is told to run with `-m`, from the folder of its script (the folder it
+  stands in, for code on the command line), from the folders of `PYTHONPATH` and
+  from those the code adds to `sys.path` as written strings, and what Python's
+  startup variables make it run. In such a variable `$PWD`, `$(pwd)` and
+  `` `pwd` `` stand for the folder the call stands in; where the shell may move
+  between the assignment and the call, the call is refused. It is refused too
+  where the same command writes such a file or puts files where one would be
+  looked for (a recursive copy, a move, a glob, an unpacked archive), and where
+  one cannot be read (a file that is not text, more than 140 files). What git
+  puts there (`clone`, `worktree add`, `checkout`, `pull`) and what code copies
+  or unpacks itself is not counted. A
   shell script's comment lines are not held to the lines about switching the
   guards off. A file the same command writes first is read too: one it writes
   from text the line holds (a heredoc or here-string given to `cat` or `tee`,
@@ -2824,7 +2836,7 @@ What the guard is for is in *What it watches*; these lie outside it.
   (`pull`, `rebase`, `reset`, `stash`, a `checkout` of a branch), by a program
   that edits in place a file it is handed and the guard does not know to write
   (`perl -pi`), and by an unpacked archive that holds one.
-- A walk made by a module the code imports, and one over a path put together
+- A walk made by an installed package, and one over a path put together
   from `__file__`, an argument or what a call returns, are not read. A tool
   that walks the tiers or the folders of the areas that way asks with
   `may-read` before it walks, and leaves out what it may not read.

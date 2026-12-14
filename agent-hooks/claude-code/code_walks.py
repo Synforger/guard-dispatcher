@@ -26,15 +26,16 @@ is read by the names it calls. Nothing here touches a file.
 from __future__ import annotations
 
 import ast
+import functools
 import os
 import re
-import warnings
 from collections.abc import Iterable
 from typing import NamedTuple
 
 import nested_listings
 import path_values
 from programs import registry
+from syntax_trees import own_tree, parsed, walked_of
 
 PYTHON = "python"
 
@@ -127,11 +128,11 @@ def walk_of(code: str) -> Walk | None:
         return Walk((), (), False) if walks else None
     imported = _imports(tree)
     values = path_values.PathValues(tree, imported)
-    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
+    calls = walked_of(tree, ast.Call)
     functions: set[str] = set()
     methods: set[str] = set()
     named: list[tuple[ast.AST, str | None, str | None]] = []      # (the node, a function's name, a method's)
-    for node in ast.walk(tree):
+    for node in walked_of(tree, ast.Name, ast.Attribute):
         function = method = None
         if isinstance(node, ast.Name):
             function = imported.get(node.id, node.id)
@@ -210,12 +211,14 @@ def _goes_through_links(call: ast.Call, function: str | None, method: str | None
     return False
 
 
+@functools.lru_cache(maxsize=None)
 def running_code(code: str) -> str:
     """The code without what never runs and names nothing it works with: its comments, and the
-    strings that stand alone as statements (docstrings). Code that does not parse is given whole."""
-    tree = _parsed(code)
-    if tree is None:
+    strings that stand alone as statements (docstrings). Code that does not parse is given whole.
+    The code alone decides it, so each code is written out once however many readers ask."""
+    if _parsed(code) is None:
         return code
+    tree = own_tree(code)       # statements are taken out of it
     for node in ast.walk(tree):
         for field in ("body", "orelse", "finalbody"):
             statements = getattr(node, field, None)
@@ -238,7 +241,7 @@ def home_pieces(code: str) -> frozenset[str]:
     if tree is None:
         return frozenset()
     pieces: set[str] = set()
-    for node in ast.walk(tree):
+    for node in walked_of(tree, ast.Constant):
         if not (isinstance(node, ast.Constant) and isinstance(node.value, str)) or "\\" in node.value:
             continue
         if "/" not in node.value:
@@ -348,9 +351,7 @@ def _globbed(patterns: Iterable[str], *, recursive: bool) -> Pointed:
 
 def _parsed(code: str) -> ast.Module | None:
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            return ast.parse(code)
+        return parsed(code)
     except (SyntaxError, ValueError, RecursionError):
         return None
 
@@ -358,7 +359,7 @@ def _parsed(code: str) -> ast.Module | None:
 def _imports(tree: ast.Module) -> dict[str, str]:
     """The dotted name each name an import binds stands for."""
     imported: dict[str, str] = {}
-    for node in ast.walk(tree):
+    for node in walked_of(tree, ast.Import, ast.ImportFrom):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 top = alias.name.split(".")[0]

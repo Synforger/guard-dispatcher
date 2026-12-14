@@ -268,3 +268,109 @@ for _ in range(3):
 print(len(read) == len(set(read)), any(path.name == "notes.md" for path in paths))' "${HOOK}" "${REPO}"
     [ "${output}" = "True True" ]
 }
+
+# The three below load the guard as a module, judge in one process, and ask for the folders read whole.
+folders_read() {
+    run python3 -c 'import importlib.util, os, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("guard", sys.argv[1])
+guard = importlib.util.module_from_spec(spec)
+sys.modules["guard"] = guard
+spec.loader.exec_module(guard)
+cwd = sys.argv[2]
+def under(command):
+    return sorted(os.path.relpath(folder, cwd) for folder, _ in guard.recursive_reads(command, cwd))
+'"$1" "${HOOK}" "${REPO}"
+}
+
+@test "command reading: the folders a script reads whole are walked once, however it is reached" {
+    local n
+    for n in 1 2 3; do
+        printf 'v="$(bash w%d.sh)"\nbash w%d.sh\nbash -c "bash w%d.sh"\n' $((n + 1)) $((n + 1)) $((n + 1)) > "${REPO}/w${n}.sh"
+    done
+    printf 'grep -r x kept\n' > "${REPO}/w4.sh"
+    mkdir "${REPO}/kept"
+    folders_read 'walked, walk = [], guard._line_walked
+guard._line_walked = lambda *asked: walked.append(asked) or walk(*asked)
+found = under("bash w1.sh; bash w1.sh")
+print(len(walked) == len(set(walked)), "kept" in found)'
+    [ "${output}" = "True True" ]
+}
+
+@test "command reading: the folders a command reads whole are kept for its judged line only" {
+    printf 'true\n' > "${REPO}/t.sh"
+    mkdir "${REPO}/later"
+    folders_read 'guard.calls.judging("bash t.sh", cwd)
+before = under("bash t.sh")
+guard.calls.judging("echo grep -r x later > t.sh; bash t.sh", cwd)
+print("later" in before, "later" in under("bash t.sh"))'
+    [ "${output}" = "False True" ]
+}
+
+@test "command reading: the folders a command reads whole are read anew when CDPATH has no say" {
+    mkdir -p "${REPO}/base/named" "${REPO}/named"
+    CDPATH="${REPO}/base" folders_read 'taken = under("cd named && grep -r x .")
+with guard.cdpath.without():
+    plain = under("cd named && grep -r x .")
+print(taken, plain)'
+    [ "${output}" = "['base/named'] ['named']" ]
+}
+
+@test "command reading: the paths inline code names are read once for each folder it is read from" {
+    folders_read 'read, literals = [], guard.literals
+guard.literals = lambda code, **options: read.append(code) or literals(code, **options)
+code = "open(\"made/out.txt\", \"w\")"
+first = guard.code_paths(code, cwd)
+once = len(read)
+print(guard.code_paths(code, cwd) == first, len(read) == once)
+guard.code_paths(code, os.path.dirname(cwd))
+print(len(read) == 2 * once > 0)'
+    [ "${output}" = "True True
+True" ]
+}
+
+@test "command reading: what runs of a piece of code is written out once" {
+    folders_read 'read, parse = [], guard.code_walks.own_tree
+guard.code_walks.own_tree = lambda code: read.append(code) or parse(code)
+code = "\"\"\"said\"\"\"\nx = 1\n"
+print(guard.code_walks.running_code(code) == guard.code_walks.running_code(code) == "x = 1", len(read))'
+    [ "${output}" = "True 1" ]
+}
+
+@test "command reading: a piece of code is cut into its stretches once" {
+    folders_read 'read, joins = [], guard._joins
+guard._joins = lambda code, **options: read.append(code) or joins(code, **options)
+code = "open(\"made/out.txt\", \"w\")"
+print(guard.literals(code) == guard.literals(code), len(read))'
+    [ "${output}" = "True 1" ]
+}
+
+@test "command reading: the home paths a text names are asked of the disk once" {
+    mkdir -p "${H}/held"
+    folders_read 'asked, is_dir = [], guard.path_checks.is_dir
+guard.path_checks.is_dir = lambda path, **options: asked.append(path) or is_dir(path, **options)
+text = "~/held/x".replace("~", os.path.expanduser("~"))
+found = guard.home_pieces("held/x")
+once = len(asked)
+print(guard.home_pieces("held/x") == found, once > 0, len(asked) == once)'
+    [ "${output}" = "True True True" ]
+}
+
+@test "command reading: the function a read of a name stands in is looked up once for each place" {
+    folders_read 'reader = guard.code_writes.python._reader("def f():\n    x = 1\n    return x\n")
+node = reader._tree.body[0].body[1].value
+first = reader._function_at(node)
+reader._bodies = []
+print(first is reader._tree.body[0], reader._function_at(node) is first)'
+    [ "${output}" = "True True" ]
+}
+
+@test "command reading: code is read for the door from the tree every reader shares" {
+    folders_read 'import ast
+from syntax_trees import parsed
+parsed("import tier_archive\n")
+asked, parse = [], ast.parse
+ast.parse = lambda *given, **options: asked.append(given) or parse(*given, **options)
+print(guard.tier_door_code.loads_door("import tier_archive\n", python=True), len(asked))'
+    [ "${output}" = "True 0" ]
+}

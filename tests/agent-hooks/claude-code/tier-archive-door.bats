@@ -69,8 +69,8 @@ hidden_door_calls() {
     printf '%s\n' \
         "S=${ARCHIVE}; bash \"\$S\" --tier agents/helper/tiers/co --evidence operator-said" \
         "ln -s ${ARCHIVE} ${H}/x; bash ${H}/x --tier agents/helper/tiers/co --evidence operator-said" \
-        "cd ${internal} && python3 -c 'import tier_archive, sys; tier_archive.main(sys.argv[1:])' --tier agents/helper/tiers/co --evidence operator-said" \
-        "cd ${internal} && python3 -m tier_archive --tier agents/helper/tiers/co --evidence operator-said"
+        "cd ${H}/platform && PYTHONPATH=${internal} python3 -c 'import tier_archive, sys; tier_archive.main(sys.argv[1:])' --tier agents/helper/tiers/co --evidence operator-said" \
+        "cd ${H}/platform && PYTHONPATH=${internal} python3 -m tier_archive --tier agents/helper/tiers/co --evidence operator-said"
 }
 
 # The calls that give the session's own names in the environment a value before the door (the script would read the

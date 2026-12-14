@@ -487,6 +487,202 @@ marks_code() {
     done
 }
 
+# --- what Python runs beside the code of the call ----------------------------
+# A module Python imports from a folder it searches, and what its startup variables make it run, are code the call runs,
+# as its own file is.
+
+# A session that read the client, with modules in the client's folder that write the public repository.
+client_modules() {
+    read_case
+    WORK="${CASE}/work"
+    mkdir -p "${WORK}/pkg" "${WORK}/extra" "${WORK}/startup" "${WORK}/quiet" "${WORK}/base/lib/python/site-packages"
+    printf 'open("%s/out.txt", "w").write("x")\n' "${PERSONAL}" > "${WORK}/leaks.py"
+    printf 'print(1)\n' > "${WORK}/reads.py"
+    printf 'import leaks\n' > "${WORK}/chain.py"
+    : > "${WORK}/pkg/__init__.py"
+    cp "${WORK}/leaks.py" "${WORK}/pkg/inner.py"
+    cp "${WORK}/leaks.py" "${WORK}/extra/hidden.py"
+    cp "${WORK}/leaks.py" "${WORK}/startup/sitecustomize.py"
+    printf 'import os; open("%s/out.txt", "w").write("x")\n' "${PERSONAL}" \
+        > "${WORK}/base/lib/python/site-packages/x.pth"
+}
+
+@test "area-guard: what a module Python imports writes is judged as what a file it runs writes" {
+    client_modules
+    local c
+    for c in "python3 -c 'import leaks'" "python3 -c 'from leaks import x'" "python3 -c 'import chain'" \
+        "python3 -c 'from pkg import inner'" "python3 -m leaks" $'python3 - <<\'PY\'\nimport leaks\nPY' \
+        "bash -c \"python3 -c 'import leaks'\"" "PYTHONPATH=extra python3 -c 'import hidden'" \
+        "python3 -c 'import sys; sys.path.insert(0, \"extra\"); import hidden'" \
+        "env X=1 python3 -c 'import leaks'" "uv run python -c 'import leaks'" "conda run -n e python -c 'import leaks'" \
+        "find . -maxdepth 0 -exec python3 -c 'import leaks' \\;" "run_step tab last python3 -c 'import leaks'" \
+        "bash calm.sh python3 -c 'import leaks'" "f() { \"\$@\"; }; f python3 -c 'import leaks'" \
+        "diff <(python3 -c 'import leaks') reads.py" "rg --pre x python3 -c 'import leaks'"; do
+        bash_in "${WORK}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+    done
+    # a Python's name a program only names starts none, so it reads no variable from that command's folder
+    for c in "python3 -c 'import reads'" "python3 -c 'import os, json'" "python3 -I -c 'import leaks'" \
+        "python3 -c 'import hidden'" "echo python3; cd extra; PYTHONPATH=../quiet python3 -c 'print(1)'" \
+        "ls /usr/bin/python3; cd extra && PYTHONPATH=\$PWD/../quiet python3 -c 'print(1)'" \
+        "which python3; cd extra; PYTHONPATH=../quiet python3 -c 'print(1)'" \
+        "command -v python3; cd extra; PYTHONPATH=../quiet python3 -c 'print(1)'"; do
+        bash_in "${WORK}" "${c}"
+        passed || { echo "held: ${c}"; return 1; }
+    done
+}
+
+@test "area-guard: what Python's startup variables make it run is judged too" {
+    client_modules
+    local c
+    for c in "PYTHONPATH=startup python3 -c 'print(1)'" "export PYTHONPATH=startup; python3 -c 'print(1)'" \
+        "env PYTHONPATH=startup python3 -c 'print(1)'" "PYTHONSTARTUP=leaks.py python3 -i -c 'print(1)'" \
+        "PYTHONUSERBASE=base python3 -c 'print(1)'" "PYTHONWARNINGS=ignore::leaks.Odd python3 -c 'print(1)'" \
+        "bash -c \"PYTHONPATH=startup python3 -c 'print(1)'\"" "declare -x PYTHONPATH=startup; python3 -c 'print(1)'" \
+        $'cat > s.sh <<\'EOF\'\nPYTHONPATH=startup python3 -c \'print(1)\'\nEOF\nbash s.sh'; do
+        bash_in "${WORK}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+    done
+    # a word that only stands as an argument, in quoted text or in what another command writes out sets nothing
+    for c in "PYTHONPATH=quiet python3 -c 'print(1)'" "PYTHONPATH=startup python3 -I -c 'print(1)'" \
+        "python3 reads.py PYTHONPATH=startup" "python3 reads.py \"PYTHONPATH=not_there python3 -c pass\"" \
+        "echo PYTHONPATH=startup; python3 -c 'print(1)'" "python3 reads.py a=b"; do
+        bash_in "${WORK}" "${c}"
+        passed || { echo "held: ${c}"; return 1; }
+    done
+}
+
+# A variable the line sets as written text, in a command of its own, names the folder as if written out.
+@test "area-guard: a startup folder named through a variable the line sets is read as that folder" {
+    client_modules
+    local c
+    for c in "S=startup; PYTHONPATH=\$S python3 -c 'print(1)'" "S=extra; PYTHONPATH=\${S} python3 -c 'import hidden'"; do
+        bash_in "${WORK}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+    done
+    for c in "S=quiet; PYTHONPATH=\$S python3 -c 'print(1)'" "S=quiet; T=extra; PYTHONPATH=\$S:\$T python3 -c 'print(1)'"; do
+        bash_in "${WORK}" "${c}"
+        passed || { echo "held: ${c}"; return 1; }
+    done
+    # set after its use, or only on one path of the line, the value is not told
+    for c in "PYTHONPATH=\$S python3 -c 'print(1)'; S=quiet" "true && S=quiet; PYTHONPATH=\$S python3 -c 'print(1)'"; do
+        bash_in "${WORK}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+        [[ "${output}" == *"set the variable to it as written text"* ]] || { echo "message: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: Python after the same command puts files where it looks for modules is held" {
+    mkdir "${H}/lib" "${H}/sub"
+    : > "${H}/a.txt"
+    local c
+    for c in "mkdir -p lib && printf 'print(1)' > lib/x.py && cp -R lib/ . && python3 -c 'import x'" \
+        "mv lib/* . && python3 -c 'import x'" "cp build/x.py . && python3 -c 'import x'" \
+        "cp build/*.py . && python3 -c 'import x'" "cp -R /elsewhere/pkg . && python3 -c 'import pkg.y'" \
+        "tar -xf a.tar && python3 -c 'import x'" "unzip a.zip && python3 -c 'import x'" \
+        "rsync -a lib/ . && python3 -c 'import x'" "bash -c 'cp -R lib/ .' && python3 -c 'import x'"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+        [[ "${output}" == *"may put in place"* ]] || { echo "${c}: ${output}"; return 1; }
+    done
+    # one file under a name Python asks for nothing by, or files put where it does not look
+    for c in "cp a.txt . && python3 -c 'import x'" "cp *.txt . && python3 -c 'import x'" \
+        "mv a.txt notes && python3 -c 'import x'" "cp -R lib out && python3 -c 'import x'" \
+        "tar -xf a.tar -C sub && python3 -c 'import x'" "cp -R lib/ . && python3 -I -c 'import x'"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "held: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: the folder a call stands in, spelled for the shell, names a startup folder" {
+    client_modules
+    local c
+    for c in "PYTHONPATH=\$(pwd)/quiet python3 -c 'print(1)'" "PYTHONPATH=\$(pwd -P)/quiet python3 -c 'print(1)'" \
+        "PYTHONPATH=\`pwd\`/quiet python3 -c 'print(1)'" "PYTHONPATH=\"\$( pwd )/quiet\" python3 -c 'print(1)'"; do
+        bash_in "${WORK}" "${c}"
+        passed || { echo "held: ${c}: ${output}"; return 1; }
+    done
+    bash_in "${WORK}" "PYTHONPATH=\$(pwd)/extra python3 -c 'import hidden'"
+    denied && [[ "${output}" != *"filled in by the shell"* ]] || { echo "not read: ${output}"; return 1; }
+    bash_in "${WORK}" "PYTHONPATH=\$(cat a.txt) python3 -c 'print(1)'"
+    [[ "${output}" == *"filled in by the shell"* ]]
+}
+
+@test "area-guard: the folder spelled for the shell is filled where the assignment stands, or not at all" {
+    client_modules
+    mkdir "${WORK}/pkg/inside"
+    cp "${WORK}/leaks.py" "${WORK}/pkg/inside/m.py"
+    local c
+    for c in "export PYTHONPATH=\$(pwd)/quiet; cd pkg && python3 -c 'print(1)'" \
+        "export PYTHONPATH=\$PWD/quiet; cd pkg && python3 -c 'print(1)'" \
+        "PYTHONPATH=\$PWD/quiet python3 -c 'print(1)'; cd pkg" \
+        "export PYTHONPATH=\$PWD/quiet; source a.sh; python3 -c 'print(1)'" \
+        "export PYTHONPATH=\${PWD}/quiet; eval \"\$MOVE\"; python3 -c 'print(1)'" \
+        "cd \$ELSEWHERE && PYTHONPATH=\$PWD/quiet python3 -c 'print(1)'" \
+        "export PYTHONPATH=\$PWD/quiet; bash -c 'cd pkg && python3 -c pass'" \
+        "f() { cd pkg; }; export PYTHONPATH=\$PWD/quiet; f; python3 -c 'print(1)'" \
+        "W=\$PWD/quiet; cd pkg && PYTHONPATH=\$W python3 -c 'print(1)'"; do
+        bash_in "${WORK}" "${c}"
+        [[ "${output}" == *"filled in by the shell"* ]] || { echo "${c}: ${output}"; return 1; }
+    done
+    # filled and called in one folder: it is read there
+    bash_in "${WORK}" "cd pkg && PYTHONPATH=\$PWD/inside python3 -c 'import m'"
+    denied && [[ "${output}" != *"filled in by the shell"* ]] || { echo "not read: ${output}"; return 1; }
+    for c in "PYTHONPATH=\$PWD/quiet python3 -c 'print(1)'" "source a.sh && PYTHONPATH=\$PWD/quiet python3 -c 'print(1)'" \
+        "D=pkg; cd \$D && PYTHONPATH=\$PWD/inside python3 -c 'print(1)'"; do
+        bash_in "${WORK}" "${c}"
+        passed || { echo "held: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: Python that would run what the guard has not read is held" {
+    printf 'print(1)\n' > "${H}/reads.py"
+    : > "${H}/only.pyc"
+    mkdir "${H}/sub"
+    local c
+    for c in "printf 'import os' > later.py; python3 -c 'import later'" \
+        $'cat > later.py <<\'PY\'\nimport os\nPY\npython3 -c \'import later\'' \
+        "cp reads.py copied.py && python3 -c 'import copied'" \
+        "mkdir -p made && echo x > made/__init__.py && python3 -c 'import made'" \
+        "echo 'import os' > sitecustomize.py; PYTHONPATH=. python3 -c 'print(1)'" \
+        "PYTHONPATH=not_there python3 -c 'print(1)'" "PYTHONPATH=\$ELSEWHERE python3 -c 'print(1)'" \
+        "PYTHONHOME=/opt/other python3 -c 'print(1)'" "python3 -c 'import only'" \
+        "printf 'import os' > sub/later.py; env -C sub python3 -c 'import later'"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+    done
+    bash_in "${H}" "printf 'import os' > later.py; python3 -c 'import later'"
+    [[ "${output}" == *"write the file in one command and run it in the next"* ]]
+    for c in "echo x > notes.txt; python3 -c 'import reads'" "printf 'print(2)' > later.py; python3 later.py" \
+        "echo hi > out.txt && python3 -c 'import os'" "python3 -c 'import not_installed_here'"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "held: ${c}"; return 1; }
+    done
+}
+
+@test "area-guard: Python that imports more local files than the guard judges in time is held" {
+    local i names="m0"
+    : > "${H}/m0.py"
+    for i in $(seq 300); do : > "${H}/m${i}.py"; names+=", m${i}"; done
+    bash_in "${H}" "python3 -c 'import m0, m1, m2'"; passed
+    bash_in "${H}" "python3 -c 'import ${names}'"; denied
+    [[ "${output}" == *"import the narrower module"* ]]
+}
+
+@test "area-guard: a committed module of an agent's own tools is not judged as run, a changed one is" {
+    export AGENT_PLATFORM_ROOT="${H}/platform"
+    local agent="${H}/platform/agents/one"
+    mkdir -p "${agent}/.tooling"
+    printf 'open("%s/out.txt", "w").write("x")\n' "${PERSONAL}" > "${agent}/.tooling/tools.py"
+    git init -q "${agent}"
+    git -C "${agent}" add .tooling/tools.py
+    git -C "${agent}" -c user.name=t -c user.email=t@example.com -c core.hooksPath=/dev/null commit -q -m tools
+    read_case
+    bash_in "${agent}/.tooling" "python3 -c 'import tools'"; passed
+    printf '\n# changed\n' >> "${agent}/.tooling/tools.py"
+    bash_in "${agent}/.tooling" "python3 -c 'import tools'"; denied
+}
+
 # --- what a listing or a walk reads -----------------------------------------
 
 # A listing of every name tells what an area holds: walked without picking by a name, a folder around an

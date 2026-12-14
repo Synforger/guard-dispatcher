@@ -1246,7 +1246,8 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
             readings = [calls.read(calls.Call(tuple(words), here, fed)) for here in folder.paths]
             forms = []
             for reading in readings:
-                forms += [form for form in ((source.program, source.text) for source in reading.sources)
+                forms += [form for form in ((source.program, source.text)
+                                            for source in (*reading.sources, *reading.imported))
                           if form not in forms]
             on_disk = [reading.on_disk for reading in readings]
             # The words are read as they are typed unless the disk holds the file they run in every folder.

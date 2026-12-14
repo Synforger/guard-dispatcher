@@ -62,6 +62,7 @@ import warnings
 from collections.abc import Iterator
 
 from programs import registry
+from syntax_trees import parsed, walked, walked_of
 
 #: Standard modules whose import runs nothing but the module itself. Importing one names no function as
 #: known: a module is not pure as a whole, since a function that runs a command
@@ -336,19 +337,26 @@ DYNAMIC = frozenset({"eval", "exec", "compile", "getattr", "setattr", "delattr",
                      "breakpoint", "help"})
 
 
-def _writes_reader(code: str, tree: ast.Module) -> _Reader:
+@functools.lru_cache(maxsize=None)
+def _reader(code: str) -> _Reader:
+    """The one reading of `code`: every question of a call of the hook is asked of it, so each code is parsed and
+    its names read once, however many files a call runs and however often it asks. No question changes the tree.
+    Raises what parsing raises for code that does not parse."""
+    return _Reader(code, parsed(code))
+
+
+def _writes_reader(code: str) -> _Reader:
     """The reader of what `code` writes. A command that asks the guard's hook with `may-read` names no file it
     writes (see ASKS_THE_HOOK), so it is read as the command without the hook and the paths: its words are
     dropped from the tree, and the code is read again as the tree is written out, so that no part of what the
     result of the command is given to (`answer = subprocess.run(...)`) carries them back."""
-    reader = _Reader(code, tree)
-    asking = reader.asking_lists()
-    for line in asking:
-        line.elts = [line.elts[0], line.elts[2]]
-    if not asking:
+    reader = _reader(code)
+    if not reader.asking_lists():
         return reader
-    written = ast.unparse(tree)
-    return _Reader(written, ast.parse(written))
+    tree = ast.parse(code)      # a tree of its own: the words are dropped from it
+    for line in _Reader(code, tree).asking_lists():
+        line.elts = [line.elts[0], line.elts[2]]
+    return _reader(ast.unparse(tree))
 
 
 @functools.lru_cache(maxsize=None)
@@ -365,7 +373,7 @@ def written_code(code: str, *, known_writes_only: bool = False) -> str:
 
     A call of the hook reads each code once, though it asks of it more than once."""
     try:
-        reader = _writes_reader(code, ast.parse(code))
+        reader = _writes_reader(code)
     except (SyntaxError, ValueError):
         return code
     return reader.written(known_writes_only=known_writes_only)
@@ -377,7 +385,7 @@ def taken_away_code(code: str) -> str:
     `src`; `shutil.rmtree(folder)`: `folder`; `Path(p).rename(dst)`: `Path(p)`), one part a line, with the strings
     its names were given (as `written_code` gives them). Nothing for code that does not parse: it runs nothing."""
     try:
-        reader = _writes_reader(code, ast.parse(code))
+        reader = _writes_reader(code)
     except (SyntaxError, ValueError, RecursionError):
         return ""
     return reader.taken_away_targets()
@@ -388,7 +396,7 @@ def takes_away_where_unknown(code: str) -> bool:
     """Whether `code` moves away or removes a path it does not hold (`os.rename(os.environ["SRC"], dst)`): a
     path the program takes in as it runs. Code that does not parse runs nothing, so it does not."""
     try:
-        reader = _writes_reader(code, ast.parse(code))
+        reader = _writes_reader(code)
     except (SyntaxError, ValueError, RecursionError):
         return False
     return reader.takes_away_where_unknown()
@@ -412,7 +420,7 @@ def written_with_arguments(code: str, words: list[str]) -> str:
     try:
         tree = _Arguments(words).visit(ast.parse(code))
         filled = ast.unparse(tree)
-        reader = _writes_reader(filled, ast.parse(filled))
+        reader = _writes_reader(filled)
     except (SyntaxError, ValueError, RecursionError):
         return quoted
     parts = reader.written_targets()
@@ -428,7 +436,7 @@ def writes_where_unknown(code: str, words: list[str] | None = None) -> bool:
     hands its writing to what was not read (`writes_beyond_the_code`)."""
     try:
         filled = code if words is None else with_arguments(code, words)
-        reader = _writes_reader(filled, ast.parse(filled))
+        reader = _writes_reader(filled)
     except (SyntaxError, ValueError, RecursionError):
         return True
     return reader.writes_where_unknown() or reader.writes_where_read() or reader.writes_beyond_the_code()
@@ -440,11 +448,15 @@ def commands_run(code: str) -> list[str]:
     shell runs as it stands (`os.system("git push -n")`, `shell=True`), and the variables an `env=`
     mapping sets written before it (`GIT_CONFIG_COUNT=1 git push`). A word made of what the code holds
     is written out; one it does not hold is `_`. Code that does not parse runs nothing it can tell."""
+    return list(_commands_run(code))
+
+
+@functools.lru_cache(maxsize=None)
+def _commands_run(code: str) -> tuple[str, ...]:
     try:
-        tree = ast.parse(code)
+        return tuple(_reader(code).commands_run())
     except (SyntaxError, ValueError):
-        return []
-    return _Reader(code, tree).commands_run()
+        return ()
 
 
 def without_printed_text(code: str) -> str:
@@ -453,10 +465,10 @@ def without_printed_text(code: str) -> str:
     nothing. A path in such a sentence is told to the reader, not opened. Code that does not parse is
     given as it is."""
     try:
-        tree = ast.parse(code)
+        reader = _reader(code)
     except (SyntaxError, ValueError):
         return code
-    return _Reader(code, tree).without_printed_text()
+    return reader.without_printed_text()
 
 
 def git_skip(code: str) -> str | None:
@@ -468,10 +480,10 @@ def git_skip(code: str) -> str | None:
     with any such call that is handed git. Strings cut so that no one of them holds the word
     (`"--no-" + "verify"`) are not seen."""
     try:
-        tree = ast.parse(code)
+        reader = _reader(code)
     except (SyntaxError, ValueError):
         return None
-    return _Reader(code, tree).git_skip()
+    return reader.git_skip()
 
 
 def stays_here(code: str) -> bool:
@@ -488,10 +500,10 @@ def reaches_out(code: str) -> str | None:
     `open`, a path's method, one of the local writes of the program table, a function the code defines and does not rebind). A
     URL in such code is text it holds, not a place it reaches."""
     try:
-        tree = ast.parse(code)
+        reader = _reader(code)
     except (SyntaxError, ValueError):
         return "it does not parse as Python"
-    return _Reader(code, tree).reaches_out()
+    return reader.reaches_out()
 
 
 class _Reader:
@@ -503,6 +515,7 @@ class _Reader:
         self._assigned: dict[str, list[tuple[ast.AST, ast.AST]]] = {}        # name -> (the target, the value) given
         # what _values_at works out, each only for a name it is asked about
         self._bodies: list[tuple[tuple[int, int], tuple[int, int], ast.FunctionDef | ast.AsyncFunctionDef]] | None = None
+        self._standing: dict[tuple[int, int], ast.FunctionDef | ast.AsyncFunctionDef | None] = {}   # _function_at
         self._own_names: dict[int, set[str]] = {}                           # a function -> names it alone holds
         self._own_values: dict[tuple[int, str], list[ast.AST]] = {}          # (function, name) -> values given there
         self._functions: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
@@ -514,8 +527,8 @@ class _Reader:
         self._rebound: set[str] = set()          # names something other than one def or one import binds
         self._aliases: dict[str, ast.expr] = {}  # a name one plain assignment alone binds -> what it is given
         self._resolving: set[str] = set()        # the aliases being followed, so a cycle stops
-        self._nodes = list(ast.walk(tree))       # the tree, walked once for every reading of it
-        self._calls = [node for node in self._nodes if isinstance(node, ast.Call)]
+        self._nodes = walked(tree)               # the tree, walked once for every reading of it
+        self._calls = walked_of(tree, ast.Call)
         self._read_bindings()
         self._called = {id(node.func) for node in self._calls}
 
@@ -591,7 +604,7 @@ class _Reader:
         functions write is in a file that was not read), or calls what writes through a file
         descriptor or runs code it builds (BEYOND_THE_CODE_CALLS). Code that uses the standard library
         alone and names where it writes is not."""
-        for node in self._nodes:
+        for node in walked_of(self._tree, ast.Import, ast.ImportFrom, ast.Call):
             if isinstance(node, ast.Import) and any(_outside_standard_library(alias.name) for alias in node.names):
                 return True
             if isinstance(node, ast.ImportFrom) and (node.level or _outside_standard_library(node.module or "")):
@@ -682,7 +695,7 @@ class _Reader:
     def reaches_out(self) -> str | None:
         if (handed := self._hands_on_unknown()) is not None:
             return f"it hands on `{self._source(handed)}` without calling it"
-        for node in self._nodes:
+        for node in walked_of(self._tree, ast.Import, ast.ImportFrom, ast.Name, ast.Attribute, ast.Call):
             if isinstance(node, ast.Import):
                 if names := [alias.name for alias in node.names if not _local_module(alias.name)]:
                     return f"it imports `{names[0]}`"
@@ -723,7 +736,7 @@ class _Reader:
         pure nor data (`key=p.write_text`); None when there is none."""
         called: set[int] = set()
         inner: set[int] = set()
-        for node in self._nodes:
+        for node in walked_of(self._tree, ast.Call, ast.Attribute):
             if isinstance(node, ast.Call):
                 function = node.func
                 while isinstance(function, ast.Attribute):
@@ -734,7 +747,7 @@ class _Reader:
                 inner.add(id(node.value))
         handed_nowhere = self._never_handed()
         data = self._data_fields()
-        for node in self._nodes:
+        for node in walked_of(self._tree, ast.Name, ast.Attribute):
             if id(node) in called or id(node) in inner or id(node) in handed_nowhere \
                     or not isinstance(getattr(node, "ctx", None), ast.Load):
                 continue
@@ -761,7 +774,7 @@ class _Reader:
         """The nodes that name something without handing it to anything that could call it: a type annotation,
         and a decorator that only wraps (WRAPPING_DECORATORS)."""
         found: list[ast.AST] = []
-        for node in self._nodes:
+        for node in walked_of(self._tree, ast.arg, ast.AnnAssign, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef):
             if isinstance(node, (ast.arg, ast.AnnAssign)) and node.annotation is not None:
                 found.append(node.annotation)
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -776,9 +789,7 @@ class _Reader:
         is data."""
         fields: set[str] = set()
         methods: set[str] = set()
-        for node in self._nodes:
-            if not isinstance(node, ast.ClassDef):
-                continue
+        for node in walked_of(self._tree, ast.ClassDef):
             for each in node.body:
                 if isinstance(each, ast.AnnAssign) and isinstance(each.target, ast.Name):
                     fields.add(each.target.id)
@@ -787,10 +798,14 @@ class _Reader:
         return fields - methods
 
     def _read_bindings(self) -> None:
-        self._rebound = _rebound_names(self._nodes)
-        self._counts = _binding_counts(self._nodes)
-        self._aliases = _aliases(self._nodes, self._counts)
-        for node in self._nodes:
+        bound = walked_of(self._tree, ast.Name, ast.arg, ast.Global, ast.Nonlocal, ast.ExceptHandler, ast.MatchAs, ast.MatchStar,
+                        ast.MatchMapping, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef, ast.Import, ast.ImportFrom)
+        self._rebound = _rebound_names(bound)
+        self._counts = _binding_counts(bound)
+        self._aliases = _aliases(walked_of(self._tree, ast.Assign), self._counts)
+        for node in walked_of(self._tree, ast.Import, ast.ImportFrom, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef,
+                              ast.Assign, ast.AugAssign, ast.AnnAssign, ast.NamedExpr, ast.For, ast.AsyncFor,
+                              ast.comprehension, ast.With, ast.AsyncWith, ast.Match):
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     bound = alias.asname or alias.name.split(".")[0]
@@ -881,10 +896,13 @@ class _Reader:
             return None
         if self._bodies is None:
             self._bodies = sorted((((each.body[0].lineno, each.body[0].col_offset), (each.end_lineno, each.end_col_offset),
-                                    each) for each in self._nodes
-                                   if isinstance(each, (ast.FunctionDef, ast.AsyncFunctionDef))), key=lambda b: b[0])
+                                    each) for each in walked_of(self._tree, ast.FunctionDef, ast.AsyncFunctionDef)),
+                                  key=lambda b: b[0])
         at = (line, node.col_offset)
-        return next((function for first, last, function in reversed(self._bodies) if first <= at < last), None)
+        if at not in self._standing:        # asked for each read of a name: each place is looked up once
+            self._standing[at] = next((function for first, last, function in reversed(self._bodies)
+                                       if first <= at < last), None)
+        return self._standing[at]
 
     def _values_at(self, node: ast.AST, key: str) -> list[ast.AST] | None:
         """The values the name `key`, read at `node`, may hold: in a function that alone holds it, those given
