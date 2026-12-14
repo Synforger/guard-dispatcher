@@ -313,7 +313,21 @@ def _tokens(line: str, held: list[tuple[int, str]] | None = None,
             places: list[tuple[int, int]] | None = None) -> list[tuple]:
     """The line's tokens. `held` takes each command line inside, with where the command holding it starts;
     `places` takes, for each token, where the text it was read from starts and ends."""
+    tokens, inside, spans = _split(line)
+    if held is not None:
+        held.extend(inside)
+    if places is not None:
+        places.extend(spans)
+    return list(tokens)
+
+
+@functools.lru_cache(maxsize=None)
+def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], tuple[tuple[int, int], ...]]:
+    """What _tokens gives of a line: its tokens, the command lines inside and where each token stands. A line is
+    split once, however many readers ask: none of them changes a token."""
     tokens: list[tuple] = []
+    held: list[tuple[int, str]] = []
+    places: list[tuple[int, int]] = []
     inner: list[str] = []
     pending: list[tuple[bool, str, bool, list]] = []   # (tabs stripped, delimiter, quoted, body)
     at, size = 0, len(line)
@@ -321,7 +335,7 @@ def _tokens(line: str, held: list[tuple[int, str]] | None = None,
     opened: int | None = None     # where the simple command being read starts
 
     def hold(codes: list[str]) -> None:
-        if held is not None and opened is not None:
+        if opened is not None:
             held.extend((opened, code) for code in codes)
 
     while at < size:
@@ -354,8 +368,7 @@ def _tokens(line: str, held: list[tuple[int, str]] | None = None,
                 (char != "&" or op.startswith("&>")):
             if tokens and tokens[-1][0] == "word" and word_end == at and tokens[-1][1].isdigit():
                 tokens.pop()   # the fd of `2>`
-                if places is not None:
-                    places.pop()
+                places.pop()
             at += len(op)
             if op in ("<<", "<<-"):
                 while at < size and line[at] in " \t":
@@ -377,9 +390,8 @@ def _tokens(line: str, held: list[tuple[int, str]] | None = None,
             hold(inner)
             inner.clear()
             word_end = at
-        if places is not None:
-            places += [(begun, at)] * (len(tokens) - len(places))
-    return tokens
+        places += [(begun, at)] * (len(tokens) - len(places))
+    return tuple(tokens), tuple(held), tuple(places)
 
 
 def _word(line: str, at: int, inner: list[str]) -> tuple[Word, int]:
