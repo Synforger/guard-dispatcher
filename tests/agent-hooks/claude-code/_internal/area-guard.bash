@@ -58,7 +58,7 @@ agent() {
         --arg transcript "${TRANSCRIPT:-}" \
         '{session_id: $session, tool_name: $tool, tool_input: {($key): $value}, cwd: $cwd,
           hook_event_name: "PreToolUse", transcript_path: (if $transcript == "" then null else $transcript end)}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 
 bash_in() { agent Bash command "$2" "$1" "${3:-s1}"; }
@@ -80,7 +80,7 @@ call() {
     local event
     event="$(jq -n --arg tool "$1" --argjson input "$2" --arg cwd "${3:-${H}}" \
         '{session_id: "s1", tool_name: $tool, tool_input: $input, cwd: $cwd, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 
 # record_of <session> [area ...] — a conversation record of a session that read inside the areas.
@@ -99,7 +99,7 @@ write_text() {
     event="$(jq -n --arg p "$1" --arg c "$2" --arg cwd "${H}" \
         '{session_id: "s1", tool_name: "Write", tool_input: {file_path: $p, content: $c}, cwd: $cwd,
           hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 
 # session_files — the guard's send settings and a session's transcript, as the machine keeps them.
