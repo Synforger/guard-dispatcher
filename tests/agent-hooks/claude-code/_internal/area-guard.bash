@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# The fixtures the area-guard test files share: area-guard.bats, area-guard-handoff.bats, area-guard-switch-off.bats, area-guard-writes.bats, followed-links.bats.
+# The fixtures the area-guard test files share: area-guard.bats, area-guard-handoff.bats, area-guard-switch-off.bats, area-guard-writes.bats, area-guard-runners.bats, followed-links.bats.
 # Each of them loads this file after _internal/helpers.
 
 # agent-hooks/claude-code/area-guard.py — the agent-side entry guard.
@@ -100,4 +100,14 @@ write_text() {
         '{session_id: "s1", tool_name: "Write", tool_input: {file_path: $p, content: $c}, cwd: $cwd,
           hook_event_name: "PreToolUse"}')"
     run python3 "${HOOK}" <<< "${event}"
+}
+
+# session_files — the guard's send settings and a session's transcript, as the machine keeps them.
+session_files() {
+    TRANSCRIPT="${H}/.claude/projects/-home-tool/s1.jsonl"
+    mkdir -p "$(dirname "${TRANSCRIPT}")/memory" "${H}/.claude-work/projects/p"
+    : > "${TRANSCRIPT}"
+    : > "${H}/.claude-work/projects/p/other.jsonl"
+    printf '*slack* company order\n' > "${GUARD_CONFIG_DIR}/destinations.txt"
+    printf 'send it\n' > "${GUARD_CONFIG_DIR}/orders.txt"
 }

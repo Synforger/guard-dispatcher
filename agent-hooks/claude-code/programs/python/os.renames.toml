@@ -1,0 +1,5 @@
+# os.renames: changes local files
+call = "os.renames"
+
+[[moves]]
+local = true
