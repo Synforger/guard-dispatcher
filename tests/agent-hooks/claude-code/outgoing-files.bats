@@ -371,7 +371,7 @@ bash_call_from() {
     local event
     event="$(jq -n --arg folder "$1" --arg command "$2" \
         '{session_id: "s1", tool_name: "Bash", tool_input: {command: $command}, cwd: $folder, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 
 # in_a_repository — ${H}/repos/proj is a repository (a `.git` folder) with scripts at its root and in bin/ and tools/:

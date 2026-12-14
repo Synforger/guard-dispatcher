@@ -42,7 +42,7 @@ bash_in() {
     event="$(jq -n --arg command "$1" --arg cwd "${2:-${WORK}}" --arg session "${3:-s1}" \
         '{session_id: $session, tool_name: "Bash", tool_input: {command: $command}, cwd: $cwd,
           hook_event_name: "PreToolUse", transcript_path: null}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 
 # script <name> — write the script read from stdin into the work folder.
@@ -562,7 +562,7 @@ subprocess.check_output(["cat", *Path(A).iterdir()])' \
     event="$(jq -n --arg path "/${long}" --arg cwd "${WORK}" \
         '{session_id: "s1", tool_name: "Grep", tool_input: {pattern: "x", path: $path}, cwd: $cwd,
           hook_event_name: "PreToolUse", transcript_path: null}')"
-    run python3 "${HOOK}" <<< "${event}"; passed
+    run hook_entry "${HOOK}" <<< "${event}"; passed
 }
 
 # --- what stays as it was ----------------------------------------------------

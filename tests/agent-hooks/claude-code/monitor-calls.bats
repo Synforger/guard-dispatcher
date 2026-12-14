@@ -36,7 +36,7 @@ watch() {
     event="$(jq -n --argjson i "$1" --arg c "${H}/repos/tool" --arg p "${T}" --arg q "p${PROMPT}" \
         '{session_id: "s1", tool_name: "Monitor", tool_input: ($i + {description: "watch", timeout_ms: 300000}),
           cwd: $c, hook_event_name: "PreToolUse", transcript_path: $p, prompt_id: $q, tool_use_id: "toolu_1"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 watch_command() { watch "$(jq -n --arg c "$1" '{command: $c}')"; }
 watch_socket() { watch "$(jq -n --arg u "$1" '{ws: {url: $u}}')"; }

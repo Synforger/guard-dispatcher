@@ -38,7 +38,7 @@ judged() {
         jq -n --arg m "${command}" --arg c "${TOOL}" \
             '{session_id: "s1", tool_name: "Bash", tool_input: {command: $m}, cwd: $c, hook_event_name: "PreToolUse"}' \
             > "${out}/${n}.event"
-        python3 "${HOOK}" < "${out}/${n}.event" > "${out}/${n}.answer" &
+        hook_entry "${HOOK}" < "${out}/${n}.event" > "${out}/${n}.answer" &
         waited+=($!)
     done
     for n in "${waited[@]}"; do wait "${n}" || return 1; done
@@ -55,7 +55,7 @@ judged() {
 reason_of() {
     jq -n --arg m "$1" --arg c "${TOOL}" \
         '{session_id: "s1", tool_name: "Bash", tool_input: {command: $m}, cwd: $c, hook_event_name: "PreToolUse"}' \
-        | python3 "${HOOK}"
+        | hook_entry "${HOOK}"
 }
 says() { [[ "$1" == *"$2"* ]] || { echo "$1"; return 1; }; }
 

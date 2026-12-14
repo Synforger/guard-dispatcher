@@ -36,7 +36,7 @@ marks() { run python3 "${HOOK}" marks "$@"; }
     [ "${output}" = "client" ]
     event="$(jq -n --arg f "${COMPANY_REPO}/notes.md" --arg s "${LATER}" \
         '{session_id: $s, tool_name: "Write", tool_input: {file_path: $f, content: "x"}, cwd: "/", hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
     [[ "${output}" == *'"permissionDecision": "deny"'* ]]
 }
 

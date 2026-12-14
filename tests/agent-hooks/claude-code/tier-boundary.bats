@@ -69,7 +69,7 @@ call() {
     local event
     event="$(jq -n --arg session "$1" --arg tool "$2" --argjson input "$3" --arg cwd "${H}" \
         '{session_id: $session, tool_name: $tool, tool_input: $input, cwd: $cwd, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 
 reads() { call "$1" Read "$(jq -n --arg p "$2" '{file_path: $p}')"; }

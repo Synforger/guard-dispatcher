@@ -107,7 +107,7 @@ before() {
     event="$(jq -n --arg c "$1" --arg d "${CWD:-${TOOL}}" --arg id "${2:-toolu_1}" --arg s "${SESSION:-s1}" \
         '{session_id: $s, tool_name: "Bash", tool_input: {command: $c}, cwd: $d,
           tool_use_id: $id, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 # after [call id] [duration ms] — the check after the call that has run.
 after() {

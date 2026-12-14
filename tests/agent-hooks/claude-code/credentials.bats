@@ -32,7 +32,7 @@ call() {
     event="$(jq -n --arg t "$1" --argjson i "$2" --arg c "${H}/work" --arg p "${T}" --arg q "p${PROMPT}" --arg u "${3:-toolu_1}" \
         '{session_id: "s1", tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: "PreToolUse",
           transcript_path: $p, prompt_id: $q, tool_use_id: $u}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 bash_call() { call Bash "$(jq -n --arg c "$1" '{command: $c}')" "${2:-toolu_1}"; }
 write_to() { call Write "$(jq -n --arg f "$1" '{file_path: $f, content: "x"}')"; }

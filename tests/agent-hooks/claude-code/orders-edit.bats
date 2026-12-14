@@ -28,7 +28,7 @@ call() {
     local event
     event="$(jq -n --arg t "$1" --argjson i "$2" --arg c "${H}" --arg s "${3:-s1}" \
         '{session_id: $s, tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 edit() { call Edit "$(jq -n --arg f "${ORDERS}" --arg o "$1" --arg n "$2" '{file_path: $f, old_string: $o, new_string: $n}')" "${3:-s1}"; }
 write() { call Write "$(jq -n --arg f "${ORDERS}" --arg c "$1" '{file_path: $f, content: $c}')"; }
