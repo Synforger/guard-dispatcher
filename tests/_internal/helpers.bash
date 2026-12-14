@@ -201,3 +201,17 @@ leak_in_history() {
     echo "text ${SENTINEL}" > "$1.txt" && git add "$1.txt" && commit_bypassing_hooks "feat: $1"
     git rm -q "$1.txt" && commit_bypassing_hooks "chore: drop $1"
 }
+
+# A test that runs the entry guard (`python3 <area-guard.py>` with a call on stdin) runs it as the settings entry
+# does: through the fail_closed.py beside it, which loads the guard as a module. A script run directly is compiled
+# again at every start (the guard's 7,600 lines take about 50 ms); a module is compiled once and kept, so a call of the
+# guard takes about 140 ms and not 190 ms. What the guard says and the status it ends with are the same: run
+# directly, it too runs its own `main` through fail_closed.run. A subcommand (`marks`, `may-write`, ...), any other
+# script and `python3 -c` are run as they are.
+python3() {
+    if [ "$#" -eq 1 ] && [ "${1##*/}" = "area-guard.py" ] && [ -f "${1%/*}/fail_closed.py" ]; then
+        command python3 "${1%/*}/fail_closed.py" "$1"
+    else
+        command python3 "$@"
+    fi
+}
