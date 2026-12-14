@@ -35,7 +35,7 @@ STARTUP_ASSIGNMENT = re.compile(r"(PYTHON(?:PATH|STARTUP|HOME|USERBASE|WARNINGS|
 #: The programs that never run their arguments: a Python's name among them starts nothing. The list is closed, so
 #: that a program it does not know -- a shell function, a script that runs what it is handed -- is read as it was.
 NAMES_ONLY = frozenset({"[", "cat", "diff", "echo", "egrep", "fgrep", "file", "grep", "head", "ls", "pgrep", "printf",
-                        "read", "rg", "stat", "tail", "test", "type", "wc", "which"})
+                        "read", "stat", "tail", "test", "type", "wc", "which"})
 #: The modules Python imports by itself as it starts.
 STARTUP_MODULES = ("sitecustomize", "usercustomize")
 #: A word of options before the code: its letters, then one that takes the rest or the next word.

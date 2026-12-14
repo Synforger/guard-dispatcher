@@ -517,7 +517,7 @@ client_modules() {
         "env X=1 python3 -c 'import leaks'" "uv run python -c 'import leaks'" "conda run -n e python -c 'import leaks'" \
         "find . -maxdepth 0 -exec python3 -c 'import leaks' \\;" "run_step tab last python3 -c 'import leaks'" \
         "bash calm.sh python3 -c 'import leaks'" "f() { \"\$@\"; }; f python3 -c 'import leaks'" \
-        "diff <(python3 -c 'import leaks') reads.py"; do
+        "diff <(python3 -c 'import leaks') reads.py" "rg --pre x python3 -c 'import leaks'"; do
         bash_in "${WORK}" "${c}"
         denied || { echo "passed: ${c}"; return 1; }
     done
