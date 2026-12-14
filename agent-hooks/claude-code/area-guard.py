@@ -2539,8 +2539,8 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
                 written.append((path, base))
                 # code that only looks the config folders up (`glob(home / ".claude*")`) changes none of them
                 folder_orders.append((path, base, RECORDS))
-            if is_python:
-                taken = code_writes.python.taken_away_code(code)
+            # only code that moves or removes something is read again for those paths
+            if is_python and (taken := code_writes.python.taken_away_code(code)):
                 removed.extend((path, base) for path in code_paths(
                     taken, base, relative=not from_file, known_writes=taken if from_file else "", printed_paths=printed_paths))
             for line in code_command_lines(tool, code) if depth < NESTED else []:
