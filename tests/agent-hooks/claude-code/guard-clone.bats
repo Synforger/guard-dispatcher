@@ -47,7 +47,7 @@ agent() {
     local event
     event="$(jq -n --arg tool "$1" --arg key "$2" --arg value "$3" --arg cwd "${4:-${H}}" \
         '{session_id: "s1", tool_name: $tool, tool_input: {($key): $value}, cwd: $cwd, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 bash_in() { agent Bash command "$2" "$1"; }
 

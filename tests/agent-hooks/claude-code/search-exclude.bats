@@ -56,7 +56,7 @@ call() {
     local event
     event="$(jq -n --arg t "$1" --argjson i "$2" --arg c "${H}" --arg s "${3:-s1}" \
         '{session_id: $s, tool_name: $t, tool_input: $i, tool_use_id: "toolu_1", cwd: $c, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 # search <input json> — a search over public channels.
 search() { call "${SEARCH}" "$1"; }

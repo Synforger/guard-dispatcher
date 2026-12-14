@@ -7473,6 +7473,10 @@ def main() -> int:
         deny("area-guard: `peers.py --places` without `--session` prints the folder of every area's tickets, "
              "and a folder carries the name of its area: ask with `--session <your session>`")
         return 0
+    if tool == "Bash" and ticket_places.keeps_relayed_words(args.get("command", "")):
+        deny("area-guard: `peers.py --from-folder` keeps a message as words of its sender's area, and the scan "
+             "then takes them for the area's own: only the client that relays the message says who sent it")
+        return 0
     if tool == "Bash" and (option := ticket_places.names_another_session(args.get("command", ""), session)):
         deny(f"area-guard: `peers.py {option}` names another session, and what it prints (a tickets folder, a "
              f"role) carries the names of the areas that session has read inside: name your own session, {session}")

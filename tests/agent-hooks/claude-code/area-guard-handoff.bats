@@ -71,7 +71,7 @@ may_write() { run bash -c 'cd "$1" && shift && python3 "$@"' _ "${H}" "${HOOK}" 
 @test "area-guard may-write: a call that names no session or no path is a usage error, not a yes" {
     local args
     for args in "may-write" "may-write s1" "can-write s1 ${COMPANY_REPO}/a.md"; do
-        run python3 "${HOOK}" ${args}
+        run hook_entry "${HOOK}" ${args}
         [ "${status}" -eq 2 ] || { echo "status ${status}: ${args}"; return 1; }
         [[ "${output}" == *"usage:"* ]]
     done
@@ -119,7 +119,7 @@ handoff_setup() {
     event="$(jq -n --arg p "${JOURNAL}/s.md" --arg n "notes: ${BETA_TEXT}" --arg cwd "${H}" \
         '{session_id: "s1", tool_name: "Edit", tool_input: {file_path: $p, old_string: "a", new_string: $n},
           cwd: $cwd, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
     denied
 }
 

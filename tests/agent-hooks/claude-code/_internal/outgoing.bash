@@ -37,7 +37,7 @@ call() {
     local event
     event="$(jq -n --arg t "$1" --argjson i "$2" --arg c "${H}/repos/tool" \
         '{session_id: "s1", tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 
 send() { call "$1" "$(jq -n --arg t "$2" '{text: $t}')"; }
@@ -77,7 +77,7 @@ ordered() {
     event="$(jq -n --arg t "$1" --argjson i "$2" --arg c "${H}/repos/tool" --arg p "${T}" --arg q "p${PROMPT}" --arg u "${3:-toolu_1}" \
         '{session_id: "s1", tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: "PreToolUse",
           transcript_path: $p, prompt_id: $q, tool_use_id: $u}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 
 slack() { ordered "${SLACK}" "$(message "$1" "$2")" "${3:-toolu_1}"; }

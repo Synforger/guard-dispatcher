@@ -54,7 +54,7 @@ call() {
     event="$(jq -n --arg tool "$1" --argjson input "$2" --arg session "${3:-s1}" --arg cwd "${4:-${CASE_REPO}}" \
         '{session_id: $session, tool_name: $tool, tool_input: $input, cwd: $cwd, hook_event_name: "PreToolUse",
           transcript_path: null}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 # bash_call <command> [session] [cwd]
 bash_call() { call Bash "$(jq -n --arg c "$1" '{command: $c}')" "${2:-s1}" "${3:-${CASE_REPO}}"; }

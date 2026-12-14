@@ -364,20 +364,40 @@ to_session() {
     denied
 }
 
-@test "children: a child sends to no other tab through any program that runs the words after it" {
+# A child sends to a stranger's tab through the program it is given, and is refused: the forms of the
+# three tests below are the programs that run the words after them, one third of them in each.
+child_send_refused() {
     register "${CHILD}" "${PARENT}"
     [ "${status}" -eq 0 ]
     printf 'hello\n' > "${BATS_TEST_TMPDIR}/body.txt"
-    local c send="tabs send ${STRANGER} ${BATS_TEST_TMPDIR}/body.txt"
-    for c in "timeout 5 ${send}" "timeout -k 2 5 ${send}" "gtimeout 5 ${send}" "ionice -c3 ${send}" "ionice -n 4 ${send}" \
-             "stdbuf -oL ${send}" "chronic ${send}" "unbuffer ${send}" "doas -u me ${send}" "sudo -u me ${send}" \
-             "caffeinate -t 5 ${send}" "nice -n 5 ${send}" "xargs -n 1 ${send}" "builtin ${send}" "env -C ${H} ${send}" \
-             "nohup ${send}" "command ${send}" "time ${send}" "exec ${send}" "FOO=1 timeout 5 ionice ${send}" \
-             "direnv exec ${H} ${send}" "arch -arm64 ${send}" "launchctl asuser 501 ${send}" "sudo -Eu me ${send}" \
-             "uv run ${send}" "npx -y ${send}" "mise exec -- ${send}"; do
+    local c send="tabs send ${STRANGER} ${BATS_TEST_TMPDIR}/body.txt" form
+    for form in "$@"; do
+        c="${form//SEND/${send}}"
         bash_as "${CHILD}" "${ID_CHILD}" "${H}" "${c}"
         denied || { echo "not refused: ${c}"; return 1; }
     done
+}
+
+@test "children: a child sends to no other tab through any program that runs the words after it (the timing, priority and buffering ones)" {
+    child_send_refused "timeout 5 SEND" "timeout -k 2 5 SEND" "gtimeout 5 SEND" "ionice -c3 SEND" "ionice -n 4 SEND" \
+        "stdbuf -oL SEND" "chronic SEND" "unbuffer SEND" "caffeinate -t 5 SEND"
+}
+
+@test "children: a child sends to no other tab through any program that runs the words after it (the privilege, shell and environment ones)" {
+    child_send_refused "doas -u me SEND" "sudo -u me SEND" "nice -n 5 SEND" "xargs -n 1 SEND" "builtin SEND" \
+        "env -C ${H} SEND" "nohup SEND" "command SEND" "time SEND"
+}
+
+@test "children: a child sends to no other tab through any program that runs the words after it (the exec, runner and launcher ones)" {
+    child_send_refused "exec SEND" "FOO=1 timeout 5 ionice SEND" "direnv exec ${H} SEND" "arch -arm64 SEND" \
+        "launchctl asuser 501 SEND" "sudo -Eu me SEND" "uv run SEND" "npx -y SEND" "mise exec -- SEND"
+}
+
+@test "children: a child sends to its parent through a program that runs the words after it" {
+    register "${CHILD}" "${PARENT}"
+    [ "${status}" -eq 0 ]
+    printf 'hello\n' > "${BATS_TEST_TMPDIR}/body.txt"
+    local c
     for c in "timeout 5 tabs send ${PARENT} ${BATS_TEST_TMPDIR}/body.txt" "sudo -u me tabs report done ${BATS_TEST_TMPDIR}/body.txt"; do
         bash_as "${CHILD}" "${ID_CHILD}" "${H}" "${c}"
         passed || { echo "refused: ${c}"; return 1; }

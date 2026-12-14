@@ -66,7 +66,7 @@ call() {   # <tool> <input as JSON>
     local event
     event="$(jq -cn --arg s "${SESSION}" --arg t "$1" --argjson i "$2" --arg r "${RECORD}" \
         '{session_id: $s, transcript_path: $r, tool_name: $t, tool_input: $i, cwd: "/", hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 # A write outside the client, in the company's repository: what a session marked with the client may not do.
 write_outside() { call Write "$(jq -cn --arg f "${COMPANY_REPO}/notes.md" '{file_path: $f, content: "x"}')"; }

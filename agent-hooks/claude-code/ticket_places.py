@@ -22,7 +22,7 @@ in no area has none. What may be written into a place is judged as a message to 
 has read inside exactly those boundaries.
 
 The areas come in as `area_roles.Areas` (name and root); the rule reads only `tickets.txt` and
-looks for `.git` above a folder. The two reads of a Bash command at the bottom serve the entry guard.
+looks for `.git` above a folder. The reads of a Bash command at the bottom serve the entry guard.
 """
 
 from __future__ import annotations
@@ -47,8 +47,12 @@ SESSION_FLAG = "--session"
 #: A folder and a role carry the names of the areas the session has read inside.
 PRINTS_FOR_SESSION = {"--place-for": (), "--typed-in": ("--place-for",), SESSION_FLAG: (LIST_PLACES_FLAG, "--roles")}
 #: Every long option of peers.py, so a shortened one is read as the program's parser reads it.
-PEERS_OPTIONS = ("--to", "--text", "--covers", "--typed-in", "--roles", "--folder", "--session", "--place-for",
-                 "--to-place", "--covers-place", "--places")
+PEERS_OPTIONS = ("--to", "--text", "--covers", "--typed-in", "--from", "--from-folder", "--roles", "--folder",
+                 "--session", "--place-for", "--to-place", "--covers-place", "--places")
+#: The option that has peers.py keep a message as words of its sender's area: the relaying client names the
+#: sender there, so an agent does not.
+RELAY_FOLDER_FLAG = "--from-folder"
+RELAY_SENDER_FLAG = "--from"
 
 #: The exit status the relay answers with when a place cannot be named.
 CANNOT_JUDGE = 2
@@ -209,6 +213,24 @@ def names_another_session(command: str, own: str) -> str | None:
                     not PRINTS_FOR_SESSION[option] or present & set(PRINTS_FOR_SESSION[option])):
                 return option
     return None
+
+
+def keeps_relayed_words(command: str) -> bool:
+    """Whether a Bash command runs `peers.py` with `--from-folder`: that has the program keep the text as
+    words of the sender's area, which a scan then takes for the area's own, so only the relaying client
+    says who the sender is. An option may be shortened as the program's parser allows (`--from-f`)."""
+    try:
+        commands = simple_commands(command)
+    except ValueError:      # the shell refuses to run a line it cannot read
+        return False
+    for run in commands:
+        words = [str(word) for word in run.words]
+        if not any(os.path.basename(word) == PEERS_PROGRAM for word in words):
+            continue
+        options = [word.split("=", 1)[0] for word in words if word.startswith("--")]
+        if any(len(o) > len(RELAY_SENDER_FLAG) and RELAY_FOLDER_FLAG.startswith(o) for o in options):
+            return True
+    return False
 
 
 def lists_every_place(command: str) -> bool:

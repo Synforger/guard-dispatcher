@@ -140,6 +140,7 @@ for a place: `python3 _common/guard_places.py marks`).
 | `~/.config/anon-words/` (the word lists) | `<root>/config/guard/exit/words/` |
 | `~/.config/guard-dispatcher/weekly-audit.conf`, `known/` | `<root>/config/guard/audit/` |
 | `~/.cache/area-guard/` (the marks) | `<root>/state/guard/marks/` |
+| `~/.cache/area-guard/relayed/` (the prints of text each area's sessions relayed, inside the marks) | `<root>/state/guard/marks/relayed/` |
 | `~/.cache/word-tables/` (which words may go where, beside the marks) | `<root>/state/guard/word-tables/` |
 | `~/.local/state/guard-dispatcher/` (the audit's logs) | `<root>/state/guard/audit/` |
 | `~/.cache/guard-corpus/` (the tables of the areas' text) | `<root>/cache/guard/corpus/` |
@@ -1438,10 +1439,18 @@ step earlier, before each tool call, from the same `areas.txt`:
   may have written to, for the words of that area's list, and tells the agent which files hold them
   and in which list (the words themselves are not printed). The files stay where they are. The
   notice says that files changed during the call, not that its code wrote them: another hand may
-  have changed them at the same time. Here a file has changed when its modification time or its change
-  time lies in the call, so a file renamed in, copied with its old time kept, or set back to an old
-  one is told as well (a file left for the operator is judged by its modification time alone: the
-  operator who opens, renames or gives another mode to a file they were handed has not written it).
+  have changed them at the same time. Here a file has changed when its modification time lies in the
+  window (from the last call the check looked after, so that what a command left running wrote after it
+  is seen) and is not ahead of now, or its change time lies in the call itself, so a file renamed in,
+  copied with its old time kept, or set back to an old one by the call is told as well. A library a
+  call that left no mark unpacked (a wheel, a bottle: the old or future time of its archive, the change
+  time of that call) is not told by the next call that writes another file: a call that left no mark is
+  recorded when it has run (when it began and ended, a line a call in a file beside the session's marks,
+  the last 500 kept), and a file whose change time is in one of those calls is left out. One a command
+  left running put there between two calls (a copy that keeps the old time, an archive unpacked in the
+  background) has its change time in no call, and the next call that looks tells it. (A file left for the operator is judged by
+  its modification time alone: the operator who opens, renames or gives another mode to a file they were
+  handed has not written it.)
   The places are the folder a path the command names as written (or a script is
   handed as its destination) is, in full; the folder of a file it names, with all that is under it
   where code runs and only the files in it for a copy; and, when the code writes where it does not
@@ -2304,6 +2313,42 @@ It passes unless it names an area the receiver has not read inside, or copies
 its documents. What the session it was typed in has read does not hold it back:
 an instruction to every session that names nothing reaches each of them. The
 same goes for `--to-place`.
+
+A message that passes is also kept as words of the area its sender works for.
+A receiver in another area may copy it into its own documents (a journal, a
+note), and the sender's own commit of the same words would then look like a
+copy of the receiver's documents. A client that names the sender and the
+folder it works in has the guard keep the message:
+
+```sh
+python3 ~/.git-hooks/agent-hooks/claude-code/peers.py --to <receiver> --text <file> --from <the sending session> --from-folder <its working folder>
+# `--typed-in <session>` names the sender too, when the text is what the operator typed there
+```
+
+Only a sender that works in exactly one area and has read inside no other is
+kept: a session that read another area's documents may be copying them, and
+what it relays is no one's own. Of its text only what no other area's tables
+hold yet is kept: a sentence quoted from another area's documents is theirs,
+whoever relays it, and so is one that area's own sessions relayed (what they
+relayed is left out of the kept text the same way). A sentence an area's session
+wrote and relayed before any table held it is therefore not taken for the
+words of another area's session that quotes it back, as long as the area's
+sender was kept; when it was not (it had read inside another area), what it
+relayed is not known, and a sentence of its own that no table holds yet can
+still be quoted back and kept. The tables are the ones on disk, read when the
+message has passed; while a walk of them runs, or one is not built, nothing is
+kept. What
+is kept are the prints of the text (hashes
+of its normalized runs and lines, never the words), one file a day for each
+area under `relayed/` in the folder of the marks, which an agent may not
+write. A day holds at most 200,000 prints and a file older than 14 days is
+removed. The corpus scan leaves out a hit whose print the areas the text goes
+to relayed, whoever copied it elsewhere; a sentence of a document that none of
+them relayed stays caught. Only what is relayed from then on is covered, never
+what a receiver already copied. The judgement of the message is the same
+whether it is kept or not (what is not kept is said on stderr). Only the client
+names a sender: an agent's Bash command that runs `peers.py` with
+`--from-folder` is refused.
 
 #### Tickets: where a request between sessions is kept
 

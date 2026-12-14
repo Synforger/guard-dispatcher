@@ -46,7 +46,7 @@ call() {
     local event
     event="$(jq -n --arg s "${SESSION}" --arg t "$1" --argjson i "$2" --arg c "${FOLDER}" \
         '{session_id: $s, tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: "PreToolUse"}')"
-    GUARD_WORK_FOLDER="${FOLDER}" run python3 "${HOOK}" <<< "${event}"
+    GUARD_WORK_FOLDER="${FOLDER}" run hook_entry "${HOOK}" <<< "${event}"
 }
 bash_call() { call Bash "$(jq -n --arg c "$1" '{command: $c}')"; }
 fetch() { call WebFetch "$(jq -n --arg u "$1" '{url: $u, prompt: "list the tasks"}')"; }
@@ -108,7 +108,7 @@ all_pass() {
     local event
     event="$(jq -n --arg c "curl ${THEIRS}/tasks/all" --arg d "${FOLDER}" \
         '{session_id: "free", tool_name: "Bash", tool_input: {command: $c}, cwd: $d, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
     passed
     [ "$(marks)" = company ]
 }

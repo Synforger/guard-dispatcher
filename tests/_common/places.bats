@@ -68,7 +68,7 @@ place() {
 # decision <event> — what the entry guard decides on one call (= it prints nothing when the call passes).
 decision() {
     local verdict
-    verdict="$(python3 "${HOOK}" <<< "$1")"
+    verdict="$(hook_entry "${HOOK}" <<< "$1")"
     if [ -z "${verdict}" ]; then echo allow; else jq -r '.hookSpecificOutput.permissionDecision' <<< "${verdict}"; fi
 }
 

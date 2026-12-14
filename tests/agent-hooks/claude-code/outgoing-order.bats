@@ -564,7 +564,7 @@ PY
     denied
     [[ "${output}" == *"does not hold the operator's latest message yet"* ]]
     PROMPT=2
-    run python3 "${HOOK}" <<< "$(jq -n --arg t "${SLACK}" --argjson i "$(message C0123ABCD "The build is green.")" \
+    run hook_entry "${HOOK}" <<< "$(jq -n --arg t "${SLACK}" --argjson i "$(message C0123ABCD "The build is green.")" \
         --arg p "${T}" '{session_id: "s1", tool_name: $t, tool_input: $i, cwd: "/", transcript_path: $p}')"
     denied                                              # a call that names no prompt cannot be placed
     slack C0123ABCD "The build is green."
