@@ -307,8 +307,8 @@ def _may_write(words: list[str], own_environment: bool) -> bool:
 
 
 #: Whether the words of a command the code runs as a list, its program first, only read (a `git config` of one
-#: key, `otool -L`, a `git rev-parse`), the code giving it variables of its own or not: its words then name no
-#: file it writes. area-guard.py sets it once, as it is loaded.
+#: key, `otool -L`, a `git rev-parse`), told whether it has variables of its own (`env=`, or the code changed
+#: its own): its words then name no file it writes. area-guard.py sets it once, as it is loaded.
 only_reads = _may_write
 #: Decorators that hand a function on to be called as it is, and write nothing of their own.
 WRAPPING_DECORATORS = frozenset({"functools.cache", "functools.lru_cache", "functools.cached_property"})
@@ -1189,7 +1189,8 @@ class _Reader:
 
     def _runs_reading_list(self, call: ast.Call) -> bool:
         """Whether `call` runs a command handed as a list (written there, or by a name used nowhere else) that only
-        reads (only_reads), with nothing that would run it another way (`shell=`, `executable=`, `**`)."""
+        reads (only_reads), with nothing that would run it another way (`shell=`, `executable=`, `**`). The command
+        has variables of its own where the call gives it `env=` or the code changes its own."""
         first = call.args[0] if call.args else None
         if isinstance(first, ast.Name) and self._used_once(first.id):
             first = self._value(first)
@@ -1197,7 +1198,34 @@ class _Reader:
             return False
         if any(k.arg in ("shell", "executable", None) for k in call.keywords):
             return False
-        return only_reads([self._word(each) for each in first.elts], any(k.arg == "env" for k in call.keywords))
+        own_environment = any(k.arg == "env" for k in call.keywords) or self._changes_environment
+        return only_reads([self._word(each) for each in first.elts], own_environment)
+
+    @functools.cached_property
+    def _changes_environment(self) -> bool:
+        """Whether the code may change the variables the commands it runs inherit: it calls or hands on `os.putenv`
+        or `os.unsetenv`, or names `os.environ` in any way but one that only reads it (a write, a `del`, another
+        name for it, handing it to a function), or takes every name of `os` (`from os import *`)."""
+        if any(isinstance(node, ast.ImportFrom) and node.module in ("os", "posix")
+               and any(alias.name == "*" for alias in node.names) for node in self._nodes):
+            return True
+        read: set[int] = set()              # the nodes standing where they are only read
+        for node in self._nodes:
+            if isinstance(node, ast.Attribute) and node.attr in ENVIRON_READS:
+                read.add(id(node.value))
+            elif isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
+                read.add(id(node.value))
+            elif isinstance(node, ast.Compare) and all(isinstance(op, (ast.In, ast.NotIn)) for op in node.ops):
+                read.update(map(id, node.comparators))
+            elif isinstance(node, ast.Call) and self._dotted(node.func) == "dict":
+                read.update(map(id, node.args))
+            elif isinstance(node, ast.Dict):
+                read.update(id(value) for key, value in zip(node.keys, node.values) if key is None)
+            elif isinstance(node, (ast.For, ast.comprehension)):
+                read.add(id(node.iter))
+        return any(named in ENVIRON_SETTERS or named in ENVIRONS and id(node) not in read
+                   for node in self._nodes if isinstance(node, (ast.Name, ast.Attribute))
+                   for named in [self._dotted(node)])
 
     def _run_on(self, call: ast.Call) -> list[ast.AST]:
         """What a writing function handed to `call` may be run on: the other arguments and a method's receiver.
@@ -2047,6 +2075,9 @@ def _held_by_module(name: str) -> bool:
 #: environment the later subprocesses run in (`GIT_CONFIG_GLOBAL`, a `GUARD_*` switch), so they stay calls the guard
 #: does not know.
 ENVIRON_READS = frozenset({"get", "keys", "items", "values", "copy", "__contains__"})
+#: The names of the environment a program's commands inherit, and of the calls that set it past them.
+ENVIRONS = frozenset({"os.environ", "os.environb", "posix.environ"})
+ENVIRON_SETTERS = frozenset({"os.putenv", "os.unsetenv", "posix.putenv", "posix.unsetenv"})
 
 
 def _part_of_module_value(name: str) -> bool:

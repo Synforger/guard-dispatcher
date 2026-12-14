@@ -6354,8 +6354,9 @@ SYSTEM_BINARIES = frozenset({"", "/bin", "/usr/bin", "/usr/local/bin", "/opt/hom
 
 def reads_only(words: list[str], own_environment: bool) -> bool:
     """Whether the words of one command code runs as a list, its program first, write no file: a `git config` that
-    only reads, or, where the code gives it no variables of its own, a program no word of which writes (the table's
-    `writes_nothing`) or a git subcommand that reads. A word the code does not hold is `_`."""
+    only reads, or, where it has no variables of its own (`env=`, or the code changed its own), a program no word of
+    which writes (the table's `writes_nothing`) or a git subcommand that reads. A word the code does not hold is
+    `_`."""
     if reads_git_config(words):
         return True
     program = words[0] if words else ""

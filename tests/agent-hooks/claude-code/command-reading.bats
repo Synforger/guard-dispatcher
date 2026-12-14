@@ -397,3 +397,27 @@ ran() { printf 'python3 -c %s' "'import subprocess, os; K = \"${KEPT}\"; D = \"$
         "$(ran '["/tmp/ls", K]')" \
         "python3 -c 'import subprocess; cmd = [\"cat\"]; cmd[0] = \"rm\"; subprocess.run(cmd + [\"${KEPT}\"])'"
 }
+
+# after <statements> — Python code that runs them, then `ls` on the kept file as a list.
+after() { printf 'python3 -c %s' "'import subprocess, os; K = \"${KEPT}\"; $1; subprocess.run([\"ls\", K])'"; }
+
+@test "command reading: a list run after the code changed its own environment writes what it is handed" {
+    judged passed \
+        "$(after 'h = os.environ["HOME"] + os.environ.get("A", "")')" \
+        "$(after 'e = dict(os.environ); n = os.environ.copy(); w = "PATH" in os.environ')"
+    judged denied \
+        "$(after 'os.environ["PATH"] = "/tmp/x:" + os.environ["PATH"]')" \
+        "$(after 'os.environ["PATH"] += ":/tmp/x"')" \
+        "$(after 'del os.environ["PATH"]')" \
+        "$(after 'os.environ.update(PATH="/tmp/x")')" \
+        "$(after 'os.environ.setdefault("GIT_DIR", "/tmp/x")')" \
+        "$(after 'os.environ.pop("PATH")')" \
+        "$(after 'os.environ |= {"PATH": "/tmp/x"}')" \
+        "$(after 'e = os.environ; e["PATH"] = "/tmp/x"')" \
+        "$(after 'from os import environ; environ["PATH"] = "/tmp/x"')" \
+        "$(after 'os.putenv("PATH", "/tmp/x")')" \
+        "$(after 'os.unsetenv("PATH")')" \
+        "$(after 'import posix; posix.putenv(b"PATH", b"/tmp/x")')" \
+        "$(after 'from os import *; environ["PATH"] = "/tmp/x"')" \
+        "python3 -c 'import subprocess, os; os.chdir(\"/tmp/x\"); subprocess.run([\"./ls\", \"${KEPT}\"])'"
+}

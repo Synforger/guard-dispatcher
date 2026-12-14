@@ -1199,7 +1199,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   itself (the first word of a list) and the variables it sets (`env=`); its
   command line is also read as one typed into Bash. A list that only reads names
   no file: a `git config` that reads, and, with no `env=`, `shell=` or
-  `executable=`, a program no word of which writes (`cat`, `head`, `tail`, `ls`,
+  `executable=` and where the code leaves its own environment as it found it
+  (no write to `os.environ`, no other name for it, no `os.putenv`), a program no word of which writes (`cat`, `head`, `tail`, `ls`,
   `otool`, `readlink`, `realpath`, `stat`), a git subcommand that writes none
   (`rev-parse`, `rev-list`, `cat-file`, `ls-files`, `ls-tree`, `merge-base`,
   `for-each-ref`, `show-ref`) and `diff`, `log`, `show` or `status` with every
