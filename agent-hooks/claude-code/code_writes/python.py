@@ -1211,8 +1211,9 @@ class _Reader:
         if isinstance(first, ast.Name):
             first = self._given_alone(first.id)
         return _spelled_list(first) and self._dotted(call.func) in LIST_RUNNERS and len(call.args) == 1 \
-            and all(k.arg in PLAIN_RUN_KEYWORDS for k in call.keywords) and self._runs_as_spelled() \
-            and only_reads([self._held_word(each) for each in first.elts], False)
+            and all(k.arg in PLAIN_RUN_KEYWORDS for k in call.keywords) \
+            and only_reads([self._held_word(each) for each in first.elts], False) \
+            and self._runs_as_spelled()    # last: it walks the whole code, and few lists only read
 
     def _runs_as_spelled(self) -> bool:
         """Whether a call of the code does what its words say: the code is plain (_plain) and what it imports of
@@ -1240,19 +1241,20 @@ class _Reader:
         PLAIN_IMPORTS and binds each imported name once, looks no name up by a string and runs none (DYNAMIC, a
         dunder, `sys.modules`), reads no frame, writes or removes no attribute, hands no module on as a value and
         leaves the environment as it found it."""
-        if self._changes_environment or any(self._counts.get(name) != 1 for name in self._modules):
+        if any(self._counts.get(name) != 1 for name in self._modules):
             return False
-        roots = {id(node.value) for node in self._nodes if isinstance(node, ast.Attribute)}
-        for node in self._nodes:
+        # the imports first: they tell most large modules apart before the whole of the code is walked
+        for node in walked_of(self._tree, ast.Import, ast.ImportFrom):
             if isinstance(node, ast.Import):
                 if any(alias.name not in PLAIN_IMPORTS for alias in node.names):
                     return False
-            elif isinstance(node, ast.ImportFrom):
-                if node.level or node.module not in PLAIN_IMPORTS or any(
-                        alias.name == "*" or _reaches_in(alias.name)
-                        or node.module == "sys" and alias.name not in SYS_DATA for alias in node.names):
-                    return False
-            elif isinstance(node, ast.Name):
+            elif node.level or node.module not in PLAIN_IMPORTS or any(
+                    alias.name == "*" or _reaches_in(alias.name)
+                    or node.module == "sys" and alias.name not in SYS_DATA for alias in node.names):
+                return False
+        roots = {id(node.value) for node in self._nodes if isinstance(node, ast.Attribute)}
+        for node in self._nodes:
+            if isinstance(node, ast.Name):
                 if node.id in DYNAMIC or node.id.startswith("__") and node.id not in PLAIN_DUNDERS:
                     return False
                 if self._modules.get(node.id) in PLAIN_IMPORTS and id(node) not in roots:
@@ -1262,7 +1264,7 @@ class _Reader:
                 if not isinstance(node.ctx, ast.Load) or _reaches_in(node.attr) \
                         or owner == "sys" and rest.partition(".")[0] not in SYS_DATA:
                     return False
-        return True
+        return not self._changes_environment
 
     @functools.cached_property
     def _changes_environment(self) -> bool:
