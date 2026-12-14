@@ -327,11 +327,13 @@ def relayed_prints(payload: Path) -> set[int]:
 
 
 def without_text_of_other_areas(prints: set[int], area: str) -> set[int]:
-    """`prints` less those a table of an area other than `area` already holds: a sentence of another area's
-    documents is not the sender's own words, however it came into the message (quoted from what the sender was
-    told). The sender's own sentence is not in those tables when it is relayed, only in a copy made after. The
-    tables are the ones on disk, which the judgement of the message has just used: a walk is not waited for, and
-    while one runs, or a table is not built, what the tables hold is not known: LookupError."""
+    """`prints` less those a table of an area other than `area` already holds, and those the sessions of
+    another area relayed: a sentence of another area's documents, or one that area's own sessions wrote and
+    passed on before it reached a document, is not the sender's own words however it came into the message
+    (quoted from what the sender was told). The sender's own sentence is in neither when it is relayed, only
+    in a copy made after. The tables are the ones on disk, which the judgement of the message has just used:
+    a walk is not waited for, and while one runs, or a table is not built, what the tables hold is not known:
+    LookupError."""
     module = corpus_module()
     areas = module.load_areas()
     tables = module.load(areas, refresh=False, deadline=time.time() + module.LOOKUP_ROOM)
@@ -342,7 +344,10 @@ def without_text_of_other_areas(prints: set[int], area: str) -> set[int]:
             raise LookupError("a walk of the tables is running, so what they hold is not known yet")
     others = [table for name, held in tables.items() if name != area and name not in module.UNSCANNED
               for table in held if len(table)]
-    return {value for value in prints if not any(module.present(table, value) for table in others)}
+    relayed_by_others = relayed_text.load(name for name in areas if name != area and name not in module.UNSCANNED)
+    return {value for value in prints
+            if not module.present(relayed_by_others, value)
+            and not any(module.present(table, value) for table in others)}
 
 
 def record_relay(sender: str, folder: Path, payload: Path) -> str:

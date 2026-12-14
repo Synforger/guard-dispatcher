@@ -96,6 +96,15 @@ commit_in_client() {
     [[ "$output" == *"company text"* ]]
 }
 
+@test "relayed corpus: a sentence the company relayed before any table held it stays caught when the client quotes it back" {
+    relay_from "${WORK}" "${RELAYED_TEXT}"
+    relay_from "${CLIENT}" "${RELAYED_TEXT}"
+    copied_by_company "${RELAYED_TEXT}"
+    commit_in_client "${RELAYED_TEXT}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"company text"* ]]
+}
+
 @test "relayed corpus: a line that holds relayed words and a sentence of a company document is caught for the sentence" {
     relay_from "${CLIENT}" "${RELAYED_TEXT}"
     copied_by_company "${RELAYED_TEXT}"
