@@ -188,6 +188,7 @@ def with_calls_filled(line: str, names: frozenset[str] | None = None) -> str:
     """`line` with the body of each function it defines written once more behind each call of it, the call's words
     in place: of the functions `names` holds, or every one where none are given. A line with none is given back as
     it is."""
-    if (names is not None and not names) or not DEFINES.search(line):
+    # a call is filled only by a definition this line holds: one that defines none of the names is not read again
+    if not DEFINES.search(line) or (names is not None and names.isdisjoint(defined_names(line))):
         return line
     return _Filling(names).fill(line, {}, 0)
