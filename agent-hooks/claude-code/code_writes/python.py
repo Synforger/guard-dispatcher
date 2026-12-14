@@ -80,6 +80,7 @@ _PATH_FUNCTIONS = ("join", "basename", "dirname", "exists", "lexists", "isfile",
 #: The functions of the standard modules that write no file they are handed a path for and run no
 #: command or code, by module. No name that starts with `_` is listed.
 _MODULE_FUNCTIONS = {
+    "shutil": ("which",),
     "re": ("compile", "match", "search", "fullmatch", "sub", "subn", "split", "findall", "finditer", "escape"),
     "fnmatch": ("fnmatch", "fnmatchcase", "filter", "translate"),
     "glob": ("glob", "iglob", "escape"),
@@ -300,13 +301,14 @@ def _not_the_guard_hook(source: str) -> bool:
 is_the_guard_hook = _not_the_guard_hook
 
 
-def _may_write(words: list[str]) -> bool:
+def _may_write(words: list[str], own_environment: bool) -> bool:
     """The check the guard replaces: any command may write what it is handed."""
     return False
 
 
 #: Whether the words of a command the code runs as a list, its program first, only read (a `git config` of one
-#: key): its words then name no file it writes. area-guard.py sets it once, as it is loaded.
+#: key, `otool -L`, a `git rev-parse`), the code giving it variables of its own or not: its words then name no
+#: file it writes. area-guard.py sets it once, as it is loaded.
 only_reads = _may_write
 #: Decorators that hand a function on to be called as it is, and write nothing of their own.
 WRAPPING_DECORATORS = frozenset({"functools.cache", "functools.lru_cache", "functools.cached_property"})
@@ -1175,10 +1177,7 @@ class _Reader:
             first = call.args[0] if call.args else None
             words = first.elts[1:] if isinstance(first, (ast.List, ast.Tuple)) and first.elts \
                 else [first] if first is not None else []
-            if known_writes_only and isinstance(first, (ast.List, ast.Tuple)) \
-                    and not any(isinstance(each, ast.Starred) for each in first.elts) \
-                    and not any(k.arg in ("shell", None) for k in call.keywords) \
-                    and only_reads([self._word(each) for each in first.elts]):
+            if self._runs_reading_list(call):
                 return []
             return [*words, *call.args[1:], *(k.value for k in call.keywords if k.arg != "env")]
         # `Path.copy(source, target)`, called off the class, writes as the path's own method does
@@ -1187,6 +1186,18 @@ class _Reader:
                 and not (owner in PATH_CLASSES and method in PATH_TRANSFERS):
             return []
         return args
+
+    def _runs_reading_list(self, call: ast.Call) -> bool:
+        """Whether `call` runs a command handed as a list (written there, or by a name used nowhere else) that only
+        reads (only_reads), with nothing that would run it another way (`shell=`, `executable=`, `**`)."""
+        first = call.args[0] if call.args else None
+        if isinstance(first, ast.Name) and self._used_once(first.id):
+            first = self._value(first)
+        if not isinstance(first, (ast.List, ast.Tuple)) or any(isinstance(each, ast.Starred) for each in first.elts):
+            return False
+        if any(k.arg in ("shell", "executable", None) for k in call.keywords):
+            return False
+        return only_reads([self._word(each) for each in first.elts], any(k.arg == "env" for k in call.keywords))
 
     def _run_on(self, call: ast.Call) -> list[ast.AST]:
         """What a writing function handed to `call` may be run on: the other arguments and a method's receiver.

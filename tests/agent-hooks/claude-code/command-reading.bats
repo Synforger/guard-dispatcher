@@ -374,3 +374,26 @@ ast.parse = lambda *given, **options: asked.append(given) or parse(*given, **opt
 print(guard.tier_door_code.loads_door("import tier_archive\n", python=True), len(asked))'
     [ "${output}" = "True 0" ]
 }
+
+# ran <list of words as Python> [<more arguments of the call>] — Python code that runs the list.
+ran() { printf 'python3 -c %s' "'import subprocess, os; K = \"${KEPT}\"; D = \"${GUARD_CONFIG_DIR}\"; subprocess.run($1)'"; }
+
+@test "command reading: a list code runs that only reads writes none of its words" {
+    judged passed \
+        "$(ran '["ls", K]')" \
+        "$(ran '["/usr/bin/otool", "-L", os.path.realpath(K)]')" \
+        "$(ran '["git", "-C", D, "rev-parse", "HEAD"]')" \
+        "$(ran '["git", "-C", D, "log", "--oneline", "-1"]')" \
+        "python3 -c 'import subprocess; cmd = [\"cat\", \"${KEPT}\"]; subprocess.run(cmd)'" \
+        "python3 -c 'import shutil; print(shutil.which(\"shfmt\", path=\"${GUARD_CONFIG_DIR}\"))'"
+    judged denied \
+        "$(ran '["rm", "-f", K]')" \
+        "$(ran '["git", "-C", D, "checkout", "main"]')" \
+        "$(ran '["git", "-C", D, "-c", "core.pager=x", "log"]')" \
+        "$(ran '["git", "-C", D, "diff", f"--output={K}"]')" \
+        "$(ran '["ls", K], env={"PATH": D}')" \
+        "$(ran '["ls", K], shell=True')" \
+        "$(ran '["ls", K], stdout=open(K, "w")')" \
+        "$(ran '["/tmp/ls", K]')" \
+        "python3 -c 'import subprocess; cmd = [\"cat\"]; cmd[0] = \"rm\"; subprocess.run(cmd + [\"${KEPT}\"])'"
+}

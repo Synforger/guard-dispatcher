@@ -1,0 +1,7 @@
+# otool: prints parts of a program's object file, the libraries it links among them
+names = ["otool"]
+
+[[reads]]
+operand = "all"
+only = true
+writes_nothing = true

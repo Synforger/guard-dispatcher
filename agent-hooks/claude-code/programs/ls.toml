@@ -4,6 +4,7 @@ names = ["ls", "gls"]
 [[reads]]
 operand = "all"
 only = true
+writes_nothing = true
 
 # With -R, every name under the folders given.
 [[walks]]

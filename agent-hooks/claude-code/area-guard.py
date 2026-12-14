@@ -6348,7 +6348,33 @@ def reads_git_config(words: list[str]) -> bool:
     return words[at:at + 1] == ["config"] and not config_writes(*config_arguments(words[at + 1:]))
 
 
-code_writes.python.only_reads = reads_git_config
+#: The folders a program named by its whole path is the machine's own.
+SYSTEM_BINARIES = frozenset({"", "/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"})
+
+
+def reads_only(words: list[str], own_environment: bool) -> bool:
+    """Whether the words of one command code runs as a list, its program first, write no file: a `git config` that
+    only reads, or, where the code gives it no variables of its own, a program no word of which writes (the table's
+    `writes_nothing`) or a git subcommand that reads. A word the code does not hold is `_`."""
+    if reads_git_config(words):
+        return True
+    program = words[0] if words else ""
+    if own_environment or os.path.dirname(program) not in SYSTEM_BINARIES:
+        return False
+    name = os.path.basename(program)
+    if name != "git":
+        return name in registry.names_with("reads", writes_nothing=True)
+    at = 1
+    while words[at:at + 1] == ["-C"]:     # any other option before the subcommand may run a program (`-c`)
+        at += 2
+    subcommand, rest = "".join(words[at:at + 1]), words[at + 1:]
+    if subcommand in registry.words_of("git", "reads", "subcommands", writes_nothing=True):
+        return True
+    return subcommand in registry.words_of("git", "reads", "subcommands", writes_nothing_when_told=True) \
+        and not any(word == "_" or word.startswith(("-o", "--output")) for word in rest)
+
+
+code_writes.python.only_reads = reads_only
 
 
 def git_config(repo: Path, *args: str) -> str:

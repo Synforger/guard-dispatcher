@@ -7,6 +7,16 @@ option = ["-C", "--git-dir", "--work-tree"]
 position = "global"
 chdir_options = ["-C"]
 
+# These write no file whatever words follow them.
+[[reads]]
+writes_nothing = true
+subcommands = ["cat-file", "for-each-ref", "ls-files", "ls-tree", "merge-base", "rev-list", "rev-parse", "show-ref"]
+
+# These write none unless an option names one (`--output`), so they count only where every word is told.
+[[reads]]
+writes_nothing_when_told = true
+subcommands = ["diff", "log", "show", "status"]
+
 # `git grep` searches every tracked file under the folders it is given, or under the one it runs in, with no `-r`.
 [[walks]]
 recursive_when = "subcommand"

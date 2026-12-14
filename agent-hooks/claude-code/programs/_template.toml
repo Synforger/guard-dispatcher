@@ -140,6 +140,9 @@ options_with_value = ["-b"]                             # such a program's optio
 operand = "all"
 only = true                       # it only reads what it is handed (no write)
 attributes_only = true            # it tells about the path, never what the file holds
+writes_nothing = true             # no word of it makes it write a file or run a program: code that runs it
+                                  # as a list writes none of its words (git: with `subcommands`, those alone)
+writes_nothing_when_told = true   # (git) `subcommands` that write none unless an option names a file
 prints = "all"                    # it prints what files hold: "all", or "one" (one file alone, unnamed)
 copies = true                     # it copies what files hold and prints none of their names
 searches = true                   # one search that cannot write
