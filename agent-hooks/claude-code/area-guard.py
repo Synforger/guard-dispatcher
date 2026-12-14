@@ -157,6 +157,7 @@ import narrowed_after  # noqa: E402
 import new_repositories  # noqa: E402
 import path_checks  # noqa: E402
 from calls import Call  # noqa: E402
+from calls.function_calls import defined_names, with_calls_filled  # noqa: E402
 from programs import registry  # noqa: E402
 import push_options  # noqa: E402
 import records  # noqa: E402
@@ -1184,8 +1185,12 @@ def distinct(found: list) -> tuple:
 def in_run_order(command: str) -> str:
     """The command with what runs inside its words written ahead of them (shell_commands), for the
     readers here, which take quoted text as one word: what it writes, sends and switches off. A new
-    folder spelled with its links followed is read as the folder (plain_mktemp)."""
-    return with_inner_first(plain_mktemp(command))
+    folder spelled with its links followed is read as the folder (plain_mktemp), and a call of a
+    function the judged command line defines is followed by its body with the call's words
+    (calls.function_calls)."""
+    judged = calls.line.current()
+    names = None if judged is None else defined_names(judged.command)
+    return with_calls_filled(with_inner_first(plain_mktemp(command)), names)
 
 
 def program_words(words: list[str]) -> tuple[list[str], list[str], list[list[str]]]:
@@ -2995,12 +3000,14 @@ def in_guard_clone(path: Path) -> bool:
     return any(clone == path or clone in path.parents for clone in deployed_clones(str(Path.home())))
 
 
+@functools.lru_cache(maxsize=None)
 def deployed_file(path: Path) -> bool:
     """Whether a file is the guard's own as its deployment placed it: it lies in a deployed clone and holds
     what the clone's `refs/remotes/origin/develop` holds at the same path, as git reads both. So does a file the
     clone's HEAD holds while HEAD is in the history of origin/develop: a merge fetched (the startup check
     fetches) and not yet deployed (guard-update.sh) leaves the clone behind, and what it runs is still what
-    origin/develop once held. A file changed by hand there, or one origin never held, is not."""
+    origin/develop once held. A file changed by hand there, or one origin never held, is not.
+    A call of the hook asks once a path: many readers ask, and no file changes while it is judged."""
     path = real(path)
     for clone in deployed_clones(str(Path.home())):
         if clone not in path.parents:

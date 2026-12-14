@@ -1370,9 +1370,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   (the other machine runs it), `tmux send-keys`, `expect`'s `spawn` and osascript's `do shell script`;
   and the programs that run what follows their own words (`direnv exec`, `arch`, `script`, `op run --`,
   `launchctl asuser`). Taking away, moving away or opening up (`rm`, `trash`, `mv`, `chmod`) a file that
-  keeps one, or a folder that holds one, is refused too. Not read: a shell function defined in the same
-  command and called by another name. What the operator types is not judged: the hook sees an agent's
-  calls only.
+  keeps one, or a folder that holds one, is refused too. A shell function the command defines is read
+  where it is defined, and its body once more behind each call of it with the call's words in place
+  (`$1`, `$@`, `$*`, a loop over them), whatever the function is called. Not filled: a function a script
+  file or a sourced file defines, and the calls past the 200th body of one command. What the operator types is not
+  judged: the hook sees an agent's calls only.
 - An unquoted `$( … )`, backtick or process substitution stands among its command's words: what
   follows its `)` belongs to the same call (`git -C $(pwd) push`, `X=$(pwd)/x git push`). A line
   where a command goes on past one is read a second time with the substitution kept in its word

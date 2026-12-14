@@ -375,6 +375,31 @@ print(guard.tier_door_code.loads_door("import tier_archive\n", python=True), len
     [ "${output}" = "True 0" ]
 }
 
+@test "command reading: the words a call hands a function the line defines are read in its body" {
+    # the marks of the entry guard: a program the guard does not know may be handed one, a removal may not
+    local marks="${AREA_GUARD_STATE}/marks"
+    local mark="${marks}/s2.json"
+    judged denied \
+        "rm -f ${mark}" \
+        "tabs() { rm -f \"\$1\"; }; tabs ${mark}" \
+        "f() { rm -f \"\$@\"; }; f notes.txt ${mark}" \
+        "git() { rm -f \"\$1\"; }; git ${mark}" \
+        "function g { for p in \"\$@\"; do rm -f \"\$p\"; done; }; g notes.txt ${mark}" \
+        "h() { rm -f \"\$1\"; }; g() { h \"\$1\"; }; g ${mark}" \
+        "f() { echo x > \"\$1/s2.json\"; }; cd /; f ${marks}" \
+        "f() { eval \"\$1\"; }; f \"rm -f ${mark}\"" \
+        "f() {"$'\n'"  rm -f \"\$1\" # gone"$'\n'"}"$'\n'"f ${mark} && echo done" \
+        "f() ( rm -f \"\$1\" ); f ${mark}" \
+        "D=${marks}; f() { rm -f \"\$1\"; }; f \"\$D/s2.json\"" \
+        "bash -c 'f() { rm -f \"\$1\"; }; f ${mark}'" \
+        "cat > s.sh <<'END'"$'\n''f() { rm -f "$1"; }'$'\n'"f ${mark}"$'\n'"END"$'\n'"bash s.sh"
+    judged passed \
+        "f() { echo \"\$1\"; }; f hello" \
+        "f() { rm -f \"\$1\"; }; f notes.txt" \
+        "f() { rm -f \"\$1\"; }; cat ${mark}" \
+        "f() { cd \"\$1\"; }; f ${marks}; rm -f notes.txt"
+}
+
 # ran <list of words as Python> [<more arguments of the call>] — Python code that runs the list.
 ran() { printf 'python3 -c %s' "'import subprocess, os; K = \"${KEPT}\"; D = \"${GUARD_CONFIG_DIR}\"; subprocess.run($1)'"; }
 
