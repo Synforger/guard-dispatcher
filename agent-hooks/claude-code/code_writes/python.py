@@ -385,7 +385,7 @@ def taken_away_code(code: str) -> str:
     `src`; `shutil.rmtree(folder)`: `folder`; `Path(p).rename(dst)`: `Path(p)`), one part a line, with the strings
     its names were given (as `written_code` gives them). Nothing for code that does not parse: it runs nothing."""
     try:
-        reader = _writes_reader(code, ast.parse(code))
+        reader = _writes_reader(code)
     except (SyntaxError, ValueError, RecursionError):
         return ""
     return reader.taken_away_targets()
@@ -396,7 +396,7 @@ def takes_away_where_unknown(code: str) -> bool:
     """Whether `code` moves away or removes a path it does not hold (`os.rename(os.environ["SRC"], dst)`): a
     path the program takes in as it runs. Code that does not parse runs nothing, so it does not."""
     try:
-        reader = _writes_reader(code, ast.parse(code))
+        reader = _writes_reader(code)
     except (SyntaxError, ValueError, RecursionError):
         return False
     return reader.takes_away_where_unknown()
