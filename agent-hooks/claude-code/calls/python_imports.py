@@ -23,6 +23,7 @@ from typing import NamedTuple
 from calls import texts
 from calls.languages import language_of
 from calls.shell_assignments import assignments
+from shell_commands import program_of
 from syntax_trees import parsed, walked_of
 
 #: How many imported files a call of the hook judges within five seconds, as measured on real command lines.
@@ -31,6 +32,9 @@ FILES_JUDGED_IN_FIVE_SECONDS = 175
 MAX_FILES = FILES_JUDGED_IN_FIVE_SECONDS * 4 // 5
 #: A variable of Python's as an assignment of the command line sets it (`PYTHONPATH=src python3`, `export …`, `env …`).
 STARTUP_ASSIGNMENT = re.compile(r"(PYTHON(?:PATH|STARTUP|HOME|USERBASE|WARNINGS|BREAKPOINT))=(.*)", re.S)
+#: The programs that run the words after them which shell_commands does not read past: the first Python among their
+#: words is the one they start.
+LAUNCHERS = frozenset({"conda", "flock", "hatch", "pdm", "pipenv", "pyenv", "rye", "sandbox-exec", "setsid"})
 #: The modules Python imports by itself as it starts.
 STARTUP_MODULES = ("sitecustomize", "usercustomize")
 #: A word of options before the code: its letters, then one that takes the rest or the next word.
@@ -73,9 +77,16 @@ class Invocation(NamedTuple):
 
 
 def invocation(words: Sequence[str]) -> Invocation | None:
-    """What the words of a call say of the Python it starts, or None when none of them names a Python."""
-    at = next((index for index, word in enumerate(words) if language_of(word) == "python"), None)
-    if at is None:
+    """What the words of a call say of the Python it starts, or None when it starts none: the program it runs, past
+    what runs the next words (shell_commands.program_of), is a Python. A Python's name among a program's arguments
+    (`echo python3`, `ls /usr/bin/python3`) starts nothing."""
+    words = program_of(list(words))[0]
+    if not words:
+        return None
+    at = 0
+    if os.path.basename(words[0]) in LAUNCHERS:
+        at = next((index for index, word in enumerate(words) if language_of(word) == "python"), 0)
+    if language_of(words[at]) != "python":
         return None
     flags: set[str] = set()
     warnings: list[str] = []
