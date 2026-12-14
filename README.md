@@ -2327,8 +2327,15 @@ Only a sender that works in exactly one area and has read inside no other is
 kept: a session that read another area's documents may be copying them, and
 what it relays is no one's own. Of its text only what no other area's tables
 hold yet is kept: a sentence quoted from another area's documents is theirs,
-whoever relays it. The tables are the ones on disk, read when the message has
-passed; while a walk of them runs, or one is not built, nothing is kept. What
+whoever relays it, and so is one that area's own sessions relayed (what they
+relayed is left out of the kept text the same way). A sentence an area's session
+wrote and relayed before any table held it is therefore not taken for the
+words of another area's session that quotes it back, as long as the area's
+sender was kept; when it was not (it had read inside another area), what it
+relayed is not known, and a sentence of its own that no table holds yet can
+still be quoted back and kept. The tables are the ones on disk, read when the
+message has passed; while a walk of them runs, or one is not built, nothing is
+kept. What
 is kept are the prints of the text (hashes
 of its normalized runs and lines, never the words), one file a day for each
 area under `relayed/` in the folder of the marks, which an agent may not
