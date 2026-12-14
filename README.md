@@ -1439,9 +1439,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   have changed them at the same time. Here a file has changed when its modification time lies in the
   window (from the last call the check looked after, so that what a command left running wrote after it
   is seen) and is not ahead of now, or its change time lies in the call itself, so a file renamed in,
-  copied with its old time kept, or set back to an old one by the call is told as well. A library an
-  earlier call unpacked (a wheel, a bottle: the old or future time of its archive, the change time of that
-  call) is not told by the next call that writes another file. (A file left for the operator is judged by
+  copied with its old time kept, or set back to an old one by the call is told as well. A library a
+  call that left no mark unpacked (a wheel, a bottle: the old or future time of its archive, the change
+  time of that call) is not told by the next call that writes another file: a call that left no mark is
+  recorded when it has run (when it began and ended, a line a call in a file beside the session's marks,
+  the last 500 kept), and a file whose change time is in one of those calls is left out. One a command
+  left running put there between two calls (a copy that keeps the old time, an archive unpacked in the
+  background) has its change time in no call, and the next call that looks tells it. (A file left for the operator is judged by
   its modification time alone: the operator who opens, renames or gives another mode to a file they were
   handed has not written it.)
   The places are the folder a path the command names as written (or a script is

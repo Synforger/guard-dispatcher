@@ -25,7 +25,10 @@ not an error: there is nothing to rewrite, and an error would read like a word t
 look was cut off is told once to a session for the same places (area_marks.cut_off_told): the next
 call there would only say it again. What a command left running writes after its call has ended is
 seen by the next call that looks at the same place: the start of the look is this check's own
-(call_changes), which the calls it does not look after do not move.
+(call_changes), which the calls it does not look after do not move. The files those calls put in the folders
+are not this call's: a call that left no mark is recorded when it has run (unmarked_calls), and a file whose
+change time is in one of them (a library unpacked by it, whatever modification time the archive gave) is
+left out, while one a command left running put there between two calls is told as before.
 
 A file in an agent's own folder (`<platform root>/agents/`) is the agent's notes and is not held to
 the list, as before a write: those folders are not walked. Each change of a file is judged once per
@@ -54,6 +57,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import call_changes  # noqa: E402
 import guard_places  # noqa: E402
+import unmarked_calls  # noqa: E402
 from area_marks import (AreaMark, UNNAMED_CALL, cut_off_told, judged_before, keep_unlooked, remember,  # noqa: E402
                         remember_cut_off, take, take_unlooked)
 from path_forms import holds, holds_below  # noqa: E402
@@ -123,9 +127,13 @@ def reasons(event: dict, session: str, began: Callable[[], float]) -> tuple[list
     found). Both are empty when the call left no mark, wrote nothing there, or wrote nothing that
     carries such a word."""
     marks = take(session, event.get("tool_use_id") or UNNAMED_CALL)
-    if not marks or not ANON_SCAN.is_file():
+    if not marks:
+        unmarked_calls.record(event, session)
+        return [], []
+    if not ANON_SCAN.is_file():
         return [], []
     since = began()
+    earlier_calls = unmarked_calls.load(session, forget_before=since - call_changes.SLACK_S)
     check_deadline = time.monotonic() + CHECK_LIMIT_S
     agents = guard_places.agents_folder()
     unwalked = (agents,) if agents is not None else ()
@@ -135,7 +143,8 @@ def reasons(event: dict, session: str, began: Callable[[], float]) -> tuple[list
         walk_started = time.monotonic()
         changed, walked = call_changes.changed_files_within(
             mark.walks, since, hidden=True, deadline=walk_started + WALK_LIMIT_S, skipping=mark.skips + unwalked,
-            stamp=call_changes.change_ns, tally=tally, arrived_since=call_changes.call_started(event))
+            stamp=call_changes.change_ns, tally=tally, arrived_since=call_changes.call_started(event),
+            earlier_calls=earlier_calls)
         if at:
             check_deadline += time.monotonic() - walk_started
         found, cut = _judged(session, mark, changed, walked, tally.files, check_deadline)
