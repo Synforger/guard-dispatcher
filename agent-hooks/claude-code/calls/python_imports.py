@@ -43,6 +43,8 @@ VALUED_OPTION = re.compile(r"-([bBdEhiIOPqRsStuvVx]*)([cmWX])(.*)", re.S)
 #: An import as a line of code spells it, for code this Python cannot parse.
 IMPORT_LINE = re.compile(r"(?:^|;)[ \t]*(?:from[ \t]+(\.*[\w.]*)[ \t]+import\b|import[ \t]+([\w.]+(?:[ \t]*,[ \t]*[\w.]+)*))",
                          re.M)
+#: The folder a call stands in as the shell spells it; with `-P` (the group), as it is with its links followed.
+HERE_SPELLED = re.compile(r"\$\{PWD\}|\$PWD\b|\$\(\s*pwd(\s+-P)?\s*\)|`\s*pwd(\s+-P)?\s*`")
 #: The calls that import the module a literal names.
 IMPORTING_CALLS = frozenset({"__import__", "import_module", "run_module", "find_spec"})
 
@@ -256,7 +258,9 @@ class _Reading:
         for name, values in given.items():
             for value in values:
                 written = with_values_held(value, command)
-                written = os.path.expanduser(re.sub(r"\$(\{PWD\}|PWD\b)", lambda _: self.here, written))
+                written = HERE_SPELLED.sub(
+                    lambda found_here: os.path.realpath(self.here) if any(found_here.groups()) else self.here, written)
+                written = os.path.expanduser(written)
                 written = re.sub(r"\$(\{HOME\}|HOME\b)", lambda _: str(Path.home()), written)
                 if "$" in written or "`" in written:
                     self.unreadable.append(f"{name} is filled in by the shell: write the folder out, or set the "

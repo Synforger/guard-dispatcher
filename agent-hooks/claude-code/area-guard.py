@@ -2238,14 +2238,23 @@ ABOVE_HOME = "above home"
 REMOTE = re.compile(r"[^/]*:")
 
 
+class Arrival(NamedTuple):
+    """Files an order may put in place under names the line does not spell: at `place` (a name pattern may stand in
+    it), and with `whole_tree` all that lies below it."""
+
+    place: Path
+    whole_tree: bool
+
+
 class FolderOrder(NamedTuple):
     """One place a command takes away, replaces or fills, spelled two ways: followed through its
     links (`resolved`) and as written (`spelled`, `~/linked/projects` stays that), with how far
-    the order reaches (RECORDS, CONFIG_HOMES, ABOVE_HOME)."""
+    the order reaches (RECORDS, CONFIG_HOMES, ABOVE_HOME) and what it may put there (Arrival)."""
 
     resolved: Path
     spelled: Path
     reach: str
+    arrivals: tuple[Arrival, ...] = ()
 
 
 def target_directory(args: list[str]) -> str | None:
@@ -2258,6 +2267,24 @@ def target_directory(args: list[str]) -> str | None:
         if re.fullmatch(r"-t.+", word):
             return word[2:]
     return None
+
+
+def copy_arrivals(tool: str, args: list[str], sources: list[str], destination: str, stood: str) -> tuple[Arrival, ...]:
+    """What a copy, move or link of `sources` into `destination` puts there, the command standing in `stood`: each
+    source under the name it brings. One whose words name no such name (`lib/.`, `lib/`, any for ditto) brings what it
+    holds. A destination that is no folder yet may be the copy itself, or a folder the command makes first."""
+    target = from_folder(destination, stood)
+    walks = tool in ("mv", "ditto", "ln") or _copy_recursive(tool, args)
+    places: list[str] = []
+    for source in sources:
+        name = os.path.basename(source.partition(":")[2] if REMOTE.match(source) else source)
+        if tool == "ditto" or name in ("", ".", ".."):
+            places.append(target)
+            continue
+        places.append(os.path.join(target, name))
+        if not os.path.isdir(target):
+            places.append(target)
+    return tuple(Arrival(real(place), walks) for place in distinct(places))
 
 
 def find_deletes(args: list[str]) -> list[str]:
@@ -2520,6 +2547,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     written: list[tuple[str, str]] = []     # (the name as written, the folder the command stood in)
     removed: list[tuple[str, str]] = []
     folder_orders: list[tuple[str, str, str]] = []     # (the name as written, the folder the command stood in, reach)
+    arriving: dict[tuple[str, str, str], list[Arrival]] = {}     # what an order of folder_orders may put there
     found: tuple[list[Path], list[Path], list[FolderOrder]] = ([], [], [])
     standing = Standing(cwd)
     values: dict[str, str] = {}
@@ -2627,13 +2655,18 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
                     removed.extend((p, here) for p in sources)
                     folder_orders.extend((p, here, ABOVE_HOME) for p in sources)
                 if tool == "ln":
-                    folder_orders.append((destination, here, RECORDS if destination.endswith("/") else ABOVE_HOME))
+                    order = (destination, here, RECORDS if destination.endswith("/") else ABOVE_HOME)
                 else:
-                    folder_orders.append((destination, here, CONFIG_HOMES if _copy_recursive(tool, args) else RECORDS))
+                    order = (destination, here, CONFIG_HOMES if _copy_recursive(tool, args) else RECORDS)
+                folder_orders.append(order)
+                arriving.setdefault(order, []).extend(copy_arrivals(tool, args, sources, destination, here))
             elif tool in registry.names_with("writes", operand="last", remote=True) and len(operands) >= 2:
                 if not REMOTE.match(operands[-1]):
                     written.append((operands[-1], here))
-                    folder_orders.append((operands[-1], here, CONFIG_HOMES))
+                    order = (operands[-1], here, CONFIG_HOMES)
+                    folder_orders.append(order)
+                    arriving.setdefault(order, []).extend(
+                        copy_arrivals(tool, args, operands[:-1], operands[-1], here))
                 if tool == "rsync" and "--remove-source-files" in args:
                     gone = [o for o in operands[:-1] if not REMOTE.match(o)]
                     removed.extend((o, here) for o in gone)
@@ -2644,7 +2677,9 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
                 folder_orders.extend((root, here, ABOVE_HOME) for root in roots)
             elif tool in registry.names_with("archive") and (unpacked := unpacks_into(tool, args)) is not None:
                 written.append((unpacked, here))
-                folder_orders.append((unpacked, here, CONFIG_HOMES))
+                order = (unpacked, here, CONFIG_HOMES)
+                folder_orders.append(order)
+                arriving.setdefault(order, []).append(Arrival(real(from_folder(unpacked, here)), True))
             elif tool in registry.names_with("archive") and (archive := archive_written(tool, args)) is not None:
                 written.append((archive, here))
                 folder_orders.append((archive, here, RECORDS))
@@ -2705,7 +2740,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     def spelled(names: list[tuple[str, str]]) -> list[Path]:
         return [real(m) for name, stood in distinct(names) for m in matched(name, stood)]
 
-    ordered = [FolderOrder(real(m), Path(os.path.normpath(m)), reach)
+    ordered = [FolderOrder(real(m), Path(os.path.normpath(m)), reach, distinct(arriving.get((name, stood, reach), [])))
                for name, stood, reach in distinct(folder_orders) for m in matched(name, stood)]
     return distinct(spelled(written) + found[0]), distinct(spelled(removed) + found[1]), distinct(ordered + found[2])
 
@@ -4795,6 +4830,28 @@ def python_imports_of(command: str, cwd: str, depth: int = 0) -> tuple[calls.pyt
     return distinct(found)
 
 
+def checkout_arrivals(command: str, cwd: str) -> list[Arrival]:
+    """The new folders `git clone` and `git worktree add` of a command fill with files."""
+    arrivals: list[Arrival] = []
+    for places, sub, rest, _ in send_places(command, cwd)[4]:
+        if sub == "clone":
+            operands = _operands(list(rest), new_repositories.CLONE_VALUED)
+            made = operands[1:] or [os.path.basename(word.rstrip("/")).rpartition(":")[2].removesuffix(".git")
+                                    for word in operands]
+        elif sub == "worktree" and list(rest[:1]) == ["add"]:
+            made = _operands(list(rest[1:]), new_repositories.WORKTREE_VALUED)[:1]
+        else:
+            continue
+        arrivals += [Arrival(real(name, str(places[0])), True) for name in made]
+    return arrivals
+
+
+def arrives_on(candidate: Path, arrival: Arrival) -> bool:
+    """Whether what `arrival` puts in place may be `candidate`, a file Python would run."""
+    spots = (candidate, *candidate.parents) if arrival.whole_tree else (candidate,)
+    return any(spot == arrival.place or spot.match(str(arrival.place)) for spot in spots)
+
+
 def unread_python_refusal(command: str, cwd: str) -> str | None:
     """Why Python code a command runs would run what the guard has not read, or None: a file it imports, or its startup
     reads, is one the command writes itself, or one that cannot be read."""
@@ -4806,12 +4863,17 @@ def unread_python_refusal(command: str, cwd: str) -> str | None:
         candidates.update(map(real, found.candidates))
     if not candidates:
         return None
-    for path in map(real, named_with_folders(command, cwd)[0]):
+    written, _, orders = named_with_folders(command, cwd)
+    for path in map(real, written):
         # A package's folder put in place brings its `__init__.py`; `*.pth` stands for every such file of the folder.
         if path in candidates or path / "__init__.py" in candidates \
                 or (path.suffix == ".pth" and path.parent / "*.pth" in candidates):
             return (f"python would run a file the same command writes ({path}): write the file in one command "
                     f"and run it in the next, so what runs can be read")
+    for arrival in [*(each for order in orders for each in order.arrivals), *checkout_arrivals(command, cwd)]:
+        if any(arrives_on(candidate, arrival) for candidate in candidates):
+            return (f"python would run a file the same command may put in place ({arrival.place}): put the files in "
+                    f"place in one command and run Python in the next, so what runs can be read")
     return None
 
 

@@ -572,6 +572,47 @@ client_modules() {
     done
 }
 
+@test "area-guard: Python after the same command puts files where it looks for modules is held" {
+    mkdir "${H}/lib" "${H}/sub"
+    : > "${H}/a.txt"
+    local c
+    for c in "mkdir -p lib && printf 'print(1)' > lib/x.py && cp -R lib/ . && python3 -c 'import x'" \
+        "mv lib/* . && python3 -c 'import x'" "cp build/x.py . && python3 -c 'import x'" \
+        "cp build/*.py . && python3 -c 'import x'" "cp -R /elsewhere/pkg . && python3 -c 'import pkg.y'" \
+        "tar -xf a.tar && python3 -c 'import x'" "unzip a.zip && python3 -c 'import x'" \
+        "rsync -a lib/ . && python3 -c 'import x'" "bash -c 'cp -R lib/ .' && python3 -c 'import x'" \
+        "git clone https://example.test/o/tool.git . && python3 -c 'import x'" \
+        "git clone https://example.test/o/tool.git && cd tool && python3 -c 'import x'" \
+        "git worktree add wt && cd wt && python3 -c 'import x'"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+        [[ "${output}" == *"may put in place"* ]] || { echo "${c}: ${output}"; return 1; }
+    done
+    # one file under a name Python asks for nothing by, or files put where it does not look
+    for c in "cp a.txt . && python3 -c 'import x'" "cp *.txt . && python3 -c 'import x'" \
+        "mv a.txt notes && python3 -c 'import x'" "cp -R lib out && python3 -c 'import x'" \
+        "tar -xf a.tar -C sub && python3 -c 'import x'" "cp -R lib/ . && python3 -I -c 'import x'" \
+        "git clone https://example.test/o/tool.git && python3 -c 'import x'" \
+        "git worktree add wt && python3 -c 'import x'"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "held: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: the folder a call stands in, spelled for the shell, names a startup folder" {
+    client_modules
+    local c
+    for c in "PYTHONPATH=\$(pwd)/quiet python3 -c 'print(1)'" "PYTHONPATH=\$(pwd -P)/quiet python3 -c 'print(1)'" \
+        "PYTHONPATH=\`pwd\`/quiet python3 -c 'print(1)'" "PYTHONPATH=\"\$( pwd )/quiet\" python3 -c 'print(1)'"; do
+        bash_in "${WORK}" "${c}"
+        passed || { echo "held: ${c}: ${output}"; return 1; }
+    done
+    bash_in "${WORK}" "PYTHONPATH=\$(pwd)/extra python3 -c 'import hidden'"
+    denied && [[ "${output}" != *"filled in by the shell"* ]] || { echo "not read: ${output}"; return 1; }
+    bash_in "${WORK}" "PYTHONPATH=\$(cat a.txt) python3 -c 'print(1)'"
+    [[ "${output}" == *"filled in by the shell"* ]]
+}
+
 @test "area-guard: Python that would run what the guard has not read is held" {
     printf 'print(1)\n' > "${H}/reads.py"
     : > "${H}/only.pyc"
