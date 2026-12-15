@@ -2,7 +2,7 @@
 names = ["bun"]
 
 [[code]]
-option = ["--eval", "-e"]
+option = ["--eval", "-e", "--print", "-p"]   # bun --help: -e/--eval and -p/--print take code
 interpreter = true
 
 [[code]]
