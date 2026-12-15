@@ -15,9 +15,12 @@ test calls them directly. `area-guard.py` reads the command line into words and 
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from pathlib import Path
+
+import guard_registration
 
 #: The first arguments of `claude` that start no session: they print and end. A variable set before the
 #: program does not change that, so `CLAUDE_CONFIG_DIR=<dir> claude doctor` passes too.
@@ -28,6 +31,10 @@ PACKAGE = "@anthropic-ai/claude-code"
 LAUNCHER_FILE = "claude-launch.py"
 #: The distribution script: it copies the one settings truth into every config folder.
 DISTRIBUTION_SCRIPT = "sync-claude-settings.sh"
+
+#: The settings truths the distribution script copies, from the root of the agent's repository: the one of every
+#: config folder, and the one of the agent's own project settings.
+TRUTH_FILES = ("templates/claude-settings.json", "templates/claude-settings.local.json")
 
 _NODE_RUNNERS = frozenset({"node", "bun", "deno"})
 _PYTHON = re.compile(r"python[\d.]*")
@@ -42,6 +49,10 @@ SESSION_WHY = ("a session it starts has its own hooks, settings and environment,
                "(`claude --version`, `-h`, `doctor` and `update` start no session and pass)")
 SETTINGS_WHY = ("Claude Code's settings (the hooks and `disableAllHooks` among them) are written by the "
                 "operator or by the distribution script `sync-claude-settings.sh`")
+REMOVAL_WHY = ("a tab opened after it has no hooks: Claude Code's settings are kept by the operator and the "
+               "distribution script `sync-claude-settings.sh`")
+TRUTH_WHY = ("the distribution script copies the settings truths as they are, so it runs only while they keep "
+             "the hooks on and register the guard")
 
 
 def session_started_by(words: list[str], launchers: frozenset[str] = frozenset()) -> str | None:
@@ -89,3 +100,24 @@ def is_claude_settings(path: Path) -> bool:
     system may fold it."""
     return bool(_SETTINGS_NAME.fullmatch(path.name.casefold())) \
         and path.parent.name.casefold().startswith(_SETTINGS_FOLDER_PREFIX)
+
+
+def truth_refusal(main_text: str | None, local_text: str | None) -> str | None:
+    """Why the settings truths (TRUTH_FILES, the text of each, None when it cannot be read) are not to be copied, or
+    None when they are. Both must be a JSON object that does not set `disableAllHooks`; the one of every config
+    folder must also register the guard's entry hook for every tool (`guard_registration`, the answer
+    `doctor.sh` gives per config folder)."""
+    for name, text in zip(TRUTH_FILES, (main_text, local_text)):
+        if text is None:
+            return f"{name} cannot be read"
+        try:
+            settings = json.loads(text)
+        except ValueError:
+            return f"{name} is not JSON"
+        if not isinstance(settings, dict):
+            return f"{name} is not a settings object"
+        if settings.get("disableAllHooks"):
+            return f"{name} sets disableAllHooks"
+        if name == TRUTH_FILES[0] and guard_registration.state_of(settings) not in guard_registration.REGISTERED_FOR_EVERY_TOOL:
+            return f"{name} does not register the guard's entry hook for every tool"
+    return None

@@ -36,7 +36,7 @@ tests/agent-hooks/claude-code/marks-kept.bats 9.5
 tests/agent-hooks/claude-code/meeting-guests.bats 47.6
 tests/agent-hooks/claude-code/monitor-calls.bats 6.7
 tests/agent-hooks/claude-code/narrowed-after.bats 12.4
-tests/agent-hooks/claude-code/nested-claude.bats 34.4
+tests/agent-hooks/claude-code/nested-claude.bats 51.9
 tests/agent-hooks/claude-code/new-repositories.bats 24.0
 tests/agent-hooks/claude-code/openings.bats 11.2
 tests/agent-hooks/claude-code/orders-edit.bats 3.0

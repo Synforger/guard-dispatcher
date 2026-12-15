@@ -1973,14 +1973,27 @@ with or without areas, no session does either of two things (`agent-hooks/claude
   passes, and so do the guard's tests that set `GUARD_CONFIG_DIR` or `AREA_GUARD_STATE` for a program
   that is no `claude`. A script of an agent's tools as the agent committed it (`agent_tooling.py`) is
   not read: its tests start a stand-in for the session on purpose.
-- **Write a Claude Code settings file.** Any `settings*.json` in a folder named `.claude*` (a
-  project's, or an account's `~/.claude`, `~/.claude-work`), whatever it holds: a permission list is
-  refused as `disableAllHooks` is, since the guard does not judge a settings file by its content. A
-  Write or an Edit, and a Bash command that writes it by a redirection, `tee`, `cp`, `mv`, `sed -i`,
-  `jq` into a file, code that writes, or a script it runs. Reading one passes. The one script that
-  writes them for the operator, `sync-claude-settings.sh` of an agent's tools, passes as the agent's
+- **Write, remove or move a Claude Code settings file.** Any `settings*.json` in a folder named
+  `.claude*` (a project's, or an account's `~/.claude`, `~/.claude-work`), whatever it holds: a
+  permission list is refused as `disableAllHooks` is, since the guard does not judge a settings file by
+  its content. A Write or an Edit, and a Bash command that writes it by a redirection, `tee`, `cp`,
+  `mv`, `sed -i`, `jq` into a file, code that writes, or a script it runs. Taking one away is the same:
+  `rm`, `unlink`, the source of an `mv`, `os.remove`, `os.rename`, `shutil.move`, and a `.claude*`
+  folder that holds one (`rm -rf ~/.claude`), since the tab opened next has no hooks. Reading one passes.
+- **A temporary place passes.** A settings file whose real path (links followed) lies under `/tmp`,
+  `/private/var/folders` or the folder `TMPDIR` names is no write of one, unless it also lies under the
+  home folder or the folder the session works in: a Claude Code session never reads settings there (an
+  agent starts none, and the client opens a tab in the folder of its tier with the real home), and a
+  test's throwaway home is there. A link from a temporary place into the home leads there, so it does
+  not pass.
+- **The distribution script runs on truths that keep the hooks on.** The one script that writes the
+  settings for the operator, `sync-claude-settings.sh` of an agent's tools, passes as the agent's
   repository holds it; the same name changed since the commit, or kept anywhere else, is read like any
-  other script.
+  other script. It copies the two settings truths of its repository (`claude-settings.json` and
+  `claude-settings.local.json`, in the `templates` folder) as they stand into every config folder, so it is refused while either one cannot be
+  read, is not JSON, sets `disableAllHooks`, or (the first) does not register the guard's entry hook for
+  every tool: the answer `scripts/doctor.sh` gives per config folder (`_common/guard_registration.py`).
+  A command that writes a truth and runs the script in one line is refused too.
 
 Pinned in `tests/agent-hooks/claude-code/nested-claude.bats`.
 
@@ -2991,7 +3004,12 @@ What the guard is for is in *What it watches*; these lie outside it.
   by a script of the agent's tools as committed, or by a program the guard does
   not read, is not seen; nor is a Claude Code settings file in a folder whose
   name does not start with `.claude` (the folder `CLAUDE_CONFIG_DIR` names), or
-  a settings file a program the guard does not know writes.
+  a settings file a program the guard does not know writes or takes away. A
+  link a command makes from a temporary place to a settings folder and writes
+  through in the same line is judged as the line stands, before the link is
+  there. The settings truths the distribution script copies are read as they
+  stand when the call is judged: a program the guard does not read that changes
+  one while the script runs is not seen.
 - While the guard cannot judge, the calls that only read pass unjudged: they
   mark nothing, and the folder a session works in does not hold them back.
 - While the guard cannot judge, `tabs send` and `tabs report` are refused too,
@@ -3059,7 +3077,9 @@ scanners/           the judgement the entry points call, one folder per role:
                     push sends)
   _internal/        setup-lib.sh, the logging the shell scripts share
 _common/            guard_places.py: where every setting, mark and cache sits
-                    (read by the hooks, the scanners and the scripts)
+                    (read by the hooks, the scanners and the scripts);
+                    guard_registration.py: whether a Claude Code settings file
+                    registers the guard's entry hook (read by doctor.sh and the entry guard)
 configs/            anon-words.example.txt, the format of a word list
 skills/             the plugin's skills (guard-settings), listed by
                     .claude-plugin/ (plugin.json and marketplace.json)

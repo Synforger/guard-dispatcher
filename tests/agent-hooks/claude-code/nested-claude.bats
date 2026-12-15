@@ -106,14 +106,18 @@ runs_free() {
 
 # --- the scripts of an agent's own tools -----------------------------------------------
 
+# The settings truth that registers the guard for every tool, inside a fail-closed copy it checks is whole.
+TRUTH_WHOLE='{"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "f=$HOME/.git-hooks/agent-hooks/claude-code/area-guard.py; s=$HOME/.git-hooks/fail-closed/fail_closed.py; # fail-closed: complete"}]}]}}'
+
 # agent_tools — a platform with an agent whose tools are committed: a test script that starts a stand-in for
-# the session, and the distribution script that copies the settings truth into the config folders.
+# the session, and the distribution script that copies the settings truths into the config folders.
 agent_tools() {
     export AGENT_PLATFORM_ROOT="${H}/platform"
     AGENT="${AGENT_PLATFORM_ROOT}/agents/helper"
     mkdir -p "${AGENT}/.tooling/tests" "${AGENT}/.tooling/distribute" "${AGENT}/templates"
     printf '#!/bin/bash\nclaude -p hello\n' > "${AGENT}/.tooling/tests/stand-in.sh"
-    printf '{}\n' > "${AGENT}/templates/claude-settings.json"
+    printf '%s\n' "${TRUTH_WHOLE}" > "${AGENT}/templates/claude-settings.json"
+    printf '{}\n' > "${AGENT}/templates/claude-settings.local.json"
     printf '#!/bin/bash\ncp "$(dirname "$0")/../../templates/claude-settings.json" "${HOME}/.claude/settings.json"\n' \
         > "${AGENT}/.tooling/distribute/sync-claude-settings.sh"
     printf '#!/bin/bash\ncp "$(dirname "$0")/../../templates/claude-settings.json" "${HOME}/.claude/settings.json"\n' \
@@ -153,7 +157,7 @@ settings_refused() {
     local command
     for command in "$@"; do
         bash_in "${PERSONAL}" "${command}"
-        denied "does not write" || { echo "not refused: ${command}"; return 1; }
+        denied "Claude Code's settings" || { echo "not refused: ${command}"; return 1; }
     done
 }
 
@@ -212,4 +216,86 @@ settings_refused() {
     settings_refused "bash ${AGENT}/.tooling/distribute/sync-claude-settings.sh --apply && echo '{}' > ${PERSONAL}/.claude/settings.local.json"
     printf 'echo "{}" > "%s/.claude-work/settings.json"\n' "${H}" >> "${AGENT}/.tooling/distribute/sync-claude-settings.sh"
     settings_refused "bash ${AGENT}/.tooling/distribute/sync-claude-settings.sh --apply"
+}
+
+# --- a temporary place, and what takes a settings file away ------------------------------------
+
+@test "nested-claude: a settings file in a temporary place is no write of one, in the home or the work folder it is" {
+    local scratch="${BATS_TEST_TMPDIR}/scratch"
+    mkdir -p "${scratch}/home/.claude" "${scratch}/proj/.claude"
+    runs_free s1 "echo '{}' > ${scratch}/home/.claude/settings.json" "printf x | tee ${scratch}/proj/.claude/settings.local.json" \
+        "cp /tmp/s.json ${scratch}/home/.claude/settings.json" "echo '{}' > /tmp/claude-test-home/.claude/settings.json" \
+        "rm -f ${scratch}/home/.claude/settings.json" "mv ${scratch}/proj/.claude/settings.local.json ${scratch}/proj/old.json" \
+        "rm -rf ${scratch}/home/.claude"
+    write_text "${scratch}/home/.claude/settings.json" '{"disableAllHooks": true}'
+    passed
+    settings_refused "echo '{}' > ${H}/.claude/settings.json" "echo '{}' > ${PERSONAL}/.claude/settings.local.json"
+}
+
+@test "nested-claude: a link from a temporary place into the home does not make the settings file a temporary one" {
+    local scratch="${BATS_TEST_TMPDIR}/scratch"
+    mkdir -p "${scratch}" "${H}/.claude"
+    ln -s "${H}/.claude" "${scratch}/linked"
+    settings_refused "echo '{}' > ${scratch}/linked/settings.json" "rm ${scratch}/linked/settings.json"
+    write_text "${scratch}/linked/settings.json" '{}'
+    denied "does not write"
+}
+
+@test "nested-claude: taking a settings file away or moving it is refused, in every way it can be done" {
+    mkdir -p "${PERSONAL}/.claude" "${H}/.claude"
+    printf '{}\n' > "${PERSONAL}/.claude/settings.local.json"
+    printf '{}\n' > "${H}/.claude/settings.json"
+    local file
+    for file in "${PERSONAL}/.claude/settings.local.json" "${H}/.claude/settings.json"; do
+        settings_refused "rm ${file}" "rm -f ${file}" "mv ${file} /tmp/moved.json" "unlink ${file}" \
+            "python3 -c \"import os; os.remove('${file}')\"" "python3 -c \"import os; os.rename('${file}', '/tmp/moved.json')\"" \
+            "python3 -c \"import shutil; shutil.move('${file}', '/tmp/moved.json')\""
+    done
+    settings_refused "rm -rf ${H}/.claude"
+    runs_free s1 "rm ${H}/.claude/history.json" "mv ${H}/notes.md ${H}/notes.old"
+}
+
+# --- the distribution script copies the truths as they are -------------------------------------
+
+# apply_refused <words> — the distribution script is refused, and the refusal says the words.
+apply_refused() {
+    bash_in "${PERSONAL}" "bash ${AGENT}/.tooling/distribute/sync-claude-settings.sh --apply"
+    denied "does not run the distribution script" || { echo "not refused: ${output}"; return 1; }
+    [[ "${output}" == *"$1"* ]] || { echo "refusal does not say '$1': ${output}"; return 1; }
+}
+
+@test "nested-claude: the distribution script is refused while a truth switches the hooks off" {
+    agent_tools
+    mkdir -p "${H}/.claude"
+    printf '%s\n' "${TRUTH_WHOLE%\}}, \"disableAllHooks\": true}" > "${AGENT}/templates/claude-settings.json"
+    apply_refused "claude-settings.json sets disableAllHooks"
+    printf '%s\n' "${TRUTH_WHOLE}" > "${AGENT}/templates/claude-settings.json"
+    printf '{"disableAllHooks": true}\n' > "${AGENT}/templates/claude-settings.local.json"
+    apply_refused "claude-settings.local.json sets disableAllHooks"
+}
+
+@test "nested-claude: the distribution script is refused while a truth leaves the guard out, is no JSON or is gone" {
+    agent_tools
+    mkdir -p "${H}/.claude"
+    printf '{"hooks": {}}\n' > "${AGENT}/templates/claude-settings.json"
+    apply_refused "does not register the guard's entry hook"
+    printf '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"command": ".git-hooks/agent-hooks/claude-code/area-guard.py"}]}]}}\n' \
+        > "${AGENT}/templates/claude-settings.json"
+    apply_refused "does not register the guard's entry hook"
+    printf '%s\n' "${TRUTH_WHOLE}" > "${AGENT}/templates/claude-settings.json"
+    printf '{broken\n' > "${AGENT}/templates/claude-settings.local.json"
+    apply_refused "is not JSON"
+    rm "${AGENT}/templates/claude-settings.local.json"
+    apply_refused "cannot be read"
+    printf '{}\n' > "${AGENT}/templates/claude-settings.local.json"
+    rm "${AGENT}/templates/claude-settings.json"
+    apply_refused "cannot be read"
+}
+
+@test "nested-claude: the distribution script runs on the truths of today, and not in the command that writes one" {
+    agent_tools
+    mkdir -p "${H}/.claude"
+    runs_free s1 "bash ${AGENT}/.tooling/distribute/sync-claude-settings.sh --apply"
+    bash_in "${PERSONAL}" "echo '{\"disableAllHooks\": true}' > ${AGENT}/templates/claude-settings.json && bash ${AGENT}/.tooling/distribute/sync-claude-settings.sh --apply"
+    denied "does not write ${AGENT}/templates/claude-settings.json in the command that runs the distribution script"
 }

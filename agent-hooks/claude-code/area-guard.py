@@ -7092,20 +7092,75 @@ def started_claude(command: str, cwd: str, depth: int = 0) -> str | None:
     return None
 
 
-def claude_settings_written(tool: str, args: dict, cwd: str) -> str | None:
-    """The Claude Code settings file (nested_claude.is_claude_settings) a call writes, or None: the file of a
-    Write or an Edit, and each path a Bash command names as a place it writes (named_with_folders) -- a
-    redirection, `tee`, `cp`, `sed -i`, code that writes, a script it runs -- except for what the distribution
-    script as committed writes (distribution_script). A path is held as spelled and as the links lead."""
+#: The places a machine keeps what a program makes for a moment: a Claude Code session never reads its settings there.
+TEMPORARY_ROOTS = ("/tmp", "/private/var/folders")
+
+
+def in_temporary_place(path: Path) -> bool:
+    """Whether a path, as the links lead to it, lies in a temporary place of this machine (TEMPORARY_ROOTS and the
+    folder `TMPDIR` names) and not in the home folder or the folder the session works in: a test's throwaway home
+    is there, the operator's own is not. A session does not start from a temporary place (the client opens a tab in
+    the folder of its tier, with the real home), and an agent starts none by hand."""
+    target = real(path)
+    roots = {real(root) for root in (*TEMPORARY_ROOTS, os.environ.get("TMPDIR") or "/tmp")}
+    held = [real(Path.home()), *([work] if (work := work_folder()) is not None else [])]
+    return any(holds(root, target) for root in roots) and not any(holds(folder, target) for folder in held)
+
+
+def holds_claude_settings(path: str, cwd: str, *, folder: bool = False) -> bool:
+    """Whether a path names a Claude Code settings file (nested_claude.is_claude_settings) -- as spelled or as the
+    links lead -- that is not in a temporary place; with `folder`, a `.claude*` folder that holds one counts too."""
+    target = real(path, cwd)
+    named = any(nested_claude.is_claude_settings(Path(each)) for each in (path, str(target)))
+    if folder and not named and target.name.casefold().startswith(".claude") and target.is_dir():
+        named = any(nested_claude.is_claude_settings(child) for child in target.iterdir())
+    return named and not in_temporary_place(target)
+
+
+def distribution_refusal(command: str, cwd: str, written: list[str]) -> str | None:
+    """Why the distribution script a command runs (distribution_script) is not to run, or None. The script copies
+    the settings truths of its agent's repository into every config folder as they stand, so a truth that sets
+    `disableAllHooks`, leaves the guard out (guard_registration) or cannot be read as JSON, and a command that writes
+    a truth itself, would switch the hooks off through the one script that may write settings."""
+    agents = guard_places.agents_folder()
+    roots = dict.fromkeys(agent_tooling.repository_of(source.file, agents) for source, _ in ran_scripts_with_arguments(command, cwd)
+                          if distribution_script(source))
+    for root in filter(None, roots):
+        texts = []
+        for name in nested_claude.TRUTH_FILES:
+            try:
+                texts.append((root / name).read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError):
+                texts.append(None)
+        if why := nested_claude.truth_refusal(*texts):
+            return f"area-guard: an agent does not run the distribution script now: {why}: {nested_claude.TRUTH_WHY}"
+        truths = {real(root / name) for name in nested_claude.TRUTH_FILES}
+        if truth := next((path for path in written if real(path, cwd) in truths), None):
+            return (f"area-guard: an agent does not write {truth} in the command that runs the distribution script: "
+                    f"{nested_claude.TRUTH_WHY}")
+    return None
+
+
+def claude_settings_refusal(tool: str, args: dict, cwd: str) -> str | None:
+    """Why a call that writes, removes or moves away a Claude Code settings file does not pass, or None: the file of a
+    Write or an Edit, and each path a Bash command names as a place it writes or takes away (named_with_folders) -- a
+    redirection, `tee`, `cp`, `sed -i`, `rm`, `mv`, code that writes or removes, a script it runs -- except for what
+    the distribution script as committed does (distribution_script), which runs only while its truths are whole
+    (distribution_refusal). A place in a temporary place passes (in_temporary_place)."""
     if tool in WRITES:
-        named = [args.get("file_path") or args.get("notebook_path") or ""]
+        written, removed = [args.get("file_path") or args.get("notebook_path") or ""], []
     elif tool == "Bash":
-        named = [str(path) for path in named_with_folders(args.get("command", ""), cwd, distribution_code=False)[0]]
+        command = args.get("command", "")
+        paths = named_with_folders(command, cwd, distribution_code=False)
+        written, removed = [str(path) for path in paths[0]], [str(path) for path in paths[1]]
+        if why := distribution_refusal(command, cwd, written):
+            return why
     else:
         return None
-    for path in named:
-        if path and any(nested_claude.is_claude_settings(Path(each)) for each in (path, str(real(path, cwd)))):
-            return path
+    if path := next((path for path in written if path and holds_claude_settings(path, cwd)), None):
+        return f"area-guard: an agent does not write {path}: {nested_claude.SETTINGS_WHY}"
+    if path := next((path for path in removed if path and holds_claude_settings(path, cwd, folder=True)), None):
+        return f"area-guard: an agent does not remove or move {path}: {nested_claude.REMOVAL_WHY}"
     return None
 
 
@@ -7567,8 +7622,8 @@ def main() -> int:
     if tool == "Bash" and (started := started_claude(args.get("command", ""), cwd)):
         deny(f"area-guard: an agent does not start Claude Code ({started}): {nested_claude.SESSION_WHY}")
         return 0
-    if tool in (*WRITES, "Bash") and (settings := claude_settings_written(tool, args, cwd)):
-        deny(f"area-guard: an agent does not write {settings}: {nested_claude.SETTINGS_WHY}")
+    if tool in (*WRITES, "Bash") and (why := claude_settings_refusal(tool, args, cwd)):
+        deny(why)
         return 0
     # A push that rewrites the history of a repository whose destination line says `order` is the
     # operator's own to make, on every machine.
