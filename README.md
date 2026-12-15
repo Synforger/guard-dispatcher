@@ -1019,7 +1019,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   inside a word (`"$( … )"`, backticks) or a `<( … )` is also read as commands of its own. A `cd` after
   `&&` or `||` may not have run once its list is over, so what follows is read from the folder before the
   list too. A folder the line links, copies or moves and then walks is read as its source too
-  (`ln -s <folder> later; cd later && grep -r x .`, `made_walks.py`), also with the link's name left out. The
+  (`ln -s <folder> later; cd later && grep -r x .`, `made_walks.py`), also with the link's name left out; with
+  `-r` / `--relative` (GNU `ln`, `gln`) the source is read from where the command stands as well as from the link's folder. The
   names a `find` picks are read where a later `read`, `mapfile`, `for` or `xargs` takes them. A `cd` inside a
   `<( … )` that a program takes as an option's value moves nothing of the line. That, and a folder
   `find -name` prunes, counts only where the pattern takes the name as the disk
@@ -1988,7 +1989,8 @@ with or without areas, no session does either of two things (`agent-hooks/claude
   permission list is refused as `disableAllHooks` is, since the guard does not judge a settings file by
   its content. A Write or an Edit, and a Bash command that writes it by a redirection, `tee`, `cp`,
   `mv`, `sed -i`, `jq` into a file, code that writes, or a script it runs. Taking one away is the same:
-  `rm`, `unlink`, the source of an `mv`, `os.remove`, `os.rename`, `shutil.move`, and a `.claude*`
+  `rm`, `unlink`, the source of an `mv`, the files a `tar --remove-files` is handed (the option may be shortened down to
+  `--rem`), `os.remove`, `os.rename`, `shutil.move`, and a `.claude*`
   folder that holds one (`rm -rf ~/.claude`), since the tab opened next has no hooks. Reading one passes.
 - **A link to a settings file, or to a `.claude*` folder that holds one, is refused, wherever the link is made.**
   `ln` (symbolic or hard), `cp -s` and `cp -l` (`--symbolic-link`, `--link`; `cp -rs` of a folder), and in Python

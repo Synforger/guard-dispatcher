@@ -329,6 +329,31 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
     judged passed "ln -s ../fix.py scripts/link.py && python3 scripts/link.py"
 }
 
+@test "written files: GNU ln -r reads a symbolic link's source from where the command stands, as gln and ln of Linux do" {
+    judged denied \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -sr fix.py scripts/link.py && python3 scripts/link.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -s -r fix.py scripts/link.py && python3 scripts/link.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -srf fix.py scripts/link.py && python3 scripts/link.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln --symbolic --relative fix.py scripts/link.py && python3 scripts/link.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -sr fix.py scripts/ && python3 scripts/fix.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -sr -t scripts fix.py && python3 scripts/fix.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}gln -sr fix.py scripts/link.py && python3 scripts/link.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}gln -s fix.py copy.py && python3 copy.py" \
+        "echo \"${ONE_LINE}\" > fix.py; ln -sr fix.py scripts/link.py; python3 scripts/link.py"
+    judged passed \
+        "cat > fix.py <<'EOF'${NL}${HARMLESS_CODE}${NL}EOF${NL}ln -sr fix.py scripts/link.py && python3 scripts/link.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -sr fix.py scripts/link.py" \
+        "cat > fix.py <<'EOF'${NL}${HARMLESS_CODE}${NL}EOF${NL}gln -sr fix.py scripts/link.py && python3 scripts/link.py"
+}
+
+@test "written files: a symbolic link made with -r is still read from the folder the link stands in, so what stopped before still stops" {
+    script "scripts/fix.py" "${TICKET_CODE}"
+    judged denied \
+        "ln -sr fix.py scripts/link.py && python3 scripts/link.py" \
+        "ln -sr -t scripts fix.py && python3 scripts/fix.py" \
+        "ln -s fix.py scripts/link.py && python3 scripts/link.py"
+}
+
 @test "written files: gcp walks a folder with -r as cp does" {
     # the home folder holds the company: a recursive copy of it reads every file under it
     export GUARD_WORK_FOLDER="${TOOL}"

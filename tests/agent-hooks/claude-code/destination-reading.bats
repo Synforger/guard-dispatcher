@@ -253,6 +253,23 @@ PY
     blocked
 }
 
+@test "destination reading: the value of ssh -B is no destination, alone or at the end of a bundle of letters" {
+    places 'ssh -B en0 blocked.example ls' \
+        'ssh -vB en0 blocked.example ls' \
+        'ssh -4vB en0 u@blocked.example ls' \
+        'ssh -NTB en0 -p 22 blocked.example ls' \
+        'ssh -vB en0 fine.example ls'
+    [ "${lines[0]}" = "host:blocked.example" ]
+    [ "${lines[1]}" = "host:blocked.example" ]
+    [ "${lines[2]}" = "host:blocked.example" ]
+    [ "${lines[3]}" = "host:blocked.example" ]
+    [ "${lines[4]}" = "host:fine.example" ]
+    bash_call 'ssh -vB en0 blocked.example ls'
+    blocked
+    bash_call 'ssh -vB en0 fine.example ls'
+    passed
+}
+
 @test "destination reading: the file an scp sends is read when a variable the command line set names it" {
     printf '%s\n' "${SENTINEL}" > "${H}/repos/tool/f.txt"
     bash_call 'F=f.txt; scp "$F" u@fine.example:/tmp/x'

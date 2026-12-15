@@ -131,6 +131,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "git-hooks" / "_int
 import agent_roots  # noqa: E402
 import agent_tooling  # noqa: E402
 import area_marks  # noqa: E402
+import archive_removals  # noqa: E402
 import area_roles  # noqa: E402
 import calls  # noqa: E402
 import cdpath  # noqa: E402
@@ -164,6 +165,7 @@ from programs import registry  # noqa: E402
 import push_options  # noqa: E402
 import records  # noqa: E402
 import refusal_hints  # noqa: E402
+import relative_links  # noqa: E402
 import search_call  # noqa: E402
 from path_forms import holds, holds_as_written, holds_below, line_holds, resolved  # noqa: E402
 import boundary_keys  # noqa: E402
@@ -2308,8 +2310,8 @@ def link_made(tool: str, args: list[str], here: str) -> list[tuple[str, str]]:
     """(the name as written, the folder it is read from) of what a command makes links to, the command standing in
     `here`: the sources of an `ln`, and of a `cp` with `-s`, `-l`, `--link` or `--symbolic-link` (the program table's
     `makes_links`, `link_letters` and `link_long`), each name read in the folder the link is made in when the link
-    is a symbolic one (a symbolic link leads from where it stands) and in `here` for a hard one. A link named in
-    no folder (`ln -s /a/b`, one operand) is made in `here`."""
+    is a symbolic one (a symbolic link leads from where it stands) and in `here` for a hard one, and a source of
+    a symbolic link made with `-r` in both. A link named in no folder (`ln -s /a/b`, one operand) is made in `here`."""
     letters = registry.letters_of(tool, "writes", "link_letters")
     long_options = registry.words_of(tool, "writes", "link_long")
     options = [a for a in args if a.startswith("-") and a != "-"]
@@ -2329,7 +2331,10 @@ def link_made(tool: str, args: list[str], here: str) -> list[tuple[str, str]]:
         into = destination if os.path.isdir(destination) or operands[-1].endswith("/") else os.path.dirname(destination)
     else:
         return []
-    return [(source, into if symbolic else here) for source in sources]
+    named = [(source, into if symbolic else here) for source in sources]
+    if symbolic and relative_links.is_relative(tool, options):
+        named += [(source, here) for source in sources]       # with -r the source is named from where the command stands too
+    return named
 
 
 def copy_arrivals(tool: str, args: list[str], sources: list[str], destination: str, stood: str) -> tuple[Arrival, ...]:
@@ -2542,6 +2547,18 @@ def packed_from(tool: str, args: list[str], here: str, line: str) -> list[tuple[
             elif value.startswith("$") and (down := standing(value)):
                 folder = str(real(down[0]))
     return found
+
+
+def packed_removed(tool: str, args: list[str], here: str, line: str) -> list[tuple[int, str]]:
+    """The files a call of tar takes away after it packs them (`--remove-files`, the option the table's `removes` row
+    names), each as packed_from tells it; nothing when the call has no such option."""
+    def listed(key: str) -> frozenset[str]:
+        return registry.words_of(tool, "archive", key)
+
+    words = archive_words(args, listed("folder_options") | listed("file_options") | listed("valued_options"))
+    if not archive_removals.removes_packed(tool, (option for option, _, _ in itertools.takewhile(lambda each: each[0] != "--", words))):
+        return []
+    return packed_from(tool, args, here, line)
 
 
 def unpacks_into(tool: str, args: list[str]) -> str | None:
@@ -2801,6 +2818,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             elif tool in registry.names_with("archive") and (archive := archive_written(tool, args)) is not None:
                 written.append((archive, here))
                 folder_orders.append((archive, here, RECORDS))
+                for place, folder in packed_removed(tool, args, here, line):
+                    removed.append((args[place], folder))
+                    folder_orders.append((args[place], folder, ABOVE_HOME))
             elif tool in registry.names_with("removes", operand="all"):
                 removed.extend((p, here) for p in paths)
                 folder_orders.extend((p, here, ABOVE_HOME) for p in operands)

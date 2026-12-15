@@ -2,7 +2,7 @@
 names = ["ssh"]
 
 [[sends]]
-short_options_with_value = "DEFIJLOQRSWbceilmopw"
+short_options_with_value = "BDEFIJLOQRSWbceilmopw"
 
 [[sends]]
 options_with_value = [

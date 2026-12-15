@@ -764,10 +764,12 @@ def split_options(words: list[str], short_valued: frozenset[str], long_valued: f
             options.append((w, words[j + 1] if takes and j + 1 < len(words) else None))
             j += 2 if takes else 1
         elif w.startswith("-") and len(w) > 1:
-            last = w[-1]
-            takes = last in short_valued and len(w) == 2
-            value = words[j + 1] if takes and j + 1 < len(words) else (w[2:] if w[1] in short_valued and len(w) > 2 else None)
-            options.append((w[:2], value))
+            # the first letter of a bundle that takes a value takes the rest of the word, or the next word when none is left
+            at = next((at for at, letter in enumerate(w[1:], 1) if letter in short_valued), None)
+            attached = w[at + 1:] if at is not None else ""
+            takes = at is not None and not attached and j + 1 < len(words)
+            value = words[j + 1] if takes else (attached or None)
+            options.append((f"-{w[at]}" if at is not None else w[:2], value))
             j += 2 if takes else 1
         else:
             positional.append(w)

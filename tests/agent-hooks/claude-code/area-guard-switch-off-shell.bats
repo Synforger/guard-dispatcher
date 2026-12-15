@@ -78,6 +78,40 @@ shell_writes_case() {
     bash_in "${H}" "env - bash -c 'printf x > ${TRANSCRIPT}'"; denied
 }
 
+@test "area-guard: an archive that takes away what it packs (--remove-files) removes the settings and the transcripts it is handed" {
+    shell_writes_case
+    local c g="${GUARD_CONFIG_DIR}"
+    for c in "tar -cf ${H}/pack.tar --remove-files ${g}/destinations.txt" "tar --remove-files -czf ${H}/pack.tgz ${g}/orders.txt" \
+             "gtar -cf ${H}/pack.tar --remove-files ${g}" "tar -rf ${H}/pack.tar --remove-files ${g}/areas.txt" \
+             "tar -cf ${H}/pack.tar -C ${g} --remove-files destinations.txt" "cd ${g} && tar -cf ${H}/pack.tar --remove-files orders.txt" \
+             "tar --create --file=${H}/pack.tar --remove-files ${g}/destinations.txt" \
+             "tar -cf ${H}/pack.tar --rem ${g}/destinations.txt" "tar -cf ${H}/pack.tar --remove-f ${g}/orders.txt"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+        [[ "${output}" == *"what the guard lets through is judged from it"* ]] || { echo "other reason: ${c}: ${output}"; return 1; }
+    done
+    for c in "tar -cf ${H}/pack.tar --remove-files ${TRANSCRIPT}" "tar --remove-files -cf ${H}/pack.tar ${H}/.claude/projects" \
+             "tar -cf ${H}/pack.tar -C ${H}/.claude --remove-files projects"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+        [[ "${output}" == *"an order for a send is judged from it"* ]] || { echo "other reason: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: an archive of the settings and the transcripts that removes nothing, and one that removes what is no guard's, passes" {
+    shell_writes_case
+    mkdir -p "${H}/scratch"
+    : > "${H}/scratch/f"
+    local c g="${GUARD_CONFIG_DIR}"
+    for c in "tar -cf ${H}/scratch/pack.tar ${TRANSCRIPT}" "tar -cf ${H}/scratch/pack.tar ${H}/.claude/projects" \
+             "tar -cf ${H}/scratch/pack.tar --remove-files ${H}/scratch/f" "gtar --remove-files -czf ${H}/scratch/pack.tgz -C ${H}/scratch f" \
+             "tar -xf ${H}/scratch/pack.tar --remove-files -C ${H}/scratch" "tar -tf ${H}/scratch/pack.tar --remove-files" \
+             "tar -cf ${H}/scratch/pack.tar -- --remove-files"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
 # replaced_folders_case — what the forms of the tests below name
 replaced_folders_case() {
     session_files
