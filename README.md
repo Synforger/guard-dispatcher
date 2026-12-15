@@ -1993,7 +1993,9 @@ with or without areas, no session does either of two things (`agent-hooks/claude
   command defines and from a script file it runs, and `$(cd "$(mktemp -d)" && pwd -P)`), unless the
   command or a script it runs names `TMPDIR`, fills the variable another way (`read T`, `for T in`,
   `T+=`) or gives it another value anywhere (`T=$HOME` in a function, a loop or an `if`, `local T=…`,
-  `unset T`): what such a variable holds where it is used is not told, so it is no temporary place.
+  `unset T`), or sets variables by a name it does not spell (`eval`, `source` or `.` of a file, `declare
+  "$v=…"` and `typeset`, `export`, `local` with a `$` or a backtick in the name): what such a variable holds
+  where it is used is not told, so it is no temporary place.
 - **The distribution script runs on truths that keep the hooks on.** The one script that writes the
   settings for the operator, `sync-claude-settings.sh` of an agent's tools, passes as the agent's
   repository holds it; the same name changed since the commit, or kept anywhere else, is read like any
