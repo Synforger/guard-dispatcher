@@ -42,7 +42,13 @@ form = "subcommand"               # absent: the words after the options. "subcom
 subcommands = ["exec"]            # the subcommands of `form = "subcommand"`
 runs_files = [".py"]              # `form = "subcommand"`: files the program runs itself, so it stays (`uv run x.py`)
 dashes = true                     # the command follows `--` where one stands (`mise exec TOOL -- cmd`)
-container = true                  # the command runs inside a container (`docker exec`)
+container = true                  # the command runs inside a container (`docker exec`, `docker run`: container_commands.py)
+groups = ["compose"]              # `container = true`: words that stand before the subcommand (`docker compose run`)
+global_options_with_value = ["-H"]  # `container = true`: options before the subcommand that take the next word,
+global_flag_options = ["--debug"]   # and those that take none
+flag_options = ["--rm"]           # `container = true`: options between the subcommand and the image that take none (`options_with_value` takes one);
+                                  # a word of neither is an option the table does not know, and the image's place is then unknown
+entrypoint_options = ["--entrypoint"]  # `container = true`: options that name the program run in place of the image's own
 words_taken = 1                   # `form = "leading"`: the words that stand before the command
 verb = "exec"                     # `form = "leading"`: the word before them
 in_this_shell = true              # what it runs, it runs in this shell (`exec`, `eval`, `source`)
@@ -162,6 +168,7 @@ subcommand = "open"
 reads_file = true                 # (a call of a language) it reads what a file holds
 prefix = true                     # (a call of a language) every call whose name begins with it
 option = ["-C"]                   # options that name a place it works in (`git -C DIR`), `position = "global"` before the subcommand
+file_options = ["-f"]              # options that name the file it reads its rules from (`make -f`: makefile_recipes.py)
 every_remote = true               # (rclone) subcommands that read every remote argument; `takes_id`, `lists`: the others
 
 # `walks`: the folders under which it reads every file.

@@ -1,10 +1,48 @@
-# docker: runs a command in a container
+# docker: runs a command in a container. The grammar of the words before the command is the one of docker, podman and
+# docker-compose (container_commands.py reads it from this file for all three).
 names = ["docker"]
 
+# `subcommands` run a command in a container: a word of `groups` may stand before one (`docker container run`,
+# `docker compose run`). The command stands after the image (the container for `exec`, the service for `compose`).
+# `global_options_with_value` and `global_flag_options` stand before the subcommand, `options_with_value` and
+# `flag_options` between it and the image; a word of neither is an option the table does not know. `entrypoint_options`
+# name the program that runs in place of the image's own, so the command's words stand after it.
 [[runs_rest]]
 form = "subcommand"
-subcommands = ["exec"]
+subcommands = ["exec", "run"]
 container = true
+groups = ["container", "compose"]
+global_options_with_value = [
+  "--config", "--context", "--host", "-H", "-c", "--log-level", "-l", "--tlscacert", "--tlscert", "--tlskey",
+  "--file", "-f", "--project-name", "-p", "--profile", "--env-file", "--project-directory", "--ansi", "--progress",
+  "--parallel",
+]
+global_flag_options = [
+  "--debug", "-D", "--tls", "--tlsverify", "--version", "-v", "--help", "-h", "--compatibility", "--dry-run",
+  "--verbose", "--no-ansi", "--all-resources",
+]
+options_with_value = [
+  "--add-host", "--annotation", "--attach", "-a", "--blkio-weight", "--blkio-weight-device", "--cap-add", "--cap-drop",
+  "--cgroup-parent", "--cgroupns", "--cidfile", "--cpu-period", "--cpu-quota", "--cpu-rt-period", "--cpu-rt-runtime",
+  "--cpu-shares", "-c", "--cpus", "--cpuset-cpus", "--cpuset-mems", "--detach-keys", "--device", "--device-cgroup-rule",
+  "--device-read-bps", "--device-read-iops", "--device-write-bps", "--device-write-iops", "--dns", "--dns-option",
+  "--dns-search", "--domainname", "--entrypoint", "--env", "-e", "--env-file", "--expose", "--gpus", "--group-add",
+  "--health-cmd", "--health-interval", "--health-retries", "--health-start-period", "--health-timeout", "--hostname",
+  "-h", "--ip", "--ip6", "--ipc", "--isolation", "--kernel-memory", "--label", "-l", "--label-file", "--link",
+  "--link-local-ip", "--log-driver", "--log-opt", "--mac-address", "--memory", "-m", "--memory-reservation",
+  "--memory-swap", "--memory-swappiness", "--mount", "--name", "--network", "--net", "--network-alias", "--net-alias",
+  "--oom-score-adj", "--pid", "--pids-limit", "--platform", "--publish", "-p", "--pull", "--restart", "--runtime",
+  "--security-opt", "--shm-size", "--stop-signal", "--stop-timeout", "--storage-opt", "--sysctl", "--tmpfs",
+  "--ulimit", "--user", "-u", "--userns", "--uts", "--volume", "-v", "--volumes-from", "--workdir", "-w",
+  "--pod", "--cgroups", "--dns-opt", "--secret", "--timeout", "--cpu-count", "--cpu-percent", "--index", "--systemd",
+]
+flag_options = [
+  "--detach", "-d", "--interactive", "-i", "--tty", "-t", "--rm", "--privileged", "--init", "--read-only",
+  "--publish-all", "-P", "--sig-proxy", "--oom-kill-disable", "--no-healthcheck", "--disable-content-trust", "--quiet",
+  "-q", "--help", "--no-TTY", "-T", "--service-ports", "--use-aliases", "--no-deps", "--build", "--remove-orphans",
+  "--quiet-pull", "--replace",
+]
+entrypoint_options = ["--entrypoint"]
 
 [[changes_credential]]
 service = true

@@ -170,6 +170,8 @@ import search_call  # noqa: E402
 from path_forms import holds, holds_as_written, holds_below, line_holds, resolved  # noqa: E402
 import boundary_keys  # noqa: E402
 import carried_text  # noqa: E402
+import container_commands  # noqa: E402
+import makefile_recipes  # noqa: E402
 import skip_variables  # noqa: E402
 import tier_lines  # noqa: E402  (found where boundary_keys put it on the path)
 import trusted_scripts  # noqa: E402
@@ -7160,6 +7162,98 @@ def skip_variable(command: str, outside: tuple[str, ...], given: tuple[str, ...]
     return None
 
 
+#: Why a send a container runs is refused: the repository it works in is one the guard's git hooks do not reach.
+CONTAINER_SEND = "a git commit, a git push or a gh call run in a container, in a repository the guard's git hooks do not reach"
+
+
+@functools.lru_cache(maxsize=None)
+def calls_of_runners(command: str, cwd: str, depth: int = 0) -> tuple[tuple[tuple[str, ...], str], ...]:
+    """(the words of the call, the folder it runs in) for each call of `make` and of a program that runs a command in a
+    container (container_commands.programs), in order, following where the command stands (Standing) and the command
+    lines it hands on (a shell's `-c` string, `eval`). A call that `-C` moves stands in the folder it moves to."""
+    wanted = makefile_recipes.programs() | container_commands.programs()
+    if not any(name in command for name in wanted):
+        return ()
+    written = spell_home(in_run_order(command))
+    line, _ = split_heredocs(written)
+    found: list[tuple[tuple[str, ...], str]] = []
+    standing = Standing(cwd, line=line)
+    for words, _, _, ended_by in read_steps(line, written=written):
+        rest, lines, nested = program_words(words)
+        places = standing.of_call(words)
+        codes = [*lines, *map(shlex.join, nested)]
+        if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
+            tool = os.path.basename(rest[0])
+            if tool in wanted:
+                found.append((tuple(rest), places[-1]))
+            elif SHELL_CODE.fullmatch(tool):
+                codes += [rest[at + 1] for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
+        for code in codes if depth < NESTED else []:
+            for here in places:
+                found += calls_of_runners(code, here, depth + 1)
+        if ended_by == "(":
+            standing.open()
+        elif ended_by == ")":
+            standing.close()
+    return distinct(found)
+
+
+def git_subcommand(words: list[str]) -> str:
+    """The subcommand of the words of one `git` command, its program first, past the options before it."""
+    at = 1
+    while at < len(words) and words[at].startswith("-"):
+        at += 2 if words[at] in git_valued() else 1
+    return words[at] if at < len(words) else ""
+
+
+def spells_send(line: str, depth: int = 0) -> bool:
+    """Whether a command line has a command that is a `git commit`, a `git push` or a `gh` call, in its words or in a
+    command line they hand on (a shell's `-c` string, `eval`, `env -S`). What a command only carries as text, an `echo`
+    of the words, is none."""
+    for words, _, _, _ in read_steps(line, written=line):
+        rest, lines, nested = program_words(words)
+        program = os.path.basename(rest[0]) if rest else ""
+        if program == "gh" or (program == "git" and git_subcommand(rest) in ("commit", "push")):
+            return True
+        codes = [*lines, *map(shlex.join, nested)]
+        if SHELL_CODE.fullmatch(program):
+            codes += [rest[at + 1] for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
+        if depth < NESTED and any(spells_send(code, depth + 1) for code in codes):
+            return True
+    return False
+
+
+def container_send(words: tuple[str, ...]) -> bool:
+    """Whether a `docker run`, `exec` or `compose run` call (or podman's) runs a send inside its container: the command
+    after the image is one (spells_send), or, where an option the table does not know leaves the image's place unknown,
+    the call spells a send anywhere (skip_variables.SENDING)."""
+    found = container_commands.inside(words)
+    if found is None:
+        return False
+    if found.readable:
+        return bool(found.words) and spells_send(shlex.join(found.words))
+    return bool(skip_variables.SENDING.search(shlex.join(found.words)))
+
+
+def made_or_contained_send(command: str, cwd: str, areas, depth: int, outermost: tuple[str, str],
+                           given: tuple[str, ...]) -> Refused | None:
+    """Why a `make` call, or a call that runs a command in a container, switches the guards off or around, or None. The
+    recipes of the makefile a `make` reads are held as a script's lines are, with the variables `given` (what the
+    commands around the call set): `make push GUARD_X=1` runs the `git push` of its recipe with `GUARD_X=1` in front. A
+    send a container runs is refused whatever variables stand: the guard's git hooks are the machine's, and a
+    container's git does not run them."""
+    if depth >= NESTED:
+        return None
+    for words, here in calls_of_runners(command, cwd):
+        if os.path.basename(words[0]) in makefile_recipes.programs():
+            for name, script in makefile_recipes.recipes_of(words, here):
+                if reason := bypass(script, here, areas, depth + 1, outermost, given):
+                    return reason._replace(reason=f"{reason.reason}, in a recipe of {name}")
+        elif container_send(words):
+            return Refused(CONTAINER_SEND, operators=True)
+    return None
+
+
 def bypass(command: str, cwd: str, areas, depth: int = 0,
            outermost: tuple[str, str] | None = None, given: tuple[str, ...] = ()) -> Refused | None:
     """Why a command switches the guards off or around, or None, and whose it is to do (Refused.operators):
@@ -7193,6 +7287,8 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
         elif re.search(r"\bgit\b", code) and (m := CODE_GIT_BYPASS.search(code)):
             return Refused(f"{program} code that runs git with {m.group(0)} (only Python's commands are read)",
                            operators=True)
+    if reason := made_or_contained_send(command, cwd, areas, depth, outermost, given):
+        return reason
     texts = command_texts(command)
     marks = "|".join(re.escape(name) for name in sorted(marks_names()))
     reached = guards_reached(command, cwd)
