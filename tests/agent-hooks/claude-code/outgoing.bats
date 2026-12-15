@@ -483,6 +483,22 @@ design_write() {
     denied
     bash_call "bun -p \"${fetch}\""
     denied
+}
+
+@test "outgoing: an option of a program that does not hand it code leaves the next word unread as code" {
+    destinations 'host:api.example.com outside'
+    local fetch="fetch('https://api.example.com/x', {method: 'POST', body: '${CLIENT_TEXT}'})"
+    local call="urllib.request.urlopen('https://api.example.com/x', data=b'${CLIENT_TEXT}')"
+    bash_call "bash -e \"curl -s -d '${CLIENT_TEXT}' https://api.example.com/x\""
+    passed
+    bash_call "python3 -e \"import urllib.request; ${call}\""
+    passed
+    bash_call "python3.12 -r \"import urllib.request; ${call}\""
+    passed
+    bash_call "node -r \"${fetch}\""
+    passed
+    bash_call "node -c \"${fetch}\""
+    passed
     # an option that hands code stays read, among the others and for the other names of a program
     bash_call "python3 -E -c \"import urllib.request; ${call}\""
     denied

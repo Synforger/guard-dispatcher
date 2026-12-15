@@ -58,7 +58,7 @@ hands_input = true               # what it reads is handed on to the command (`x
 # The program takes a string and runs it as code of a language or as shell: `code`.
 [[code]]
 option = ["-e"]                   # options that hand it its code (`python -c`), as its man or `--help` lists them; outgoing.py reads
-                                  # them and every one of `-c -e --eval -E -r` as code
+                                  # no other option of it as code, and a program with none here is read with every one of `-c -e --eval -E -r`
 interpreter = true                # the program is the interpreter of a language, and `option` hands it code
 shell_option = ["-c"]             # a shell and the option that hands it a command line
 operand = "rest"                  # the words after its options are the code, joined (`watch`, `parallel`)
