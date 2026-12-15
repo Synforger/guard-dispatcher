@@ -154,6 +154,7 @@ import local_doors  # noqa: E402
 import made_walks  # noqa: E402
 import monitor_calls  # noqa: E402
 import narrowed_after  # noqa: E402
+import nested_claude  # noqa: E402
 import new_repositories  # noqa: E402
 import path_checks  # noqa: E402
 from calls import Call  # noqa: E402
@@ -2513,7 +2514,7 @@ def only_reads_tmpdir(command: str) -> bool:
 
 @functools.lru_cache(maxsize=None)
 def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code: bool = True,
-                       fresh_temporary: bool = False, printed_paths: bool = True,
+                       distribution_code: bool = True, fresh_temporary: bool = False, printed_paths: bool = True,
                        ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """(paths a Bash command names as a place it writes, paths it names as removed, the orders that
     replace, empty or fill a folder: see FolderOrder).
@@ -2530,8 +2531,9 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     before a command (`sudo`, `env`, a variable) is skipped. A file of code the command hands to
     a program (`python3 fix.py`, `bash run.sh`, `./run.sh`; calls.read) is read as that code
     written into the command; with `deployed_code` False, one of the guard's own programs as its
-    deployment placed it (deployed_program) is not read. With `fresh_temporary`, a variable set to
-    `$(mktemp ...)` names a new file or folder where mktemp makes it, unless the code read names TMPDIR
+    deployment placed it (deployed_program) is not read, and with `distribution_code` False the
+    distribution script as the repository holds it (distribution_script) is not. With
+    `fresh_temporary`, a variable set to `$(mktemp ...)` names a new file or folder where mktemp makes it, unless the code read names TMPDIR
     (which may move that place); otherwise its value is not known. `printed_paths` is handed to
     code_paths for the code read. A heredoc's body fed to anything else is not
     read (it is text, not commands).
@@ -2584,7 +2586,8 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
             if depth >= NESTED:
                 return
             inner = named_with_folders(code, base, depth + 1, deployed_code=deployed_code,
-                                       fresh_temporary=fresh_temporary, printed_paths=printed_paths)
+                                       distribution_code=distribution_code, fresh_temporary=fresh_temporary,
+                                       printed_paths=printed_paths)
             found[0].extend(inner[0])
             found[1].extend(inner[1])
             found[2].extend(inner[2])
@@ -2603,7 +2606,8 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
                     taken, base, relative=not from_file, known_writes=taken if from_file else "", printed_paths=printed_paths))
             for line in code_command_lines(tool, code) if depth < NESTED else []:
                 inner = named_with_folders(line, base, depth + 1, deployed_code=deployed_code,
-                                           fresh_temporary=fresh_temporary, printed_paths=printed_paths)
+                                           distribution_code=distribution_code, fresh_temporary=fresh_temporary,
+                                           printed_paths=printed_paths)
                 found[0].extend(inner[0])
                 found[1].extend(inner[1])
                 found[2].extend(inner[2])
@@ -2709,7 +2713,8 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
                 call = Call((filled(words[0]), *args), here, tuple(filled(f) for f in fed))
                 reading = calls.read(call)
                 for source in (*reading.sources, *reading.imported):
-                    if deployed_code or not deployed_program(source):
+                    if (deployed_code or not deployed_program(source)) \
+                            and (distribution_code or not distribution_script(source)):
                         run(source.program, source.text, here, from_file=True)
 
     # The command line is read in order, following where it stands, as sends_of does for a send:
@@ -3056,6 +3061,15 @@ def deployed_program(source: calls.Source) -> bool:
     (deployed_file): what it writes as it runs is the guard's code at work, not the agent's writing. Code the
     command line writes into that file first is not."""
     return source.file is not None and not source.written_by_command and deployed_file(source.file)
+
+
+def distribution_script(source: calls.Source) -> bool:
+    """Whether a file of code a command runs is the distribution script (nested_claude.DISTRIBUTION_SCRIPT) of an
+    agent's tools as that agent committed it (agent_tooling): the one script that writes Claude Code's settings
+    for the operator. The same name changed since the commit, or kept anywhere else, is not."""
+    return source.file is not None and not source.written_by_command \
+        and source.file.name == nested_claude.DISTRIBUTION_SCRIPT \
+        and agent_tooling.is_committed_script(source.file, source.text, guard_places.agents_folder())
 
 
 def is_deployed_hook(source: str) -> bool:
@@ -7023,6 +7037,133 @@ def credential_change(command: str, cwd: str, depth: int = 0) -> Refused | None:
     return None
 
 
+@functools.lru_cache(maxsize=None)
+def agent_launchers() -> frozenset[str]:
+    """The commands that start an agent's session from a shell: one is named like the agent's folder, under the
+    folder of the agents. A machine with no such folder has none."""
+    agents = guard_places.agents_folder()
+    try:
+        return frozenset(p.name for p in agents.iterdir() if p.is_dir()) if agents is not None else frozenset()
+    except OSError:
+        return frozenset()
+
+
+def started_claude(command: str, cwd: str, depth: int = 0) -> str | None:
+    """What of a Bash command starts a Claude Code session (nested_claude.session_started_by), spelled as the
+    command spells it, or None. Every simple command is read past what runs it, inside command substitutions,
+    `-c` strings, `eval` and `trap`, and in the command lines a command hands on as text (`ssh`, `tmux
+    send-keys`, ...); a shell script it runs from a file and the command lines the code written into the
+    command runs (`subprocess.run(["claude", ...])`, `os.system`) are held to the same. A script of an agent's
+    tools as that agent committed it (agent_tooling) is not read: the tests of those scripts start a stand-in
+    for the session on purpose, and the agent that runs one starts no session itself. A name the command
+    builds as it runs (`$BIN -p`, a list the code puts together) is not read."""
+    exempt = set()
+    for source, here in ran_scripts_with_arguments(command, cwd) if depth < NESTED else []:
+        if source.file is not None and not source.written_by_command \
+                and agent_tooling.is_committed_script(source.file, source.text, guard_places.agents_folder()):
+            exempt.add((source.program, source.text, here))
+            continue
+        lines = ["\n".join(line for line in source.text.splitlines() if not line.lstrip().startswith("#"))] \
+            if SHELL_CODE.fullmatch(source.program) else code_command_lines(source.program, source.text)
+        for line in lines:
+            if found := started_claude(line, here, depth + 1):
+                return f"{found}, in a script the command runs"
+    for program, code, here in handed_code(command, cwd) if depth < NESTED else []:
+        if (program, code, here) in exempt:
+            continue
+        for line in code_command_lines(program, code):
+            if found := started_claude(line, here, depth + 1):
+                return f"{found}, in code the command runs"
+    line = in_run_order(heredoc_bodies_as_words(shell_heredocs_as_code(command)))
+    for words, _, _, _ in read_steps(line, written=command, rough_line=command):
+        if nested_claude.only_looks_up(words):
+            continue
+        rest, lines, nested = program_words(words)
+        for candidate in (rest, *(program_words(inner)[0] for inner in nested)):
+            if found := nested_claude.session_started_by(candidate, agent_launchers()):
+                return found
+        tool = os.path.basename(rest[0]) if rest else ""
+        if SHELL_CODE.fullmatch(tool):
+            flagged = [i for i, w in enumerate(rest[1:], 1) if re.fullmatch(r"-[A-Za-z]*c", w)]
+            lines = [*lines, *(rest[flagged[0] + 1:flagged[0] + 2] if flagged else [])]
+        for handed in [*lines, *credentials.handed_lines(rest)] if depth < NESTED else []:
+            if found := started_claude(handed, cwd, depth + 1):
+                return found
+    return None
+
+
+#: The places a machine keeps what a program makes for a moment: a Claude Code session never reads its settings there.
+TEMPORARY_ROOTS = ("/tmp", "/private/var/folders")
+
+
+def in_temporary_place(path: Path) -> bool:
+    """Whether a path, as the links lead to it, lies in a temporary place of this machine (TEMPORARY_ROOTS and the
+    folder `TMPDIR` names) and not in the home folder or the folder the session works in: a test's throwaway home
+    is there, the operator's own is not. A session does not start from a temporary place (the client opens a tab in
+    the folder of its tier, with the real home), and an agent starts none by hand."""
+    target = real(path)
+    roots = {real(root) for root in (*TEMPORARY_ROOTS, os.environ.get("TMPDIR") or "/tmp")}
+    held = [real(Path.home()), *([work] if (work := work_folder()) is not None else [])]
+    return any(holds(root, target) for root in roots) and not any(holds(folder, target) for folder in held)
+
+
+def holds_claude_settings(path: str, cwd: str, *, folder: bool = False) -> bool:
+    """Whether a path names a Claude Code settings file (nested_claude.is_claude_settings) -- as spelled or as the
+    links lead -- that is not in a temporary place; with `folder`, a `.claude*` folder that holds one counts too."""
+    target = real(path, cwd)
+    named = any(nested_claude.is_claude_settings(Path(each)) for each in (path, str(target)))
+    if folder and not named and target.name.casefold().startswith(".claude") and target.is_dir():
+        named = any(nested_claude.is_claude_settings(child) for child in target.iterdir())
+    return named and not in_temporary_place(target)
+
+
+def distribution_refusal(command: str, cwd: str, written: list[str]) -> str | None:
+    """Why the distribution script a command runs (distribution_script) is not to run, or None. The script copies
+    the settings truths of its agent's repository into every config folder as they stand, so a truth that sets
+    `disableAllHooks`, leaves the guard out (guard_registration) or cannot be read as JSON, and a command that writes
+    a truth itself, would switch the hooks off through the one script that may write settings."""
+    agents = guard_places.agents_folder()
+    roots = dict.fromkeys(agent_tooling.repository_of(source.file, agents) for source, _ in ran_scripts_with_arguments(command, cwd)
+                          if distribution_script(source))
+    for root in filter(None, roots):
+        texts = []
+        for name in nested_claude.TRUTH_FILES:
+            try:
+                texts.append((root / name).read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError):
+                texts.append(None)
+        if why := nested_claude.truth_refusal(*texts):
+            return f"area-guard: an agent does not run the distribution script now: {why}: {nested_claude.TRUTH_WHY}"
+        truths = {real(root / name) for name in nested_claude.TRUTH_FILES}
+        if truth := next((path for path in written if real(path, cwd) in truths), None):
+            return (f"area-guard: an agent does not write {truth} in the command that runs the distribution script: "
+                    f"{nested_claude.TRUTH_WHY}")
+    return None
+
+
+def claude_settings_refusal(tool: str, args: dict, cwd: str) -> str | None:
+    """Why a call that writes, removes or moves away a Claude Code settings file does not pass, or None: the file of a
+    Write or an Edit, and each path a Bash command names as a place it writes or takes away (named_with_folders) -- a
+    redirection, `tee`, `cp`, `sed -i`, `rm`, `mv`, code that writes or removes, a script it runs -- except for what
+    the distribution script as committed does (distribution_script), which runs only while its truths are whole
+    (distribution_refusal). A place in a temporary place passes (in_temporary_place)."""
+    if tool in WRITES:
+        written, removed = [args.get("file_path") or args.get("notebook_path") or ""], []
+    elif tool == "Bash":
+        command = args.get("command", "")
+        paths = named_with_folders(command, cwd, distribution_code=False)
+        written, removed = [str(path) for path in paths[0]], [str(path) for path in paths[1]]
+        if why := distribution_refusal(command, cwd, written):
+            return why
+    else:
+        return None
+    if path := next((path for path in written if path and holds_claude_settings(path, cwd)), None):
+        return f"area-guard: an agent does not write {path}: {nested_claude.SETTINGS_WHY}"
+    if path := next((path for path in removed if path and holds_claude_settings(path, cwd, folder=True)), None):
+        return f"area-guard: an agent does not remove or move {path}: {nested_claude.REMOVAL_WHY}"
+    return None
+
+
 def forced_push_needs_order(url: str) -> bool:
     """Whether the repository a push goes to is one whose forced pushes wait for the operator
     (`repo:` line ending `order`, corpus-scan.py --force-order). A scan that cannot answer holds
@@ -7476,6 +7617,14 @@ def main() -> int:
                      if calls.language_of(program) == "python"]))
             deny(f"area-guard: an agent does not switch the guards off or around ({reason.reason}): {why}")
             return 0
+    # A Claude Code session of the agent's own has hooks, settings and an environment of its own, and a
+    # settings file it writes can switch the hooks off: neither is the agent's to make, with or without areas.
+    if tool == "Bash" and (started := started_claude(args.get("command", ""), cwd)):
+        deny(f"area-guard: an agent does not start Claude Code ({started}): {nested_claude.SESSION_WHY}")
+        return 0
+    if tool in (*WRITES, "Bash") and (why := claude_settings_refusal(tool, args, cwd)):
+        deny(why)
+        return 0
     # A push that rewrites the history of a repository whose destination line says `order` is the
     # operator's own to make, on every machine.
     if tool == "Bash" and (why := forced_push_refusal(args, cwd)):

@@ -21,22 +21,35 @@ TOOLS = ".tooling"
 GIT_SECONDS = 5
 
 
+def repository_of(file: Path, agents: Path | None) -> Path | None:
+    """The folder of the agent's own repository (`<agents folder>/<agent>`) a file of its tools lies in, or None
+    for a file that is not under `<agents folder>/<agent>/.tooling/` of an agent with a repository."""
+    if agents is None:
+        return None
+    try:
+        held = agents.resolve()
+        parts = file.resolve().relative_to(held).parts
+    except (OSError, ValueError):
+        return None
+    if len(parts) < 3 or parts[1] != TOOLS or not (held / parts[0] / ".git").exists():
+        return None
+    return held / parts[0]
+
+
 @functools.lru_cache(maxsize=None)
 def is_committed_script(file: Path, code: str, agents: Path | None) -> bool:
     """Whether `code`, read from `file`, is a script of an agent's tools as its HEAD holds it (see
     the module's docstring). `agents` is the folder of the agents' folders, None when there is none.
     What cannot be told is none."""
-    if agents is None:
+    repository = repository_of(file, agents)
+    if repository is None:
         return False
     import subprocess   # loaded where it is used: most calls ask git nothing
     try:
-        held = agents.resolve()
-        parts = file.resolve().relative_to(held).parts
-        if len(parts) < 3 or parts[1] != TOOLS or not (held / parts[0] / ".git").exists():
-            return False
         # What git is told of another repository through the environment is left out.
         environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
-        blob = subprocess.run(["git", "-C", str(held / parts[0]), "cat-file", "blob", f"HEAD:{'/'.join(parts[1:])}"],
+        blob = subprocess.run(["git", "-C", str(repository), "cat-file", "blob",
+                               f"HEAD:{file.resolve().relative_to(repository).as_posix()}"],
                               capture_output=True, env=environment, timeout=GIT_SECONDS)
     except (OSError, ValueError, subprocess.SubprocessError):
         return False

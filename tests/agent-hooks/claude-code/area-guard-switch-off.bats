@@ -556,7 +556,7 @@ SCRIPT
     done
     # A folder whose name only begins like the settings folder's is not it.
     for f in "${g}-notes/areas.txt" "${H}/.claude/projects/-home-tool/memory/fact.md" \
-             "${H}/scratch/log.jsonl" "${H}/.claude/settings.json"; do
+             "${H}/scratch/log.jsonl" "${H}/.claude/history.json"; do
         write_to "${f}"
         passed || { echo "refused: ${f}"; return 1; }
     done
