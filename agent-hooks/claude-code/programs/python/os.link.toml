@@ -1,0 +1,5 @@
+# os.link(src, dst): makes a hard link at dst to src
+call = "os.link"
+
+[[links]]
+local = true
