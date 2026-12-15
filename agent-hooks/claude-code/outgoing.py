@@ -1192,7 +1192,7 @@ def tmux_command(server: list[str], words: list[str]) -> list[Send]:
     return [Send(f"tmux:{tmux_session(server, target)}", "\n".join(keys), [])]
 
 
-# The options read as handing code to every program, beside the ones its row of the table lists (code_options).
+# The options read as handing code to a program whose row of the table lists none (`deno`).
 CODE_FLAGS = frozenset({"-c", "-e", "--eval", "-E", "-r"})
 URL = re.compile(r"(?i)\b(?:https?|wss?|ftp)://[A-Za-z0-9.-]+(?::\d+)?(?:/[^\s'\"`\\)<>]*)?")
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(.*?)\n\s*\2\s*(?:\n|$)", re.S)
@@ -1297,7 +1297,8 @@ def runs_relative_file(words: list[str], fed: list[str] | None) -> bool:
 
 def code_options(tool: str) -> frozenset[str]:
     """The options that hand `tool` its code (`python -c`, `node -p`, `bash -c`), as its row of the table
-    lists them. A program with no such option in its row has CODE_FLAGS."""
+    lists them: another option of the program (`bash -e`, `node -r`) is none. A program with no such
+    option in its row has CODE_FLAGS."""
     name = "python" if tool.startswith("python") else tool
     listed = registry.words_of(name, "code", "option", interpreter=True) | registry.words_of(name, "code", "shell_option")
     return listed or CODE_FLAGS
@@ -1319,7 +1320,7 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
             return out
         tool, codes = program, [text]
     else:
-        handing = code_options(tool) | CODE_FLAGS
+        handing = code_options(tool)
         codes = [words[i + 1] for i, w in enumerate(words[:-1]) if w in handing]
     if tool in registry.names_with("code", shell_option="-c") and depth < NESTED:
         for code in codes:
