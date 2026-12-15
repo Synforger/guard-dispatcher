@@ -3238,8 +3238,9 @@ each command whose verdict changed: its number, the verdict before and after, an
 prints neither a command nor a reason, which may carry a word of a boundary; `--show` adds the first 80
 characters of each changed command, for records that hold none.
 
-`--records unmarked`, the default, reads the records of the sessions whose mark file names no area, each found
-by its own name (a folder of records is not walked); give folders or files of records instead where the reader may
+`--records unmarked`, the default, reads the records of every session whose mark file names no area (a session with
+no mark file counts), found by the names and times of the entries of the folders of records, so the record of a
+marked session is never opened; give folders or files of records instead where the reader may
 read them. The `--match` and `--with` patterns of a pull request, written in its description, let a reviewer on
 another machine repeat the count with the one command.
 

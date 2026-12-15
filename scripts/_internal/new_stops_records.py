@@ -1,12 +1,12 @@
 """The Bash commands of conversation records: which records to read, and the commands called in them within the last days.
 
-Used by `new_stops.py`. A record is read by its name, never by walking a folder of them: a walk would be a read of every
-record in it, marked ones too, and the guard refuses that to a session that may not.
+Used by `new_stops.py`. The records are listed by the names and times of a folder's entries, never by reading them: a
+record of a marked session is not opened, since the guard refuses that to a session that may not.
 """
 from __future__ import annotations
 
 import json
-import re
+import os
 import sys
 import time
 from collections.abc import Iterator
@@ -19,10 +19,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import guard_places  # noqa: E402
 from tree_parallel import record_folders  # noqa: E402
 
-#: The `--records` word for the records of the sessions the guard has marked with no area.
+#: The `--records` word for the records of every session that has no area in its marks.
 UNMARKED = "unmarked"
 SECONDS_PER_DAY = 86400
-SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+RECORD_SUFFIX = ".jsonl"
 BASH_TOOL = "Bash"
 
 
@@ -42,36 +42,43 @@ def has_areas(mark: Path) -> bool:
     return isinstance(data, dict) and bool(data.get("areas"))
 
 
-def unmarked_sessions() -> list[str]:
-    """The sessions the guard keeps a mark file for that names no area, by the file names of its folder of marks."""
+def marked_sessions() -> set[str]:
+    """The sessions whose mark file names an area, by the file names of the folder of marks. A session with no mark
+    file is not among them: it has read nothing of an area."""
     folder = guard_places.marks_folder()
     names = sorted(path.name for path in folder.iterdir()) if folder.is_dir() else []
-    sessions = {name.rpartition(".")[0] for name in names if SESSION_ID.fullmatch(name.rpartition(".")[0])}
-    marked = {name[: -len(".json")] for name in names if name.endswith(".json") and has_areas(folder / name)}
-    return sorted(sessions - marked)
+    return {name[: -len(".json")] for name in names if name.endswith(".json") and has_areas(folder / name)}
 
 
 def unmarked_records(days: float) -> list[Path]:
-    """The records of the unmarked sessions that changed within the days, each found by its own name in the
-    project folders of every account."""
-    projects = [project for folder in record_folders() for project in sorted(folder.iterdir()) if project.is_dir()]
+    """The records of every session that has no area in its marks and changed within the days, one for each
+    session. They are found by the names and times of the entries of the project folders of every account: the record
+    of a marked session is never opened, and a session that never had a mark file counts as unmarked."""
     oldest = time.time() - days * SECONDS_PER_DAY
-    found: list[Path] = []
-    for session in unmarked_sessions():
-        for project in projects:
-            record = project / f"{session}.jsonl"
-            try:
-                changed = record.stat().st_mtime
-            except OSError:
+    marked = marked_sessions()
+    found: dict[str, Path] = {}
+    for folder in record_folders():
+        for project in sorted(folder.iterdir()):
+            if project.is_dir():
+                found.update(unmarked_records_of(project, oldest, marked, found))
+    return sorted(found.values())
+
+
+def unmarked_records_of(project: Path, oldest: float, marked: set[str], seen: dict[str, Path]) -> dict[str, Path]:
+    """The records of one project folder that are of an unmarked session not yet in `seen`, and changed since `oldest`."""
+    found: dict[str, Path] = {}
+    with os.scandir(project) as entries:
+        for entry in entries:
+            session, suffix = os.path.splitext(entry.name)
+            if suffix != RECORD_SUFFIX or session in marked or session in seen or not entry.is_file():
                 continue
-            if changed >= oldest:
-                found.append(record)
-            break
+            if entry.stat().st_mtime >= oldest:
+                found[session] = Path(entry.path)
     return found
 
 
 def record_files(wanted: list[str], days: float) -> list[Path]:
-    """The records to read: each folder's own `*.jsonl` (not below it), each file, and for `unmarked` the unmarked sessions'."""
+    """The records to read: each folder's own `*.jsonl` (not below it), each file, and for `unmarked` those of the unmarked sessions."""
     files: list[Path] = []
     for word in wanted:
         path = Path(word).expanduser()
