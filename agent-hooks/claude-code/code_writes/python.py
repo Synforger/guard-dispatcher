@@ -556,6 +556,10 @@ class _Reader:
         self._counts: dict[str, int] = {}        # name -> how many bindings it has (_binding_counts)
         self._splatted = False                   # some call is handed `*arguments` or `**options`
         self._bound = False                      # the parameters were bound to the arguments of the calls
+        # whether a put-together value is one the code holds (_is_held), by node and by shape: asked only once the
+        # names have their values (_read_bindings, below), which no later question changes
+        self._held_nodes: dict[ast.AST, bool] = {}
+        self._held_shapes: dict[str, bool] = {}
         self._handed: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = {}   # _handed_functions, once bound
         self._rebound: set[str] = set()          # names something other than one def or one import binds
         self._aliases: dict[str, ast.expr] = {}  # a name one plain assignment alone binds -> what it is given
@@ -1621,24 +1625,16 @@ class _Reader:
 
         The parts are read with a stack of its own, so that how deep the code nests, or how long a
         chain of names runs, does not reach the depth of the program's; each node, each value of a name
-        (however often the name is written) and each shape of a put-together value is read once.
+        (however often the name is written) and each shape of a put-together value (_is_held) is read once.
         `seen` holds the nodes read and the lists of values read whole."""
         stack: list[Iterator[ast.AST]] = []
         unread: dict[int, Iterator[ast.AST]] = {}   # a name's values not yet read, shared by its places
-        held: dict[str, bool] = {}                  # whether a shape of put-together value is held
-
-        def is_held(part: ast.AST) -> bool:
-            shape = ast.dump(part)
-            if shape not in held:
-                held[shape] = self._held(part, frozenset())
-            return held[shape]
-
         def enter(part: ast.AST) -> Iterator[ast.AST] | None:
             """The parts `part` is made of that are read next, or None when it has none or was read."""
             if id(part) in seen:
                 return None
             seen.add(id(part))
-            if isinstance(part, (ast.BinOp, ast.Call)) and not is_held(part):
+            if isinstance(part, (ast.BinOp, ast.Call)) and not self._is_held(part):
                 return None
             if isinstance(part, ast.Constant):
                 if isinstance(part.value, str):
@@ -1680,6 +1676,15 @@ class _Reader:
                     break
             else:
                 stack.pop()
+
+    def _is_held(self, node: ast.AST) -> bool:
+        """_held, asked once for each node and each shape however many targets reach it."""
+        if (answer := self._held_nodes.get(node)) is None:
+            shape = ast.dump(node)
+            if (answer := self._held_shapes.get(shape)) is None:
+                answer = self._held_shapes[shape] = self._held(node, frozenset())
+            self._held_nodes[node] = answer
+        return answer
 
     def _sources(self, node: ast.AST, seen: set[int], parts: list[str], name: str | None = None) -> None:
         """Add the source of `node`, and of every value its names were given, to `parts`. A value is
