@@ -51,8 +51,9 @@ verdicts() { run bash "${VERDICTS}" "${GUARD_ROOT}" "$1" "${LISTING}"; }
     mkdir -p "${H}/org"; printf 'plain\n' > "${H}/org/x.md"
     PWA_SID=caller-tab verdicts "${H}/org/clients/acme"
     [ "${status}" -eq 0 ]
-    [ -f "${H}/state/hook-verdicts-trial.json" ]
-    [ -z "$(ls "${H}/state" | grep -v '^hook-verdicts-trial.json$' || true)" ]
+    # one mark file, of a trial id of this run (never the caller's tab)
+    [ "$(ls "${H}/state" | grep -cE '^hook-verdicts-[0-9]+\.json$')" -eq 1 ]
+    [ -z "$(ls "${H}/state" | grep -vE '^hook-verdicts-[0-9]+\.json$' || true)" ]
 }
 
 @test "hook-verdicts: a tree whose guard no longer holds the sentences that tell the kinds stops the run" {
