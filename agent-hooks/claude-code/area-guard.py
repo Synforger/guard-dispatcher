@@ -148,6 +148,7 @@ import config_home  # noqa: E402
 import commit_scope  # noqa: E402
 import word_table  # noqa: E402
 import followed_links  # noqa: E402
+from fresh_folders import FRESH_FOLDER_NAME, leaves_fresh_folder  # noqa: E402
 import force_push  # noqa: E402
 import given_variables  # noqa: E402
 import guard_places  # noqa: E402
@@ -5232,19 +5233,6 @@ def plain_mktemp(command: str) -> str:
         made = f"$({m.group(2)})"
         return made if os.path.isabs(fresh_folder(made) or "") else m.group(0)
     return RESOLVED_MKTEMP.sub(plain, command)
-
-
-#: The name `fresh_folder` gives a folder mktemp makes: the random part of the real name is not known.
-FRESH_FOLDER_NAME = "mktemp.XXXXXX"
-
-
-def leaves_fresh_folder(path: str) -> bool:
-    """Whether a path goes by a `..` after the name `fresh_folder` gives a new folder. The folder is not
-    there when the command is read and the place it will lie in is a guess (`$TMPDIR` may be set by the
-    command itself), so what the `..` reaches is not told."""
-    names = path.split("/")
-    at = next((at for at, name in enumerate(names) if name == FRESH_FOLDER_NAME), len(names))
-    return ".." in names[at + 1:]
 
 
 def literal_head_folder(value: str) -> str | None:

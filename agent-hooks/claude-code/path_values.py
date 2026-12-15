@@ -34,6 +34,7 @@ import os
 from collections.abc import Callable
 from typing import NamedTuple
 
+from fresh_folders import FRESH_FOLDER_RANDOM_PART, leaves_fresh_folder
 from syntax_trees import walked_of
 
 #: The most paths one expression is followed to, and the most parts of the code read to get there:
@@ -51,7 +52,6 @@ ENVIRONMENT_READS = frozenset({"os.environ.get", "os.getenv"})
 #: three of `tempfile.TemporaryDirectory`, in this order. The name has eight random characters, here `X`s.
 FRESH_FOLDER_PARAMETERS = ("suffix", "prefix", "dir")
 DEFAULT_FRESH_PREFIX = "tmp"
-FRESH_FOLDER_RANDOM_PART = "XXXXXXXX"
 DEFAULT_TEMPORARY_FOLDER = "/tmp"
 #: Calls that give back the elements of the list they are handed.
 SAME_ELEMENTS = frozenset({"sorted", "reversed", "list", "tuple", "set"})
@@ -118,7 +118,7 @@ class PathValues:
         """The paths `node` stands for, or None when they cannot all be composed."""
         self._steps = 0
         found = self._of(node, frozenset())
-        if found is None or any(self._leaves_fresh_folder(path) for path in found):
+        if found is None or any(leaves_fresh_folder(path) for path in found):
             return None
         # A relative path is read from the folder the code runs in, which this code moves.
         return self._given_up() if self._rewrites.cwd() and not all(os.path.isabs(path) for path in found) else found
@@ -295,12 +295,6 @@ class PathValues:
     def _given_or(self, node: ast.expr | None, default: str, following: frozenset[int]) -> Paths:
         """The strings `node` stands for, or `default` when no value or `None` is given."""
         return frozenset({default}) if self._is_none(node) else self._of(node, following)
-
-    def _leaves_fresh_folder(self, path: str) -> bool:
-        """Whether a path goes by a `..` after the name of a new temporary folder, which is not there to follow."""
-        names = path.split("/")
-        at = next((at for at, name in enumerate(names) if FRESH_FOLDER_RANDOM_PART in name), len(names))
-        return ".." in names[at + 1:]
 
     def _is_none(self, node: ast.expr | None) -> bool:
         return node is None or (isinstance(node, ast.Constant) and node.value is None)
