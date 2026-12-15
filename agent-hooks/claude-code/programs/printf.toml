@@ -1,4 +1,5 @@
-# printf: prints its words as a format says
+# printf: prints its words as a format says (`-v NAME` sets a variable instead of printing)
 names = ["printf"]
 
 [[carries_text]]
+except_words = ["-v"]
