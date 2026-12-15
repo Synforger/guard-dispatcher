@@ -71,6 +71,22 @@ print('ok')"
     [ "${output}" = "ok" ]
 }
 
+@test "programs: a long option written as the start of one is written out as getopt_long reads it, and an ambiguous or unknown one stays" {
+    ask "
+forms = lambda *words: R.long_forms('ln', 'writes', words)
+assert forms('--sy', 'a', 'b') == ['--symbolic', 'a', 'b']
+assert R.long_forms('gln', 'writes', ['--symb', '--rel']) == ['--symbolic', '--relative']
+assert forms('--target=dir', '--no-d', '--no-t') == ['--target-directory=dir', '--no-dereference', '--no-target-directory']
+assert forms('--symbolic', '--s', '--no', '--ver', '--zz') == ['--symbolic', '--s', '--no', '--ver', '--zz']
+assert forms('--suf', '--sy', '--symbolic') == ['--suffix', '--sy', '--symbolic']
+assert forms('-S', '--sy', '-t', '--rel', '-sS', '--rel') == ['-S', '--sy', '-t', '--rel', '-sS', '--rel']
+assert forms('-sr', '--', '--sy') == ['-sr', '--', '--sy']
+assert R.long_forms('rm', 'writes', ['--sy']) == ['--sy']
+print('ok')"
+    [ "${status}" -eq 0 ]
+    [ "${output}" = "ok" ]
+}
+
 @test "programs: the template is a file of the same kinds, and no file begins a kind it does not have" {
     ask "
 import tomllib, pathlib

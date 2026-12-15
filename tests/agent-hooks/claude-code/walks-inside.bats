@@ -54,6 +54,16 @@ from() {
         "( cd later; grep -r x . )"
 }
 
+@test "walks inside: a folder linked by gln, or by ln with its long option shortened, is read as the one it is linked to" {
+    beside_an_area
+    from "${H}/out" denied "gln -s ${H}/data; cd data && grep -r x ." "gln -sfn ${H}/data; grep -r x data/held" \
+        "ln --sy ${H}/data; cd data && grep -r x ." "ln --symb ${H}/data; grep -r x data/held" \
+        "ln --sy --target=. ${H}/data; cd data && grep -r x ." "gln --sy -t . ${H}/data; (cd data; grep -r x .)" \
+        "gln --sym ${H}/data later; cd later && grep -r x ."
+    from "${H}/out" passed "gln -s ${H}/data/plain; cd plain && grep -r x ." "ln --sy ${H}/data/plain; cd plain && grep -r x ." \
+        "ln --sy --target=. ${H}/data/plain; cd plain && grep -r x ." "gln -s ${H}/data/plain later; cd later && grep -r x ."
+}
+
 @test "walks inside: a link is one wherever its ln stands, and with its name left out" {
     beside_an_area
     from "${H}/out" denied "ln -s ${H}/data; cd data && grep -r x ." "ln -s ${H}/data; grep -r x data/held" \

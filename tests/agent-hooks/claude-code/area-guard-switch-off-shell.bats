@@ -98,6 +98,49 @@ shell_writes_case() {
     done
 }
 
+@test "area-guard: an archive that takes away what it packs removes the files its list names (-T), and is held when it cannot read the list" {
+    shell_writes_case
+    mkdir -p "${H}/scratch"
+    local c g="${GUARD_CONFIG_DIR}"
+    printf '%s\n' "${H}/scratch/f" "${g}/destinations.txt" > "${H}/settings.lst"
+    printf '%s\n' "destinations.txt" > "${H}/relative.lst"
+    printf '%s\n' "${TRANSCRIPT}" > "${H}/transcript.lst"
+    for c in "tar -cf ${H}/pack.tar --remove-files -T ${H}/settings.lst" "tar --remove-files -czf ${H}/pack.tgz -T ${H}/settings.lst" \
+             "tar --create --file=${H}/pack.tar --remove-files --files-from=${H}/settings.lst" \
+             "gtar -cf ${H}/pack.tar --remove-files --files-f ${H}/settings.lst" "tar -czT ${H}/settings.lst -f ${H}/pack.tgz --remove-files" \
+             "tar -cf ${H}/pack.tar -C ${g} --remove-files -T ${H}/relative.lst" "tar -cf ${H}/pack.tar -T ${H}/settings.lst --rem" \
+             "cd ${H} && tar -cf pack.tar --remove-files -T settings.lst"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+        [[ "${output}" == *"what the guard lets through is judged from it"* ]] || { echo "other reason: ${c}: ${output}"; return 1; }
+    done
+    bash_in "${H}" "tar -cf ${H}/pack.tar --remove-files -T ${H}/transcript.lst"
+    denied && [[ "${output}" == *"an order for a send is judged from it"* ]] || { echo "not held: ${output}"; return 1; }
+    printf -- '-C\n%s\n' "${g}" > "${H}/option.lst"
+    for c in "find ${H}/scratch -type f | tar -cf ${H}/pack.tar --remove-files -T -" "tar -cf ${H}/pack.tar --remove-files -T ${H}/nothere.lst" \
+             "tar -cf ${H}/pack.tar --remove-files -T \"\${LIST}\"" "tar -cf ${H}/pack.tar --remove-files -T ${H}/option.lst" \
+             "bash -c 'tar -cf ${H}/pack.tar --remove-files -T -'" "ta''r -cf ${H}/pack.tar --remove-files -T -" "tar --remove-files -cf ${H}/pack.tar --files-from=${H}/scratch"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+        [[ "${output}" == *"cannot be read"* ]] || { echo "other reason: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: an archive that takes away what its list names, and a list read by one that takes away nothing, passes when no guard file is named" {
+    shell_writes_case
+    mkdir -p "${H}/scratch"
+    : > "${H}/scratch/f"
+    printf '%s\n' "${H}/scratch/f" > "${H}/scratch.lst"
+    printf '%s\n' "${GUARD_CONFIG_DIR}/destinations.txt" > "${H}/settings.lst"
+    local c
+    for c in "tar -cf ${H}/scratch/pack.tar --remove-files -T ${H}/scratch.lst" "tar -cf ${H}/scratch/pack.tar -T ${H}/settings.lst" \
+             "tar -cf ${H}/scratch/pack.tar -T -" "tar -xf ${H}/scratch/pack.tar --remove-files -T ${H}/settings.lst" \
+             "tar -cf ${H}/scratch/pack.tar -- --remove-files -T"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: an archive of the settings and the transcripts that removes nothing, and one that removes what is no guard's, passes" {
     shell_writes_case
     mkdir -p "${H}/scratch"
