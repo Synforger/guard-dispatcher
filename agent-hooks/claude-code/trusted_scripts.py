@@ -11,7 +11,6 @@ A machine with no such file, a script with no line and a text that differs from 
 from __future__ import annotations
 
 import functools
-import hashlib
 import re
 from pathlib import Path
 
@@ -24,6 +23,7 @@ LINE = re.compile(r"([0-9a-f]{64})[ \t]+([^\s/#]+)[ \t]*(?:#.*)?")
 
 def is_listed(file: Path, code: str) -> bool:
     """Whether the setting lists `code`, as read from `file`."""
+    import hashlib   # loaded where it is used: a call that passes loads no more than it needs
     return (hashlib.sha256(code.encode()).hexdigest(), file.resolve().name) in listed(str(guard_places.setting(SETTING)))
 
 
