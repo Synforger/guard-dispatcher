@@ -21,7 +21,7 @@ is the archive's (old, or ahead of now) and whose change time is that of the cal
 a call that left no mark and that no check looked after. Such a file is not changed in this call. The
 change time tells it from what a command left running put there between two calls (a copy that keeps
 the old modification time, an archive unpacked in the background): that time is in no call, and the
-file is told by the next call that looks. The calls are those of unmarked_calls.py, given as
+file is told by the next call that looks. The calls are those of call_records.py, given as
 `earlier_calls`.
 """
 
@@ -50,7 +50,7 @@ REPOSITORY_STORE = ".git"
 
 #: When a file changed, in ns, from its stat.
 Stamp = Callable[[os.stat_result], int]
-#: Whether a time falls in a call that left no mark (unmarked_calls.py).
+#: Whether a time falls in a call that left no mark (call_records.py).
 Within = Callable[[float], bool]
 
 
