@@ -7136,15 +7136,22 @@ def skip_texts(command: str) -> list[str]:
 HIDDEN_SEND = "a send that a text the line hands on makes"
 
 
-def skip_variable(command: str, outside: tuple[str, ...]) -> str | None:
+def variables_set(command: str) -> list[str]:
+    """The names of the guards' variables the words of a command set (skip_texts, skip_variables.set_in), in the
+    order they stand: what a sentence only spells sets nothing."""
+    return [name for text in skip_texts(command) for name in skip_variables.set_in(text)] \
+        if skip_variables.spells_one(command) else []
+
+
+def skip_variable(command: str, outside: tuple[str, ...], given: tuple[str, ...] = ()) -> str | None:
     """Why a variable a sending command sets switches the guards off, or None. Only the words of its commands
     set one (skip_texts): a sentence that spells `GUARD_X=1` where a commit message or a pull request's text
     stands sets nothing, and a command that only names the variable (`printf -v GUARD_X`, `export GUARD_X`)
-    sets it as one that writes its value (skip_variables). A git config of the command's own
-    (new_repositories.CONFIG_VARIABLES) passes where nothing of its git reaches past the repositories it makes in
-    new folders: `outside`, what does (send_places), is empty."""
-    names = [name for text in skip_texts(command) for name in skip_variables.set_in(text)] \
-        if skip_variables.spells_one(command) else []
+    sets it as one that writes its value (skip_variables). `given` is what the command that runs this one as
+    code sets (`GUARD_X=1 python3 push.py`), which the code's own commands get in their environment. A git
+    config of the command's own (new_repositories.CONFIG_VARIABLES) passes where nothing of its git reaches past
+    the repositories it makes in new folders: `outside`, what does (send_places), is empty."""
+    names = [*given, *variables_set(command)]
     if other := next((name for name in names if name not in new_repositories.CONFIG_VARIABLES), None):
         return f"sends with {other} set"
     if names and outside:
@@ -7154,7 +7161,7 @@ def skip_variable(command: str, outside: tuple[str, ...]) -> str | None:
 
 
 def bypass(command: str, cwd: str, areas, depth: int = 0,
-           outermost: tuple[str, str] | None = None) -> Refused | None:
+           outermost: tuple[str, str] | None = None, given: tuple[str, ...] = ()) -> Refused | None:
     """Why a command switches the guards off or around, or None, and whose it is to do (Refused.operators):
     the hooks' own settings, a skip, a repository the hooks do not reach and the marks are the operator's
     own; the switch, the installed hooks and the trust in a repository's own hooks are the guard's tab's.
@@ -7162,19 +7169,27 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
     held to the same lines, its comment lines left out: they are matched as text here. So is a
     command line Python code runs (code_writes.python.commands_run); another language's code that
     names git and a way to switch its hooks off is held as it stands. `outermost` is the command and folder of the
-    whole call, which the lines read inside it are judged with (keeps_remotes, runs_only_known)."""
+    whole call, which the lines read inside it are judged with (keeps_remotes, runs_only_known).
+    `given` is the guards' variables the commands around this one set, which the code it runs gets in its
+    environment: a line of that code is read as if the variables stood in front of it (`GUARD_X=1 python3 -c
+    '...git push...'` runs `GUARD_X=1 git push`), and code of another language that spells a send is held to them
+    as a text, as skip_variables.hides_a_send holds it."""
     outermost = outermost or (command, cwd)
+    given = tuple(dict.fromkeys([*given, *variables_set(command)]))
     for program, code, here in ran_scripts(command, cwd) if depth < NESTED else []:
         lines = "\n".join(line for line in code.splitlines() if not line.lstrip().startswith("#"))
-        if SHELL_CODE.fullmatch(program) and (reason := bypass(lines, here, areas, depth + 1, outermost)):
+        if SHELL_CODE.fullmatch(program) and (reason := bypass(lines, here, areas, depth + 1, outermost, given)):
             return reason
     for program, code, here in handed_code(command, cwd) if depth < NESTED else []:
         if calls.language_of(program) == "python":
             for line in code_writes.python.commands_run(code):
-                if reason := bypass(line, here, areas, depth + 1, outermost):
+                if reason := bypass(line, here, areas, depth + 1, outermost, given):
                     return reason._replace(reason=f"{reason.reason}, in a command the Python code runs")
             if found := code_writes.python.git_skip(code):
                 return Refused(f"Python code that runs git with {found}", operators=True)
+        elif given and skip_variables.CODE_SEND.search(code) and (
+                reason := skip_variable("", (HIDDEN_SEND,), given)):
+            return Refused(f"{program} code that spells a send: {reason}", operators=True)
         elif re.search(r"\bgit\b", code) and (m := CODE_GIT_BYPASS.search(code)):
             return Refused(f"{program} code that runs git with {m.group(0)} (only Python's commands are read)",
                            operators=True)
@@ -7204,7 +7219,7 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
         return None
     if hidden:
         outside = (*outside, HIDDEN_SEND)
-    if reason := skip_variable(command, outside):
+    if reason := skip_variable(command, outside, given):
         return Refused(reason, operators=True)
     if skipping:
         return Refused(skipping[0], operators=True)
