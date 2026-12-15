@@ -2038,7 +2038,22 @@ with or without areas, no session does either of two things (`agent-hooks/claude
   reads of a script of an agent's tools that walks the folder it is run in or names files by a relative
   name (above), which need no line.
 
-Pinned in `tests/agent-hooks/claude-code/nested-claude.bats` and `agent-tooling.bats`.
+- **The file a shell runs as it starts is read as a script the shell is handed.** `BASH_ENV` and `ENV` name a
+  file of code a shell reads before the script it runs, so a line that starts a shell (`bash`, `sh`, a script
+  run by its path) and sets either one anywhere (in front of the command, in `env` or `env -i`, in `export` or
+  `declare -x`, earlier in the line, inside a `-c` string it hands on) runs that file too. The file is read
+  by every reader of what a call runs (`agent-hooks/claude-code/calls/startup_files.py`, found where `given_variables.py` finds the
+  variables): what it writes, which Claude Code settings it writes, whether it starts a session, and where it
+  sends. A name written in the same line, a relative name and a name built from the home folder are read as for a
+  script. Both variables count whichever shell the line starts (`bash` reads `BASH_ENV`, `sh` reads `ENV` only
+  when it is interactive): the line does not tell, so the guard does not either. `/dev/null`, an empty file and
+  a file that is not there hold no code and pass. A name the line does not spell out (`BASH_ENV=$F`,
+  `BASH_ENV=$(mktemp)`, `BASH_ENV+=…`) and a file with no text the guard reads (a binary, one over 512 KB) are
+  refused for a call that starts a shell, since the shell runs it whatever the rest of the line does. Not seen: a variable put in the
+  environment by Python (`os.environ`, `subprocess` with `env=`), by a name an expansion spells
+  (`env "$name=/x"`), or by the session's own environment.
+
+Pinned in `tests/agent-hooks/claude-code/nested-claude.bats`, `agent-tooling.bats` and `startup-files.bats`.
 
 #### Files closed to every session
 

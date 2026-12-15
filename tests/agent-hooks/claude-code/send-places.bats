@@ -189,6 +189,22 @@ pick_script() {
     done
 }
 
+@test "send places: a file BASH_ENV or ENV names is read for the sends it makes, as a script the shell is handed is" {
+    printf 'git -C %s commit -m x\n' "${AGENT}" > "${H}/e.sh"
+    local line
+    for line in "BASH_ENV=${H}/e.sh bash -c true" "env ENV=${H}/e.sh sh -c true" "export BASH_ENV=${H}/e.sh; bash -c true" \
+                "bash -c 'ENV=${H}/e.sh sh -c true'"; do
+        bash_in "${TOOL}" "${line}"
+        denied || { echo "not refused: ${line}: ${output}"; return 1; }
+        [[ "${output}" == *"guard.scope = exempt"* ]] || { echo "not for the send: ${line}: ${output}"; return 1; }
+    done
+    printf 'git -C %s commit -m x\n' "${TOOL}" > "${H}/e.sh"
+    for line in "BASH_ENV=${H}/e.sh bash -c true" "env ENV=${H}/e.sh sh -c true"; do
+        bash_in "${TOOL}" "${line}"
+        passed || { echo "refused: ${line}: ${output}"; return 1; }
+    done
+}
+
 @test "send places: an if that tests more than the given value is read whole, and its condition is always read" {
     printf '%s\n' 'if [ -n "${DEST:-}" ] && true; then' '    D="$DEST"' 'else' '    D="$(mktemp -d)"' 'fi' \
         'cd "$D" && git commit -m x' > "${TOOL}/more.sh"

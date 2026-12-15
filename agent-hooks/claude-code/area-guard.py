@@ -148,6 +148,7 @@ import commit_scope  # noqa: E402
 import word_table  # noqa: E402
 import followed_links  # noqa: E402
 import force_push  # noqa: E402
+import given_variables  # noqa: E402
 import guard_places  # noqa: E402
 import ide_attachments  # noqa: E402
 import local_doors  # noqa: E402
@@ -2820,7 +2821,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             if depth < NESTED:
                 call = Call((filled(words[0]), *args), here, tuple(filled(f) for f in fed))
                 reading = calls.read(call)
-                for source in (*reading.sources, *reading.imported):
+                for source in (*reading.sources, *reading.imported, *reading.startup):
                     if (deployed_code or not deployed_program(source)) \
                             and (distribution_code or not committed_settings_script(source)):
                         run(source.program, source.text, here, from_file=True)
@@ -2946,7 +2947,7 @@ def ran_scripts_with_arguments(command: str, cwd: str, depth: int = 0, *,
                 if not fed_only or (fed and calls.read(Call(tuple(rest), here)).on_disk is None):
                     found += [(source, here) for source in reading.sources]
                 if not fed_only:
-                    found += [(source, here) for source in reading.imported]
+                    found += [(source, here) for source in (*reading.imported, *reading.startup)]
                 if reading.on_disk is None and depth < NESTED and SHELL_CODE.fullmatch(tool):
                     codes = [rest[at + 1] for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
                     for code in codes:
@@ -3094,6 +3095,8 @@ def holds_openings(path: Path) -> bool:
     return str(path).casefold() in above
 
 
+STARTUP_WHY = ("the file a shell runs as it starts cannot be read, so what it writes, starts and sends cannot be told; "
+               "the shell runs it whatever the rest of the line does")
 CLONE_WHY = "the guard's clone is written only by the guard's own deployment (guard-update.sh)"
 OWN_BOUNDARY_WHY = ("a session does not draw the boundary of the tier it works in: it is the operator's, or "
                     "another session's to write")
@@ -4346,7 +4349,7 @@ def _program_walked_from(rest: list[str], steps: list, index: int, cwd: str, dep
     if depth < NESTED:
         fed = tuple(fed_files(steps[index][1], steps[index - 1] if index else None))
         reading = calls.read(Call(tuple(rest), cwd, fed))
-        for source in reading.sources:
+        for source in (*reading.sources, *reading.startup):
             if SHELL_CODE.fullmatch(source.program):
                 found += recursive_reads(source.text, cwd, depth + 1, listings=listings)
         if reading.on_disk is not None and SHELL_CODE.fullmatch(reading.on_disk.program):
@@ -4552,6 +4555,9 @@ def python_runs(command: str, cwd: str, depth: int = 0,
                 called = calls.read(Call(tuple(rest), here, files))
                 readings = called.sources
                 yield from ((each.text, [], here, (each.file, each.text)) for each in called.imported)
+                for each in called.startup:
+                    if SHELL_CODE.fullmatch(each.program):
+                        yield from python_runs(each.text, here, depth + 1, (each.file, each.text))
                 for reading in readings:
                     read_from = None if reading.file is None else (reading.file, reading.text)
                     if SHELL_CODE.fullmatch(reading.program):
@@ -4964,7 +4970,8 @@ def python_imports_of(command: str, cwd: str, depth: int = 0) -> tuple[calls.pyt
                 reading = calls.read(Call(tuple(rest), here, fed))
                 if reading.imports != calls.python_imports.NOTHING and not looked_up:
                     found.append(reading.imports)
-                shells = [source.text for source in reading.sources if SHELL_CODE.fullmatch(source.program)]
+                shells = [source.text for source in (*reading.sources, *reading.startup)
+                          if SHELL_CODE.fullmatch(source.program)]
                 if reading.on_disk is None and SHELL_CODE.fullmatch(os.path.basename(rest[0])):
                     shells += [rest[at + 1] for at, word in enumerate(rest[1:-1], 1)
                                if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
@@ -5536,7 +5543,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         if not argv:
             return
         reading = calls.read(Call(tuple(argv), str(here), environment=handed))
-        for source in reading.sources:
+        for source in (*reading.sources, *reading.startup):
             if SHELL_CODE.fullmatch(source.program):
                 inner(source.text, source.environment)
         script = reading.on_disk
@@ -6185,6 +6192,31 @@ def runs_unread_code(command: str, cwd: str, depth: int = 0) -> bool:
             if SHELL_CODE.fullmatch(os.path.basename(rest[0])):
                 inside += [rest[at + 1] for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
         if depth < NESTED and any(runs_unread_code(code, standing.here, depth + 1) for code in inside):
+            return True
+        if ended_by == "(":
+            standing.open()
+        elif ended_by == ")":
+            standing.close()
+    return False
+
+
+def runs_unread_startup(command: str, cwd: str, depth: int = 0) -> bool:
+    """Whether a command line starts a shell that may run code first that was not read: `BASH_ENV` or `ENV` is
+    given a name the line does not spell out (`BASH_ENV=$F bash x.sh`), or a file the guard reads no text of
+    (calls.read, `startup_unread`). The file is read where the line names it (`startup` of the call); what it
+    holds cannot be judged here, and the shell runs it whatever the rest of the line does, so the call is refused."""
+    written = spell_home(in_run_order(command))
+    line, _ = split_heredocs(written)
+    standing = Standing(cwd, line=line)
+    for words, _, _, ended_by in read_steps(line, written=written):
+        rest, lines, nested = program_words(words)
+        inside = [*lines, *map(shlex.join, nested)]
+        if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
+            if calls.read(Call(tuple(rest), standing.here)).startup_unread:
+                return True
+            if SHELL_CODE.fullmatch(os.path.basename(rest[0])):
+                inside += [rest[at + 1] for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
+        if depth < NESTED and any(runs_unread_startup(code, standing.here, depth + 1) for code in inside):
             return True
         if ended_by == "(":
             standing.open()
@@ -7762,6 +7794,14 @@ def main() -> int:
         return 0
     if tool in (*WRITES, "Bash") and (why := claude_settings_refusal(tool, args, cwd)):
         deny(why)
+        return 0
+    # A shell reads the file BASH_ENV or ENV names before the script it is handed: the readers of what a call
+    # writes, starts and sends read that file; one whose name the line does not spell out is not read.
+    if tool == "Bash" and given_variables.startup_files(args.get("command", "")) \
+            and runs_unread_startup(args.get("command", ""), cwd):
+        deny(f"area-guard: an agent does not start a shell with BASH_ENV or ENV naming a file that cannot be read "
+             f"(a name the line does not spell out, or a file with no text): {STARTUP_WHY}: write the file's path out "
+             f"(`BASH_ENV=/path/e.sh bash ...`)")
         return 0
     # A push that rewrites the history of a repository whose destination line says `order` is the
     # operator's own to make, on every machine.
