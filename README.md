@@ -1462,7 +1462,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   library it unpacked: a wheel, a bottle, with the old or future time of its archive and the change time of
   that call) is not told by the next call that writes another file, and nor is a file whose change time is
   in no call of this session but in a call of another session that works in a folder that holds the file
-  (a build another tab runs in its own folder). A file a call of this session that left a mark wrote at the same time is
+  and lies in the area's folder or is it (a build another tab runs in its own folder; a session that works
+  above the area's folder, such as the agents' root, writes anywhere in it, so its calls leave nothing out). A file a call of this session that left a mark wrote at the same time is
   told, and so is one a command this session left running put there between two calls (a copy that keeps
   the old time, an archive unpacked in the background): its change time is in no call, and the next call
   that looks tells it. A file that is gone when the scan comes to read it, or the folder it was in, is

@@ -31,7 +31,8 @@ are not this call's: every call of every session is recorded when it has run, wi
 folder (call_records), and a file whose change time is in a call of this session that left no mark (a
 library unpacked by it, whatever modification time the archive gave) is left out, and so is a file whose
 change time is in no call of this session but in a call of another session that works in a folder that holds
-the file. One a command left running put there between two calls is told as before.
+the file and lies in the folder of the area looked at (a session that works above it says nothing of what is
+written there). One a command left running put there between two calls is told as before.
 
 A file in an agent's own folder (`<platform root>/agents/`) is the agent's notes and is not held to
 the list, as before a write: those folders are not walked. Each change of a file is judged once per
@@ -63,7 +64,7 @@ import call_records  # noqa: E402
 import guard_places  # noqa: E402
 from area_marks import (AreaMark, UNNAMED_CALL, cut_off_told, judged_before, keep_unlooked, remember,  # noqa: E402
                         remember_cut_off, take, take_unlooked)
-from path_forms import holds, holds_below  # noqa: E402
+from path_forms import holds, holds_below, resolved  # noqa: E402
 
 ANON_SCAN = Path(__file__).resolve().parents[2] / "scanners/words/anon-scan.sh"
 # The names of the files one scan is given ride in an environment variable, which the system holds to
@@ -136,7 +137,7 @@ def reasons(event: dict, session: str, began: Callable[[], float]) -> tuple[list
     if not ANON_SCAN.is_file():
         return [], []
     since = began()
-    left_out = call_records.load(session, since=since)
+    left_out_in = call_records.load(session, since=since)
     check_deadline = time.monotonic() + CHECK_LIMIT_S
     agents = guard_places.agents_folder()
     unwalked = (agents,) if agents is not None else ()
@@ -147,7 +148,7 @@ def reasons(event: dict, session: str, began: Callable[[], float]) -> tuple[list
         changed, walked = call_changes.changed_files_within(
             mark.walks, since, hidden=True, deadline=walk_started + WALK_LIMIT_S, skipping=mark.skips + unwalked,
             stamp=call_changes.change_ns, tally=tally, arrived_since=call_changes.call_started(event),
-            left_out=left_out)
+            left_out=left_out_in(resolved(mark.folder)))
         if at:
             check_deadline += time.monotonic() - walk_started
         found, cut = _judged(session, mark, changed, walked, tally.files, check_deadline)

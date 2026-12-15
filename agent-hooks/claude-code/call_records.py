@@ -4,7 +4,8 @@ Called by area_after.py after each tool call: every call is recorded when it has
 call that left a mark asks for the records (`load`) to tell which of the files that changed in its
 window are not its own writing. A library an unmarked call of the session unpacked has the change time
 of that call, inside the time it ran; a file another session's call wrote in that session's work folder
-has the change time of that call and lies in that folder; what a command left running wrote after its
+has the change time of that call and lies in that folder, when that folder is the area's folder looked at or
+lies in it (a session that works above it writes anywhere in it); what a command left running wrote after its
 own call has ended has a change time in no recorded call. Reading and writing the sessions' files only.
 
 The records of a session are two files beside its marks. `<session>.calls` has a line
@@ -22,6 +23,7 @@ from __future__ import annotations
 import bisect
 import os
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import call_changes  # noqa: E402
@@ -62,24 +64,31 @@ def record(event: dict, session: str, *, marked: bool) -> None:
         pass
 
 
-def load(session: str, *, since: float) -> call_changes.LeftOut:
-    """Whether a file whose change time is `moment` is not the writing of the call that looks: it is in a call
-    of the session that left no mark, or it is in no call of the session and in a call of another session
-    that works in a folder that holds the file. Of the other sessions, those that recorded a call since `since`
-    are read."""
+def load(session: str, *, since: float) -> Callable[[Path], call_changes.LeftOut]:
+    """For a boundary's folder, whether a file whose change time is `moment` is not the writing of the call that
+    looks: it is in a call of the session that left no mark, or it is in no call of the session and in a call of
+    another session that works in a folder that holds the file and lies in the boundary's folder or is it.
+    A session that works above the boundary's folder (the agents' root, which holds many boundaries) writes
+    anywhere in it, so its calls say nothing of a file there. Of the other sessions, those that recorded a call
+    since `since` are read."""
     calls = _read(_file(session))
     unmarked = _within([call for call in calls if not call[2]])
     own = _within(calls)
     others = _others(session, since - call_changes.SLACK_S)
 
-    def left_out(moment: float, path: Path) -> bool:
-        if unmarked(moment):
-            return True
-        if own(moment):
-            return False
-        return any(within(moment) and holds(folder, path) for folder, within in others)
+    def left_out_in(boundary: Path) -> call_changes.LeftOut:
+        inside = [(folder, within) for folder, within in others if holds(boundary, folder)]
 
-    return left_out
+        def left_out(moment: float, path: Path) -> bool:
+            if unmarked(moment):
+                return True
+            if own(moment):
+                return False
+            return any(within(moment) and holds(folder, path) for folder, within in inside)
+
+        return left_out
+
+    return left_out_in
 
 
 def _others(session: str, since: float) -> list[tuple[Path, call_changes.Within]]:

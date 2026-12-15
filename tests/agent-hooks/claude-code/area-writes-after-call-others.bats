@@ -5,7 +5,8 @@
 #
 # Every session's calls are recorded when they have run, with the session's work folder (GUARD_WORK_FOLDER). A file in the
 # window whose change time is in no call of this session, falls in a call of another session, and lies in that session's
-# work folder is that session's writing: it is left out. The fixtures are in _internal/area-writes-after-call.bash.
+# work folder, which is the area's folder or lies in it, is that session's writing: it is left out. A session that works
+# above the area's folder (the agents' root) writes anywhere in it, and leaves nothing out. The fixtures are in _internal/area-writes-after-call.bash.
 
 load ../../_internal/helpers
 load _internal/area-writes-after-call
@@ -44,6 +45,16 @@ other_call() {
     marked_call toolu_0
     passed
     other_call "${H}/out"
+    sleep 0.3
+    marked_call toolu_1
+    reported
+    [[ "${output}" == *"lib/mod.py"* ]]
+}
+
+@test "after-call: a file another session's call wrote is reported when that session works above the area's folder" {
+    marked_call toolu_0
+    passed
+    other_call "${H}"
     sleep 0.3
     marked_call toolu_1
     reported
