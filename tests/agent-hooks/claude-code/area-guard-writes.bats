@@ -35,7 +35,7 @@ load _internal/area-guard
              "python3 -W ignore -Ec \"open('${PERSONAL}/c.txt','w')\"" \
              "node -pe \"require('fs').writeFileSync('${PERSONAL}/d.txt','x')\"" \
              "bash -ec 'echo x > ${PERSONAL}/e.txt'" "bash -ce 'echo x > ${PERSONAL}/e.txt'" \
-             "bash -o pipefail -c 'echo x > ${PERSONAL}/e.txt'"; do
+             "bash -o pipefail -c 'echo x > ${PERSONAL}/e.txt'" "bash -c -- 'echo x > ${PERSONAL}/e.txt'"; do
         bash_in "${H}" "${c}"
         denied || { echo "passed: ${c}"; return 1; }
     done

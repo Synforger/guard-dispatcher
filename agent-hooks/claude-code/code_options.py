@@ -15,7 +15,8 @@ takes a value), as it always did.
 
 A shell is not getopt: the letters of a bundle are flags, and `c` among them makes the first word after the options
 the command line (`bash -ec '...'`, `bash -ce '...'`). An option that takes a value (`-o`, `-O`, `--rcfile`) takes the
-next word, whatever the letters around it.
+next word, whatever the letters around it. A `--` or a lone `-` ends the options: the word after it is the command line
+(`bash -c -- '...'`), as bash, sh and zsh run it.
 """
 
 from __future__ import annotations
@@ -104,11 +105,13 @@ def _shell_words(args: Sequence[str], options: _Options) -> list[HandedCode]:
     while at < len(args):
         word = args[at]
         at += 1
+        if not ended and word in ("-", "--"):
+            ended = True                # `bash -c -- '...'`: the options end, and the command line is the next word
+            continue
         if ended or not _is_option(word, shell=True):
             if wanting:
                 found.append(HandedCode(at - 1, word, attached=False))
                 wanting = False
-            ended = ended or word == "--"
             continue
         if word.startswith("--"):
             at += word in options.valued          # `--rcfile FILE`

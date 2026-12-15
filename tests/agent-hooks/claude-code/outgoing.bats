@@ -519,6 +519,11 @@ design_write() {
     denied
     bash_call "bash -ce \"${curl}\""
     denied
+    # `--` or a lone `-` ends a shell's options: the command line is the word after it
+    bash_call "bash -c -- \"${curl}\""
+    denied
+    bash_call "sh -c - \"${curl}\""
+    denied
     bash_call "python3 -Ec \"${call}\""
     denied
     bash_call "python3.12 -Ec \"${call}\""
