@@ -97,6 +97,18 @@ print('ok')"
     [ "${output}" = "ok" ]
 }
 
+@test "programs: a program that is handed code by an option lists the short options that take a value, for code_options.py to read a bundle" {
+    ask "
+for name in sorted(R.names_with('code', interpreter=True) | R.names_with('code', shell_option='-c')):
+    valued = R.words_of(name, 'code_file', 'options_with_value') | R.words_of(name, 'code', 'options_with_value')
+    assert any(len(word) == 2 for word in valued), name
+assert {'-W', '-X', '-m'} <= R.words_of('python', 'code_file', 'options_with_value')
+assert {'-o', '-O'} <= R.words_of('bash', 'code_file', 'options_with_value')
+print('ok')"
+    [ "${status}" -eq 0 ]
+    [ "${output}" = "ok" ]
+}
+
 @test "programs: the programs that only carry text are rows of the table, and git and gh carry it in some subcommands only" {
     ask "
 assert R.names_with('carries_text') >= {'echo', 'printf', 'cat', 'grep', 'head', 'tail', 'tr', 'cut', 'wc', 'date', 'basename', 'dirname', 'tabs', 'git', 'gh'}

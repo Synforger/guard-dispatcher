@@ -58,11 +58,14 @@ hands_input = true               # what it reads is handed on to the command (`x
 # The program takes a string and runs it as code of a language or as shell: `code`.
 [[code]]
 option = ["-e"]                   # options that hand it its code (`python -c`), as its man or `--help` lists them; outgoing.py reads
-                                  # no other option of it as code, and a program with none here is read with every one of `-c -e --eval -E -r`
+                                  # no other option of it as code, and a program with none here is read with every one of `-c -e --eval -E -r`.
+                                  # A short one may stand in a bundle (`-Ec`, `-pe`) or joined to its code (`-c'...'`): code_options.py reads it so
 interpreter = true                # the program is the interpreter of a language, and `option` hands it code
 shell_option = ["-c"]             # a shell and the option that hands it a command line
 operand = "rest"                  # the words after its options are the code, joined (`watch`, `parallel`)
-options_with_value = ["-n"]       # options before the code that take the next word
+options_with_value = ["-n"]       # options before the code that take the next word; for a program with `option` or `shell_option`, the options
+                                  # that take a value (`python -W`, `node -r`, `bash -o`) as its man or `--help` lists them: the letters after one
+                                  # in a bundle are its value, no more options (code_options.py). A program with a `[[code_file]]` row lists them there
 direct_options = ["-x"]           # options that run the words as they are, not as a command line (`watch -x`)
 ends = [":::"]                    # the words that end the code
 replace_options = ["-I"]

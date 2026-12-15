@@ -138,6 +138,7 @@ import cdpath  # noqa: E402
 import children  # noqa: E402
 import closed_files  # noqa: E402
 import clone_git  # noqa: E402
+import code_options  # noqa: E402
 import code_walks  # noqa: E402
 import code_writes  # noqa: E402
 import compared_listings  # noqa: E402
@@ -380,7 +381,7 @@ def stdin_runner(words: list[str]) -> str:
     names = [os.path.basename(word) for word in words]
     if (at := xargs_place(words)) is not None:
         shell = next((i for i in range(at + 1, len(names)) if SHELL_CODE.fullmatch(names[i])), len(names))
-        return names[at] if any(re.fullmatch(r"-[A-Za-z]*c", word) for word in words[shell + 1:]) else ""
+        return names[at] if shell < len(names) and code_options.stands(names[shell], words[shell + 1:]) else ""
     program = program_of(words)[0]
     if not program:
         return ""
@@ -1638,7 +1639,7 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
         if SHELL_CODE.fullmatch(tool) or tool in registry.names_with_any(("code", "code_file"), in_this_shell=True):
             if depth < NESTED:
                 yield from said(text, here, depth + 1)
-        elif code_flags(tool):
+        elif code_options.hands_code(tool):
             yield from (Said(stretch, here, STRING_OF_CODE if whole else None)
                         for stretch, whole in literals(text, globs=True))
         else:
@@ -1658,9 +1659,8 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
         yield from (Said(each, here, WORD) for _, target in redirects for each in with_braces(target))
         rest, lines, nested = program_words(words)
         tool = os.path.basename(rest[0]) if rest else ""
-        shell, flags = bool(SHELL_CODE.fullmatch(tool)), code_flags(tool)
         first = len(words) - len(rest) + 1      # where the tool's own arguments begin
-        code = False
+        handed_at = {first + each.at: each for each in code_options.code_words(tool, rest[1:])}
         # A command that begins with a dash is what a `\\(` of a find's expression cut off.
         find = tool in FIND_NAMES or tool.startswith("-")
         matched = MATCHED_AGAINST | (registry.value_arguments("find") if find else frozenset())
@@ -1671,7 +1671,7 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
         moved = {first + place: folder for place, folder in packed_from(tool, rest[1:], here, line)}
         stands = standing.of_call(words)
         for at, word in enumerate(words):
-            if code:                            # the code after `-c` / `-e`: read as what it is
+            if at in handed_at and not handed_at[at].attached:      # the code after `-c` / `-e`: read as what it is
                 for stood in stands:
                     yield from handed(tool, word, stood)
             else:
@@ -1681,7 +1681,9 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
                     yield from (Said(each, stood, kind) for each in with_braces(word))
                 for m in SUBSTITUTION.finditer(word) if depth < NESTED else []:
                     yield from said(m.group(1) or m.group(2) or "", here, depth + 1)
-            code = not code and at >= first and (word in flags or (shell and bool(re.fullmatch(r"-[A-Za-z]*c", word))))
+                if at in handed_at:             # code joined to its option (`-c'print(1)'`) is read as the word too
+                    for stood in stands:
+                        yield from handed(tool, handed_at[at].text, stood)
         for code in [*lines, *map(shlex.join, nested)] if depth < NESTED else []:
             yield from said(code, here, depth + 1)
         if here_string is not None:
@@ -2132,12 +2134,6 @@ CODE_WORD = re.compile(r"""[^'"`\s]+""")
 # and a subtype (RFC 6838). It names a file only where a folder of that first name is there to hold it.
 MEDIA_TYPE = re.compile(r"(?:application|audio|example|font|haptics|image|message|model|multipart|text|video)"
                         r"/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*")
-
-
-def code_flags(tool: str) -> frozenset[str]:
-    """The options that hand an interpreter its code (`-c`, `-e`)."""
-    name = "python" if tool.startswith("python") else tool
-    return registry.words_of(name, "code", "option", interpreter=True)
 
 
 @functools.lru_cache(maxsize=None)
@@ -2616,7 +2612,7 @@ def unread_removal_lists(command: str, cwd: str, depth: int = 0) -> str | None:
         if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
             tool, args = os.path.basename(rest[0]), rest[1:]
             if SHELL_CODE.fullmatch(tool):
-                inner += [args[at + 1] for at, word in enumerate(args[:-1]) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
+                inner += code_options.first_code(tool, args)
             if tool in registry.names_with("archive"):
                 for here in standing.of_call(words):
                     if unread := removal_lists(tool, args, here, line)[1]:
@@ -2785,7 +2781,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             found[0].extend(inner[0])
             found[1].extend(inner[1])
             found[2].extend(inner[2])
-        elif code_flags(tool):
+        elif code_options.hands_code(tool):
             is_python = tool.startswith("python")
             parts = code_writes.python.written_code(code) if is_python else code
             known = code_writes.python.written_code(code, known_writes_only=True) if from_file and is_python else ""
@@ -2902,12 +2898,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             elif tool == "dd":
                 written.extend((a[3:], here) for a in args if a.startswith("of="))
             written.extend((value, here) for value in [*output_options(tool, args), *downloaded(tool, args)])
-            shell = bool(SHELL_CODE.fullmatch(tool))
-            flags = code_flags(tool)
-            for flag, code in zip(args, args[1:]):
-                # a shell takes its command line after -c, alone or among other letters (`-lc`)
-                if flag in flags or (shell and re.fullmatch(r"-[A-Za-z]*c", flag)):
-                    run(tool, code, here)
+            for handed_text in code_options.code_words(tool, args):
+                run(tool, handed_text.text, here)
             if stdin is not None:
                 run(tool, stdin, here)
             if depth < NESTED:
@@ -3041,7 +3033,7 @@ def ran_scripts_with_arguments(command: str, cwd: str, depth: int = 0, *,
                 if not fed_only:
                     found += [(source, here) for source in (*reading.imported, *reading.startup)]
                 if reading.on_disk is None and depth < NESTED and SHELL_CODE.fullmatch(tool):
-                    codes = [rest[at + 1] for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
+                    codes = code_options.first_code(os.path.basename(rest[0]), rest[1:])
                     for code in codes:
                         found += ran_scripts_with_arguments(code, here, depth + 1, fed_only=fed_only)
         if ended_by == "(":
@@ -3080,7 +3072,7 @@ def read_or_run_paths(command: str, cwd: str, depth: int = 0) -> tuple[str, ...]
                 handed = [rest[at]] if at > 0 else []
                 found += [word for word in [*handed, *arguments] if os.path.isfile(os.path.join(here, word))]
             elif depth < NESTED and SHELL_CODE.fullmatch(tool):
-                codes = [rest[at + 1] for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
+                codes = code_options.first_code(os.path.basename(rest[0]), rest[1:])
                 for code in codes:
                     found += read_or_run_paths(code, here, depth + 1)
             elif tool in registry.names_with("reads", copies=True):   # copy what files hold, print none of their names
@@ -3446,7 +3438,7 @@ def tier_door_call(command: str, cwd: str, depth: int = 0) -> bool:
                 return True
             if any(word == "-m" and TIER_DOOR_MODULES.fullmatch(module) for word, module in zip(rest[1:], rest[2:])):
                 return True
-            code = next((rest[at + 1] for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)), None)
+            code = next(iter(code_options.first_code(os.path.basename(rest[0]), rest[1:])), None)
             if code is not None and depth < TIER_DOOR_DEPTH and tier_door_call(code, cwd, depth + 1):
                 return True
     if depth:
@@ -3762,8 +3754,7 @@ def operator_file_handed(command: str, cwd: str, depth: int = 0) -> Path | None:
         tool = os.path.basename(head[0]) if head else ""
         if head and not standing.move(tool, head[1:]):
             if SHELL_CODE.fullmatch(tool):
-                inner += [(head[at + 1], standing.here) for at, word in enumerate(head[1:-1], 1)
-                          if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
+                inner += [(code, standing.here) for code in code_options.first_code(tool, head[1:])]
             # A file of code the guard reads is read again with its words in place (script_argument_orders).
             # A program that only reads the files it is handed, or names them, may be handed a file only the operator
             # writes; a copy's file is judged as its destination or its source (named).
@@ -4453,10 +4444,8 @@ def _program_walked_from(rest: list[str], steps: list, index: int, cwd: str, dep
         if reading.on_disk is not None and SHELL_CODE.fullmatch(reading.on_disk.program):
             return found
     if SHELL_CODE.fullmatch(tool) and depth < NESTED:
-        for at, word in enumerate(args[:-1]):
-            if re.fullmatch(r"-[A-Za-z]*c", word):
-                found += recursive_reads(args[at + 1], cwd, depth + 1, listings=listings)
-                break
+        for code in code_options.first_code(tool, args):
+            found += recursive_reads(code, cwd, depth + 1, listings=listings)
         return found
     given: list[str] | None = None      # the folders it reads every file under
     written: list[str] | None = None    # the folders it writes out every name of (`listings`)
@@ -4663,13 +4652,13 @@ def python_runs(command: str, cwd: str, depth: int = 0,
                     elif calls.language_of(reading.program) == "python":
                         yield reading.text, list(reading.arguments), here, read_from
                 tool = os.path.basename(rest[0])
-                flag = next((at for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)), None)
+                inline = code_options.code_words(tool, rest[1:])[:1]
                 if not readings and SHELL_CODE.fullmatch(tool):
-                    for code in [*([rest[flag + 1]] if flag else []), *given]:
+                    for code in [*(each.text for each in inline), *given]:
                         yield from python_runs(code, here, depth + 1, source)
                 elif not readings and calls.language_of(tool) == "python":
-                    if flag:
-                        yield rest[flag + 1], rest[flag + 2:], here, source
+                    for each in inline:
+                        yield each.text, rest[each.at + 2:], here, source
                     for code in given:
                         yield code, rest[1:], here, source
         if ended_by == "(":
@@ -4872,7 +4861,7 @@ def taken_whole(command: str, cwd: str, depth: int = 0) -> tuple[list[Path], lis
             tool, args = os.path.basename(rest[0]), rest[1:]
             operands = _operands(args, set())
             if SHELL_CODE.fullmatch(tool):
-                inner += [args[at + 1] for at, word in enumerate(args[:-1]) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
+                inner += code_options.first_code(tool, args)
             for here in places:
                 if tool in LINK_NAMES:
                     folders += [real(each, here) for word in (operands[:-1] if len(operands) > 1 else operands)
@@ -5071,8 +5060,7 @@ def python_imports_of(command: str, cwd: str, depth: int = 0) -> tuple[calls.pyt
                 shells = [source.text for source in (*reading.sources, *reading.startup)
                           if SHELL_CODE.fullmatch(source.program)]
                 if reading.on_disk is None and SHELL_CODE.fullmatch(os.path.basename(rest[0])):
-                    shells += [rest[at + 1] for at, word in enumerate(rest[1:-1], 1)
-                               if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
+                    shells += code_options.first_code(os.path.basename(rest[0]), rest[1:])
                 for code in shells if depth < NESTED else []:
                     found += python_imports_of(code, here, depth + 1)
         if ended_by == "(":
@@ -6068,7 +6056,7 @@ def code_acts_later(command: str, cwd: str, depth: int = 0) -> bool:
         head, lines, nested = program_words(words)
         shells += [*lines, *map(shlex.join, nested)]
         if head and SHELL_CODE.fullmatch(os.path.basename(head[0])):
-            shells += [head[i + 1] for i, word in enumerate(head[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
+            shells += code_options.first_code(os.path.basename(head[0]), head[1:])
             shells += [here_string] if here_string is not None else []
     shells += [code for program, code, _ in ran_scripts(command, cwd) if SHELL_CODE.fullmatch(os.path.basename(program))]
     others = [code for _, code, _ in handed_code(command, cwd)]
@@ -6251,7 +6239,7 @@ def unread_interpreter(words: list[str], here: str, handed_on: bool) -> bool:
     tool = os.path.basename(words[0]) if words else ""
     if calls.language_of(tool) in (None, "shell") or calls.read(Call(tuple(words), here)).sources:
         return False
-    if any(flag in words[1:] for flag in code_flags(tool)):
+    if code_options.stands(tool, words[1:]):
         return False        # the code is in the line: handed_code reads it
     return handed_on or any(word.startswith("-m") for word in words[1:])
 
@@ -6275,7 +6263,7 @@ def runs_unread_code(command: str, cwd: str, depth: int = 0) -> bool:
                     or any(unread_interpreter(inner, here, True) for inner in nested):
                 return True
             if SHELL_CODE.fullmatch(os.path.basename(rest[0])):
-                inside += [rest[at + 1] for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
+                inside += code_options.first_code(os.path.basename(rest[0]), rest[1:])
         if depth < NESTED and any(runs_unread_code(code, standing.here, depth + 1) for code in inside):
             return True
         if ended_by == "(":
@@ -6300,7 +6288,7 @@ def runs_unread_startup(command: str, cwd: str, depth: int = 0) -> bool:
             if calls.read(Call(tuple(rest), standing.here)).startup_unread:
                 return True
             if SHELL_CODE.fullmatch(os.path.basename(rest[0])):
-                inside += [rest[at + 1] for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
+                inside += code_options.first_code(os.path.basename(rest[0]), rest[1:])
         if depth < NESTED and any(runs_unread_startup(code, standing.here, depth + 1) for code in inside):
             return True
         if ended_by == "(":
@@ -6944,8 +6932,7 @@ def handed_code(command: str, cwd: str) -> list[tuple[str, str, str]]:
         tool = os.path.basename(rest[0]) if rest else ""
         if calls.language_of(tool) in (None, "shell"):
             continue
-        flags = code_flags(tool)
-        found += [(tool, code, cwd) for flag, code in zip(rest[1:], rest[2:]) if flag in flags]
+        found += [(tool, each.text, cwd) for each in code_options.code_words(tool, rest[1:])]
         if here_string is not None:
             found.append((tool, here_string, cwd))
     return found
@@ -6986,7 +6973,7 @@ def command_texts(command: str, depth: int = 0) -> list[str]:
         inner += [*lines, *map(shlex.join, nested)]
         runs = runs or runs_text(words, head)
         if head and SHELL_CODE.fullmatch(os.path.basename(head[0])):
-            inner += [head[at + 1] for at, word in enumerate(head[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
+            inner += code_options.first_code(os.path.basename(head[0]), head[1:])
             inner += [here_string] if here_string is not None else []
     if feeds and runs:
         texts.append(spell_home(command))
@@ -7073,7 +7060,7 @@ def commands_without_sentences(command: str, cwd: str) -> list[str] | None:
                     or any(map(CP_REACHES_BACK.fullmatch, head[1:])):
                 return None
         if python:
-            sentences = [code for flag, code in zip(head[1:], head[2:]) if re.fullmatch(r"-[A-Za-z]*c", flag)]
+            sentences = [handed.text for handed in code_options.code_words(tool, head[1:])]
             codes = [*sentences, *([here_string] if here_string is not None else [])]
             if not all(code_writes.python.stays_here(code) for code in codes):
                 return None
@@ -7248,7 +7235,7 @@ def calls_of_runners(command: str, cwd: str, depth: int = 0) -> tuple[tuple[tupl
             if tool in wanted:
                 found.append((tuple(rest), places[-1]))
             elif SHELL_CODE.fullmatch(tool):
-                codes += [rest[at + 1] for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
+                codes += code_options.first_code(os.path.basename(rest[0]), rest[1:])
         for code in codes if depth < NESTED else []:
             for here in places:
                 found += calls_of_runners(code, here, depth + 1)
@@ -7278,7 +7265,7 @@ def spells_send(line: str, depth: int = 0) -> bool:
             return True
         codes = [*lines, *map(shlex.join, nested)]
         if SHELL_CODE.fullmatch(program):
-            codes += [rest[at + 1] for at, word in enumerate(rest[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
+            codes += code_options.first_code(os.path.basename(rest[0]), rest[1:])
         if depth < NESTED and any(spells_send(code, depth + 1) for code in codes):
             return True
     return False
@@ -7423,8 +7410,7 @@ def credential_change(command: str, cwd: str, depth: int = 0) -> Refused | None:
                 return Refused(found, credentials.is_own(candidate))
         tool = os.path.basename(rest[0]) if rest else ""
         if SHELL_CODE.fullmatch(tool):
-            flagged = [i for i, w in enumerate(rest[1:], 1) if re.fullmatch(r"-[A-Za-z]*c", w)]
-            lines = [*lines, *(rest[flagged[0] + 1:flagged[0] + 2] if flagged else [])]
+            lines = [*lines, *code_options.first_code(tool, rest[1:])]
         lines = [*lines, *credentials.handed_lines(rest)]
         for line in lines if depth < NESTED else []:
             if reason := credential_change(line, cwd, depth + 1):
@@ -7493,8 +7479,7 @@ def started_claude(command: str, cwd: str, depth: int = 0) -> str | None:
                 return found
         tool = os.path.basename(rest[0]) if rest else ""
         if SHELL_CODE.fullmatch(tool):
-            flagged = [i for i, w in enumerate(rest[1:], 1) if re.fullmatch(r"-[A-Za-z]*c", w)]
-            lines = [*lines, *(rest[flagged[0] + 1:flagged[0] + 2] if flagged else [])]
+            lines = [*lines, *code_options.first_code(tool, rest[1:])]
         for handed in [*lines, *credentials.handed_lines(rest)] if depth < NESTED else []:
             if found := started_claude(handed, cwd, depth + 1):
                 return found
