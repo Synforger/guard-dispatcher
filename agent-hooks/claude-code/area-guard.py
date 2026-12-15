@@ -2582,6 +2582,8 @@ def removal_lists(tool: str, args: list[str], here: str, line: str) -> tuple[lis
     for option, value, place, folder in _packing_words(tool, args, here, line):
         if option is None:
             names.append((args[place], folder))
+        elif option in listed("add_file_options") and (name := args[place].partition("=")[2]):
+            names.append((name, folder))
         elif option in listed("list_options") and value is not None:
             read = archive_removals.listed_names(value, [here, folder], null=archive_removals.NULL_OPTION in args)
             if read is None:

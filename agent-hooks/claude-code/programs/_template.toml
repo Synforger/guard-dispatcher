@@ -148,6 +148,7 @@ folder_options = ["-C", "--directory"]                  # the options that name 
 valued_options = ["-b"]                                 # tar: other options that take the next word, so it is no mode letter's value
 list_options = ["-T", "--files-from"]                      # tar: the options whose value is a file that lists the names to pack (archive_removals.py reads it for `--remove-files`)
 shortest_list_option = "--files"                         # tar: the shortest start of the long one of `list_options` that the program reads as it
+add_file_options = ["--add-file"]                       # tar: the options whose value is one more name to pack (`--add-file=-x`, a name that begins with a dash)
 default_mode = "write"                                  # a program with no mode word: "write" (`zip`) or "unpack" (`unzip`)
 archive_operand = "first"                               # `zip`: the archive is the first operand
 read_options = ["-T"]                                   # options of such a program that only read the archive (`zip -T`, `unzip -l`)
