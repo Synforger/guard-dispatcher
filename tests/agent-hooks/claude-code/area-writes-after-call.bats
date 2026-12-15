@@ -729,14 +729,16 @@ PY
 }
 
 @test "after-call: a binary file of a form whose text cannot be read, 8 MiB or more, is left out, so the text file the same call wrote is held to the list in time and the look is not cut off" {
-    local n=0 form
+    local n=0 form delay_s=1.2
     for form in video npy_num; do
         n=$((n + 1))
         media_files "${H}/org/team/${form}" 48 0 "${form}"
         before "${command}" "toolu_${n}"
         ran "${command}"
-        # a clip held to the list would be a second scan, and the look would be cut off
-        GUARD_AREA_CHECK_LIMIT_S=1 cut_off_after "toolu_${n}"
+        # a clip held to the list would be a second scan, and the look would be cut off; the first scan, of the
+        # text file, is held back for the first form, as a loaded machine does, and has the time to end
+        FIRST_SCAN_DELAY_S="${delay_s}" GUARD_AREA_CHECK_LIMIT_S="${LOOK_LIMIT_S}" cut_off_after "toolu_${n}"
+        delay_s=0
         reported || { echo "not reported: ${form}: ${output}"; return 1; }
         [[ "${output}" == *"${H}/org/team/${form}/notes.txt"* ]]
         [[ "${output}" != *"clip."* ]]
@@ -750,7 +752,7 @@ PY
     command="${command} && printf 'notes: nothing to hide\n' > ${H}/org/team/media/notes.txt"
     before "${command}"
     ran "${command}"
-    GUARD_AREA_CHECK_LIMIT_S=1 cut_off_after
+    GUARD_AREA_CHECK_LIMIT_S="${LOOK_LIMIT_S}" cut_off_after
     passed
 }
 
@@ -789,14 +791,17 @@ PY
     done
 }
 
-@test "after-call: a large binary file of no known form is held to the list after the text files of the same call, which are looked at first" {
+# held_after_the_text <form>... — a call writes a large binary file of each form (one form at a time) and a text file
+# that holds a word: the text is held to the list, and the file a scan of its own does not finish for is told as not
+# looked at. The look is given LOOK_LIMIT_S for the scan of the text, and waits all of it for the second scan.
+held_after_the_text() {
     local n=0 form
-    for form in tar raw hdf5 npy_str; do
+    for form in "$@"; do
         n=$((n + 1))
         media_files "${H}/org/team/${form}" 9 0 "${form}" 0
         before "${command}" "toolu_${n}"
         ran "${command}"
-        GUARD_AREA_CHECK_LIMIT_S=1 cut_off_after "toolu_${n}"
+        GUARD_AREA_CHECK_LIMIT_S="${LOOK_LIMIT_S}" cut_off_after "toolu_${n}"
         reported || { echo "not reported: ${form}: ${output}"; return 1; }
         [[ "${output}" == *"${H}/org/team/${form}/notes.txt"* ]]
         # the file written last, which a scan takes first, is held after the text in a scan of its own, which does
@@ -804,4 +809,12 @@ PY
         [[ "${output}" == *"cut off"* ]]
         [[ "${output}" =~ of\ the\ 2\ files\ that\ changed\ there\ 1\ were\ held ]]
     done
+}
+
+@test "after-call: a large archive or file of raw bytes of no known form is held to the list after the text files of the same call, which are looked at first" {
+    held_after_the_text tar raw
+}
+
+@test "after-call: a large HDF5 file or array of strings of no known form is held to the list after the text files of the same call, which are looked at first" {
+    held_after_the_text hdf5 npy_str
 }

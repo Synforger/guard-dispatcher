@@ -78,7 +78,10 @@ PY
     before "python3 future.py"
     passed
     ran "python3 future.py"
-    GUARD_CALL_SLACK_S=0 after toolu_1 100
+    # only the file's change time puts it in the call's window, and the hook starts a while after the call has ended
+    # (here 0.5 s, more than the 100 ms the call took): the window's own slack covers that, and no earlier file is
+    # here to be told by a wider one
+    HOOK_START_DELAY_S=0.5 after toolu_1 100
     reported
     [[ "${output}" == *"org/team/future.txt"* ]]
 }
