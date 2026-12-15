@@ -89,9 +89,10 @@ fill_records() {
     [ "$(printf '%s\n' "${output}" | sed -n 2p)" = "no command matched" ]
 }
 
-@test "new-stops: the default records are those of the sessions whose marks name no area, each read by its own name" {
+@test "new-stops: the default records are those of every session whose marks name no area, a session with no mark file too" {
     local unmarked="aaaaaaaa-0000-0000-0000-000000000001" marked="aaaaaaaa-0000-0000-0000-000000000002"
     local unrecorded="aaaaaaaa-0000-0000-0000-000000000003" stale="aaaaaaaa-0000-0000-0000-000000000004"
+    local nomark="aaaaaaaa-0000-0000-0000-000000000005"
     printf '{"areas": [], "tabs": {}}' > "${H}/state/${unmarked}.json"
     printf '{"areas": ["company"], "tabs": {}}' > "${H}/state/${marked}.json"
     printf '{"areas": []}' > "${H}/state/${unrecorded}.json"
@@ -99,11 +100,12 @@ fill_records() {
     call 1 "echo STOPME unmarked" > "${H}/.claude/projects/p/${unmarked}.jsonl"
     call 1 "echo STOPME marked" > "${H}/.claude/projects/p/${marked}.jsonl"
     call 1 "echo STOPME stale" > "${H}/.claude/projects/p/${stale}.jsonl"
+    call 1 "echo STOPME nomark" > "${H}/.claude/projects/p/${nomark}.jsonl"
     touch -t 202001010000 "${H}/.claude/projects/p/${stale}.jsonl"
     new_stops --match STOPME
     [ "${status}" -eq 0 ]
-    [ "$(printf '%s\n' "${output}" | sed -n 1p)" = "records 1 / commands 1 / matched 1" ]
-    [ "$(printf '%s\n' "${output}" | sed -n 2p)" = "pass->stop=1" ]
+    [ "$(printf '%s\n' "${output}" | sed -n 1p)" = "records 2 / commands 2 / matched 2" ]
+    [ "$(printf '%s\n' "${output}" | sed -n 2p)" = "pass->stop=2" ]
 }
 
 @test "new-stops: a version that is no commit, or a records path that is nothing, stops the run with a word, and the exported trees are removed" {
