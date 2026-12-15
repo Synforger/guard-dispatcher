@@ -709,7 +709,8 @@ local_functions() {
         "python3 -c 'import bake; bake.build(\"src\", \"${H}/out\", {\"X\": \"${PERSONAL}\"})'" \
         "python3 -c 'import pair; pair.pair(\"${H}/out\", \"${PERSONAL}\")'" \
         "python3 -c 'import pair; pair.pair(second=\"${PERSONAL}\", first=\"${H}/out\")'" \
-        "python3 -c 'import twice; twice.put_twice(\"${H}/out\")'"; do
+        "python3 -c 'import twice; twice.put_twice(\"${H}/out\")'" \
+        $'python3 - <<\'PY\'\nimport noop\nnoop.keep("'"${PERSONAL}"$'")\nPY'; do
         bash_in "${WORK}" "${c}"
         passed || { echo "held: ${c}: ${output}"; return 1; }
     done
@@ -726,7 +727,8 @@ local_functions() {
         "python3 -c 'import twice; twice.put_twice(\"${PERSONAL}/a\")'" \
         "python3 -c 'import pair; pair.pair(\"${PERSONAL}/a\", \"x\")'" \
         "python3 -c 'import pair; pair.pair(second=\"x\", first=\"${PERSONAL}/a\")'" \
-        "python3 -c 'import opener; p = \"${PERSONAL}/a\"; opener.put(p)'"; do
+        "python3 -c 'import opener; p = \"${PERSONAL}/a\"; opener.put(p)'" \
+        $'python3 - <<\'PY\'\nimport opener\nopener.put("'"${PERSONAL}"$'/a")\nPY'; do
         bash_in "${WORK}" "${c}"
         denied "${PERSONAL}" || { echo "passed: ${c}"; return 1; }
     done

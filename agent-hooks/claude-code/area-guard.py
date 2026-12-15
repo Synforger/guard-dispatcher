@@ -2570,6 +2570,8 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
             return word
         return TMPDIR_READ.sub(lambda m: os.environ.get("TMPDIR") or m.group(1) or m.group(0), word)
 
+    fed_modules: list[code_writes.python.Modules] = [()]     # the local modules the command last read imports
+
     def run(tool: str, code: str, base: str, *, from_file: bool = False,
             modules: code_writes.python.Modules = ()) -> None:
         """Code handed to a program that runs it. Code read from a file (`python3 fix.py`) is a
@@ -2611,6 +2613,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
                 found[2].extend(inner[2])
 
     def one(words: list[str], stdin: str | None, fed: list[str], piped: list[str] | None = None) -> None:
+        fed_modules[0] = ()
         if words and all(ASSIGNMENT.fullmatch(w) for w in words[words[0] in DECLARES:]):
             # `D=/a/b` alone on its command (or after export / local): later words may spell it $D.
             # A value this line cannot know (a substitution, a variable set elsewhere) is forgotten.
@@ -2704,7 +2707,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
             reading = calls.read(Call((filled(words[0]), *args), here, tuple(filled(f) for f in fed))) \
                 if depth < NESTED else None
             # the local modules the call imports: the code it holds reads the functions of them it calls
-            modules = reading.imports.modules if reading is not None else ()
+            modules = fed_modules[0] = reading.imports.modules if reading is not None else ()
             for flag, code in zip(args, args[1:]):
                 # a shell takes its command line after -c, alone or among other letters (`-lc`)
                 if flag in flags or (shell and re.fullmatch(r"-[A-Za-z]*c", flag)):
@@ -2729,7 +2732,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
             echoed(commands[index - 1]) if index else [])
         for operator, _ in redirects:
             if operator in ("<<", "<<-") and waiting:
-                run(*waiting.pop(0), standing.here)
+                run(*waiting.pop(0), standing.here, modules=fed_modules[0])
         if ended_by == "(":
             standing.open(dict(values))
         elif ended_by == ")":
