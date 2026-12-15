@@ -21,6 +21,7 @@ import re
 from pathlib import Path
 
 import guard_registration
+from calls import program_runs
 
 #: The first arguments of `claude` that start no session: they print and end. A variable set before the
 #: program does not change that, so `CLAUDE_CONFIG_DIR=<dir> claude doctor` passes too.
@@ -63,7 +64,10 @@ def session_started_by(words: list[str], launchers: frozenset[str] = frozenset()
 
     The session starters are `claude` (by name or by path), the package run by `npx` or `bunx`
     (`program_words` hands it over as the program), a runtime that runs the package's `cli`, the
-    launcher file and a command of `launchers`. The first three start none when their first argument is one of
+    launcher file and a command of `launchers`. A runtime or python starts one only when the file it runs is the
+    package's cli or the launcher file (`program_runs.run_of` says which file, past the runtime's own options): one named
+    after code python reads from standard input (`python3 - <launcher>`), from a word (`-c`) or as a module is an
+    argument of that code. The first three start none when their first argument is one of
     HELPER_ARGUMENTS (`claude --version`); the launcher file and a launcher start one whatever they are given."""
     if not words:
         return None
@@ -71,10 +75,10 @@ def session_started_by(words: list[str], launchers: frozenset[str] = frozenset()
     if name == "claude" or words[0].startswith(PACKAGE):
         return _unless_helper(words[0], words[1:])
     if name in _NODE_RUNNERS:
-        at = next((i for i, word in enumerate(words[1:], 1) if _CLI_OF_PACKAGE.search(word)), None)
-        return None if at is None else _unless_helper(f"{words[0]} {words[at]}", words[at + 1:])
-    if name == LAUNCHER_FILE or (_PYTHON.fullmatch(name) and any(
-            os.path.basename(word) == LAUNCHER_FILE for word in words[1:3])):
+        run = program_runs.run_of(words, "", None)
+        return _unless_helper(f"{words[0]} {run[1]}", run[2]) if run and _CLI_OF_PACKAGE.search(run[1]) else None
+    if name == LAUNCHER_FILE or (_PYTHON.fullmatch(name) and (run := program_runs.run_of(words, "", None)) is not None
+                                 and os.path.basename(run[1]) == LAUNCHER_FILE):
         return LAUNCHER_FILE
     if words[0] in launchers or os.path.basename(words[0]) in launchers:
         return words[0]

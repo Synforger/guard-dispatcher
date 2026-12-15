@@ -56,6 +56,23 @@ runs_free() {
         'python3 ~/platform/agents/helper/.tooling/lib/claude-launch.py' 'Claude -p "hello"'
 }
 
+@test "nested-claude: python starts the launcher only when the file it runs is the launcher" {
+    local launcher='~/platform/agents/helper/.tooling/lib/claude-launch.py'
+    # The launcher's path is an argument of code python reads from standard input, from a word or from a module.
+    runs_free s1 $'python3 - '"${launcher}"$' templates/claude-parent.json <<\'P\'\nprint(1)\nP' \
+        "python3 -c 'print(1)' ${launcher}" "python3 -m json.tool ${launcher}" "python3 -I -c 'print(1)' ${launcher} x"
+    starts_refused s1 "python3 -u ${launcher}" "python3 ${launcher}" "python3 -I -B ${launcher} x" "python3 -- ${launcher}" \
+        "nohup python3 ${launcher} &"
+}
+
+@test "nested-claude: node starts the package's cli only when the file it runs is the cli" {
+    local cli='~/.local/lib/node_modules/@anthropic-ai/claude-code/cli.js'
+    runs_free s1 "node -e 'console.log(1)' ${cli}" "node - ${cli} <<'N'
+console.log(1)
+N"
+    starts_refused s1 "node ${cli} -p hi" "node --no-warnings ${cli} -p hi"
+}
+
 @test "nested-claude: code that starts a session is refused, written into the command or kept in a script" {
     starts_refused s1 "python3 -c \"import os, subprocess; subprocess.run(['claude', '-p', 'hi'], env=dict(os.environ, GUARD_CONFIG_DIR='/tmp/g'))\"" \
         "python3 -c \"import os; os.system('CLAUDE_CONFIG_DIR=/tmp/x claude -p hi')\"" \
