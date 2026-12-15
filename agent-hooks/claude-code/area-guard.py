@@ -2276,6 +2276,34 @@ def target_directory(args: list[str]) -> str | None:
     return None
 
 
+def link_made(tool: str, args: list[str], here: str) -> list[tuple[str, str]]:
+    """(the name as written, the folder it is read from) of what a command makes links to, the command standing in
+    `here`: the sources of an `ln`, and of a `cp` with `-s`, `-l`, `--link` or `--symbolic-link` (the program table's
+    `makes_links`, `link_letters` and `link_long`), each name read in the folder the link is made in when the link
+    is a symbolic one (a symbolic link leads from where it stands) and in `here` for a hard one. A link named in
+    no folder (`ln -s /a/b`, one operand) is made in `here`."""
+    letters = registry.letters_of(tool, "writes", "link_letters")
+    long_options = registry.words_of(tool, "writes", "link_long")
+    options = [a for a in args if a.startswith("-") and a != "-"]
+    if tool not in registry.names_with("writes", makes_links=True) and not any(
+            a in long_options or (re.fullmatch(r"-[A-Za-z]+", a) and letters & set(a[1:])) for a in options):
+        return []
+    symbolic_letters = registry.letters_of(tool, "writes", "symbolic_letters") | (letters & {"s"})
+    symbolic_long = registry.words_of(tool, "writes", "symbolic_long") | (long_options & {"--symbolic-link"})
+    symbolic = any(a in symbolic_long or (re.fullmatch(r"-[A-Za-z]+", a) and symbolic_letters & set(a[1:])) for a in options)
+    folder = target_directory(args)
+    operands = [word for word in _operands(args, set(registry.words_of(tool, "writes", "options_with_value")))
+                if word != folder]
+    if folder is not None or len(operands) == 1:
+        sources, into = operands, from_folder(folder, here) if folder is not None else here
+    elif operands:
+        sources, destination = operands[:-1], from_folder(operands[-1], here)
+        into = destination if os.path.isdir(destination) or operands[-1].endswith("/") else os.path.dirname(destination)
+    else:
+        return []
+    return [(source, into if symbolic else here) for source in sources]
+
+
 def copy_arrivals(tool: str, args: list[str], sources: list[str], destination: str, stood: str) -> tuple[Arrival, ...]:
     """What a copy, move or link of `sources` into `destination` puts there, the command standing in `stood`: each
     source under the name it brings. One whose words name no such name (`lib/.`, `lib/`, any for ditto) brings what it
@@ -2513,6 +2541,22 @@ def only_reads_tmpdir(command: str) -> bool:
     return all(command[m.start() - 1:m.start()] in ("$", "{") for m in re.finditer(r"\bTMPDIR\b", command))
 
 
+class Reached(NamedTuple):
+    """What a command line reaches that the paths it writes or removes do not say (named_with_links)."""
+
+    links: list[Path]       # what it makes a link to
+    unplaced: list[str]     # the settings files it writes or removes as `<a word the line does not spell>/../<name>`
+
+
+def below_unspelled(name: str) -> bool:
+    """Whether a name is a settings file's (nested_claude.is_settings_name) that goes by a `..` after a word the line
+    does not spell (`${T}/../settings.json`): the `..` is taken out when the path is made even, and the folder it
+    comes to is not told, so it may be a `.claude` folder."""
+    parts = name.split("/")
+    at = next((at for at, part in enumerate(parts) if UNKNOWN.search(part)), len(parts))
+    return nested_claude.is_settings_name(parts[-1]) and ".." in parts[at + 1:]
+
+
 @functools.lru_cache(maxsize=None)
 def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code: bool = True,
                        distribution_code: bool = True, fresh_temporary: bool = False, printed_paths: bool = True,
@@ -2545,6 +2589,31 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     a value from a substitution), the name is judged as it was written, from where the command stood.
 
     A call of the hook reads each command line from each folder once, and names each path once."""
+    return _names_read(command, cwd, depth, deployed_code=deployed_code, distribution_code=distribution_code,
+                       fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=None)
+
+
+@functools.lru_cache(maxsize=None)
+def named_with_links(command: str, cwd: str, depth: int = 0, *, deployed_code: bool = True,
+                     distribution_code: bool = True, fresh_temporary: bool = False, printed_paths: bool = True,
+                     ) -> tuple[tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]], tuple[Path, ...],
+                                tuple[str, ...]]:
+    """named_with_folders, and with it what the command reaches that those paths do not say (Reached), read in the
+    same pass: the paths it makes a link to (link_made: `ln`, `cp -s`, `cp -l`, `os.symlink`, `os.link`,
+    `Path.symlink_to`, `hardlink_to`), a symbolic link's relative name read from the folder the link is made in, as
+    the system leads it, a hard link's from the folder the command stands in; and the settings files it writes or
+    removes by a name that goes back by a `..` from a word the line does not spell (below_unspelled)."""
+    reached = Reached([], [])
+    names = _names_read(command, cwd, depth, deployed_code=deployed_code, distribution_code=distribution_code,
+                        fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached)
+    return names, distinct(reached.links), distinct(reached.unplaced)
+
+
+def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, distribution_code: bool,
+                fresh_temporary: bool, printed_paths: bool, reached: Reached | None,
+                ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
+    """What named_with_folders gives, and with `reached` also what the command reaches that those paths do not say,
+    put into it (named_with_links). Not cached: the two callers are."""
     written_line = spell_home(in_run_order(command))
     fresh_temporary = fresh_temporary and not re.search(r"\bTMPDIR\b", command)
     if fresh_temporary:
@@ -2560,6 +2629,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     standing = Standing(cwd)
     values: dict[str, str] = {}
     fresh_places: set[str] = set()      # the new places `$(mktemp ...)` makes, with fresh_temporary
+    link_names: list[tuple[str, str]] = []     # (the name as written, the folder it is read from) of what a link leads to
     kept_places: list[list[Path]] = []  # kept_roots, read once and only when a value has a literal head
     handed: set[tuple[str, str, str, bool]] = set()
 
@@ -2572,6 +2642,15 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
         if not reads_tmpdir:
             return word
         return TMPDIR_READ.sub(lambda m: os.environ.get("TMPDIR") or m.group(1) or m.group(0), word)
+
+    def inner_names(code: str, base: str) -> tuple:
+        """The names of a command line the code hands to a shell, one level down."""
+        if reached is None:
+            return named_with_folders(code, base, depth + 1, deployed_code=deployed_code,
+                                      distribution_code=distribution_code, fresh_temporary=fresh_temporary,
+                                      printed_paths=printed_paths)
+        return _names_read(code, base, depth + 1, deployed_code=deployed_code, distribution_code=distribution_code,
+                           fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached)
 
     def run(tool: str, code: str, base: str, *, from_file: bool = False) -> None:
         """Code handed to a program that runs it. Code read from a file (`python3 fix.py`) is a
@@ -2586,9 +2665,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
         if SHELL_CODE.fullmatch(tool):
             if depth >= NESTED:
                 return
-            inner = named_with_folders(code, base, depth + 1, deployed_code=deployed_code,
-                                       distribution_code=distribution_code, fresh_temporary=fresh_temporary,
-                                       printed_paths=printed_paths)
+            inner = inner_names(code, base)
             found[0].extend(inner[0])
             found[1].extend(inner[1])
             found[2].extend(inner[2])
@@ -2605,10 +2682,11 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
             if is_python and (taken := code_writes.python.taken_away_code(code)):
                 removed.extend((path, base) for path in code_paths(
                     taken, base, relative=not from_file, known_writes=taken if from_file else "", printed_paths=printed_paths))
+            if reached is not None and is_python and (made := code_writes.python.linked_code(code)):
+                link_names.extend((path, base) for path in code_paths(
+                    made, base, relative=not from_file, known_writes=made if from_file else "", printed_paths=printed_paths))
             for line in code_command_lines(tool, code) if depth < NESTED else []:
-                inner = named_with_folders(line, base, depth + 1, deployed_code=deployed_code,
-                                           distribution_code=distribution_code, fresh_temporary=fresh_temporary,
-                                           printed_paths=printed_paths)
+                inner = inner_names(line, base)
                 found[0].extend(inner[0])
                 found[1].extend(inner[1])
                 found[2].extend(inner[2])
@@ -2651,6 +2729,8 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
         if standing.move(tool, args):
             return
         for here in standing.of_call(leading, line):
+            if reached is not None:
+                link_names.extend(link_made(tool, args, here))
             paths = [a for a in args if not a.startswith("-")]
             operands = _operands(args, set())       # what follows `--` is a name too, `-home-tool` included
             if tool in registry.names_with("writes", operand="all", when_option_prefix=None):
@@ -2753,6 +2833,9 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
 
     ordered = [FolderOrder(real(m), Path(os.path.normpath(m)), reach, distinct(arriving.get((name, stood, reach), [])))
                for name, stood, reach in distinct(folder_orders) for m in matched(name, stood)]
+    if reached is not None:
+        reached.links.extend(spelled(link_names))
+        reached.unplaced.extend(name for name, _ in distinct([*written, *removed]) if below_unspelled(name))
     return distinct(spelled(written) + found[0]), distinct(spelled(removed) + found[1]), distinct(ordered + found[2])
 
 
@@ -7159,17 +7242,23 @@ def distribution_refusal(command: str, cwd: str, written: list[str]) -> str | No
 
 
 def claude_settings_refusal(tool: str, args: dict, cwd: str) -> str | None:
-    """Why a call that writes, removes or moves away a Claude Code settings file does not pass, or None: the file of a
-    Write or an Edit, and each path a Bash command names as a place it writes or takes away (named_with_folders) -- a
-    redirection, `tee`, `cp`, `sed -i`, `rm`, `mv`, code that writes or removes, a script it runs -- except for what
-    the distribution script as committed does (distribution_script), which runs only while its truths are whole
-    (distribution_refusal), and its test as committed (committed_settings_script), which writes a made-up home. A
-    place in a temporary place passes (in_temporary_place)."""
+    """Why a call that writes, removes or moves away a Claude Code settings file, or makes a link to one, does not
+    pass, or None: the file of a Write or an Edit, and each path a Bash command names as a place it writes or takes
+    away (named_with_folders) -- a redirection, `tee`, `cp`, `sed -i`, `rm`, `mv`, code that writes or removes, a
+    script it runs -- except for what the distribution script as committed does (distribution_script), which runs
+    only while its truths are whole (distribution_refusal), and its test as committed (committed_settings_script), which
+    writes a made-up home. A place in a temporary place passes (in_temporary_place).
+    A link to a settings file, or to a `.claude*` folder that holds one, is refused wherever the link is made (a
+    temporary place too): a write through it, in the same command or a later one, reaches the settings, and the
+    command is judged before the link is there. A settings file named below a word the command does not spell, after
+    a `..` (`${T}/../settings.json`), is refused: the folder it comes to is not told."""
+    linked: tuple[Path, ...] = ()
+    unplaced: tuple[str, ...] = ()
     if tool in WRITES:
         written, removed = [args.get("file_path") or args.get("notebook_path") or ""], []
     elif tool == "Bash":
         command = args.get("command", "")
-        paths = named_with_folders(command, cwd, distribution_code=False)
+        paths, linked, unplaced = named_with_links(command, cwd, distribution_code=False)
         written, removed = [str(path) for path in paths[0]], [str(path) for path in paths[1]]
         if why := distribution_refusal(command, cwd, written):
             return why
@@ -7179,6 +7268,10 @@ def claude_settings_refusal(tool: str, args: dict, cwd: str) -> str | None:
         return f"area-guard: an agent does not write {path}: {nested_claude.SETTINGS_WHY}"
     if path := next((path for path in removed if path and holds_claude_settings(path, cwd, folder=True)), None):
         return f"area-guard: an agent does not remove or move {path}: {nested_claude.REMOVAL_WHY}"
+    if path := next((path for path in linked if holds_claude_settings(str(path), cwd, folder=True)), None):
+        return f"area-guard: an agent does not make a link to {path}: {nested_claude.LINK_WHY}"
+    if name := next(iter(unplaced), None):
+        return f"area-guard: an agent does not write or remove {name}: {nested_claude.UNPLACED_WHY}"
     return None
 
 

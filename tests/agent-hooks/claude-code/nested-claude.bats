@@ -382,6 +382,65 @@ settings_refused() {
     denied "does not write"
 }
 
+# --- a link to a settings file, or to a folder that holds one -----------------------------------------
+
+# link_world — the settings files and folders the link tests point at.
+link_world() {
+    mkdir -p "${H}/.claude" "${H}/.claude-work" "${H}/.claude-empty" "${H}/notes" "${PERSONAL}/.claude"
+    printf '{}\n' > "${H}/.claude/settings.json"
+    printf '{}\n' > "${H}/.claude/history.json"
+    printf '{}\n' > "${H}/.claude-work/settings.json"
+    printf '{}\n' > "${PERSONAL}/.claude/settings.local.json"
+    printf '{}\n' > "${H}/.claude-empty/history.json"
+    printf 'a\n' > "${H}/notes/a.md"
+}
+
+@test "nested-claude: a link to a settings file or to a folder that holds one is refused, wherever the link is made" {
+    link_world
+    local file="${H}/.claude/settings.json" folder="${H}/.claude"
+    settings_refused "ln -s ${file} /tmp/lk" "ln -sf ${folder} /tmp/lk" "ln -sfn ${H}/.claude-work/settings.json /tmp/lk" \
+        "ln ${file} ${PERSONAL}/lk" "ln -s ${PERSONAL}/.claude/settings.local.json /tmp/lk" "ln -s ${file}" \
+        "ln -s -t ${BATS_TEST_TMPDIR} ${file}" "ln -s ${file} ${folder}/alias.json" \
+        "cp -s ${file} /tmp/lk" "cp -l ${file} /tmp/lk" "cp --symbolic-link ${file} /tmp/lk" "cp --link ${file} /tmp/lk" \
+        "cp -rs ${folder} /tmp/lk" "cd ${H} && ln -s settings.json .claude/alias.json" \
+        "S=${file}; ln -s \"\$S\" /tmp/lk" "mk() { ln -s \"\$1\" /tmp/lk; }; mk ${file}" "bash -c 'ln -s ${file} /tmp/lk'" \
+        "ln -s ${folder} ${BATS_TEST_TMPDIR}/l && echo '{}' > ${BATS_TEST_TMPDIR}/l/settings.json" \
+        "python3 -c \"import os; os.symlink('${folder}', '/tmp/lk')\"" "python3 -c \"import os; os.link('${file}', '/tmp/lk')\"" \
+        "python3 -c \"import pathlib; pathlib.Path('/tmp/lk').symlink_to('${file}')\"" \
+        "python3 -c \"import pathlib; pathlib.Path('/tmp/lk').hardlink_to('${file}')\"" \
+        $'python3 - <<\'PY\'\nimport os\nos.symlink("'"${folder}"$'", "/tmp/lk")\nPY'
+    printf 'import os\nos.symlink("%s", "/tmp/lk")\n' "${folder}" > "${PERSONAL}/mklink.py"
+    settings_refused "python3 ${PERSONAL}/mklink.py"
+    bash_in "${PERSONAL}" "ln -s ${file} /tmp/lk"
+    [[ "${output}" == *"a link to Claude Code's settings lets a later write reach them"* ]]
+}
+
+@test "nested-claude: a link to any other file or folder, or to settings in a temporary place, is no link to Claude Code's settings" {
+    link_world
+    local scratch="${BATS_TEST_TMPDIR}/scratch"
+    mkdir -p "${scratch}/proj/.claude"
+    printf '{}\n' > "${scratch}/proj/.claude/settings.json"
+    runs_free s1 "ln -s ${H}/.claude/history.json /tmp/lk" "ln -s ${H}/.claude-empty /tmp/lk" "ln -s ${H}/notes /tmp/lk" \
+        "ln -s ${H}/notes/settings.json /tmp/lk" "cp ${H}/notes/a.md /tmp/lk" "cp -s ${H}/notes/a.md /tmp/lk" \
+        "ln -s ${scratch}/proj/.claude/settings.json /tmp/lk" "ln -s ${scratch}/proj/.claude /tmp/lk" \
+        "ln -s ${H}/notes/a.md ${H}/.claude/alias.md" "readlink ${H}/.claude/settings.json; ls -l ${H}/.claude" \
+        "cd ${H}/.claude && ln -s settings.json /tmp/lk" \
+        "python3 -c \"import os; os.symlink('${H}/notes/a.md', '/tmp/lk')\"" \
+        'T=$(mktemp -d); cp x "${T}/settings.json"' 'T=$(mktemp -d); cp x "${T}/../notes.md"' 'cp x /tmp/a/../settings.json'
+}
+
+@test "nested-claude: a link made in the same command, or a name that goes back by .. from a word the command does not spell, does not reach the settings" {
+    link_world
+    settings_refused 'T=$(mktemp -d); rm -rf "${T}"; ln -s "$HOME/.claude" "${T}"; cp x "${T}/settings.json"' \
+        'T=$(mktemp -d); ln -s "$HOME/.claude" "${T}/c"; cp x "${T}/c/settings.json"' \
+        'T=$(mktemp -d "$HOME/.claude/x.XXXXXX"); cp x "${T}/../settings.json"' \
+        'T=$(mktemp -d); rm "${T}/../settings.local.json"' \
+        'D=$(pwd); mv "${D}/../settings.json" /tmp/gone.json' \
+        'cp x "${NOPE}/a/../../settings.json"'
+    ln -s "${H}/.claude" "${BATS_TEST_TMPDIR}/earlier"
+    settings_refused "echo '{}' > ${BATS_TEST_TMPDIR}/earlier/settings.json" "rm ${BATS_TEST_TMPDIR}/earlier/settings.json"
+}
+
 @test "nested-claude: taking a settings file away or moving it is refused, in every way it can be done" {
     mkdir -p "${PERSONAL}/.claude" "${H}/.claude"
     printf '{}\n' > "${PERSONAL}/.claude/settings.local.json"
