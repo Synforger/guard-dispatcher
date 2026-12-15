@@ -25,7 +25,7 @@ ask() {
     [ "${status}" -eq 0 ]
 }
 
-@test "programs: a table that is not one of the fifteen kinds is refused" {
+@test "programs: a table that is not one of the kinds is refused" {
     printf 'names = ["teleport"]\n\n[[teleports]]\noperand = "all"\n' > "${COPY}/programs/teleport.toml"
     ask "R.load()"
     [ "${status}" -ne 0 ]
@@ -76,6 +76,20 @@ print('ok')"
 import tomllib, pathlib
 template = tomllib.loads((pathlib.Path(R.FOLDER) / '_template.toml').read_text())
 assert set(template) <= set(R.KINDS) | set(R.FIELDS), set(template) - set(R.KINDS) - set(R.FIELDS)
+print('ok')"
+    [ "${status}" -eq 0 ]
+    [ "${output}" = "ok" ]
+}
+
+@test "programs: the programs that only carry text are rows of the table, and git and gh carry it in some subcommands only" {
+    ask "
+assert R.names_with('carries_text') >= {'echo', 'printf', 'cat', 'grep', 'head', 'tail', 'tr', 'cut', 'wc', 'date', 'basename', 'dirname', 'tabs', 'git', 'gh'}
+git = R.words_of('git', 'carries_text', 'subcommands')
+assert {'commit', 'tag', 'notes', 'log', 'show'} <= git and not {'grep', 'ls-remote', 'config', 'push', 'fetch', 'clone'} & git
+assert R.words_of('git', 'carries_text', 'options_with_value') == {'-C'} and '-c' not in R.words_of('git', 'carries_text', 'options_before')
+gh = R.words_of('gh', 'carries_text', 'subcommands')
+assert {'pr', 'issue', 'release', 'api'} <= gh and not {'alias', 'extension', 'config', 'codespace', 'repo'} & gh
+assert R.words_of('gh', 'carries_text', 'except_words') == {'--'}
 print('ok')"
     [ "${status}" -eq 0 ]
     [ "${output}" = "ok" ]

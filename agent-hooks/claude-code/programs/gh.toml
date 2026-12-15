@@ -12,3 +12,9 @@ global_options_with_value = ["--hostname", "--repo", "-R"]
 
 [[changes_credential]]
 api_body_options = ["--field", "--input", "--raw-field", "-F", "-f"]
+
+# `gh` carries the words it is given as text (a title, a body) in the groups below. `alias`, `extension`, `config`,
+# `codespace` and `repo` (`repo clone` hands the words after `--` to git) are left out, and so is any call with a `--`.
+[[carries_text]]
+except_words = ["--"]
+subcommands = ["api", "gist", "issue", "label", "pr", "release", "run", "search", "workflow"]

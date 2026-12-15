@@ -1,52 +1,40 @@
 """Whether a command only carries the words it is given as text, for the entry guard (`area-guard.py`,
 skip_texts): `git commit -m "..."`, `gh pr create --body "..."` and `echo "..."` hold a sentence, and a variable of
-the guards' own spelled in it (`GUARD_X=1`) sets nothing. A program this module does not name carries nothing:
-what it is handed may run, so its words are read as before.
+the guards' own spelled in it (`GUARD_X=1`) sets nothing. Which programs carry text, and in which subcommands, is the
+program table's (`carries_text` rows of `programs/`); a program with no row carries nothing: what it is handed may
+run, so its words are read as before.
 
-Pure judgement of a command's words: it reads no file and asks no one.
+Judgement of a command's words by the table: it reads no file and asks no one.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
+from typing import Any
 
-import clone_git
-
-#: Programs that print, search or measure the words they are given and run none of them.
-PROSE_PROGRAMS = frozenset({"basename", "cat", "cut", "date", "dirname", "echo", "grep", "head", "printf", "tabs",
-                            "tail", "tr", "wc"})
-#: The subcommands of git that take a message or search for words: the reading ones that run no program they are
-#: handed (`grep` and `ls-remote` do, `--open-files-in-pager` and `--upload-pack`), and the ones that write a
-#: message into the history.
-GIT_PROSE = clone_git.GIT_READS - {"grep", "ls-remote"} | {"commit", "commit-tree", "merge", "notes", "revert",
-                                                        "stash", "tag"}
-#: The options of git before its subcommand that leave the words after it as they were (`-c` does not: it sets a
-#: key that may name a program, `alias.x=!...`), with how many words each takes.
-GIT_OPTIONS_BEFORE = {"-C": 2, "--no-pager": 1, "-P": 1}
-#: The groups of gh whose words are prose, titles, numbers and names (the others run a program of the operator's:
-#: `alias`, `extension`, `config`, `codespace ssh`, or hand their words on to git: `repo clone`, and anything after a
-#: `--`).
-GH_PROSE = frozenset({"api", "gist", "issue", "label", "pr", "release", "run", "search", "workflow"})
+from programs import registry
 
 
 def carries_text(words: list[str]) -> bool:
     """Whether the words of a command, from its program on, are handed to it as text to print, search or keep."""
     if not words or "/" in words[0]:
         return False
-    program = words[0]
-    if program == "git":
-        return _git_subcommand(words) in GIT_PROSE
-    if program == "gh":
-        return words[1:2] != [] and words[1] in GH_PROSE and "--" not in words
-    return program in PROSE_PROGRAMS
+    return any(_carries(entry, words) for entry in registry.entries(words[0], "carries_text"))
 
 
-def _git_subcommand(words: list[str]) -> str | None:
-    """The subcommand of a git command, or None where an option that is not of GIT_OPTIONS_BEFORE stands before it."""
+def _carries(entry: Mapping[str, Any], words: list[str]) -> bool:
+    """Whether one `carries_text` row holds for a call: no word of `except_words` in it, and, where the row names
+    subcommands, one of them after the options the row lets stand before it."""
+    if any(word in entry.get("except_words", ()) for word in words):
+        return False
+    if "subcommands" not in entry:
+        return True
+    flags, valued = set(entry.get("options_before", ())), set(entry.get("options_with_value", ()))
     at = 1
-    while at < len(words) and words[at] in GIT_OPTIONS_BEFORE:
-        at += GIT_OPTIONS_BEFORE[words[at]]
-    return words[at] if at < len(words) and not words[at].startswith("-") else None
+    while at < len(words) and words[at] in flags | valued:
+        at += 2 if words[at] in valued else 1
+    return at < len(words) and words[at] in entry["subcommands"]
 
 
 #: Where a line may put a sentence that nothing will run: notes, and nowhere.

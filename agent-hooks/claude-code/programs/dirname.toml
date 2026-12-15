@@ -1,0 +1,4 @@
+# dirname: prints a path without its last part
+names = ["dirname"]
+
+[[carries_text]]

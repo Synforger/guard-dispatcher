@@ -3176,9 +3176,9 @@ call (`agent-hooks/claude-code/programs/python/os.walk.toml`). `agent-hooks/clau
 is the only reader of the files; the guard's modules ask it (`names_with`, `words_of`, `entries`) and keep
 the verdict (what to refuse, and whose it is to change) to themselves.
 
-A file holds tables of the fifteen kinds of work a program does (`runs_rest`, `code`, `code_file`,
-`stdin_code`, `no_exec`, `writes`, `removes`, `moves`, `links`, `unpacks_into`, `reads`, `walks`, `sends`,
-`changes_credential`, `skips_hooks`), and under them the keys that say how the arguments are used.
+A file holds tables of the seventeen kinds of work a program does (`runs_rest`, `code`, `code_file`,
+`stdin_code`, `no_exec`, `writes`, `removes`, `moves`, `links`, `unpacks_into`, `archive`, `reads`, `walks`, `sends`,
+`changes_credential`, `skips_hooks`, `carries_text`), and under them the keys that say how the arguments are used.
 `agent-hooks/claude-code/programs/_template.toml` lists every kind and key with what it means; a table of any
 other kind is refused. Adding a program is one new file; nothing else changes. The table is read with
 Python's `tomllib` (3.11 or later) once per process, and kept parsed beside the files in a `__pycache__`
