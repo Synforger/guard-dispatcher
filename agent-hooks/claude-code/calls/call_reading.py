@@ -8,7 +8,7 @@ from pathlib import Path
 
 import agent_tooling
 import guard_places
-from calls import line, program_runs, python_imports, readings
+from calls import line, program_runs, python_imports, readings, startup_files, texts
 from calls.call import Call
 from calls.languages import language_of
 from calls.source import Source
@@ -65,6 +65,27 @@ class CallReading:
         return tuple(Source("python3", code, (), path, False, self._call.environment)
                      for path, code in self.imports.files
                      if not agent_tooling.is_committed_script(path, code, guard_places.agents_folder()))
+
+    @functools.cached_property
+    def startup(self) -> tuple[Source, ...]:
+        """The code a shell the call starts runs before its own: the file `BASH_ENV` or `ENV` names in the line
+        being judged (startup_files), read as the file a shell is handed is. A file that is not there, `/dev/null` and
+        an empty file hold no code: the shell runs none."""
+        found = [source for name in startup_files.named_for(self._call) if name is not None
+                 for source in read(Call(("source", name), self._call.cwd)).sources]
+        return tuple(source for source in found if source.text.strip())
+
+    @functools.cached_property
+    def startup_unread(self) -> bool:
+        """Whether a shell the call starts may run code that is not read: a name for `BASH_ENV` or `ENV` that the
+        line does not spell out, or a file that is there and holds no text the guard reads (a binary, a file too large)."""
+        for name in startup_files.named_for(self._call):
+            if name is None:
+                return True
+            path = texts.resolved(name, self._call.cwd)
+            if path.is_file() and not read(Call(("source", name), self._call.cwd)).sources:
+                return True
+        return False
 
     @functools.cached_property
     def _on_disk_reading(self) -> readings.Reading | None:
