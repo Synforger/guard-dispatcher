@@ -23,9 +23,12 @@ from pathlib import Path
 import guard_registration
 from calls import program_runs
 
-#: The first arguments of `claude` that start no session: they print and end. A variable set before the
-#: program does not change that, so `CLAUDE_CONFIG_DIR=<dir> claude doctor` passes too.
-HELPER_ARGUMENTS = frozenset({"--version", "-v", "--help", "-h", "doctor", "update"})
+#: The first arguments of `claude` that start no session: they print, update or sign in and end (`setup-token` is
+#: the operator's sign-in, which the credential check judges). A variable set before the program does not change
+#: that, so `CLAUDE_CONFIG_DIR=<dir> claude doctor` passes too.
+HELPER_ARGUMENTS = frozenset({"--version", "-v", "--help", "-h", "doctor", "update", "setup-token"})
+#: What follows `mcp` where `claude mcp` only lists the servers it knows: `mcp serve` and `mcp add` are not these.
+MCP_LISTINGS = frozenset({"list", "get"})
 #: The package `npx`, `bunx` and `pnpm dlx` run to start a session.
 PACKAGE = "@anthropic-ai/claude-code"
 #: The file of the launcher of a machine's agents, which starts a session with the settings of its account.
@@ -47,7 +50,7 @@ _SETTINGS_FOLDER_PREFIX = ".claude"
 
 SESSION_WHY = ("a session it starts has its own hooks, settings and environment, so it can leave the guard "
                "out or swap the guard's settings, marks and owner. Open a tab with `tabs new` "
-               "(`claude --version`, `-h`, `doctor` and `update` start no session and pass)")
+               "(`claude --version`, `-h`, `doctor`, `update` and `mcp list` start no session and pass)")
 SETTINGS_WHY = ("Claude Code's settings (the hooks and `disableAllHooks` among them) are written by the "
                 "operator or by the distribution script `sync-claude-settings.sh`")
 REMOVAL_WHY = ("a tab opened after it has no hooks: Claude Code's settings are kept by the operator and the "
@@ -93,8 +96,9 @@ def only_looks_up(words: list[str]) -> bool:
 
 
 def _unless_helper(spelled: str, arguments: list[str]) -> str | None:
-    """`spelled` when the arguments start a session, None when they only print (HELPER_ARGUMENTS)."""
-    return None if arguments[:1] and arguments[0] in HELPER_ARGUMENTS else spelled
+    """`spelled` when the arguments start a session, None when they only print (HELPER_ARGUMENTS, `mcp list`)."""
+    lists = arguments[:1] == ["mcp"] and arguments[1:2] != [] and arguments[1] in MCP_LISTINGS
+    return None if (arguments[:1] and arguments[0] in HELPER_ARGUMENTS) or lists else spelled
 
 
 def is_claude_settings(path: Path) -> bool:

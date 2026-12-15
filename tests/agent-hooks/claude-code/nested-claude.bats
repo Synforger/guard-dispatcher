@@ -91,6 +91,15 @@ N"
         'env -u GUARD_WORK_FOLDER claude doctor' 'npx @anthropic-ai/claude-code --version'
 }
 
+@test "nested-claude: claude mcp starts no session only where it lists, and setup-token is left to the credential check" {
+    runs_free s1 'claude mcp list' 'claude mcp get x' 'CLAUDE_CONFIG_DIR=/tmp/d claude mcp list'
+    starts_refused s1 'claude mcp serve' 'claude mcp add x -- cmd' 'claude mcp' 'claude mcp remove x'
+    # A sign-in is no start of a session: the credential check refuses it, with its own sentence.
+    bash_in "${PERSONAL}" 'claude setup-token'
+    denied "does not change how the operator signs in" || { echo "not refused as a sign-in: ${output}"; return 1; }
+    [[ "${output}" != *"does not start Claude Code"* ]]
+}
+
 @test "nested-claude: a helper passes for a session that read inside an area too" {
     read_case
     runs_free s1 'claude --version' 'CLAUDE_CONFIG_DIR=/tmp/d claude doctor' 'claude update'

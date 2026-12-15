@@ -1966,8 +1966,10 @@ with or without areas, no session does either of two things (`agent-hooks/claude
   `eval`, in the line `ssh` or `tmux send-keys` hands on, in code written into the command
   (`subprocess.run(["claude", ...])`, `os.system`) and in a script the command runs. The refusal does
   not look at the environment or the flags: a session started with the environment unchanged is as
-  much the agent's own. `claude` passes when its first argument only prints: `--version`, `-v`,
-  `--help`, `-h`, `doctor` and `update`, with a variable set before it or not. A tab is opened through
+  much the agent's own. `claude` passes when its first argument only prints, updates or lists:
+  `--version`, `-v`, `--help`, `-h`, `doctor`, `update` and `mcp list` / `mcp get <name>`
+  (`mcp serve` and `mcp add` start one), with a variable set before it or not. `claude setup-token`
+  is a sign-in and no session: the check of sign-in changes judges it. A tab is opened through
   the client (`tabs new`, `tabs ask`), which passes. The name of `claude` in a quote, a search, a
   lookup (`which`, `command -v`) or a string handed to a judgement's own program starts nothing and
   passes, and so do the guard's tests that set `GUARD_CONFIG_DIR` or `AREA_GUARD_STATE` for a program
