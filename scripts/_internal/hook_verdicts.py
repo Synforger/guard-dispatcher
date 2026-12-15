@@ -15,7 +15,9 @@ import sys
 import time
 from pathlib import Path
 
-TRIAL_SESSION = "hook-verdicts-trial"
+#: A trial session id of this run: a fixed one keeps the marks of every earlier run, so its verdicts become those of a
+#: session that has read every area.
+TRIAL_SESSION = f"hook-verdicts-{os.getpid()}"
 TIMEOUT_SECONDS = 120
 HOOK_PARTS = ("agent-hooks", "claude-code", "area-guard.py")
 
