@@ -310,6 +310,18 @@ SCRIPT
         'T=$(mktemp -d); put() { TMPDIR=$HOME; cp x "${T}/.claude/settings.local.json"; }; put' \
         'T=$(mktemp -d -p $HOME); cp x "${T}/.claude/settings.local.json"' \
         'T=$(mktemp -d tmp.XXXXXX); cp x "${T}/.claude/settings.local.json"' \
+        'T=$(mktemp -d); v=T; declare "$v=$HOME"; cp x "${T}/.claude/settings.json"' \
+        'T=$(mktemp -d); v=T; typeset "$v=$HOME"; cp x "${T}/.claude/settings.json"' \
+        'T=$(mktemp -d); v=T; export "$v=$HOME"; cp x "${T}/.claude/settings.json"' \
+        'T=$(mktemp -d); put() { local "$1=$HOME"; cp x "${T}/.claude/settings.json"; }; put T' \
+        'T=$(mktemp -d); eval "$(printf %s T)=\$HOME"; cp x "${T}/.claude/settings.json"' \
+        'T=$(mktemp -d); eval "$setter"; cp x "${T}/.claude/settings.json"' \
+        'T=$(mktemp -d); source ./env.sh; cp x "${T}/.claude/settings.json"' \
+        'T=$(mktemp -d); . ./env.sh; cp x "${T}/.claude/settings.json"' \
+        'T=$(mktemp -d); for T in "$HOME"; do :; done; cp x "${T}/.claude/settings.json"' \
+        'T=$(mktemp -d); read -r T <<< "$HOME"; cp x "${T}/.claude/settings.json"' \
+        'T=$(mktemp -d); printf -v T %s "$HOME"; cp x "${T}/.claude/settings.json"' \
+        'T=$(mktemp -d); mapfile -t -n1 T <<< "$HOME"; cp x "${T}/.claude/settings.json"' \
         "T=\$(mktemp -d); cp x \"\${T}/../../../../../../../../../../../..${H}/.claude/settings.local.json\""
     printf 'T=$(mktemp -d)\nput() { true; T=$HOME; }\nput\ncp x "${T}/.claude/settings.local.json"\n' > "${PERSONAL}/probe.sh"
     settings_refused "bash ${PERSONAL}/probe.sh"

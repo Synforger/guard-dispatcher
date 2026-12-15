@@ -6098,17 +6098,43 @@ def refills_temporary(code: str) -> bool:
     return bool(re.search(rf"{FILLS_NAMED}(?<=[ \t]){one}|\b(?:for|select)[ \t]+{one}|{one}\+=", code, re.M))
 
 
+#: Where a command of shell code begins: the start of a line, after an operator, a `(` or a `{`, or after a keyword.
+COMMAND_START = r"(?:^|[;&|({\n]|\b(?:then|do|else)\b)[ \t]*"
+#: A command that gives variables values by names the line does not spell: `eval` (it runs a string), and a file read
+#: into the shell (`source file`, `. file`).
+EVALUATES = re.compile(rf"(?<![\w-])eval(?!\w)|{COMMAND_START}(?:source|\.)[ \t]+[^\s;&|]", re.M)
+#: A command that declares variables, and what stands after it to the end of the command.
+DECLARING = re.compile(rf"{COMMAND_START}(?:declare|typeset|local|export|readonly)\b([^;&|\n]*)", re.M)
+
+
+def names_by_expansion(code: str) -> bool:
+    """Whether shell code declares a variable by a name it does not spell (`declare "$v=$HOME"`, `export "$v=x"`):
+    a word of a declaring command whose name, what stands before its `=`, holds a `$` or a backtick. A value
+    that holds one (`local d="$T/x"`) is no name."""
+    for declared in DECLARING.finditer(code):
+        try:
+            words = shlex.split(declared.group(1), comments=False)
+        except ValueError:
+            return True
+        if any(not word.startswith("-") and re.search(r"[$`]", word.partition("=")[0]) for word in words):
+            return True
+    return False
+
+
 def reassigns_temporary(code: str) -> bool:
     """Whether shell code gives a variable that holds what mktemp prints, or a name under it, another value
     (`T=$HOME`, `export T=...`, `local T=...`), takes it away (`unset T`) or makes a name for it
     (`declare -n`), wherever the code does it: in a function, a loop, an `if`, or after the call that reads it.
     The line is read in order and only the commands that stand alone set a variable, so what the variable
     holds where it is used is not told. A name given what mktemp prints again, or a name under such a
-    variable, is no other value."""
+    variable, is no other value. Where the code also gives variables values by a name it does not spell
+    (EVALUATES: `eval`, `source`; `declare "$v=..."`), any such variable may be one of them, whatever its name."""
     code = plain_mktemp(code)
     names = temporary_names(code, deep=True)
     if not names:
         return False
+    if EVALUATES.search(code) or names_by_expansion(code):
+        return True
     one = "|".join(sorted(names))
     named = rf"(?<![\w${{])(?:{one})"
     given_back = rf"""["']?(?:\$\(|`)\s*mktemp\b|["']?\$\{{?(?:{one})(?!\w)"""
