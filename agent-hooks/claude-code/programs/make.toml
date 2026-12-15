@@ -1,5 +1,9 @@
 # make: runs the rules of a makefile; `-C` moves it to a folder before it reads anything, wherever the option stands
 names = ["make", "gmake"]
 
+# `file_options` name the makefile it reads in place of GNUmakefile, makefile and Makefile (`-f x.mk`, `--file=x.mk`);
+# `options_with_value` are the others that take the next word, so a bundle of letters ends at one (`-kC dir`).
 [[reads]]
 chdir_options = ["-C", "--directory"]
+file_options = ["-f", "--file", "--makefile"]
+options_with_value = ["-I", "--include-dir", "-o", "--old-file", "--assume-old", "-W", "--what-if", "--new-file", "--assume-new", "-E", "--eval"]

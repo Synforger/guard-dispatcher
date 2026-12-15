@@ -1,10 +1,11 @@
-# podman: runs a command in a container
+# podman: runs a command in a container (the grammar of the words before it is docker.toml's)
 names = ["podman"]
 
 [[runs_rest]]
 form = "subcommand"
-subcommands = ["exec"]
+subcommands = ["exec", "run"]
 container = true
+groups = ["container", "compose"]
 
 [[changes_credential]]
 service = true

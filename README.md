@@ -1268,12 +1268,14 @@ step earlier, before each tool call, from the same `areas.txt`:
   shell, a text that spells a send after the setting (`alias p='GUARD_X=1 git push'`, `ssh host '…'`, `eval "$(echo …)"`,
   a pipe into a shell), code that puts it in its own environment (`os.environ[…]`, `process.env.X`, `$ENV{X}`), code
   a command hands the variable to (`GUARD_X=1 python3 push.py`, `env GUARD_X=1 bash push.sh`: a send the code runs is read with
-  the variable in front of it, and code of another language that spells a send is refused); not
+  the variable in front of it, and code of another language that spells a send is refused; `make push GUARD_X=1` hands it
+  to the recipes of the makefile `make` reads, which are read the same way); not
   spelled in a sentence a command only carries: a commit message, a pull request's text, an `echo`),
   `git -c core.hooksPath=…`, setting `core.hooksPath` / `guard.scope` /
   `guard.exemptPrefix`, widening the trust in a repository's own hooks
   (`guard.localHooks` / `guard.hookOwners`, set or given to one call with `git -c`), clearing the marks, creating the off switch, removing
-  the installed hooks, or sending from a repository the git hooks do not reach. No yes of the
+  the installed hooks, or sending from a repository the git hooks do not reach (a `git commit`, `git push` or `gh` call that
+  `docker run`, `docker exec`, `docker compose run` or `podman` runs in a container is one, with or without a variable). No yes of the
   operator's opens one (see *A change an agent does not make* below). Setting `core.hooksPath` /
   `guard.scope` / `guard.exemptPrefix`, a skip, a git skip in code, sending from a repository the
   hooks do not reach and clearing the marks are the operator's own to do by hand; creating the off
