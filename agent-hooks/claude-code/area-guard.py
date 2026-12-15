@@ -7158,7 +7158,8 @@ def claude_settings_refusal(tool: str, args: dict, cwd: str) -> str | None:
     Write or an Edit, and each path a Bash command names as a place it writes or takes away (named_with_folders) -- a
     redirection, `tee`, `cp`, `sed -i`, `rm`, `mv`, code that writes or removes, a script it runs -- except for what
     the distribution script as committed does (distribution_script), which runs only while its truths are whole
-    (distribution_refusal), and its test as committed (committed_settings_script), which writes a made-up home. A place in a temporary place passes (in_temporary_place)."""
+    (distribution_refusal), and its test as committed (committed_settings_script), which writes a made-up home. A
+    place in a temporary place passes (in_temporary_place)."""
     if tool in WRITES:
         written, removed = [args.get("file_path") or args.get("notebook_path") or ""], []
     elif tool == "Bash":
