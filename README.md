@@ -1460,13 +1460,14 @@ step earlier, before each tool call, from the same `areas.txt`:
   in a file beside the session's marks; the last 500 of a session kept), with the folder the session works
   in (`GUARD_WORK_FOLDER`). A file whose change time is in one of this session's calls that left no mark (a
   library it unpacked: a wheel, a bottle, with the old or future time of its archive and the change time of
-  that call) is not told by the next call that writes another file, and nor is a file whose change time is
-  in no call of this session but in a call of another session that works in a folder that holds the file
-  and lies in the area's folder or is it (a build another tab runs in its own folder; a session that works
-  above the area's folder, such as the agents' root, writes anywhere in it, so its calls leave nothing out). A file a call of this session that left a mark wrote at the same time is
-  told, and so is one a command this session left running put there between two calls (a copy that keeps
-  the old time, an archive unpacked in the background): its change time is in no call, and the next call
-  that looks tells it. A file that is gone when the scan comes to read it, or the folder it was in, is
+  that call) is not told by the next call that writes another file. A file that is told, and whose change
+  time is in no call of this session but in a call of another session that works in a folder that holds the
+  file and lies in the area's folder or is it (a build another tab runs in its own folder), has `(changed
+  while another session working in this area ran a call)` added to its line: nothing is left out for it, and
+  the session and its folder are not named. A session that works above the area's folder, such as the
+  agents' root, writes anywhere in it, so its calls add nothing. One a command this session left running put
+  there between two calls (a copy that keeps the old time, an archive unpacked in the background) has its
+  change time in no call, and the next call that looks tells it, with nothing added. A file that is gone when the scan comes to read it, or the folder it was in, is
   neither told nor counted among those that could not be read; one that cannot be read for another reason
   is. (A file left for the operator is judged by
   its modification time alone: the operator who opens, renames or gives another mode to a file they were

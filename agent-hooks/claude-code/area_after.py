@@ -29,10 +29,12 @@ seen by the next call that looks at the same place: the start of the look is thi
 (call_changes), which the calls it does not look after do not move. The files those calls put in the folders
 are not this call's: every call of every session is recorded when it has run, with the session's work
 folder (call_records), and a file whose change time is in a call of this session that left no mark (a
-library unpacked by it, whatever modification time the archive gave) is left out, and so is a file whose
-change time is in no call of this session but in a call of another session that works in a folder that holds
-the file and lies in the folder of the area looked at (a session that works above it says nothing of what is
-written there). One a command left running put there between two calls is told as before.
+library unpacked by it, whatever modification time the archive gave) is left out. A file named in the
+notice whose change time is in no call of this session but in a call of another session that works in a
+folder that holds the file and lies in the folder of the area looked at (a session that works above it writes
+anywhere in it, so its calls say nothing of a file there) is told with a word that says it was changed while
+another session working in the area ran a call: nothing is left out for it and the number of files named does
+not change. One a command left running put there between two calls is told as before.
 
 A file in an agent's own folder (`<platform root>/agents/`) is the agent's notes and is not held to
 the list, as before a write: those folders are not walked. Each change of a file is judged once per
@@ -75,6 +77,8 @@ SCAN_BATCH_CHARS = 100_000
 # runs out of time wastes at most that much of work in the batch it stops in.
 SCAN_BATCH_FILES = 100
 SHOWN_FILES = 8
+# What a file's line says of a file changed while another session working in the area ran a call.
+OTHER_SESSION_NOTE = "changed while another session working in this area ran a call"
 # How long the places of one mark may be walked, and how long the whole look (the walk and the scan
 # of what it found) may take, not counting the walks of a call's further marks. The agent waits for the
 # look after every call that left a mark, so it is kept short: 2 s for the walk (46,000 files take
@@ -137,7 +141,7 @@ def reasons(event: dict, session: str, began: Callable[[], float]) -> tuple[list
     if not ANON_SCAN.is_file():
         return [], []
     since = began()
-    left_out_in = call_records.load(session, since=since)
+    records = call_records.load(session, since=since)
     check_deadline = time.monotonic() + CHECK_LIMIT_S
     agents = guard_places.agents_folder()
     unwalked = (agents,) if agents is not None else ()
@@ -148,10 +152,11 @@ def reasons(event: dict, session: str, began: Callable[[], float]) -> tuple[list
         changed, walked = call_changes.changed_files_within(
             mark.walks, since, hidden=True, deadline=walk_started + WALK_LIMIT_S, skipping=mark.skips + unwalked,
             stamp=call_changes.change_ns, tally=tally, arrived_since=call_changes.call_started(event),
-            left_out=left_out_in(resolved(mark.folder)))
+            earlier_calls=records.earlier)
         if at:
             check_deadline += time.monotonic() - walk_started
-        found, cut = _judged(session, mark, changed, walked, tally.files, check_deadline)
+        found, cut = _judged(session, mark, changed, walked, tally.files, check_deadline,
+                             records.during_other_in(resolved(mark.folder)))
         if found:
             refused.append("\n".join(part for part in (found, cut) if part))
         elif cut:
@@ -160,11 +165,12 @@ def reasons(event: dict, session: str, began: Callable[[], float]) -> tuple[list
 
 
 def _judged(session: str, mark: AreaMark, changed: list[tuple[Path, int]], walked: bool, seen_count: int,
-            deadline: float) -> tuple[str, str]:
+            deadline: float, during_other: Callable[[Path], bool]) -> tuple[str, str]:
     """(why the files of `changed` in the mark's places may not stay there; that not all of them
     were looked at: the walk did not reach them all, `walked` False after `seen_count` files, or
     `time.monotonic()` passed `deadline` before the changed ones were all held to the list). Each is
-    empty when there is nothing of it to say."""
+    empty when there is nothing of it to say. A file `during_other` says was changed while another session
+    working in the area ran a call is told with a word that says so."""
     agents = guard_places.agents_folder()
     carried, unchanged = _carried(session, mark, agents)
     # A file an earlier look left that has not changed since is that call's, though it changed close
@@ -193,9 +199,10 @@ def _judged(session: str, mark: AreaMark, changed: list[tuple[Path, int]], walke
     keep_unlooked(session, mark.area, [(path, every[path]) for path in [*carried, *sorted(mine, key=mine.__getitem__)]
                                        if path in left])
     name = Path(mark.words).name
-    lines = [f"{path}: {count} place{'s' if count > 1 else ''} hold a word of {name}"
+    lines = [f"{path}: {count} place{'s' if count > 1 else ''} hold a word of {name}{_noted(path, during_other)}"
              for path, count in counts.items()]
-    lines += [f"{path}: could not be read for {name}, so it is not known to be clean" for path in unread]
+    lines += [f"{path}: could not be read for {name}, so it is not known to be clean{_noted(path, during_other)}"
+              for path in unread]
     shown = lines[:SHOWN_FILES] + ([f"... and {len(lines) - SHOWN_FILES} more"] if len(lines) > SHOWN_FILES else [])
     found = (f"area-guard: during this call files changed in {mark.folder}, in {mark.area}, and hold a word "
              f"{mark.area}'s readers must not meet ({name}); this call may have written them, or another hand "
@@ -213,6 +220,12 @@ def _judged(session: str, mark: AreaMark, changed: list[tuple[Path, int]], walke
         remember_cut_off(session, mark)
         cut = _cut_off_notice(mark, name, walked=walked, seen_count=seen_count, found_count=len(mine), left=[])
     return found, cut
+
+
+def _noted(path: Path, during_other: Callable[[Path], bool]) -> str:
+    """The word added to the line of a file that was changed while another session working in the area ran a
+    call: its writer may be that session. The session and its folder are not named."""
+    return f" ({OTHER_SESSION_NOTE})" if during_other(path) else ""
 
 
 _UNREADABLE, _HEAVY, _LIGHT = "unreadable", "heavy", "light"

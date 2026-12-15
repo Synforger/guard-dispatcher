@@ -2,11 +2,12 @@
 
 Called by area_after.py after each tool call: every call is recorded when it has run (`record`), and a
 call that left a mark asks for the records (`load`) to tell which of the files that changed in its
-window are not its own writing. A library an unmarked call of the session unpacked has the change time
-of that call, inside the time it ran; a file another session's call wrote in that session's work folder
-has the change time of that call and lies in that folder, when that folder is the area's folder looked at or
-lies in it (a session that works above it writes anywhere in it); what a command left running wrote after its
-own call has ended has a change time in no recorded call. Reading and writing the sessions' files only.
+window are not its own writing, and which of those it names were changed while another session working in
+the same area ran a call. A library an unmarked call of the session unpacked has the change time of that
+call, inside the time it ran: it is left out. A file another session's call wrote in that session's work
+folder has the change time of that call and lies in that folder: it is named, with a word that says so,
+for the reader to judge whose it is. What a command left running wrote after its own call has ended has a
+change time in no recorded call. Reading and writing the sessions' files only.
 
 The records of a session are two files beside its marks. `<session>.calls` has a line
 `<start> <end> <m|u>` in seconds for each call, `m` when the call left a mark and `u` when it left none (a
@@ -23,6 +24,7 @@ from __future__ import annotations
 import bisect
 import os
 import time
+from collections import namedtuple
 from collections.abc import Callable
 from pathlib import Path
 
@@ -64,31 +66,35 @@ def record(event: dict, session: str, *, marked: bool) -> None:
         pass
 
 
-def load(session: str, *, since: float) -> Callable[[Path], call_changes.LeftOut]:
-    """For a boundary's folder, whether a file whose change time is `moment` is not the writing of the call that
-    looks: it is in a call of the session that left no mark, or it is in no call of the session and in a call of
-    another session that works in a folder that holds the file and lies in the boundary's folder or is it.
-    A session that works above the boundary's folder (the agents' root, which holds many boundaries) writes
-    anywhere in it, so its calls say nothing of a file there. Of the other sessions, those that recorded a call
-    since `since` are read."""
+#: What the records tell: whether a time falls in a call of the session that left no mark, and for a
+#: boundary's folder, whether a file was changed while another session working in it ran a call.
+CallTests = namedtuple("CallTests", ["earlier", "during_other_in"])
+
+
+def load(session: str, *, since: float) -> CallTests:
+    """The tests the records give. `earlier(moment)`: the time is in a call of the session that left no mark.
+    `during_other_in(boundary)` is a test of a file's path: its change time is in no call of the session, and is
+    in a call of another session that works in a folder that holds the file and lies in the boundary's folder or
+    is it. A session that works above the boundary's folder (the agents' root, which holds many boundaries)
+    writes anywhere in it, so its calls say nothing of a file there. Of the other sessions, those that
+    recorded a call since `since` are read."""
     calls = _read(_file(session))
-    unmarked = _within([call for call in calls if not call[2]])
     own = _within(calls)
     others = _others(session, since - call_changes.SLACK_S)
 
-    def left_out_in(boundary: Path) -> call_changes.LeftOut:
+    def during_other_in(boundary: Path) -> Callable[[Path], bool]:
         inside = [(folder, within) for folder, within in others if holds(boundary, folder)]
 
-        def left_out(moment: float, path: Path) -> bool:
-            if unmarked(moment):
-                return True
-            if own(moment):
+        def during_other(path: Path) -> bool:
+            try:
+                moment = path.stat().st_ctime
+            except OSError:
                 return False
-            return any(within(moment) and holds(folder, path) for folder, within in inside)
+            return not own(moment) and any(within(moment) and holds(folder, path) for folder, within in inside)
 
-        return left_out
+        return during_other
 
-    return left_out_in
+    return CallTests(_within([call for call in calls if not call[2]]), during_other_in)
 
 
 def _others(session: str, since: float) -> list[tuple[Path, call_changes.Within]]:

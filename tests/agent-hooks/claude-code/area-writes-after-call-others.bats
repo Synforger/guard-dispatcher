@@ -1,12 +1,13 @@
 #!/usr/bin/env bats
-# agent-hooks/claude-code/call_changes.py + call_records.py + area_after.py — the check after a call that left a mark does
-# not tell a file that another session's call wrote in that session's own work folder, and does not count a file that was
-# gone when it came to be read as one that could not be read.
+# agent-hooks/claude-code/call_records.py + area_after.py — the check after a call that left a mark names a file that
+# another session's call changed in the area, with a word that says so, and does not count a file that was gone when it
+# came to be read as one that could not be read.
 #
-# Every session's calls are recorded when they have run, with the session's work folder (GUARD_WORK_FOLDER). A file in the
-# window whose change time is in no call of this session, falls in a call of another session, and lies in that session's
-# work folder, which is the area's folder or lies in it, is that session's writing: it is left out. A session that works
-# above the area's folder (the agents' root) writes anywhere in it, and leaves nothing out. The fixtures are in _internal/area-writes-after-call.bash.
+# Every session's calls are recorded when they have run, with the session's work folder (GUARD_WORK_FOLDER). A file that
+# is named, whose change time is in no call of this session, falls in a call of another session, and lies in that
+# session's work folder, which is the area's folder or lies in it, is named with the word `changed while another session
+# working in this area ran a call`: nothing is left out for it. A session that works above the area's folder (the agents'
+# root) writes anywhere in it, and its calls add nothing. The fixtures are in _internal/area-writes-after-call.bash.
 
 load ../../_internal/helpers
 load _internal/area-writes-after-call
@@ -32,16 +33,19 @@ other_call() {
     passed
 }
 
-@test "after-call: a file another session's call wrote in its work folder is not held to the list by this session's next call" {
+@test "after-call: a file another session's call wrote in its work folder is reported, with the word that another session ran a call" {
     marked_call toolu_0
     passed
     other_call "${H}/org"
     sleep 0.3
     marked_call toolu_1
-    passed
+    reported
+    [[ "${output}" == *"lib/mod.py: 1 place hold a word of company.txt (changed while another session working in this area ran a call)"* ]]
+    # neither the session nor its folder is named
+    [[ "${output}" != *"s2"* ]]
 }
 
-@test "after-call: the same file, when the other session's work folder does not hold it, is reported" {
+@test "after-call: the same file, when the other session's work folder does not hold it, is reported without the word" {
     marked_call toolu_0
     passed
     other_call "${H}/out"
@@ -49,9 +53,10 @@ other_call() {
     marked_call toolu_1
     reported
     [[ "${output}" == *"lib/mod.py"* ]]
+    [[ "${output}" != *"another session"* ]]
 }
 
-@test "after-call: a file another session's call wrote is reported when that session works above the area's folder" {
+@test "after-call: a file another session's call wrote is reported without the word when that session works above the area's folder" {
     marked_call toolu_0
     passed
     other_call "${H}"
@@ -59,9 +64,10 @@ other_call() {
     marked_call toolu_1
     reported
     [[ "${output}" == *"lib/mod.py"* ]]
+    [[ "${output}" != *"another session"* ]]
 }
 
-@test "after-call: a file a command this session left running wrote between two calls, away from every call of another, is reported" {
+@test "after-call: a file a command this session left running wrote between two calls, away from every call of another, is reported without the word" {
     marked_call toolu_0
     passed
     before "echo building" toolu_other
@@ -74,9 +80,10 @@ other_call() {
     marked_call toolu_1
     reported
     [[ "${output}" == *"lib/mod.py"* ]]
+    [[ "${output}" != *"another session"* ]]
 }
 
-@test "after-call: a file this session's own marked call wrote is reported though another session's call ran at the same time" {
+@test "after-call: a file this session's own marked call wrote is reported without the word though another session's call ran at the same time" {
     marked_call toolu_0
     passed
     command="python3 build-to-org.py"
@@ -87,6 +94,7 @@ other_call() {
     GUARD_CALL_SLACK_S=0 after toolu_1 1000
     reported
     [[ "${output}" == *"org/team/settings.txt"* ]]
+    [[ "${output}" != *"another session"* ]]
 }
 
 # stand_in_perl <file> — a `perl` on PATH that removes the file as the scan starts to read its list, and hands the call to the
