@@ -57,6 +57,7 @@ class Imported(NamedTuple):
     files: tuple[tuple[Path, str], ...]     # (file, its code)
     candidates: tuple[Path, ...]            # what, written by the same command, would change what runs
     unreadable: tuple[str, ...]             # why something it runs cannot be read
+    modules: tuple[tuple[str, str], ...] = ()   # (a module's dotted name, its code), where one file alone is that module
 
 
 #: What a call that starts no Python runs beside its code.
@@ -229,7 +230,8 @@ def of(words: tuple[str, ...], here: str, script: Path | None, codes: tuple[str,
                 reading.follow(name, search)
             elif folder is not None and dots <= len(folder.parents):
                 reading.follow(name, [folder if dots == 1 else folder.parents[dots - 2]])
-    return Imported(tuple(reading.files.items()), tuple(reading.candidates), tuple(dict.fromkeys(reading.unreadable)))
+    return Imported(tuple(reading.files.items()), tuple(reading.candidates), tuple(dict.fromkeys(reading.unreadable)),
+                    reading.modules())
 
 
 class _Startup(NamedTuple):
@@ -248,10 +250,20 @@ class _Reading:
         self.candidates: dict[Path, None] = {}
         self.unreadable: list[str] = []
         self.queue: list[tuple[str, Path | None]] = []
+        self.named: dict[str, set[Path]] = {}       # a module's dotted name -> the files that may be that module
+
+    def modules(self) -> tuple[tuple[str, str], ...]:
+        """The modules whose name one file alone stands for: a name two files may stand for (two folders searched,
+        a module and a package) is told by neither."""
+        return tuple((name, self.files[next(iter(paths))]) for name, paths in self.named.items()
+                     if len(paths) == 1 and next(iter(paths)) in self.files)
 
     def follow(self, name: str, folders: Sequence[Path]) -> None:
         """Take the files importing `name` from any of `folders` runs."""
         for folder in folders:
+            if name:
+                self.named.setdefault(name, set()).update(
+                    path for path in list(candidates_of(name, folder))[-2:] if path.is_file())
             for path in candidates_of(name, folder):
                 self.candidates[path] = None
                 if path not in self.files and path.is_file():

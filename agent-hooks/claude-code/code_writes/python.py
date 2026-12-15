@@ -10,6 +10,11 @@ target: a path handed to it is text. A name is followed back to every value assi
 local function's parameters to the arguments of its calls), so `p = Path("a"); p.write_text(x)`
 gives the source of `p` and of `Path("a")`. Code that does not parse gives itself whole.
 
+A function of a local module the code imports (the files calls.python_imports finds, handed in as `modules`) is read
+as a function the code defines: a call of it binds its parameters to the arguments, so what it is handed is a target
+only where its body writes it (local_modules.py). A call of a function whose body cannot be read stays a call this
+module does not know.
+
 Calls that only make a value or run code of the file are no target either: making a value of a class the
 file defines whose making runs no code of its own (a dataclass), calling a parameter that every call of
 its function hands a function of the file (what that function writes is in its own body), and a
@@ -61,6 +66,8 @@ import typing
 import warnings
 from collections.abc import Iterator
 
+from code_writes import local_modules
+from code_writes.local_modules import Modules
 from programs import registry
 from syntax_trees import own_tree, parsed, walked, walked_of
 
@@ -349,29 +356,43 @@ DYNAMIC = frozenset({"eval", "exec", "compile", "getattr", "setattr", "delattr",
 
 
 @functools.lru_cache(maxsize=None)
-def _reader(code: str) -> _Reader:
+def _reader(code: str, modules: Modules = ()) -> _Reader:
     """The one reading of `code`: every question of a call of the hook is asked of it, so each code is parsed and
     its names read once, however many files a call runs and however often it asks. No question changes the tree.
+    With `modules`, the functions of those local modules that `code` calls are read in it, as a function the code
+    defines is: what a call hands such a function is a target only where the function writes it. A reading that
+    cannot take them in (`local_modules.with_modules`) is the reading of `code` alone.
     Raises what parsing raises for code that does not parse."""
-    return _Reader(code, parsed(code))
+    plain = _Reader(code, parsed(code))
+    if modules:
+        try:
+            merged = local_modules.with_modules(code, modules, _reader)
+            reading = _Reader(merged, parsed(merged)) if merged is not None else None
+        except Exception:       # taking the modules in is an addition: the code's own reading counts every argument
+            reading = None
+        # a reading that hands on what it does not know, or splats a call that the code alone did not, is no
+        # clearer than the code alone
+        if reading is not None and reading._hands_on_unknown() is None and (plain._splatted or not reading._splatted):
+            return reading
+    return plain
 
 
-def _writes_reader(code: str) -> _Reader:
+def _writes_reader(code: str, modules: Modules = ()) -> _Reader:
     """The reader of what `code` writes. A command that asks the guard's hook with `may-read` names no file it
     writes (see ASKS_THE_HOOK), so it is read as the command without the hook and the paths: its words are
     dropped from the tree, and the code is read again as the tree is written out, so that no part of what the
     result of the command is given to (`answer = subprocess.run(...)`) carries them back."""
-    reader = _reader(code)
+    reader = _reader(code, modules)
     if not reader.asking_lists():
         return reader
     tree = own_tree(code)       # a tree of its own: the words are dropped from it
     for line in _Reader(code, tree).asking_lists():
         line.elts = [line.elts[0], line.elts[2]]
-    return _reader(ast.unparse(tree))
+    return _reader(ast.unparse(tree), modules)
 
 
 @functools.lru_cache(maxsize=None)
-def written_code(code: str, *, known_writes_only: bool = False) -> str:
+def written_code(code: str, *, known_writes_only: bool = False, modules: Modules = ()) -> str:
     """The source of every part of `code` that can name a file it writes, one part a line, or the
     whole code when it does not parse. With `known_writes_only`, only the names a call known to
     write the file it is given (an `open` in a writing mode, a path's method that writes, one of
@@ -382,21 +403,22 @@ def written_code(code: str, *, known_writes_only: bool = False) -> str:
     handed to a call this module does not know is that call's to place (`setting("areas.txt")` may
     join it to a folder of its own), even inside a target (`open(setting("state.json"), "w")`).
 
-    A call of the hook reads each code once, though it asks of it more than once."""
+    A call of the hook reads each code once, though it asks of it more than once. `modules` are the local modules
+    the code imports (see `_reader`)."""
     try:
-        reader = _writes_reader(code)
+        reader = _writes_reader(code, modules)
     except (SyntaxError, ValueError):
         return code
     return reader.written(known_writes_only=known_writes_only)
 
 
 @functools.lru_cache(maxsize=None)
-def taken_away_code(code: str) -> str:
+def taken_away_code(code: str, modules: Modules = ()) -> str:
     """The source of every part of `code` that names a path a call moves away or removes (`os.rename(src, dst)`:
     `src`; `shutil.rmtree(folder)`: `folder`; `Path(p).rename(dst)`: `Path(p)`), one part a line, with the strings
     its names were given (as `written_code` gives them). Nothing for code that does not parse: it runs nothing."""
     try:
-        reader = _writes_reader(code)
+        reader = _writes_reader(code, modules)
     except (SyntaxError, ValueError, RecursionError):
         return ""
     return reader.taken_away_targets()
@@ -422,7 +444,7 @@ def with_arguments(code: str, words: list[str]) -> str:
         return code
 
 
-def written_with_arguments(code: str, words: list[str]) -> str:
+def written_with_arguments(code: str, words: list[str], modules: Modules = ()) -> str:
     """`written_code` for a file of code handed `words` as its arguments: the source of every part that
     can name a file it writes, with `sys.argv[n]` (and a slice of it) written out as the word it stands
     for. When the code also writes where the code alone does not say (a target that is not made of what
@@ -431,7 +453,7 @@ def written_with_arguments(code: str, words: list[str]) -> str:
     try:
         tree = _Arguments(words).visit(own_tree(code))
         filled = ast.unparse(tree)
-        reader = _writes_reader(filled)
+        reader = _writes_reader(filled, modules)
     except (SyntaxError, ValueError, RecursionError):
         return quoted
     parts = reader.written_targets()
@@ -542,6 +564,14 @@ class _Reader:
         self._calls = walked_of(tree, ast.Call)
         self._read_bindings()
         self._called = {id(node.func) for node in self._calls}
+
+    def dotted_name(self, node: ast.AST) -> str | None:
+        """`_dotted`, for local_modules.py."""
+        return self._dotted(node)
+
+    def binding_count(self, name: str) -> int:
+        """How many places bind `name`, for local_modules.py."""
+        return self._counts.get(name, 0)
 
     def written(self, *, known_writes_only: bool = False) -> str:
         if not known_writes_only and self._hands_on_unknown() is not None:
@@ -890,14 +920,18 @@ class _Reader:
         parameters = [*function.args.posonlyargs, *function.args.args]
         for parameter, arg in zip(parameters, call.args):
             self._values.setdefault(parameter.arg, []).append(arg)
-        names = {p.arg for p in [*parameters, *function.args.kwonlyargs]}
+        # a keyword names a parameter as it is written, also where the parameter of a local module wears its prefix
+        by_keyword: dict[str, str] = {}
+        for parameter in [*parameters, *function.args.kwonlyargs]:
+            by_keyword[parameter.arg] = parameter.arg
+            by_keyword.setdefault(local_modules.unprefixed(parameter.arg), parameter.arg)
         for keyword in call.keywords:
-            if keyword.arg in names:
-                self._values.setdefault(keyword.arg, []).append(keyword.value)
+            if keyword.arg in by_keyword:
+                self._values.setdefault(by_keyword[keyword.arg], []).append(keyword.value)
         rest = [*([function.args.vararg] if function.args.vararg else []),
                 *([function.args.kwarg] if function.args.kwarg else [])]
         for parameter in rest:
-            for arg in [*call.args[len(parameters):], *(k.value for k in call.keywords if k.arg not in names)]:
+            for arg in [*call.args[len(parameters):], *(k.value for k in call.keywords if k.arg not in by_keyword)]:
                 self._values.setdefault(parameter.arg, []).append(arg)
 
     def _function_at(self, node: ast.AST) -> ast.FunctionDef | ast.AsyncFunctionDef | None:

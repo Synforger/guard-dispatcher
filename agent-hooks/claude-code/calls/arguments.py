@@ -68,7 +68,7 @@ def shell_variants(source: Source) -> tuple[list[str], bool]:
 def python_written(source: Source) -> str:
     """The source of every part of a Python file that can name a file it writes, with `sys.argv[n]` written
     out as the word the call hands it (code_writes.python.written_with_arguments)."""
-    return code_writes.python.written_with_arguments(source.text, list(source.arguments))
+    return code_writes.python.written_with_arguments(source.text, list(source.arguments), source.modules)
 
 
 def python_runs(source: Source) -> list[str]:

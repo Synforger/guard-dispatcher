@@ -16,3 +16,4 @@ class Source:
     file: Path | None               # the file it was read from; None when it came from none or from several
     written_by_command: bool        # the text is what the command line writes there, not what the disk holds
     environment: tuple[tuple[str, str], ...] = ()   # the variables the call was given
+    modules: tuple[tuple[str, str], ...] = ()       # the local modules the call imports, by dotted name, with their code

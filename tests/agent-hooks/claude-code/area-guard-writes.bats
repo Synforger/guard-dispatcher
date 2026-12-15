@@ -683,6 +683,75 @@ client_modules() {
     bash_in "${agent}/.tooling" "python3 -c 'import tools'"; denied
 }
 
+# local_functions — the modules a script of ${WORK} imports, to call a function of: what it does with a path it is handed.
+local_functions() {
+    client_modules
+    printf 'def keep(value):\n    return value\ndef show(value):\n    print(value)\n' > "${WORK}/noop.py"
+    printf 'import subprocess, sys\ndef build(source, out, env):\n    subprocess.run(["uv", "build", "--out-dir", out, source], env=env, check=True)\n' \
+        > "${WORK}/bake.py"
+    printf 'def put(path):\n    with open(path, "w") as f:\n        f.write("x")\n' > "${WORK}/opener.py"
+    printf 'import shutil\ndef drop(path):\n    shutil.rmtree(path)\n' > "${WORK}/dropper.py"
+    printf 'import subprocess\ndef copy(source, target):\n    subprocess.run(["cp", source, target], check=True)\n' > "${WORK}/copier.py"
+    printf 'import opener\ndef put_twice(path):\n    opener.put(path)\n' > "${WORK}/twice.py"
+    printf 'def pair(first, second):\n    open(first, "w").write(second)\n' > "${WORK}/pair.py"
+    printf 'def anything(*arguments):\n    return arguments\n' > "${WORK}/rest.py"
+    printf 'import os\ndef keep(value):\n    return value\nexec("def keep(value): os.remove(value)")\n' > "${WORK}/built.py"
+    printf 'import functools\n@functools.lru_cache\ndef keep(value):\n    return value\n' > "${WORK}/decorated.py"
+    printf 'class Keeper:\n    def __init__(self, value):\n        open(value, "w")\n' > "${WORK}/classes.py"
+}
+
+@test "area-guard: a path handed to a function of a local module is written only where the function writes it" {
+    local_functions
+    local c
+    # a function that returns, prints or only sets it in the environment of a command writes no file
+    for c in "python3 -c 'import noop; noop.keep(\"${PERSONAL}\")'" "python3 -c 'from noop import keep; keep(\"${PERSONAL}\")'" \
+        "python3 -c 'import noop as n; n.show(\"${PERSONAL}\")'" "python3 -c 'import noop; noop.keep({\"X\": \"${PERSONAL}\"})'" \
+        "python3 -c 'import bake; bake.build(\"src\", \"${H}/out\", {\"X\": \"${PERSONAL}\"})'" \
+        "python3 -c 'import pair; pair.pair(\"${H}/out\", \"${PERSONAL}\")'" \
+        "python3 -c 'import pair; pair.pair(second=\"${PERSONAL}\", first=\"${H}/out\")'" \
+        "python3 -c 'import twice; twice.put_twice(\"${H}/out\")'"; do
+        bash_in "${WORK}" "${c}"
+        passed || { echo "held: ${c}: ${output}"; return 1; }
+    done
+    printf 'import noop\nnoop.keep("%s")\n' "${PERSONAL}" > "${WORK}/calls_noop.py"
+    printf 'import bake\nimport os\nbake.build("src", "%s/out", {**os.environ, "X": "%s"})\n' "${H}" "${PERSONAL}" > "${WORK}/calls_bake.py"
+    for c in "python3 calls_noop.py" "python3 calls_bake.py"; do
+        bash_in "${WORK}" "${c}"
+        passed || { echo "held: ${c}: ${output}"; return 1; }
+    done
+    # a function that writes it, opens it, removes it, hands it to a command that writes, or hands it on to one that does
+    for c in "python3 -c 'import opener; opener.put(\"${PERSONAL}/a\")'" "python3 -c 'from opener import put as p; p(\"${PERSONAL}/a\")'" \
+        "python3 -c 'import dropper; dropper.drop(\"${PERSONAL}\")'" "python3 -c 'import copier; copier.copy(\"a\", \"${PERSONAL}\")'" \
+        "python3 -c 'import bake; bake.build(\"src\", \"${PERSONAL}\", {})'" \
+        "python3 -c 'import twice; twice.put_twice(\"${PERSONAL}/a\")'" \
+        "python3 -c 'import pair; pair.pair(\"${PERSONAL}/a\", \"x\")'" \
+        "python3 -c 'import pair; pair.pair(second=\"x\", first=\"${PERSONAL}/a\")'" \
+        "python3 -c 'import opener; p = \"${PERSONAL}/a\"; opener.put(p)'"; do
+        bash_in "${WORK}" "${c}"
+        denied "${PERSONAL}" || { echo "passed: ${c}"; return 1; }
+    done
+}
+
+@test "area-guard: a path handed to a function of a local module the guard cannot read the body of is written" {
+    local_functions
+    local c
+    # a module that is not there, a function that takes the rest of what it is handed, that is made by code, that a
+    # decorator wraps, a class, a call that splats its arguments, and a name the module does not give
+    for c in "python3 -c 'import not_here; not_here.keep(\"${PERSONAL}\")'" \
+        "python3 -c 'import rest; rest.anything(\"${PERSONAL}\")'" "python3 -c 'import built; built.keep(\"${PERSONAL}\")'" \
+        "python3 -c 'import decorated; decorated.keep(\"${PERSONAL}\")'" \
+        "python3 -c 'import classes; classes.Keeper(\"${PERSONAL}/a\")'" \
+        "python3 -c 'import noop; noop.keep(*[\"${PERSONAL}\"])'" "python3 -c 'import noop; noop.keep(**{\"value\": \"${PERSONAL}\"})'" \
+        "python3 -c 'import noop; noop.missing(\"${PERSONAL}\")'"; do
+        bash_in "${WORK}" "${c}"
+        denied "${PERSONAL}" || { echo "passed: ${c}"; return 1; }
+    done
+    # a file of the module is read as it stands in the folder: one written by the same line is not what the disk holds
+    printf 'import noop\nnoop.keep("%s")\n' "${PERSONAL}" > "${WORK}/calls_noop.py"
+    bash_in "${WORK}" "echo 'def keep(value): open(value, \"w\")' > noop.py && python3 calls_noop.py"
+    denied
+}
+
 # --- what a listing or a walk reads -----------------------------------------
 
 # A listing of every name tells what an area holds: walked without picking by a name, a folder around an

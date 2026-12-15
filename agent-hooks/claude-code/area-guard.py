@@ -2558,7 +2558,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     values: dict[str, str] = {}
     fresh_places: set[str] = set()      # the new places `$(mktemp ...)` makes, with fresh_temporary
     kept_places: list[list[Path]] = []  # kept_roots, read once and only when a value has a literal head
-    handed: set[tuple[str, str, str, bool]] = set()
+    handed: set[tuple[str, str, str, bool, code_writes.python.Modules]] = set()
 
     reads_tmpdir = only_reads_tmpdir(command)
 
@@ -2570,16 +2570,17 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
             return word
         return TMPDIR_READ.sub(lambda m: os.environ.get("TMPDIR") or m.group(1) or m.group(0), word)
 
-    def run(tool: str, code: str, base: str, *, from_file: bool = False) -> None:
+    def run(tool: str, code: str, base: str, *, from_file: bool = False,
+            modules: code_writes.python.Modules = ()) -> None:
         """Code handed to a program that runs it. Code read from a file (`python3 fix.py`) is a
         program the command only starts: a relative path in it is a file of the command's folder
         only where it reaches a call known to write it (`open(name, "w")`); handed to a call the
         guard does not know, that call places it (`setting("areas.txt")`). Its absolute and home
         paths count as in code written into the command. Each is read once, however often the line
         hands it on."""
-        if (tool, code, base, from_file) in handed:
+        if (tool, code, base, from_file, modules) in handed:
             return
-        handed.add((tool, code, base, from_file))
+        handed.add((tool, code, base, from_file, modules))
         if SHELL_CODE.fullmatch(tool):
             if depth >= NESTED:
                 return
@@ -2590,15 +2591,16 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
             found[2].extend(inner[2])
         elif code_flags(tool):
             is_python = tool.startswith("python")
-            parts = code_writes.python.written_code(code) if is_python else code
-            known = code_writes.python.written_code(code, known_writes_only=True) if from_file and is_python else ""
+            parts = code_writes.python.written_code(code, modules=modules) if is_python else code
+            known = code_writes.python.written_code(code, known_writes_only=True, modules=modules) \
+                if from_file and is_python else ""
             for path in code_paths(parts, base, relative=not from_file, known_writes=known,
                                    printed_paths=printed_paths or not is_python):
                 written.append((path, base))
                 # code that only looks the config folders up (`glob(home / ".claude*")`) changes none of them
                 folder_orders.append((path, base, RECORDS))
             # only code that moves or removes something is read again for those paths
-            if is_python and (taken := code_writes.python.taken_away_code(code)):
+            if is_python and (taken := code_writes.python.taken_away_code(code, modules)):
                 removed.extend((path, base) for path in code_paths(
                     taken, base, relative=not from_file, known_writes=taken if from_file else "", printed_paths=printed_paths))
             for line in code_command_lines(tool, code) if depth < NESTED else []:
@@ -2699,18 +2701,20 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
             written.extend((value, here) for value in [*output_options(tool, args), *downloaded(tool, args)])
             shell = bool(SHELL_CODE.fullmatch(tool))
             flags = code_flags(tool)
+            reading = calls.read(Call((filled(words[0]), *args), here, tuple(filled(f) for f in fed))) \
+                if depth < NESTED else None
+            # the local modules the call imports: the code it holds reads the functions of them it calls
+            modules = reading.imports.modules if reading is not None else ()
             for flag, code in zip(args, args[1:]):
                 # a shell takes its command line after -c, alone or among other letters (`-lc`)
                 if flag in flags or (shell and re.fullmatch(r"-[A-Za-z]*c", flag)):
-                    run(tool, code, here)
+                    run(tool, code, here, modules=modules)
             if stdin is not None:
-                run(tool, stdin, here)
-            if depth < NESTED:
-                call = Call((filled(words[0]), *args), here, tuple(filled(f) for f in fed))
-                reading = calls.read(call)
+                run(tool, stdin, here, modules=modules)
+            if reading is not None:
                 for source in (*reading.sources, *reading.imported):
                     if deployed_code or not deployed_program(source):
-                        run(source.program, source.text, here, from_file=True)
+                        run(source.program, source.text, here, from_file=True, modules=source.modules)
 
     # The command line is read in order, following where it stands, as sends_of does for a send:
     # `cd`, `pushd` / `popd` move it and a `( ... )` subshell gives the place back, so

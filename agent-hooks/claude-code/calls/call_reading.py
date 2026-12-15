@@ -3,6 +3,7 @@ writes it (see calls.readings and calls.program_runs)."""
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 from pathlib import Path
 
@@ -36,6 +37,11 @@ class CallReading:
     def sources(self) -> tuple[Source, ...]:
         """The code of the file the call runs: the disk's reading, then the one with what the command
         line writes or feeds, where that reads otherwise. None when the call runs no file of code."""
+        return tuple(dataclasses.replace(source, modules=self.imports.modules) for source in self._plain_sources)
+
+    @functools.cached_property
+    def _plain_sources(self) -> tuple[Source, ...]:
+        """`sources` before the modules the call imports are known: reading those starts from this code."""
         written = readings.reading_of(self._call, line.current())
         reading = written if written != self._on_disk_reading else None
         found = [self.on_disk, self._source(reading, written=True)]
@@ -46,12 +52,12 @@ class CallReading:
         """What a Python call runs beside its own code: the local modules it imports and what its startup runs."""
         # most calls of a line start no Python: they are told before anything more is read for them
         if python_imports.invocation(self._call.words) is None \
-                and not any(language_of(source.program) == "python" for source in self.sources):
+                and not any(language_of(source.program) == "python" for source in self._plain_sources):
             return python_imports.NOTHING
         judged = line.current()
         found = program_runs.run_of(list(self._call.words), self._call.cwd, judged)
         script = None if found is None or found[1] == program_runs.STDIN else self.file
-        codes = [source.text for source in self.sources if language_of(source.program) == "python"]
+        codes = [source.text for source in self._plain_sources if language_of(source.program) == "python"]
         # `sources` leaves out what a heredoc or a pipe feeds a Python (the readers of code on the line take it).
         if judged is not None and found is not None and found[1] == program_runs.STDIN:
             codes += [fed for program, fed in judged.writes.fed if language_of(program) == "python"]
@@ -62,7 +68,7 @@ class CallReading:
     def imported(self) -> tuple[Source, ...]:
         """The files of `imports`, as code the call runs. A module an agent keeps among its tools, as that agent
         committed it, is left out: it holds the paths of the guard's own programs it calls."""
-        return tuple(Source("python3", code, (), path, False, self._call.environment)
+        return tuple(Source("python3", code, (), path, False, self._call.environment, self.imports.modules)
                      for path, code in self.imports.files
                      if not agent_tooling.is_committed_script(path, code, guard_places.agents_folder()))
 

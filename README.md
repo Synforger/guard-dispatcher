@@ -1221,7 +1221,23 @@ step earlier, before each tool call, from the same `areas.txt`:
   `posixpath.join`). A function is known by its name in a list of the standard
   library's pure functions, not by its module: `uuid`, `typing` and `operator`
   also hold functions that run a command, evaluate a string or take an
-  attribute by its name.
+  attribute by its name. A function the code defines is read by its body: what a
+  call hands it binds to its parameters (by place or by keyword), so a path
+  handed to it is a target only where the body writes it, and none where the
+  body returns it, prints it or sets it as a variable of a command (`env=`).
+  The same holds for a function of a module the call imports from its own
+  folder, from `PYTHONPATH` or from a folder the code adds to `sys.path`
+  (`import helper; helper.keep(path)`, `from helper import keep`): the guard
+  reads the function in the code as if the code defined it, with what the
+  function needs of its module (the names its body uses, and the functions of
+  other modules it calls in turn). A call of such a function stays a call the
+  guard does not know, whose every argument is a target, where its body cannot be
+  read: the module is not found, does not parse, builds names by code (`exec`,
+  `setattr`, `globals`, `__import__`, `importlib`), or may be two files; the name
+  is no plain function of the module (a class, a name defined twice, a function
+  with a decorator or one that takes `*arguments` or `**options`); the call
+  splats its arguments; or the code needs more than eight modules. A function of
+  the standard library or of an installed package is read as before.
   Data is what a value holds, not what it runs, so handing it on writes nothing: a part of a
   path, a match or a date (`.name`, `.year`), a field of a stat result (any `st_…`,
   `os.stat(p).st_uid`), a module's value and what it holds (`sys.version_info.major`), and the
