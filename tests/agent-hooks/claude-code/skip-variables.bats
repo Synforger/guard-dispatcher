@@ -185,3 +185,58 @@ NOTE="The Edit runs with GUARD_CALL_SLACK_S=0, as the other tests do."
         passed || { echo "refused: ${command}"; return 1; }
     done
 }
+
+@test "skip variables: a text that spells a send with the variable in front of it is read, though no command of the line runs it" {
+    local command
+    for command in "alias p='GUARD_X=1 git push origin main'; p" \
+                   "alias p='GH_GUARD_SKIP=1 gh pr create --title t'; p" \
+                   "eval \"\$(echo GUARD_X=1 git push origin main)\"" \
+                   "bash -c \"\$(echo GUARD_X=1 git push origin main)\"" \
+                   "git -c alias.p='!GUARD_X=1 git push origin main' p" \
+                   "git config alias.p '!GUARD_X=1 git push origin main'; git p" \
+                   "ssh host 'GUARD_X=1 git push origin main'" \
+                   "ssh host 'HUSKY=0 git commit -m m'" \
+                   "echo 'GUARD_X=1 git push origin main' | crontab -" \
+                   "(echo 'GUARD_X=1 git push origin main') | bash" \
+                   "bash < <(echo 'GUARD_X=1 git push origin main')" \
+                   "python3 -c 'print(\"GUARD_X=1 git push origin main\")' | bash" \
+                   "python3 -c 'print(\"GUARD_X=1 git push origin main\")' > s.sh; sh s.sh" \
+                   $'python3 - <<\'EOF\'\nopen("s.sh", "w").write("GUARD_X=1 git push origin main")\nEOF\nbash s.sh'; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "sends with" || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+@test "skip variables: code that puts a variable in its own environment and spells a send is refused, whichever folder it commits in" {
+    local command
+    for command in "python3 -c 'import os,subprocess; os.environ[\"GUARD_X\"]=\"1\"; subprocess.run([\"git\",\"push\",\"origin\",\"x\"])'" \
+                   $'python3 - <<\'EOF\'\nimport os, subprocess\nos.environ["GUARD_X"]="1"\nsubprocess.run(["git","push","origin","x"])\nEOF' \
+                   "python3 -c 'import subprocess; subprocess.run([\"git\",\"push\"], env=dict(GUARD_X=\"1\"))'" \
+                   "node -e \"process.env.GUARD_X='1'; require('child_process').execSync('git push origin x')\"" \
+                   "node -e \"require('child_process').execSync('git push', {env: {GUARD_X: '1'}})\"" \
+                   "perl -e '\$ENV{GUARD_X}=1; system(\"git push origin x\")'" \
+                   "ruby -e 'ENV[\"GUARD_X\"]=\"1\"; system(\"git push origin x\")'" \
+                   "python3 -c 'import os,subprocess; os.environ[\"GIT_CONFIG_NOSYSTEM\"]=\"1\"; subprocess.run([\"git\",\"commit\",\"-m\",\"m\"])'" \
+                   "export \"GUARD_\$X=1\"; git push origin main" \
+                   "X=CALL; export \"GUARD_\${X}_S=1\"; git push origin main"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "sends with" || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+@test "skip variables: a spelled send a command only carries, or a variable kept apart from the send, passes" {
+    local command
+    for command in "git commit -m 'GUARD_X=1 git push origin main'" \
+                   "echo 'GUARD_X=1 git push origin main'" \
+                   "gh pr create --title t --body 'run GUARD_X=1 git push origin main first'" \
+                   "grep -rn 'GUARD_X=1 git push' ." \
+                   "GUARD_CALL_SLACK_S=0 bats -f 'git push is refused' tests/a.bats" \
+                   "GUARD_WORK_FOLDER=/x python3 probe.py 'git commit -m x'" \
+                   "GUARD_CALL_SLACK_S=0 bats tests/a.bats" \
+                   "env GUARD_WORK_FOLDER=/x python3 -c 'import subprocess; subprocess.run([\"git\", \"status\"])'" \
+                   "python3 -c 'import os,subprocess; os.environ[\"FOO\"]=\"1\"; subprocess.run([\"git\",\"push\"])'" \
+                   "export \"FOO_\$X=1\"; echo done"; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}"; return 1; }
+    done
+}
