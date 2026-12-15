@@ -90,9 +90,11 @@ other_call() {
     command="python3 build-to-org.py"
     before "${command}" toolu_1
     ran "${command}"
-    # a call of another session that overlaps the call, in a work folder that holds the file
-    SESSION=s2 GUARD_WORK_FOLDER="${H}/org" GUARD_CALL_SLACK_S=0 after toolu_other 1000
-    GUARD_CALL_SLACK_S=0 after toolu_1 1000
+    # a call of another session that overlaps the call, in a work folder that holds the file. Each hook starts 0.6 s
+    # after its call, and each call takes longer than the two starts together: the file's change time is in both
+    # windows, which is what the test tells apart, however slow the machine
+    SESSION=s2 GUARD_WORK_FOLDER="${H}/org" HOOK_START_DELAY_S=0.6 GUARD_CALL_SLACK_S=0 after toolu_other 3000
+    HOOK_START_DELAY_S=0.6 GUARD_CALL_SLACK_S=0 after toolu_1 3000
     reported
     [[ "${output}" == *"org/team/settings.txt"* ]]
     [[ "${output}" != *"another session"* ]]
