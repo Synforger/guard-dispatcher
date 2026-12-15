@@ -96,12 +96,12 @@ passes() {
     done
 }
 
-@test "startup files: a name the line does not spell, or a file the guard reads no text of, is refused unless the call only reads" {
+@test "startup files: a name the line does not spell, or a file the guard reads no text of, is refused for a call that starts a shell" {
     scratch
     local command
     printf 'a\0b\n' > "${H}/scratch/binary"
     for command in 'BASH_ENV=$STARTUP bash -c true' 'BASH_ENV="$(mktemp)" bash -c true' 'export ENV=$STARTUP; sh -c true' \
-                   'env BASH_ENV=`mktemp` bash -c true' 'BASH_ENV+=$STARTUP bash -c true' \
+                   'env BASH_ENV=`mktemp` bash -c true' 'BASH_ENV+=$STARTUP bash -c true' 'BASH_ENV=$STARTUP sh -c ls' \
                    "BASH_ENV=${H}/scratch/binary bash -c true" "env -i ENV=${H}/scratch/binary sh -c true"; do
         bash_in "${H}" "${command}"
         denied || { echo "passed: ${command}: ${output}"; return 1; }

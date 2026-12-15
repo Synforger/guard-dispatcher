@@ -2049,7 +2049,7 @@ with or without areas, no session does either of two things (`agent-hooks/claude
   when it is interactive): the line does not tell, so the guard does not either. `/dev/null`, an empty file and
   a file that is not there hold no code and pass. A name the line does not spell out (`BASH_ENV=$F`,
   `BASH_ENV=$(mktemp)`, `BASH_ENV+=…`) and a file with no text the guard reads (a binary, one over 512 KB) are
-  refused for a call that starts a shell, unless the call only reads. Not seen: a variable put in the
+  refused for a call that starts a shell, since the shell runs it whatever the rest of the line does. Not seen: a variable put in the
   environment by Python (`os.environ`, `subprocess` with `env=`), by a name an expansion spells
   (`env "$name=/x"`), or by the session's own environment.
 

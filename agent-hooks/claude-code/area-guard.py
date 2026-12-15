@@ -162,7 +162,6 @@ from calls import Call  # noqa: E402
 from calls.function_calls import defined_names, with_calls_filled  # noqa: E402
 from programs import registry  # noqa: E402
 import push_options  # noqa: E402
-import read_only  # noqa: E402
 import records  # noqa: E402
 import refusal_hints  # noqa: E402
 import search_call  # noqa: E402
@@ -3081,7 +3080,7 @@ def holds_openings(path: Path) -> bool:
 
 
 STARTUP_WHY = ("the file a shell runs as it starts cannot be read, so what it writes, starts and sends cannot be told; "
-               "a command that only reads passes")
+               "the shell runs it whatever the rest of the line does")
 CLONE_WHY = "the guard's clone is written only by the guard's own deployment (guard-update.sh)"
 OWN_BOUNDARY_WHY = ("a session does not draw the boundary of the tier it works in: it is the operator's, or "
                     "another session's to write")
@@ -6189,7 +6188,7 @@ def runs_unread_startup(command: str, cwd: str, depth: int = 0) -> bool:
     """Whether a command line starts a shell that may run code first that was not read: `BASH_ENV` or `ENV` is
     given a name the line does not spell out (`BASH_ENV=$F bash x.sh`), or a file the guard reads no text of
     (calls.read, `startup_unread`). The file is read where the line names it (`startup` of the call); what it
-    holds cannot be judged here, so the call is refused unless it only reads."""
+    holds cannot be judged here, and the shell runs it whatever the rest of the line does, so the call is refused."""
     written = spell_home(in_run_order(command))
     line, _ = split_heredocs(written)
     standing = Standing(cwd, line=line)
@@ -7783,7 +7782,7 @@ def main() -> int:
     # A shell reads the file BASH_ENV or ENV names before the script it is handed: the readers of what a call
     # writes, starts and sends read that file; one whose name the line does not spell out is not read.
     if tool == "Bash" and given_variables.startup_files(args.get("command", "")) \
-            and runs_unread_startup(args.get("command", ""), cwd) and not read_only.reads_only(tool, args):
+            and runs_unread_startup(args.get("command", ""), cwd):
         deny(f"area-guard: an agent does not start a shell with BASH_ENV or ENV naming a file that cannot be read "
              f"(a name the line does not spell out, or a file with no text): {STARTUP_WHY}: write the file's path out "
              f"(`BASH_ENV=/path/e.sh bash ...`)")
