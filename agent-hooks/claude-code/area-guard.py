@@ -943,7 +943,10 @@ PATH_JOINS = re.compile(r"(?:\bos\.path\.join|\bposixpath\.join|\bPure(?:Posix)?
 # `os.path.join(Path.home(), "a")`) is a path under the home folder.
 # A name imported out of its module (`from os import environ`, `const {homedir} = require("os")`) says
 # it as well, so the module before it is optional, and a call wrapped in `str(...)` is the same folder.
-HOME_SAID = re.compile(r"""(?P<wrap>\b(?:str|String|os\.fspath)\(\s*)?"""
+# The first look, at the letters a spelling below can start with, changes no match: without it the engine tries
+# the optional wrapping and every spelling at each character of the code.
+HOME_SAID = re.compile(r"""(?=[sSopPeghDE$])"""
+                       r"""(?P<wrap>\b(?:str|String|os\.fspath)\(\s*)?"""
                        r"""(?:\b(?:pathlib\.)?Path\.home\(\s*\)"""
                        r"""|\b(?:(?:os\.path|posixpath)\.)?expanduser\(\s*(?P<q1>['"])~(?P=q1)\s*\)"""
                        r"""|\b(?:pathlib\.)?Path\(\s*(?P<q2>['"])~(?P=q2)\s*\)\.expanduser\(\s*\)"""
@@ -1046,11 +1049,14 @@ def _home_ends(code: str) -> tuple[tuple[int, bool], ...]:
     them was given (`h = Path.home()` and later `h / "a"`). Each comes with whether what ends there is
     the home folder itself: not so for a name given anything glued onto it (`d = Path.home() / "a"`)."""
     ends = [(m.end(), True) for m in HOME_SAID.finditer(code)]
+    if not ends:
+        return ()       # a name is given the home folder only by a spelling of it
     given: dict[str, bool] = {}
     for m in re.finditer(rf"\b([A-Za-z_]\w*)\s*=\s*(?:{HOME_SAID.pattern})", code):
         given[m.group(1)] = given.get(m.group(1), True) and not GLUE.match(code, m.end())
-    for name, bare in given.items():
-        ends += [(m.end(), bare) for m in re.finditer(rf"(?<![\w.]){re.escape(name)}\b(?!\s*[(=])", code)]
+    if given:       # every name at once: the code is read once however many names it gives
+        names = "|".join(map(re.escape, given))
+        ends += [(m.end(), given[m.group(1)]) for m in re.finditer(rf"(?<![\w.])({names})\b(?!\s*[(=])", code)]
     return tuple(sorted(ends))
 
 
@@ -1078,8 +1084,13 @@ def _alone(code: str, m: re.Match) -> bool:
     body = next(g for g in (m.group(2), m.group(4), m.group(5)) if g is not None)
     if "f" in prefix or TEMPLATE.search(body):
         return False
-    before, after = code[:m.start() - len(prefix)].rstrip(), code[m.end():].lstrip()
-    return not (before.endswith(("+", "/")) or after.startswith(("+", "/", "%")))
+    # step over the blanks on both sides in place: cutting the code off at each string costs its whole length
+    before, after = m.start() - len(prefix), m.end()
+    while before and code[before - 1].isspace():
+        before -= 1
+    while after < len(code) and code[after].isspace():
+        after += 1
+    return not (code.endswith(("+", "/"), 0, before) or code.startswith(("+", "/", "%"), after))
 
 
 @functools.lru_cache(maxsize=None)
