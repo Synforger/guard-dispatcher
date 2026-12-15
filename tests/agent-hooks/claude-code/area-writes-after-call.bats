@@ -243,8 +243,12 @@ setup() { after_call_setup; }
     passed
     # a command of that call left running writes a word beside its file, and an Edit of another file follows
     printf 'late %s\n' "${SENTINEL}" > "${H}/org/team/late.txt"
+    # the Edit is a call that left no mark, and a file whose change time is in such a call is left out. Its window
+    # is its duration (100 ms) and, with the default slack, 0.25 s more: wider than this sleep, so whether the file
+    # fell in it was told by how soon the hook came to record the call. With no slack the window is shorter than
+    # the sleep by 0.2 s on a machine of any speed.
     sleep 0.3
-    tool_after Edit "${TOOL}/notes-clean.txt"
+    GUARD_CALL_SLACK_S=0 tool_after Edit "${TOOL}/notes-clean.txt"
     passed
     sleep 0.3
     before "${command}" toolu_2
