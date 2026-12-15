@@ -58,11 +58,12 @@ def kind_of(reason: str, words: dict[str, list[str]]) -> str:
     return next((kind for kind in KIND_ORDER if any(word in reason for word in words[kind])), "")
 
 
-def verdict_of(hook: Path, cwd: str, command: str) -> tuple[str, str, float]:
+def verdict_of(hook: Path, cwd: str, command: str, *, session: str = TRIAL_SESSION) -> tuple[str, str, float]:
     """(verdict, reason, seconds) of the hook on one Bash call. A trial session id stands in for the
-    caller's, so that the trial leaves no mark in the state of a real session."""
+    caller's, so that the trial leaves no mark in the state of a real session; a caller that wants
+    its trial kept apart from the trial of another run names its own."""
     environment = {name: value for name, value in os.environ.items() if name != "PWA_SID"}
-    event = {"session_id": TRIAL_SESSION, "tool_name": "Bash", "tool_input": {"command": command},
+    event = {"session_id": session, "tool_name": "Bash", "tool_input": {"command": command},
              "cwd": cwd, "hook_event_name": "PreToolUse", "transcript_path": None}
     started = time.time()
     done = subprocess.run([sys.executable, str(hook)], input=json.dumps(event), capture_output=True, text=True,

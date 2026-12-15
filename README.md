@@ -3153,7 +3153,9 @@ skills/             the plugin's skills (guard-settings), listed by
 scripts/            setting up and checking a machine: bootstrap-machine.sh,
                     install.sh, doctor.sh, pr-create.sh, tier-archive.sh,
                     weekly-audit.sh, install-weekly-audit.sh, self-test.sh
-                    (whether a checkout's entry guard still judges calls)
+                    (whether a checkout's entry guard still judges calls),
+                    hook-verdicts.sh and new-stops.sh (what a change of the
+                    entry guard would stop)
 tests/              bats suite, the same tree as the parts it tests
   _internal/        helpers.bash, the fixtures every test loads
 docs/               documents for contributors: internals/verification.md
@@ -3211,6 +3213,32 @@ difference, never the command's text. A difference is opened by finding the comm
 the records, from a session that may read where it ran. Register it with
 `bash scripts/install-tree-parallel.sh` (launchd, asked every hour and at login); a machine without shfmt
 (`brew install shfmt`) records that it skipped.
+
+### Counting what a tightening would stop
+
+Before a change that tightens the entry guard is merged, a reviewer asks which real commands it would start to
+stop. `scripts/hook-verdicts.sh <tree of the guard> <cwd> <file of commands>` gives one tree's verdict on each line of
+a file, with the kind of its reason (`area`, `records`, `settings`) and never the reason. `scripts/new-stops.sh`
+does the whole count in one command:
+
+```sh
+bash scripts/new-stops.sh <version before> <version after> --match <regex> [--match <regex> ...] \
+    [--with <regex>] [--days 14] [--records unmarked|<folder or file of records>...] [--show]
+```
+
+It exports both versions with `git archive` (the copies are removed at the end), reads the Bash calls made within
+the last `--days` from the conversation records, keeps each distinct command once, takes in those a `--match`
+pattern finds (and `--with` too, when given), and has `hook-verdicts.sh`'s judge run the area-guard.py of each
+version on them under a trial session id of its own. Nothing is run. It prints two lines, what was read
+(`records N / commands N / matched N`) and the pairs of verdicts (`pass->stop=3 pass->pass=40`), then one line for
+each command whose verdict changed: its number, the verdict before and after, and the kind of the reason. It
+prints neither a command nor a reason, which may carry a word of a boundary; `--show` adds the first 80
+characters of each changed command, for records that hold none.
+
+`--records unmarked`, the default, reads the records of the sessions whose mark file names no area, each found
+by its own name (a folder of records is not walked); give folders or files of records instead where the reader may
+read them. The `--match` and `--with` patterns of a pull request, written in its description, let a reviewer on
+another machine repeat the count with the one command.
 
 ## Tests
 
