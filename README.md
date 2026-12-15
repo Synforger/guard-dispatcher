@@ -1996,6 +1996,10 @@ with or without areas, no session does either of two things (`agent-hooks/claude
   read, is not JSON, sets `disableAllHooks`, or (the first) does not register the guard's entry hook for
   every tool: the answer `scripts/doctor.sh` gives per config folder (`_common/guard_registration.py`).
   A command that writes a truth and runs the script in one line is refused too.
+  Its test, `test-sync-claude-settings.sh`, passes the same way: as the agent's repository holds it, the
+  guard does not read it, since it runs the script on a throwaway home with truths of its own and writes
+  that home's settings files. The truths are not checked for it. The same name changed since the commit,
+  another name with the same content, and a copy outside the agent's tools are read like any other script.
 
 Pinned in `tests/agent-hooks/claude-code/nested-claude.bats`.
 
