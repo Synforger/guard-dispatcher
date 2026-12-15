@@ -1266,7 +1266,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   in `env` or `export`, in the code of a shell, or made without writing its value: `printf -v`, `read`, `mapfile`, `for`,
   `export NAME`, `declare -x NAME`, a name a variable completes (`"GUARD_$X=1"`), the text `xargs` hands to `env` or a
   shell, a text that spells a send after the setting (`alias p='GUARD_X=1 git push'`, `ssh host '…'`, `eval "$(echo …)"`,
-  a pipe into a shell), code that puts it in its own environment (`os.environ[…]`, `process.env.X`, `$ENV{X}`); not
+  a pipe into a shell), code that puts it in its own environment (`os.environ[…]`, `process.env.X`, `$ENV{X}`), code
+  a command hands the variable to (`GUARD_X=1 python3 push.py`, `env GUARD_X=1 bash push.sh`: a send the code runs is read with
+  the variable in front of it, and code of another language that spells a send is refused); not
   spelled in a sentence a command only carries: a commit message, a pull request's text, an `echo`),
   `git -c core.hooksPath=…`, setting `core.hooksPath` / `guard.scope` /
   `guard.exemptPrefix`, widening the trust in a repository's own hooks

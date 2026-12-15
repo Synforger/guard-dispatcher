@@ -240,3 +240,67 @@ NOTE="The Edit runs with GUARD_CALL_SLACK_S=0, as the other tests do."
         passed || { echo "refused: ${command}"; return 1; }
     done
 }
+
+@test "skip variables: a variable a command hands to code is set for the sends that code runs" {
+    local command
+    printf 'import subprocess\nsubprocess.run(["git", "push", "origin", "main"])\n' > "${PERSONAL}/push.py"
+    printf 'git push origin main\n' > "${PERSONAL}/push.sh"
+    for command in "env GUARD_X=1 python3 -c 'import subprocess; subprocess.run([\"git\",\"push\",\"origin\",\"main\"])'" \
+                   "GUARD_X=1 python3 -c 'import subprocess; subprocess.run([\"git\",\"push\",\"origin\",\"main\"])'" \
+                   "export GUARD_X=1; python3 -c 'import os; os.system(\"git push origin main\")'" \
+                   "HUSKY=0 python3 -c 'import subprocess; subprocess.run([\"git\",\"commit\",\"-m\",\"m\"])'" \
+                   $'GUARD_X=1 python3 - <<\'EOF\'\nimport subprocess\nsubprocess.run(["git", "push", "origin", "main"])\nEOF' \
+                   "GUARD_X=1 python3 push.py" "env GUARD_X=1 python3 push.py" \
+                   "GUARD_X=1 bash push.sh" "env GUARD_X=1 sh push.sh" "GH_GUARD_SKIP=1 bash -c 'bash push.sh'"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "sends with" || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+@test "skip variables: code of another language that spells a send, run with a variable handed to it, is refused" {
+    local command
+    printf 'require("child_process").execSync("git push origin x")\n' > "${PERSONAL}/push.js"
+    for command in "GUARD_X=1 node -e \"require('child_process').execSync('git push origin x')\"" \
+                   "env GUARD_X=1 node -e \"require('child_process').execSync('git push origin x')\"" \
+                   "GUARD_X=1 perl -e 'system(\"git push origin x\")'" \
+                   "env HUSKY=0 ruby -e 'system(\"git commit -m x\")'" \
+                   "GUARD_X=1 node push.js"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "sends with" || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+@test "skip variables: a git config handed to code passes where it makes a repository in a new folder, as in a shell" {
+    local command
+    printf 'T="$(mktemp -d)"; git init -q "$T/r"; git -C "$T/r" commit -q --allow-empty -m x\n' > "${PERSONAL}/made.sh"
+    printf 'import subprocess\nsubprocess.run("T=$(mktemp -d); git init -q $T/r; git -C $T/r commit -q --allow-empty -m x", shell=True)\n' > "${PERSONAL}/made.py"
+    for command in 'T="$(mktemp -d)"; git init -q "$T/r"; GIT_CONFIG_GLOBAL=/dev/null git -C "$T/r" commit -q --allow-empty -m x' \
+                   "GIT_CONFIG_GLOBAL=/dev/null bash made.sh" \
+                   "GIT_CONFIG_GLOBAL=/dev/null python3 made.py" \
+                   "env GIT_CONFIG_GLOBAL=/dev/null python3 made.py"; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}"; return 1; }
+    done
+}
+
+@test "skip variables: a git config handed to code is set for a send that reaches a repository that is not new, as in a shell" {
+    local command
+    for command in "GIT_CONFIG_GLOBAL=/dev/null git -C ${PERSONAL} commit -m x" \
+                   "GIT_CONFIG_GLOBAL=/dev/null python3 -c 'import subprocess; subprocess.run([\"git\", \"push\"])'" \
+                   "GIT_CONFIG_GLOBAL=/dev/null node -e \"require('child_process').execSync('git commit -m x')\""; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "sends with" || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+@test "skip variables: a variable handed to code that runs no send passes" {
+    local command
+    for command in "GUARD_WORK_FOLDER=/x python3 -c 'print(1)'" \
+                   "env GUARD_X=1 python3 -c 'import subprocess; subprocess.run([\"git\", \"status\"])'" \
+                   "GUARD_X=1 python3 -c 'print(\"git push\")'" \
+                   "GUARD_X=1 node -e 'console.log(1)'" \
+                   "GUARD_WORK_FOLDER=/x python3 -c 'import subprocess; subprocess.run([\"git\", \"log\", \"-1\"])'"; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}"; return 1; }
+    done
+}
