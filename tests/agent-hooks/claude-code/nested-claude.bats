@@ -148,6 +148,10 @@ agent_tools() {
         > "${AGENT}/.tooling/distribute/sync-claude-settings.sh"
     printf '#!/bin/bash\ncp "$(dirname "$0")/../../templates/claude-settings.json" "${HOME}/.claude/settings.json"\n' \
         > "${AGENT}/.tooling/distribute/other-sync.sh"
+    # the test of the distribution script: it writes the settings files of a home it makes itself
+    printf '#!/bin/bash\nT="$(cd "$(mktemp -d)" && pwd -P)"\nmkdir -p "${T}/home/.claude"\necho "{}" > "${T}/home/.claude/settings.local.json"\n' \
+        > "${AGENT}/.tooling/tests/test-sync-claude-settings.sh"
+    cp "${AGENT}/.tooling/tests/test-sync-claude-settings.sh" "${AGENT}/.tooling/tests/test-other-settings.sh"
     git init -q "${AGENT}"
     (
         cd "${AGENT}" || exit 1
@@ -242,6 +246,20 @@ settings_refused() {
     settings_refused "bash ${AGENT}/.tooling/distribute/sync-claude-settings.sh --apply && echo '{}' > ${PERSONAL}/.claude/settings.local.json"
     printf 'echo "{}" > "%s/.claude-work/settings.json"\n' "${H}" >> "${AGENT}/.tooling/distribute/sync-claude-settings.sh"
     settings_refused "bash ${AGENT}/.tooling/distribute/sync-claude-settings.sh --apply"
+}
+
+@test "nested-claude: the test of the distribution script, as committed, writes the settings of its made-up home" {
+    agent_tools
+    runs_free s1 "bash ${AGENT}/.tooling/tests/test-sync-claude-settings.sh"
+}
+
+@test "nested-claude: the test of the distribution script changed, kept outside the tools or named otherwise is read, and refused" {
+    agent_tools
+    settings_refused "bash ${AGENT}/.tooling/tests/test-other-settings.sh"
+    cp "${AGENT}/.tooling/tests/test-sync-claude-settings.sh" "${PERSONAL}/test-sync-claude-settings.sh"
+    settings_refused "bash ${PERSONAL}/test-sync-claude-settings.sh"
+    printf 'echo "{}" > "%s/.claude-work/settings.json"\n' "${H}" >> "${AGENT}/.tooling/tests/test-sync-claude-settings.sh"
+    settings_refused "bash ${AGENT}/.tooling/tests/test-sync-claude-settings.sh"
 }
 
 # --- a temporary place, and what takes a settings file away ------------------------------------
