@@ -1192,7 +1192,8 @@ def tmux_command(server: list[str], words: list[str]) -> list[Send]:
     return [Send(f"tmux:{tmux_session(server, target)}", "\n".join(keys), [])]
 
 
-CODE_FLAGS = {"-c", "-e", "--eval", "-E", "-r"}
+# The options read as handing code to every program, beside the ones its row of the table lists (code_options).
+CODE_FLAGS = frozenset({"-c", "-e", "--eval", "-E", "-r"})
 URL = re.compile(r"(?i)\b(?:https?|wss?|ftp)://[A-Za-z0-9.-]+(?::\d+)?(?:/[^\s'\"`\\)<>]*)?")
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(.*?)\n\s*\2\s*(?:\n|$)", re.S)
 
@@ -1294,6 +1295,14 @@ def runs_relative_file(words: list[str], fed: list[str] | None) -> bool:
     return RELATIVE_PROGRAM.fullmatch(program) is not None and Path(program).suffix in SCRIPT_SUFFIXES
 
 
+def code_options(tool: str) -> frozenset[str]:
+    """The options that hand `tool` its code (`python -c`, `node -p`, `bash -c`), as its row of the table
+    lists them. A program with no such option in its row has CODE_FLAGS."""
+    name = "python" if tool.startswith("python") else tool
+    listed = registry.words_of(name, "code", "option", interpreter=True) | registry.words_of(name, "code", "shell_option")
+    return listed or CODE_FLAGS
+
+
 def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bodies: list[str],
                      folder: CommandFolder, send_scan: Path, depth: int) -> list[Send]:
     """The sends of one command of code_sends read one way: as the file of code `script` (the program,
@@ -1308,8 +1317,10 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
         if program == "osascript":
             out += [Send(f"app:{name}", text, []) for name in apple_events.applications(text)]
             return out
-        tool, words = program, [program, "-c", text]
-    codes = [words[i + 1] for i, w in enumerate(words[:-1]) if w in CODE_FLAGS]
+        tool, codes = program, [text]
+    else:
+        handing = code_options(tool) | CODE_FLAGS
+        codes = [words[i + 1] for i, w in enumerate(words[:-1]) if w in handing]
     if tool in registry.names_with("code", shell_option="-c") and depth < NESTED:
         for code in codes:
             out += sends("Bash", {"command": code}, folder, send_scan, depth=depth + 1)
