@@ -37,7 +37,7 @@ class CallReading:
     def sources(self) -> tuple[Source, ...]:
         """The code of the file the call runs: the disk's reading, then the one with what the command
         line writes or feeds, where that reads otherwise. None when the call runs no file of code."""
-        return tuple(dataclasses.replace(source, modules=self.imports.modules) for source in self._plain_sources)
+        return tuple(dataclasses.replace(source, modules=self.modules) for source in self._plain_sources)
 
     @functools.cached_property
     def _plain_sources(self) -> tuple[Source, ...]:
@@ -65,12 +65,24 @@ class CallReading:
                                  "" if judged is None else judged.command, self._call.environment)
 
     @functools.cached_property
+    def modules(self) -> tuple[tuple[str, str], ...]:
+        """The local modules of `imports` by dotted name, with their code, that the code the call runs may read the
+        functions of: not a module an agent keeps among its tools (it holds the paths of the guard's own programs it
+        calls, so it is not read as code the call runs, `imported`, and no function of it is read in a caller)."""
+        read = {code for _, code in self._imported_files}
+        return tuple((name, code) for name, code in self.imports.modules if code in read)
+
+    @functools.cached_property
+    def _imported_files(self) -> tuple[tuple[Path, str], ...]:
+        return tuple((path, code) for path, code in self.imports.files
+                     if not agent_tooling.is_committed_script(path, code, guard_places.agents_folder()))
+
+    @functools.cached_property
     def imported(self) -> tuple[Source, ...]:
         """The files of `imports`, as code the call runs. A module an agent keeps among its tools, as that agent
         committed it, is left out: it holds the paths of the guard's own programs it calls."""
-        return tuple(Source("python3", code, (), path, False, self._call.environment, self.imports.modules)
-                     for path, code in self.imports.files
-                     if not agent_tooling.is_committed_script(path, code, guard_places.agents_folder()))
+        return tuple(Source("python3", code, (), path, False, self._call.environment, self.modules)
+                     for path, code in self._imported_files)
 
     @functools.cached_property
     def _on_disk_reading(self) -> readings.Reading | None:

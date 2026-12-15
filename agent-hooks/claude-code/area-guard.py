@@ -2707,7 +2707,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
             reading = calls.read(Call((filled(words[0]), *args), here, tuple(filled(f) for f in fed))) \
                 if depth < NESTED else None
             # the local modules the call imports: the code it holds reads the functions of them it calls
-            modules = fed_modules[0] = reading.imports.modules if reading is not None else ()
+            modules = fed_modules[0] = reading.modules if reading is not None else ()
             for flag, code in zip(args, args[1:]):
                 # a shell takes its command line after -c, alone or among other letters (`-lc`)
                 if flag in flags or (shell and re.fullmatch(r"-[A-Za-z]*c", flag)):

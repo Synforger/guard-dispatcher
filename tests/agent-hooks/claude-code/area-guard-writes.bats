@@ -754,6 +754,21 @@ local_functions() {
     denied
 }
 
+@test "area-guard: a function of a module an agent keeps among its tools is not read in its caller, a changed one is" {
+    export AGENT_PLATFORM_ROOT="${H}/platform"
+    local agent="${H}/platform/agents/one"
+    mkdir -p "${agent}/.tooling"
+    printf 'def keep(value):\n    return value\n' > "${agent}/.tooling/tools.py"
+    git init -q "${agent}"
+    git -C "${agent}" add .tooling/tools.py
+    git -C "${agent}" -c user.name=t -c user.email=t@example.com -c core.hooksPath=/dev/null commit -q -m tools
+    read_case
+    # the module holds the paths of the guard's own programs it calls: what is handed to it stays a target
+    bash_in "${agent}/.tooling" "python3 -c 'import tools; tools.keep(\"${PERSONAL}\")'"; denied "${PERSONAL}"
+    printf '\n# changed\n' >> "${agent}/.tooling/tools.py"
+    bash_in "${agent}/.tooling" "python3 -c 'import tools; tools.keep(\"${PERSONAL}\")'"; passed
+}
+
 # --- what a listing or a walk reads -----------------------------------------
 
 # A listing of every name tells what an area holds: walked without picking by a name, a folder around an
