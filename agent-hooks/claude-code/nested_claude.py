@@ -35,6 +35,11 @@ PACKAGE = "@anthropic-ai/claude-code"
 LAUNCHER_FILE = "claude-launch.py"
 #: The distribution script: it copies the one settings truth into every config folder.
 DISTRIBUTION_SCRIPT = "sync-claude-settings.sh"
+#: The test of the distribution script: it runs the script on a throwaway home, so it writes settings files there.
+DISTRIBUTION_TEST = "test-sync-claude-settings.sh"
+#: The distribution script and its test: the scripts of an agent's tools that may write Claude Code's settings, as
+#: that agent committed them. The script is judged by its truths (distribution_refusal); the test runs on made-up ones.
+DISTRIBUTION_SCRIPTS = (DISTRIBUTION_SCRIPT, DISTRIBUTION_TEST)
 
 #: The settings truths the distribution script copies, from the root of the agent's repository: the one of every
 #: config folder, and the one of the agent's own project settings.

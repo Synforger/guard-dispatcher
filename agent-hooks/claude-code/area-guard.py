@@ -2532,7 +2532,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     a program (`python3 fix.py`, `bash run.sh`, `./run.sh`; calls.read) is read as that code
     written into the command; with `deployed_code` False, one of the guard's own programs as its
     deployment placed it (deployed_program) is not read, and with `distribution_code` False the
-    distribution script as the repository holds it (distribution_script) is not. With
+    distribution script and its test as the repository holds them (committed_settings_script) are not. With
     `fresh_temporary`, a variable set to `$(mktemp ...)` names a new file or folder where mktemp makes it, unless the code read names TMPDIR
     (which may move that place); otherwise its value is not known. `printed_paths` is handed to
     code_paths for the code read. A heredoc's body fed to anything else is not
@@ -2714,7 +2714,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
                 reading = calls.read(call)
                 for source in (*reading.sources, *reading.imported):
                     if (deployed_code or not deployed_program(source)) \
-                            and (distribution_code or not distribution_script(source)):
+                            and (distribution_code or not committed_settings_script(source)):
                         run(source.program, source.text, here, from_file=True)
 
     # The command line is read in order, following where it stands, as sends_of does for a send:
@@ -3063,13 +3063,25 @@ def deployed_program(source: calls.Source) -> bool:
     return source.file is not None and not source.written_by_command and deployed_file(source.file)
 
 
-def distribution_script(source: calls.Source) -> bool:
-    """Whether a file of code a command runs is the distribution script (nested_claude.DISTRIBUTION_SCRIPT) of an
-    agent's tools as that agent committed it (agent_tooling): the one script that writes Claude Code's settings
-    for the operator. The same name changed since the commit, or kept anywhere else, is not."""
-    return source.file is not None and not source.written_by_command \
-        and source.file.name == nested_claude.DISTRIBUTION_SCRIPT \
+def committed_script_named(source: calls.Source, names: tuple[str, ...]) -> bool:
+    """Whether a file of code a command runs is one of `names` of an agent's tools as that agent committed it
+    (agent_tooling). The same name changed since the commit, or kept anywhere else, is not."""
+    return source.file is not None and not source.written_by_command and source.file.name in names \
         and agent_tooling.is_committed_script(source.file, source.text, guard_places.agents_folder())
+
+
+def distribution_script(source: calls.Source) -> bool:
+    """Whether a file of code a command runs is the distribution script (nested_claude.DISTRIBUTION_SCRIPT) as its
+    agent committed it: the one script that writes Claude Code's settings for the operator, on the truths of its
+    repository (distribution_refusal)."""
+    return committed_script_named(source, (nested_claude.DISTRIBUTION_SCRIPT,))
+
+
+def committed_settings_script(source: calls.Source) -> bool:
+    """Whether a file of code a command runs is the distribution script or its test (nested_claude.DISTRIBUTION_SCRIPTS)
+    as the agent committed it: the code that writes Claude Code's settings on purpose, which the settings guard does
+    not read."""
+    return committed_script_named(source, nested_claude.DISTRIBUTION_SCRIPTS)
 
 
 def is_deployed_hook(source: str) -> bool:
@@ -7146,7 +7158,7 @@ def claude_settings_refusal(tool: str, args: dict, cwd: str) -> str | None:
     Write or an Edit, and each path a Bash command names as a place it writes or takes away (named_with_folders) -- a
     redirection, `tee`, `cp`, `sed -i`, `rm`, `mv`, code that writes or removes, a script it runs -- except for what
     the distribution script as committed does (distribution_script), which runs only while its truths are whole
-    (distribution_refusal). A place in a temporary place passes (in_temporary_place)."""
+    (distribution_refusal), and its test as committed (committed_settings_script), which writes a made-up home. A place in a temporary place passes (in_temporary_place)."""
     if tool in WRITES:
         written, removed = [args.get("file_path") or args.get("notebook_path") or ""], []
     elif tool == "Bash":
