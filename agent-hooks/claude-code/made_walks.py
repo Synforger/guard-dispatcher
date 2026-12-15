@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import relative_links
 from calls import line_writes
 from programs import registry
 
@@ -41,11 +42,13 @@ def with_links(made: dict[str, list[str]], words: list[str], here: str) -> dict[
         into = os.path.join(here, os.path.expanduser(folder or "."))
         links = [(source, os.path.join(into, os.path.basename(source.rstrip("/")))) for source in operands]
     added = dict(made)
+    relative = relative_links.is_relative("ln", words[1:])
     for source, link in links:
         place = os.path.join(os.path.realpath(os.path.dirname(link)), os.path.basename(link.rstrip("/")))
-        # A relative source is read from the folder the link stands in.
-        target = os.path.realpath(os.path.join(os.path.dirname(place), os.path.expanduser(source)))
-        added[place] = [*added.get(place, []), target]
+        # A relative source is read from the folder the link stands in; with -r also from where the command stands.
+        stood = [os.path.dirname(place), here] if relative else [os.path.dirname(place)]
+        targets = [os.path.realpath(os.path.join(folder, os.path.expanduser(source))) for folder in stood]
+        added[place] = [*added.get(place, []), *targets]
     return added
 
 

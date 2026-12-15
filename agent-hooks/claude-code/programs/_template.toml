@@ -98,6 +98,8 @@ options_with_value = ["-m"]       # its options that take the next word (not a f
 folder_options = ["-t"]           # options that name the folder it writes into, so the last operand is no destination
 symbolic_letters = "s"            # short option letters that make a symbolic link, whose source is read from the link's folder
 symbolic_long = ["--symbolic"]    # the long options of that kind
+relative_letters = "r"            # short option letters with which a symbolic link's source is named from where the command stands as well (GNU `ln -r`)
+relative_long = ["--relative"]    # the long options of that kind
 makes_links = true                # it makes links whatever its options (`ln`)
 link_letters = "ls"               # short option letters with which it makes links instead of copies (`cp -s`, `cp -l`)
 link_long = ["--link"]            # the long options of that kind
@@ -118,6 +120,12 @@ takes_target = true               # a move that names its target too
 [[removes]]
 operand = "all"
 paths = "all"                     # credentials.py asks for the same programs by this key (srm is listed there alone)
+
+# A program that takes away the files it is handed only with an option (`tar --remove-files`) says so in a row of its own.
+[[removes]]
+operand = "packed"                # the files it packs: the operands of an archive program in a mode that makes one
+when_option = "--remove-files"    # the long option that takes them away
+shortest_option = "--rem"         # the shortest prefix of it the program reads as it (a shorter one is shared with other options)
 
 [[moves]]
 operand = "all_but_last"

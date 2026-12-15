@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import cdpath
+import relative_links
 from programs import registry
 from shell_commands import ASSIGNMENT, PIPES, RUNTIME, VARIABLE, WRITES, Word, _tokens
 from shell_lines import HEREDOC
@@ -297,13 +298,15 @@ def _copied(program: str, args: list[Word], operands: list[Word], place: _Place,
         return
     folder = named is not None or os.path.isdir(destination) or destination_name.endswith("/")
     link_folder = destination if folder else os.path.dirname(destination)
+    relative = symbolic and relative_links.is_relative(program, args)
     for name in sources:
-        source = _real(name, link_folder if symbolic else place.here, values)
-        if source is None:
-            out.unread.append((program, destination))
-            continue
-        target = os.path.join(destination, os.path.basename(source)) if folder else destination
-        out.copies.setdefault(target, []).append(source)
+        for stood in ([link_folder, place.here] if relative else [link_folder if symbolic else place.here]):
+            source = _real(name, stood, values)
+            if source is None:
+                out.unread.append((program, destination))
+                break
+            target = os.path.join(destination, os.path.basename(source)) if folder else destination
+            out.copies.setdefault(target, []).append(source)
 
 
 def _is_symbolic(program: str, args: list[Word]) -> bool:
