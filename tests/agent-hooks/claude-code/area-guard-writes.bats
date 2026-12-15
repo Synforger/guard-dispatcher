@@ -352,6 +352,18 @@ load _internal/area-guard
     done
 }
 
+@test "area-guard: a string that never closes, with many backslashes after it, is read at once" {
+    read_case
+    local escapes="" c
+    for _ in $(seq 30); do escapes+='\n'; done
+    # the test's own time limit is what a read that doubles with each backslash runs into
+    local -a bodies=("x = '${escapes}" "print(\"${escapes}" "x = \"\"\"${escapes}" "x = \`${escapes}")
+    for c in "${bodies[@]}"; do
+        bash_in "${PERSONAL}" "$(printf "python3 - <<'EOF'\n%s\nEOF" "${c}")"
+        passed || { echo "refused: ${c:0:12}"; return 1; }
+    done
+}
+
 @test "area-guard: a heredoc's body is text, not a place the command writes; the line that opens it still is" {
     read_case
     bash_in "${CASE_REPO}" "$(printf "git commit -q -F - <<'EOF'\nmove a > %s/b and don't stop\nEOF" "${PERSONAL}")"
