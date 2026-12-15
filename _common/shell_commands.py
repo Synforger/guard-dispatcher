@@ -710,6 +710,10 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
                 if not (handing and at < len(words) and words[at].startswith("-") and words[at] != "-"):
                     break
             fed |= name == "xargs"
+            # `env` takes every word with an `=` after its first letter as an assignment, a name the shell would
+            # not (`env 'BASH_FUNC_f%%=() { :; }' cmd`): the program is the word after them.
+            while name == "env" and at < len(words) and "=" in words[at][1:]:
+                at += 1
         else:
             break
     rest = words[at:]

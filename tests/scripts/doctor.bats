@@ -184,3 +184,49 @@ SH
     run env PATH="${H}/bin:${PATH}" bash "${DOCTOR}" "${H}/notes"
     [[ "$output" != *"local-names.txt"* ]]
 }
+
+# An agent with a git repository whose tools hold one script, committed.
+agent_with_tool() {
+    platform_with
+    mkdir -p "${AGENT}/.tooling/tests"
+    printf '#!/bin/bash\necho one\n' > "${AGENT}/.tooling/tests/test-one.sh"
+    git init -q "${AGENT}"
+    git -C "${AGENT}" -c core.hooksPath=/dev/null add .tooling
+    git -C "${AGENT}" -c core.hooksPath=/dev/null -c user.email="${ALLOWED_EMAIL}" -c user.name=Fixture \
+        -c commit.gpgsign=false commit -qm tools
+    TRUSTED="${GUARD_CONFIG_DIR}/trusted-scripts.txt"
+}
+
+@test "doctor: a line of trusted-scripts.txt that no agent's HEAD holds is told, and a line it holds is not" {
+    agent_with_tool
+    local held; held="$(git -C "${AGENT}" cat-file blob HEAD:.tooling/tests/test-one.sh | shasum -a 256 | cut -d' ' -f1)"
+    printf '%s  test-one.sh  # held\n' "${held}" > "${TRUSTED}"
+    run bash "${DOCTOR}"
+    [[ "$output" != *"trusted-scripts.txt"* ]]
+
+    # the agent commits the script again: the line no longer holds
+    printf 'echo two\n' >> "${AGENT}/.tooling/tests/test-one.sh"
+    git -C "${AGENT}" -c core.hooksPath=/dev/null add .tooling
+    git -C "${AGENT}" -c core.hooksPath=/dev/null -c user.email="${ALLOWED_EMAIL}" -c user.name=Fixture \
+        -c commit.gpgsign=false commit -qm again
+    run bash "${DOCTOR}"
+    [[ "$output" == *"trusted-scripts.txt:1: test-one.sh (${held:0:12}) is held by no agent's HEAD (one/.tooling/tests/test-one.sh is "* ]]
+    [[ "$output" == *"the script is read by the guard until the line is renewed"* ]]
+    # told, and no finding of its own
+    [ -z "$(grep 'trusted-scripts.txt:1' <<< "${output}" | grep '✗')" ]
+
+    # a name no agent holds
+    printf '%s  gone.sh\n' "${held}" > "${TRUSTED}"
+    run bash "${DOCTOR}"
+    [[ "$output" == *"trusted-scripts.txt:1: gone.sh (${held:0:12}) is held by no agent's HEAD (no agent holds a file of that name)"* ]]
+}
+
+@test "doctor: a machine with no trusted-scripts.txt, or a guard on its own, is told nothing of it" {
+    agent_with_tool
+    run bash "${DOCTOR}"
+    [[ "$output" != *"trusted-scripts.txt"* ]]
+    unset AGENT_PLATFORM_ROOT
+    printf '%064d  test-one.sh\n' 0 > "${GUARD_CONFIG_DIR}/trusted-scripts.txt"
+    run bash "${DOCTOR}"
+    [[ "$output" != *"trusted-scripts.txt"* ]]
+}

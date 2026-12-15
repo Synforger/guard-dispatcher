@@ -135,7 +135,7 @@ for a place: `python3 _common/guard_places.py marks`).
 |---|---|
 | `~/.config/guard/areas.txt`, `areas/`, `ignore.txt`, `patterns/` | `<root>/config/guard/boundaries/` (same names) |
 | `~/.config/guard/background.txt` | `<root>/config/guard/boundaries/public.txt` |
-| `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt` | `<root>/config/guard/entry/` |
+| `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt`, `trusted-scripts.txt` | `<root>/config/guard/entry/` |
 | `~/.config/guard/allow.txt`, `destinations.txt`, `orders.txt` | `<root>/config/guard/exit/` |
 | `~/.config/anon-words/` (the word lists) | `<root>/config/guard/exit/words/` |
 | `~/.config/guard-dispatcher/weekly-audit.conf`, `known/` | `<root>/config/guard/audit/` |
@@ -317,6 +317,10 @@ documents themselves. Everything it reads is configured on this machine only:
                                         `*` for all): the settings an agent that has read inside
                                         no area, or only inside the areas named, may keep up to
                                         date (see *Agent entry guard*)
+~/.config/guard/trusted-scripts.txt     <sha256> <file name> per line, a `#` after a blank starts a
+                                        reason: the scripts of an agent's tools the settings guard and
+                                        the guard of a session's start do not read, as the text the
+                                        sha256 names (see *Agent entry guard*)
 ~/.config/guard/areas/<area>/           the settings an area keeps for itself (see below)
 <tier>/boundary.txt                     a boundary declared in the folder of an agent's tier,
                                         under a platform root (see below)
@@ -966,7 +970,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   against (`--exclude`, `--include`, `find -name` / `-path`, a `case`
   label) is no name, and neither is a relative string of a script file in
   another language than the shell's, or a relative name in the shell code of a
-  script of an agent's own tools as committed (below).
+  script of an agent's own tools as committed and run with no variable given
+  (below).
 
   The braces of a word are expanded as the shell expands them, in an absolute
   path as in a relative one (`~/{a,b}/plan.md`, `{a,{b,c}}`, `file{1..3}`).
@@ -1974,7 +1979,10 @@ with or without areas, no session does either of two things (`agent-hooks/claude
   lookup (`which`, `command -v`) or a string handed to a judgement's own program starts nothing and
   passes, and so do the guard's tests that set `GUARD_CONFIG_DIR` or `AREA_GUARD_STATE` for a program
   that is no `claude`. A script of an agent's tools as the agent committed it (`agent_tooling.py`) is
-  not read: its tests start a stand-in for the session on purpose.
+  not read when `trusted-scripts.txt` lists its text (below) and the command line gives its run no
+  variable that changes it: its tests start a stand-in for the session on purpose. The agent commits
+  to its own master, so the text HEAD holds is no mark of the owner's hand: a script with no line in
+  the setting, or with a text other than its line's, is read, and refused if it starts a session.
 - **Write, remove or move a Claude Code settings file.** Any `settings*.json` in a folder named
   `.claude*` (a project's, or an account's `~/.claude`, `~/.claude-work`), whatever it holds: a
   permission list is refused as `disableAllHooks` is, since the guard does not judge a settings file by
@@ -1990,18 +1998,35 @@ with or without areas, no session does either of two things (`agent-hooks/claude
   not pass.
 - **The distribution script runs on truths that keep the hooks on.** The one script that writes the
   settings for the operator, `sync-claude-settings.sh` of an agent's tools, passes as the agent's
-  repository holds it; the same name changed since the commit, or kept anywhere else, is read like any
-  other script. It copies the two settings truths of its repository (`claude-settings.json` and
+  repository holds it and the settings list it (`trusted-scripts.txt`, below); the same name changed
+  since the commit, with no line or another text in the setting, run with a variable given to it, or
+  kept anywhere else, is read like any other script. It copies the two settings truths of its repository (`claude-settings.json` and
   `claude-settings.local.json`, in the `templates` folder) as they stand into every config folder, so it is refused while either one cannot be
   read, is not JSON, sets `disableAllHooks`, or (the first) does not register the guard's entry hook for
   every tool: the answer `scripts/doctor.sh` gives per config folder (`_common/guard_registration.py`).
   A command that writes a truth and runs the script in one line is refused too.
-  Its test, `test-sync-claude-settings.sh`, passes the same way: as the agent's repository holds it, the
-  guard does not read it, since it runs the script on a throwaway home with truths of its own and writes
+  Its test, `test-sync-claude-settings.sh`, passes the same way: as the agent's repository holds it and
+  the settings list it, the guard does not read it, since it runs the script on a throwaway home with truths of its own and writes
   that home's settings files. The truths are not checked for it. The same name changed since the commit,
   another name with the same content, and a copy outside the agent's tools are read like any other script.
+- **The scripts the guard does not read are the ones its settings list.** `trusted-scripts.txt` (`entry/`
+  under a platform root) holds one line per script: the sha256 of its text, its file name, and after a
+  `#` why (`shasum -a 256 <file>`). The setting is the guard's own, written by its owner alone. A
+  script is not read only when three things hold: the repository's HEAD holds the same text, a line
+  holds its hash and name, and the command line that runs it gives the run none of `BASH_ENV`, `ENV`,
+  `PATH`, `SHELLOPTS`, `BASHOPTS`, `PS4`, `PROMPT_COMMAND`, `BASH_FUNC_*` (`export -f` too), `LD_*`,
+  `DYLD_*`, `PYTHONPATH`, `PYTHONSTARTUP`, `PYTHONHOME` or `NODE_OPTIONS` (in front of the command, in
+  `env`, `export` or `declare`, or anywhere earlier in the line or in a command line it hands on; an
+  `eval` or a `source` in the line counts too, since what it sets cannot be told). A run that gives
+  one is read as the file holds it, so a test run that way is refused where its text starts a session
+  or writes a settings file. A file with no line, a line with another hash, and a machine with no
+  setting are read: the guard stops. `scripts/doctor.sh` tells each line whose hash no agent's HEAD
+  holds any more (`scripts/_internal/trusted_scripts_check.py`), without failing: the script is read
+  until the line is renewed. The same two conditions of HEAD and of no variable given also decide the
+  reads of a script of an agent's tools that walks the folder it is run in or names files by a relative
+  name (above), which need no line.
 
-Pinned in `tests/agent-hooks/claude-code/nested-claude.bats`.
+Pinned in `tests/agent-hooks/claude-code/nested-claude.bats` and `agent-tooling.bats`.
 
 #### Files closed to every session
 
@@ -3007,8 +3032,8 @@ What the guard is for is in *What it watches*; these lie outside it.
   the agent (a script in another language) is left to the git hooks.
 - A Claude Code session started by a name the command only builds as it runs
   (`$BIN -p`, a list the code puts together before it hands it to `subprocess`),
-  by a script of the agent's tools as committed, or by a program the guard does
-  not read, is not seen; nor is a Claude Code settings file in a folder whose
+  by a script of the agent's tools as committed, listed in the setting and run with
+  no variable given, or by a program the guard does not read, is not seen; nor is a Claude Code settings file in a folder whose
   name does not start with `.claude` (the folder `CLAUDE_CONFIG_DIR` names), or
   a settings file a program the guard does not know writes or takes away. A
   link a command makes from a temporary place to a settings folder and writes
@@ -3016,6 +3041,11 @@ What the guard is for is in *What it watches*; these lie outside it.
   there. The settings truths the distribution script copies are read as they
   stand when the call is judged: a program the guard does not read that changes
   one while the script runs is not seen.
+- A listed script is trusted as its text is: what it does with the files it is
+  handed, or with a variable the session's own environment already holds
+  (`BASH_ENV` exported by an earlier call; the guard sees one command line), is not
+  seen. A program option that loads code (`node -r`, `python3 -m` with a module of
+  the folder) beside a listed script is not read as a variable.
 - While the guard cannot judge, the calls that only read pass unjudged: they
   mark nothing, and the folder a session works in does not hold them back.
 - While the guard cannot judge, `tabs send` and `tabs report` are refused too,

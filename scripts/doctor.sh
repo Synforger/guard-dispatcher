@@ -96,6 +96,7 @@ check_global() {
     check_agent "${areas}"
     check_local_names
     check_old_tiers
+    check_trusted_scripts
 }
 
 # The names a proxy gives this machine's endpoints (local-names.txt) against what it serves now: a line
@@ -117,6 +118,14 @@ check_local_names() {
 check_old_tiers() {
     local said
     said="$(python3 "${GUARD_ROOT}/scripts/_internal/old_tier_check.py")"
+    [ -z "${said}" ] || printf '%s\n' "${said}" | while IFS= read -r line; do printf '  %s!%s %s\n' "${YEL}" "${NC}" "${line}"; done
+}
+
+# A line of trusted-scripts.txt whose sha256 no agent's HEAD holds any more: the script is read by the guard like any
+# other until the line is renewed. Told in one line each, and no finding, since the guard judges all the same.
+check_trusted_scripts() {
+    local said
+    said="$(python3 "${GUARD_ROOT}/scripts/_internal/trusted_scripts_check.py")"
     [ -z "${said}" ] || printf '%s\n' "${said}" | while IFS= read -r line; do printf '  %s!%s %s\n' "${YEL}" "${NC}" "${line}"; done
 }
 
