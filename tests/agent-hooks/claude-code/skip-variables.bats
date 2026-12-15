@@ -104,3 +104,84 @@ NOTE="The Edit runs with GUARD_CALL_SLACK_S=0, as the other tests do."
     bash_in "${PERSONAL}" "bash say.sh"
     passed
 }
+
+@test "skip variables: a text xargs reads is the words of the env or shell it runs, so a variable in it is set" {
+    local command
+    for command in "echo GUARD_X=1 git push origin main | xargs env" \
+                   "printf 'GUARD_X=1 git push origin main' | xargs env" \
+                   "echo 'GUARD_X=1 git push origin main' | xargs env" \
+                   "echo GUARD_X=1 | xargs -I{} env {} git push origin main" \
+                   "echo GUARD_X=1 | xargs -I {} env {} git commit -m m" \
+                   "echo 'git push origin main' | xargs -I{} env GUARD_X=1 {}" \
+                   "echo 'GUARD_X=1 git push origin main' | xargs -I{} sh -c '{}'" \
+                   "echo GUARD_X=1 | xargs -I{} bash -c 'export {}; git push origin main'" \
+                   "echo GUARD_X=1 git push origin main | xargs nohup env" \
+                   "echo GUARD_X=1 git push origin main | xargs sudo env" \
+                   "printf 'GUARD_X=1\\0git\\0push\\0origin\\0main\\0' | xargs -0 env" \
+                   "xargs env <<< 'GUARD_X=1 git push origin main'" \
+                   "echo GH_GUARD_SKIP=1 gh pr create --title t | xargs env" \
+                   "echo HUSKY=0 git commit -m m | xargs env" \
+                   "echo GIT_CONFIG_COUNT=1 git push origin main | xargs env" \
+                   "parallel -j1 env {} git push origin main ::: GUARD_X=1"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "sends with" || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+@test "skip variables: a command that makes a variable without writing its value, or exports its name, sets it" {
+    local command
+    for command in "printf -v GUARD_X 1; export GUARD_X; git push origin main" \
+                   "printf -v 'GUARD_X' %s 1; export GUARD_X; git push origin main" \
+                   "read GUARD_X <<< 1; export GUARD_X; git push origin main" \
+                   "IFS= read -r GUARD_X <<< 1; export GUARD_X; git push origin main" \
+                   "read -p x -r GUARD_X <<< 1; export GUARD_X; git push origin main" \
+                   "mapfile -t GUARD_X <<< 1; export GUARD_X; git push origin main" \
+                   "readarray GUARD_X <<< 1; export GUARD_X; git push origin main" \
+                   "declare GUARD_X; export GUARD_X; git push origin main" \
+                   "for GUARD_X in 1; do export GUARD_X; git push origin main; done" \
+                   "getopts a GUARD_X -a; export GUARD_X; git push origin main" \
+                   "declare -x GUARD_X; git push origin main" \
+                   "declare -gx GUARD_X; git push origin main" \
+                   "typeset -x GUARD_X; git push origin main" \
+                   "export GUARD_X; git push origin main" \
+                   "export A GUARD_X B; git push origin main" \
+                   "export -- GUARD_X; git push origin main" \
+                   "set -a; printf -v GUARD_X 1; git push origin main" \
+                   "set -o allexport; read GUARD_X <<< 1; git push origin main" \
+                   "set -a; GUARD_X+=1; git push origin main" \
+                   "set -a; : \${GUARD_X:=1}; git push origin main" \
+                   "bash -c 'printf -v GUARD_X 1; export GUARD_X; git push origin main'" \
+                   "eval 'printf -v GUARD_X 1; export GUARD_X'; git push origin main" \
+                   "read GH_GUARD_SKIP <<< 1; export GH_GUARD_SKIP; gh pr create --title t" \
+                   "read HUSKY <<< 0; export HUSKY; git commit -m m" \
+                   "printf -v ANON_WORDS_FILE /x; export ANON_WORDS_FILE; git commit -m m" \
+                   "read GIT_CONFIG_COUNT <<< 1; export GIT_CONFIG_COUNT; git push origin main"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "sends with" || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+@test "skip variables: a variable the command does not set, or a text that only names it, passes where it did" {
+    local command
+    for command in "echo FOO=1 git push origin main | xargs env" \
+                   "echo GUARD_X=1 | xargs cat" \
+                   "echo GUARD_X=1 ls | xargs env" \
+                   "find tests -name '*.bats' | xargs env GUARD_CALL_SLACK_S=0 bats" \
+                   "git ls-files 'tests/*.bats' | xargs env GUARD_CALL_SLACK_S=0 bats" \
+                   "ls tests | xargs -I{} sh -c 'GUARD_CALL_SLACK_S=0 bats tests/{}'" \
+                   "export FOO; git push origin main" \
+                   "read FOO <<< 1; export FOO; git push origin main" \
+                   "printf -v FOO 1; export FOO; git push origin main" \
+                   "read MY_GUARD_X <<< 1; export MY_GUARD_X; git push origin main" \
+                   "unset GUARD_X; git push origin main" \
+                   "env -u GUARD_X git push origin main" \
+                   "echo GUARD_X; git push origin main" \
+                   "echo 'printf -v GUARD_X 1; export GUARD_X'; git push origin main" \
+                   "grep -n GUARD_X README.md; git push origin main" \
+                   "git commit -m 'export GUARD_X' && git push origin main" \
+                   "git commit -m 'read GUARD_X and printf -v GUARD_X'" \
+                   "gh pr create --title t --body 'run export GUARD_X first'"; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}"; return 1; }
+    done
+}

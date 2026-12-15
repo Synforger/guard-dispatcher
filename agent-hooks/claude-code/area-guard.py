@@ -170,6 +170,7 @@ import search_call  # noqa: E402
 from path_forms import holds, holds_as_written, holds_below, line_holds, resolved  # noqa: E402
 import boundary_keys  # noqa: E402
 import carried_text  # noqa: E402
+import skip_variables  # noqa: E402
 import tier_lines  # noqa: E402  (found where boundary_keys put it on the path)
 import trusted_scripts  # noqa: E402
 import orders_edit  # noqa: E402
@@ -6472,8 +6473,6 @@ def may_remove(target: Path, marks: set[str], areas) -> bool:
                for h in held)
 
 
-BYPASS_ENV = re.compile(r"(?<![\w-])(GH_GUARD_SKIP|GUARD_[A-Z_]+|ANON_WORDS_FILE|HUSKY"
-                        r"|GIT_CONFIG_(?:PARAMETERS|COUNT|KEY_\d+|VALUE_\d+|GLOBAL|SYSTEM|NOSYSTEM))=")
 # A repository's own hooks run only where the machine trusts them (`guard.localHooks`, `guard.hookOwners`):
 # writing either widens that trust, so it is a guard key as `guard.scope` is.
 GUARD_KEYS = re.compile(r"\b(core\.hookspath|guard\.scope|guard\.exemptprefix|guard\.localhooks|guard\.hookowners)\b", re.I)
@@ -7132,14 +7131,19 @@ def skip_texts(command: str) -> list[str]:
     return texts + [body for program, body in fed if program not in carried or program in read]
 
 
+#: What stands for the send that `xargs` makes of a text it reads, where no command of the line spells it.
+FED_SEND = "a send that xargs makes of the text it reads"
+
+
 def skip_variable(command: str, outside: tuple[str, ...]) -> str | None:
     """Why a variable a sending command sets switches the guards off, or None. Only the words of its commands
     set one (skip_texts): a sentence that spells `GUARD_X=1` where a commit message or a pull request's text
-    stands sets nothing. A git config of the command's own (new_repositories.CONFIG_VARIABLES) passes where
-    nothing of its git reaches past the repositories it makes in new folders: `outside`, what does
-    (send_places), is empty."""
-    names = [m.group(1) for text in skip_texts(command) for m in BYPASS_ENV.finditer(text)] \
-        if BYPASS_ENV.search(command) else []
+    stands sets nothing, and a command that only names the variable (`printf -v GUARD_X`, `export GUARD_X`)
+    sets it as one that writes its value (skip_variables). A git config of the command's own
+    (new_repositories.CONFIG_VARIABLES) passes where nothing of its git reaches past the repositories it makes in
+    new folders: `outside`, what does (send_places), is empty."""
+    names = [name for text in skip_texts(command) for name in skip_variables.set_in(text)] \
+        if skip_variables.spells_one(command) else []
     if other := next((name for name in names if name not in new_repositories.CONFIG_VARIABLES), None):
         return f"sends with {other} set"
     if names and outside:
@@ -7192,8 +7196,11 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
         return Refused("a git config that widens the trust in a repository's own hooks") if writes_only_trust(writes) \
             else Refused("a git config that switches the hooks off", operators=True)
     sends, _, skipping, _, _, outside = send_places(command, cwd)
-    if not sends and not skipping:
+    fed = skip_variables.hands_a_send_to_a_runner(command)
+    if not sends and not skipping and not fed:
         return None
+    if fed:
+        outside = (*outside, FED_SEND)
     if reason := skip_variable(command, outside):
         return Refused(reason, operators=True)
     if skipping:
