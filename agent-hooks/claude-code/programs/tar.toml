@@ -18,6 +18,7 @@ read_modes = ["t", "d", "--list", "--diff", "--compare"]
 file_options = ["-f", "--file"]
 folder_options = ["-C", "--directory"]
 valued_options = ["-b", "-T", "-X", "--files-from", "--exclude-from", "--blocking-factor", "--exclude", "--include"]
+add_file_options = ["--add-file"]   # GNU tar: one more name to pack; `--add-file NAME` is read as an operand, `--add-file=NAME` gives it after the `=`
 list_options = ["-T", "--files-from"]   # the options whose value is a file that lists the names to pack, one to a line (`--null`: to a NUL)
 shortest_list_option = "--files"      # GNU tar reads `--files-from` written as the start of it down to this; `--file` is another option
 

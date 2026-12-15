@@ -126,6 +126,22 @@ shell_writes_case() {
     done
 }
 
+@test "area-guard: an archive that takes away what it packs removes the file --add-file names, and passes when that file is no guard's" {
+    shell_writes_case
+    mkdir -p "${H}/scratch"
+    : > "${H}/scratch/f"
+    local c g="${GUARD_CONFIG_DIR}"
+    for c in "tar -cf ${H}/pack.tar --remove-files --add-file=${g}/destinations.txt" \
+             "tar --remove-files -cf ${H}/pack.tar --add-file ${g}/orders.txt" \
+             "tar -cf ${H}/pack.tar -C ${g} --remove-files --add-file=areas.txt"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+        [[ "${output}" == *"what the guard lets through is judged from it"* ]] || { echo "other reason: ${c}: ${output}"; return 1; }
+    done
+    bash_in "${H}" "tar -cf ${H}/scratch/pack.tar --remove-files --add-file=${H}/scratch/f"
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
 @test "area-guard: an archive that takes away what its list names, and a list read by one that takes away nothing, passes when no guard file is named" {
     shell_writes_case
     mkdir -p "${H}/scratch"
