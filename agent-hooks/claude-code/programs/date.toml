@@ -1,0 +1,4 @@
+# date: prints the time
+names = ["date"]
+
+[[carries_text]]

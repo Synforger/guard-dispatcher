@@ -1,0 +1,4 @@
+# echo: prints its words
+names = ["echo"]
+
+[[carries_text]]

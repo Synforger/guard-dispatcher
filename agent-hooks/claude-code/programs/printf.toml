@@ -1,0 +1,4 @@
+# printf: prints its words as a format says
+names = ["printf"]
+
+[[carries_text]]

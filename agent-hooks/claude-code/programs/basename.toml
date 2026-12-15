@@ -1,0 +1,4 @@
+# basename: prints the last part of a path
+names = ["basename"]
+
+[[carries_text]]

@@ -1262,7 +1262,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   remote once `guard.scope corpus` lets the hook run. To have every commit
   compared as well, keep the repository out of `_exempt`.
 - On every machine, areas or not, a `Bash` command that switches the guards off
-  or around is refused: `--no-verify`, `git commit -n`, the skip variables,
+  or around is refused: `--no-verify`, `git commit -n`, the skip variables (set by a command, in front of a program,
+  in `env` or `export`, or in the code of a shell; not spelled in a sentence a command only carries: a commit message,
+  a pull request's text, an `echo`),
   `git -c core.hooksPath=…`, setting `core.hooksPath` / `guard.scope` /
   `guard.exemptPrefix`, widening the trust in a repository's own hooks
   (`guard.localHooks` / `guard.hookOwners`, set or given to one call with `git -c`), clearing the marks, creating the off switch, removing
@@ -3174,9 +3176,9 @@ call (`agent-hooks/claude-code/programs/python/os.walk.toml`). `agent-hooks/clau
 is the only reader of the files; the guard's modules ask it (`names_with`, `words_of`, `entries`) and keep
 the verdict (what to refuse, and whose it is to change) to themselves.
 
-A file holds tables of the fifteen kinds of work a program does (`runs_rest`, `code`, `code_file`,
-`stdin_code`, `no_exec`, `writes`, `removes`, `moves`, `links`, `unpacks_into`, `reads`, `walks`, `sends`,
-`changes_credential`, `skips_hooks`), and under them the keys that say how the arguments are used.
+A file holds tables of the seventeen kinds of work a program does (`runs_rest`, `code`, `code_file`,
+`stdin_code`, `no_exec`, `writes`, `removes`, `moves`, `links`, `unpacks_into`, `archive`, `reads`, `walks`, `sends`,
+`changes_credential`, `skips_hooks`, `carries_text`), and under them the keys that say how the arguments are used.
 `agent-hooks/claude-code/programs/_template.toml` lists every kind and key with what it means; a table of any
 other kind is refused. Adding a program is one new file; nothing else changes. The table is read with
 Python's `tomllib` (3.11 or later) once per process, and kept parsed beside the files in a `__pycache__`

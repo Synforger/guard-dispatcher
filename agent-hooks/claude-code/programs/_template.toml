@@ -9,7 +9,7 @@
 # Each kind below is a table; write one `[[kind]]` per thing the program does. The keys under a kind
 # say how the arguments are used. A key that no reader asks for is not read: a reader asks for the
 # keys it names. A new kind is not added by writing it here: registry.py refuses a table that is not
-# one of the fifteen.
+# one of the kinds below.
 
 # The names the program goes by (`names`), or for a call of a language its dotted name (`call`):
 # `".name"` for a method of an object (`".rglob"` is `path.rglob(...)`). Write one of the two.
@@ -215,3 +215,15 @@ service = true
 [[skips_hooks]]
 subcommand = "commit"
 skip_long = "--no-verify"
+
+# --- Carrying text ----------------------------------------------------------------------------------------
+
+# `carries_text`: the program prints, searches or keeps the words it is given as text and runs none of them, so a variable
+# of the guards' own spelled in a word of it (`GUARD_X=1` in a commit message) sets nothing. carried_text.py reads it for
+# skip_variable: the words of a call of such a program are dropped from what is searched, where the line runs no program
+# the text could reach. A program with no row carries nothing: its words are read as before.
+[[carries_text]]
+subcommands = ["commit", "tag"]   # absent: whatever the program is given carries; present: only these subcommands do (`git`, `gh`)
+options_before = ["--no-pager"]   # options of the program before its subcommand that take no value and leave its words as they were
+options_with_value = ["-C"]       # those that take the next word (an option of the program not named here, `git -c`, leaves the call out)
+except_words = ["--"]             # a word that, anywhere in the call, leaves the call out (`gh ... -- <words handed to git>`)
