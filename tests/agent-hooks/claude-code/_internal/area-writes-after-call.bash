@@ -109,17 +109,21 @@ before() {
           tool_use_id: $id, hook_event_name: "PreToolUse"}')"
     run hook_entry "${HOOK}" <<< "${event}"
 }
-# after [call id] [duration ms] — the check after the call that has run.
+# after [call id] [duration ms] — the check after the call that has run. HOOK_START_DELAY_S holds the hook back
+# that many seconds after the call, as a loaded machine does: the call's files are then older than the call's
+# duration says by that much.
 after() {
     local event
     event="$(jq -n --arg id "${1:-toolu_1}" --argjson d "${2:-1000}" --arg s "${SESSION:-s1}" \
         '{session_id: $s, tool_name: "Bash", tool_input: {command: "x"}, tool_response: {},
           tool_use_id: $id, cwd: "/", hook_event_name: "PostToolUse", duration_ms: $d}')"
+    sleep "${HOOK_START_DELAY_S:-0}"
     run python3 "${AFTER}" <<< "${event}"
 }
 # cut_off_after [call id] [duration ms] — `after`, where only the first scan of the look finishes and each later
 # one outlasts any limit, so that the look is cut off on a machine of any speed. A stand-in `bash` on PATH does it
 # and hands the first scan and every other call to the real one; `${H}/slow/stalled` says a scan was held up.
+# FIRST_SCAN_DELAY_S makes the first scan take that many seconds more, as a loaded machine does.
 cut_off_after() {
     mkdir -p "${H}/slow"
     cat > "${H}/slow/bash" <<'SH'
@@ -131,6 +135,7 @@ case "$1" in
             exec sleep 600
         fi
         : > "${0%/*}/scanned"
+        sleep "${FIRST_SCAN_DELAY_S:-0}"
         ;;
 esac
 exec "${REAL_BASH}" "$@"
