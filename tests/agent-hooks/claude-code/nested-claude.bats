@@ -267,6 +267,54 @@ settings_refused() {
     denied "does not write"
 }
 
+# --- a place `$(mktemp ...)` makes is a temporary place ----------------------------------------
+
+@test "nested-claude: a settings file under a variable set to mktemp is in a temporary place, in a command, a function or a script" {
+    runs_free s1 'T=$(mktemp -d); cp x "${T}/home/.claude/settings.local.json"' \
+        'T=$(mktemp -d /tmp/probe.XXXXXX); echo "{}" > "${T}/home/.claude-work/settings.json"; rm "${T}/home/.claude-work/settings.json"' \
+        'T="$(cd "$(mktemp -d)" && pwd -P)"; cp x "${T}/home/.claude/settings.local.json"' \
+        'T=$(mktemp -d); put() { cp x "${T}/home/.claude/settings.local.json"; }; put' \
+        $'T=$(mktemp -d)\nsetup() {\n  rm -rf "${T}/home"\n  local place="${T}/home/agents/helper"\n  cp x "${place}/.claude/settings.local.json"\n}\nsetup' \
+        'T=$(mktemp -d); T=$(mktemp -d); mv "${T}/home/.claude/settings.json" "${T}/old.json"'
+    cat > "${PERSONAL}/probe.sh" <<'SCRIPT'
+T="$(cd "$(mktemp -d)" && pwd -P)"
+trap 'rm -rf "${T}"' EXIT
+setup() {
+    rm -rf "${T}/home"
+    local place="${T}/home/agents/helper"
+    mkdir -p "${place}/.claude"
+    cp x "${place}/.claude/settings.local.json"
+    for d in .claude .claude-work; do
+        sed s/a/b/ x > "${T}/home/${d}/settings.json"
+    done
+}
+setup
+jq '.model = "sonnet"' x > "${T}/home/.claude-work/settings.json"
+rm "${T}/home/agents/helper/.claude/settings.local.json"
+SCRIPT
+    runs_free s1 "bash ${PERSONAL}/probe.sh"
+}
+
+@test "nested-claude: a variable set to mktemp is no temporary place where it is given another value, or where TMPDIR may move it" {
+    settings_refused 'T=$(mktemp -d); put() { T=$HOME; cp x "${T}/.claude/settings.local.json"; }; put' \
+        $'T=$(mktemp -d)\nput() {\n  true\n  local T=$HOME\n  cp x "${T}/.claude/settings.local.json"\n}\nput' \
+        $'T=$(mktemp -d)\nput() { cp x "${T}/.claude/settings.local.json"; }\nT=$HOME\nput' \
+        $'T=$(mktemp -d)\nif true; then T=$HOME; fi\ncp x "${T}/.claude/settings.local.json"' \
+        $'T=$(mktemp -d)\nfor i in 1; do T=$HOME; done\ncp x "${T}/.claude/settings.local.json"' \
+        $'T=$(mktemp -d)\n{ T=$HOME; }\nrm "${T}/.claude/settings.json"' \
+        $'T=$(mktemp -d)\nT=$HOME\ncp x "${T}/.claude/settings.local.json"' \
+        $'T=$(mktemp -d)\nd="${T}/home"\nd=$HOME\ncp x "${d}/.claude/settings.local.json"' \
+        $'T=$(mktemp -d)\nput() {\n  true\n  export T=$HOME\n  cp x "${T}/.claude/settings.local.json"\n}\nput' \
+        $'T=$(mktemp -d)\nunset T\ncp x "${T}/.claude/settings.local.json"' \
+        'TMPDIR=$HOME; T=$(mktemp -d); cp x "${T}/.claude/settings.local.json"' \
+        'T=$(mktemp -d); put() { TMPDIR=$HOME; cp x "${T}/.claude/settings.local.json"; }; put' \
+        'T=$(mktemp -d -p $HOME); cp x "${T}/.claude/settings.local.json"' \
+        'T=$(mktemp -d tmp.XXXXXX); cp x "${T}/.claude/settings.local.json"' \
+        "T=\$(mktemp -d); cp x \"\${T}/../../../../../../../../../../../..${H}/.claude/settings.local.json\""
+    printf 'T=$(mktemp -d)\nput() { true; T=$HOME; }\nput\ncp x "${T}/.claude/settings.local.json"\n' > "${PERSONAL}/probe.sh"
+    settings_refused "bash ${PERSONAL}/probe.sh"
+}
+
 @test "nested-claude: taking a settings file away or moving it is refused, in every way it can be done" {
     mkdir -p "${PERSONAL}/.claude" "${H}/.claude"
     printf '{}\n' > "${PERSONAL}/.claude/settings.local.json"

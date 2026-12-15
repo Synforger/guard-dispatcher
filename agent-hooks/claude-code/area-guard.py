@@ -6074,26 +6074,56 @@ FILLS_NAMED = (r"""(?:^|[;&|({]|\b(?:while|until|if|then|do|else)\b)[ \t]*(?:IFS
                r"""(?:read|mapfile|readarray|getopts|printf[ \t]+-v)\b[^;&|<\n#]*?""")
 
 
+def temporary_names(code: str, *, deep: bool = False) -> set[str]:
+    """The variables shell code gives what mktemp prints, and those it gives a name under it (`f="$T/x"`): with
+    `deep`, a name under one of those too, as far as the code goes."""
+    names = set(MKTEMP_ASSIGNED.findall(code))
+    fresh = set(names)
+    while fresh:
+        fresh = {made for name in fresh for made in re.findall(rf"""\b([A-Za-z_]\w*)=["']?\$\{{?{name}\b""", code)} - names
+        names |= fresh
+        if not deep:
+            break
+    return names
+
+
 def refills_temporary(code: str) -> bool:
     """Whether shell code gives a variable what mktemp prints, or a name under it (`f="$T/x"`), and also
     fills that variable another way (`read T`, `for T in`, `T+=`): what it holds where it is used is
     then not told."""
-    names = set(MKTEMP_ASSIGNED.findall(code))
-    for name in list(names):
-        names.update(re.findall(rf"""\b([A-Za-z_]\w*)=["']?\$\{{?{name}\b""", code))
+    names = temporary_names(code)
     if not names:
         return False
     one = rf"(?<![\w$])(?:{'|'.join(sorted(names))})(?!\w)"
     return bool(re.search(rf"{FILLS_NAMED}(?<=[ \t]){one}|\b(?:for|select)[ \t]+{one}|{one}\+=", code, re.M))
 
 
-def names_new_temporary_places(command: str, cwd: str) -> bool:
+def reassigns_temporary(code: str) -> bool:
+    """Whether shell code gives a variable that holds what mktemp prints, or a name under it, another value
+    (`T=$HOME`, `export T=...`, `local T=...`), takes it away (`unset T`) or makes a name for it
+    (`declare -n`), wherever the code does it: in a function, a loop, an `if`, or after the call that reads it.
+    The line is read in order and only the commands that stand alone set a variable, so what the variable
+    holds where it is used is not told. A name given what mktemp prints again, or a name under such a
+    variable, is no other value."""
+    code = plain_mktemp(code)
+    names = temporary_names(code, deep=True)
+    if not names:
+        return False
+    one = "|".join(sorted(names))
+    named = rf"(?<![\w${{])(?:{one})"
+    given_back = rf"""["']?(?:\$\(|`)\s*mktemp\b|["']?\$\{{?(?:{one})(?!\w)"""
+    return bool(re.search(rf"{named}=(?!{given_back})|\bunset\b[^;&|\n]*?{named}(?!\w)|\b(?:declare|typeset|local)[ \t]+-\w*n\b", code))
+
+
+def names_new_temporary_places(command: str, cwd: str, *, unchanged: bool = False) -> bool:
     """Whether a variable the command sets to `$(mktemp ...)` is read as a new temporary place
-    (fresh_temporary of named_with_folders): not where the line or a script it runs names TMPDIR or
-    fills such a variable another way. Where the environment's TMPDIR lies inside an area, the place
+    (fresh_temporary of named_with_folders): not where the line or a script it runs names TMPDIR
+    or fills such a variable another way. With `unchanged`, not where it gives the variable another value
+    either (reassigns_temporary). Where the environment's TMPDIR lies inside an area, the place
     is a path in it (fresh_folder reads TMPDIR as the call has it), so it is judged as one."""
     codes = {source.text for source, _ in ran_scripts_with_arguments(command, cwd)}
-    return not any(re.search(r"\bTMPDIR\b", text) or refills_temporary(text) for text in [command, *codes])
+    return not any(re.search(r"\bTMPDIR\b", text) or refills_temporary(text) or (unchanged and reassigns_temporary(text))
+                   for text in [command, *codes])
 
 
 def holding_fresh(target: Path) -> Path:
@@ -7151,7 +7181,8 @@ def claude_settings_refusal(tool: str, args: dict, cwd: str) -> str | None:
         written, removed = [args.get("file_path") or args.get("notebook_path") or ""], []
     elif tool == "Bash":
         command = args.get("command", "")
-        paths = named_with_folders(command, cwd, distribution_code=False)
+        paths = named_with_folders(command, cwd, distribution_code=False,
+                                   fresh_temporary=names_new_temporary_places(command, cwd, unchanged=True))
         written, removed = [str(path) for path in paths[0]], [str(path) for path in paths[1]]
         if why := distribution_refusal(command, cwd, written):
             return why
