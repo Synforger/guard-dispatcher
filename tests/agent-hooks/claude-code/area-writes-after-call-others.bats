@@ -1,0 +1,116 @@
+#!/usr/bin/env bats
+# agent-hooks/claude-code/call_changes.py + call_records.py + area_after.py — the check after a call that left a mark does
+# not tell a file that another session's call wrote in that session's own work folder, and does not count a file that was
+# gone when it came to be read as one that could not be read.
+#
+# Every session's calls are recorded when they have run, with the session's work folder (GUARD_WORK_FOLDER). A file in the
+# window whose change time is in no call of this session, falls in a call of another session, and lies in that session's
+# work folder is that session's writing: it is left out. The fixtures are in _internal/area-writes-after-call.bash.
+
+load ../../_internal/helpers
+load _internal/area-writes-after-call
+
+setup() { after_call_setup; }
+
+# marked_call [id] — a call of s1 that writes a file with no word into the area, and the check after it: what it says is
+# in `output`.
+marked_call() {
+    command="python3 build.py ${H}/org/team/settings.txt notes-clean.txt"
+    before "${command}" "${1:-toolu_1}"
+    ran "${command}"
+    GUARD_CALL_SLACK_S=0 after "${1:-toolu_1}" 100
+}
+
+# other_call <work folder> — a call of session s2, whose work folder is the one given, writes a library file that holds a
+# word into the area's folder, and the check after it has run.
+other_call() {
+    before "echo building" toolu_other
+    mkdir -p "${H}/org/team/lib"
+    printf 'module: %s\n' "${SENTINEL}" > "${H}/org/team/lib/mod.py"
+    SESSION=s2 GUARD_WORK_FOLDER="$1" GUARD_CALL_SLACK_S=0 after toolu_other 1000
+    passed
+}
+
+@test "after-call: a file another session's call wrote in its work folder is not held to the list by this session's next call" {
+    marked_call toolu_0
+    passed
+    other_call "${H}/org"
+    sleep 0.3
+    marked_call toolu_1
+    passed
+}
+
+@test "after-call: the same file, when the other session's work folder does not hold it, is reported" {
+    marked_call toolu_0
+    passed
+    other_call "${H}/out"
+    sleep 0.3
+    marked_call toolu_1
+    reported
+    [[ "${output}" == *"lib/mod.py"* ]]
+}
+
+@test "after-call: a file a command this session left running wrote between two calls, away from every call of another, is reported" {
+    marked_call toolu_0
+    passed
+    before "echo building" toolu_other
+    SESSION=s2 GUARD_WORK_FOLDER="${H}/org" GUARD_CALL_SLACK_S=0 after toolu_other 100
+    passed
+    sleep 0.5
+    mkdir -p "${H}/org/team/lib"
+    printf 'module: %s\n' "${SENTINEL}" > "${H}/org/team/lib/mod.py"
+    sleep 0.3
+    marked_call toolu_1
+    reported
+    [[ "${output}" == *"lib/mod.py"* ]]
+}
+
+@test "after-call: a file this session's own marked call wrote is reported though another session's call ran at the same time" {
+    marked_call toolu_0
+    passed
+    command="python3 build-to-org.py"
+    before "${command}" toolu_1
+    ran "${command}"
+    # a call of another session that overlaps the call, in a work folder that holds the file
+    SESSION=s2 GUARD_WORK_FOLDER="${H}/org" GUARD_CALL_SLACK_S=0 after toolu_other 1000
+    GUARD_CALL_SLACK_S=0 after toolu_1 1000
+    reported
+    [[ "${output}" == *"org/team/settings.txt"* ]]
+}
+
+# stand_in_perl <file> — a `perl` on PATH that removes the file as the scan starts to read its list, and hands the call to the
+# real one: a file that was there when the list was made and is gone when it comes to be read.
+stand_in_perl() {
+    mkdir -p "${H}/vanish"
+    cat > "${H}/vanish/perl" <<'SH'
+#!/bin/sh
+case "$*" in
+    *scan_files.pl*--stdin0*) rm -rf "${VANISH}" ;;
+esac
+exec "${REAL_PERL}" "$@"
+SH
+    chmod +x "${H}/vanish/perl"
+}
+
+@test "after-call: a file that is gone when the scan comes to read it is not told as one that could not be read" {
+    marked_call toolu_0
+    passed
+    stand_in_perl
+    command="python3 build.py ${H}/org/team/settings.txt notes-clean.txt"
+    before "${command}" toolu_1
+    ran "${command}; mkdir -p ${H}/org/team/gone; printf 'x: %s\n' '${SENTINEL}' > ${H}/org/team/gone/a.txt"
+    VANISH="${H}/org/team/gone" REAL_PERL="$(command -v perl)" PATH="${H}/vanish:${PATH}" GUARD_CALL_SLACK_S=0 \
+        after toolu_1 100
+    passed
+}
+
+@test "after-call: a file that cannot be read is still told as one that could not be read" {
+    marked_call toolu_0
+    passed
+    command="python3 build.py ${H}/org/team/settings.txt notes-clean.txt"
+    before "${command}" toolu_1
+    ran "${command}; printf 'x: %s\n' '${SENTINEL}' > ${H}/org/team/locked.txt; chmod 000 ${H}/org/team/locked.txt"
+    GUARD_CALL_SLACK_S=0 after toolu_1 100
+    reported
+    [[ "${output}" == *"locked.txt: could not be read"* ]]
+}

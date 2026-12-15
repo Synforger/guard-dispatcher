@@ -18,11 +18,12 @@ written asks for `change_ns` (its change time, which a program cannot set).
 A check that looks back past its own call, to see what a command left running wrote after an earlier
 call, asks for `arrived_since` too. What an unpacked archive leaves is a file whose modification time
 is the archive's (old, or ahead of now) and whose change time is that of the call that unpacked it:
-a call that left no mark and that no check looked after. Such a file is not changed in this call. The
-change time tells it from what a command left running put there between two calls (a copy that keeps
-the old modification time, an archive unpacked in the background): that time is in no call, and the
-file is told by the next call that looks. The calls are those of call_records.py, given as
-`earlier_calls`.
+a call that left no mark and that no check looked after. Such a file is not changed in this call. So is
+a file another session's call wrote in the folder that session works in: its change time is in that call.
+The change time tells both from what a command left running put there between two calls (a copy that
+keeps the old modification time, an archive unpacked in the background): that time is in no call, and the
+file is told by the next call that looks. The calls are those of call_records.py, which tells a file by
+its change time and its path, given as `left_out`.
 """
 
 from __future__ import annotations
@@ -50,8 +51,11 @@ REPOSITORY_STORE = ".git"
 
 #: When a file changed, in ns, from its stat.
 Stamp = Callable[[os.stat_result], int]
-#: Whether a time falls in a call that left no mark (call_records.py).
+#: Whether a time falls in some calls (call_records.py).
 Within = Callable[[float], bool]
+#: Whether a file, given by its change time and its path, was put there by a call that is not the one that
+#: looks (call_records.py).
+LeftOut = Callable[[float, Path], bool]
 
 
 class Tally:
@@ -83,7 +87,7 @@ def changed_files(folders: list[Path], since: float, *, hidden: bool = False,
 def changed_files_within(places: list[tuple[Path, bool]], since: float, *, hidden: bool = False,
                          deadline: float | None, skipping: tuple[Path, ...] = (), stamp: Stamp = content_ns,
                          tally: Tally | None = None, arrived_since: float | None = None,
-                         earlier_calls: Within | None = None) -> tuple[list[tuple[Path, int]], bool]:
+                         left_out: LeftOut | None = None) -> tuple[list[tuple[Path, int]], bool]:
     """(the changed files as changed_files gives them, whether every place was looked at in full).
     A place is (folder, deep): the files under the folder, or with `deep` False only those in it.
     A place another holds is looked at once. Nothing more is looked at once `time.monotonic()`
@@ -91,8 +95,8 @@ def changed_files_within(places: list[tuple[Path, bool]], since: float, *, hidde
     not entered. The files looked at are counted into `tally`.
 
     With `arrived_since` (when the call itself began, later than `since`), a file is changed when its
-    change time is from `arrived_since`; else, unless its change time is in a call of `earlier_calls`,
-    when its modification time is from `since` until now (not ahead of it) or its change time is from
+    change time is from `arrived_since`; else, unless `left_out` says the call that put it there is not this
+    one, when its modification time is from `since` until now (not ahead of it) or its change time is from
     `since`. The time a changed file is given back with is still the one `stamp` gives."""
     found = []
     ahead = time.time() + SLACK_S
@@ -113,7 +117,7 @@ def changed_files_within(places: list[tuple[Path, bool]], since: float, *, hidde
                     stat = entry.stat()
                 except OSError:
                     continue
-                if _changed(stat, since, arrived_since, ahead, stamp, earlier_calls):
+                if _changed(stat, entry.path, since, arrived_since, ahead, stamp, left_out):
                     found.append((Path(entry.path), stamp(stat)))
             if deep:
                 waiting += [path for path in reversed(folders) if path not in barred]
@@ -144,16 +148,17 @@ def call_began(event: dict, session: str, *, check: str) -> float:
     return began
 
 
-def _changed(stat: os.stat_result, since: float, arrived_since: float | None, ahead: float, stamp: Stamp,
-             earlier_calls: Within | None) -> bool:
+def _changed(stat: os.stat_result, path: str, since: float, arrived_since: float | None, ahead: float, stamp: Stamp,
+             left_out: LeftOut | None) -> bool:
     """Whether a file with this stat is changed in the window; see changed_files_within."""
     if arrived_since is None:
         return stamp(stat) / 1e9 >= since
     if stat.st_ctime >= arrived_since:
         return True
-    if earlier_calls is not None and earlier_calls(stat.st_ctime):
+    # asked only of a file the window holds: nearly every file of a large folder is older than it
+    if not (since <= stat.st_mtime <= ahead or stat.st_ctime >= since):
         return False
-    return since <= stat.st_mtime <= ahead or stat.st_ctime >= since
+    return left_out is None or not left_out(stat.st_ctime, Path(path))
 
 
 def _listed(folder: str, *, hidden: bool) -> tuple[list[os.DirEntry[str]], list[str]]:

@@ -167,17 +167,20 @@ marked_call() {
     local n
     for n in 1 2 3 4 5 6 7 8; do
         before "echo ${n}" "toolu_${n}"
-        GUARD_UNMARKED_CALLS_KEPT=5 GUARD_CALL_SLACK_S=0 after "toolu_${n}" 100
+        GUARD_CALLS_KEPT=5 GUARD_CALL_SLACK_S=0 after "toolu_${n}" 100
     done
     [ "$(wc -l < "${H}/state/s1.calls")" -le 5 ]
     [ "$(wc -l < "${H}/state/s1.calls")" -ge 1 ]
 }
 
-@test "after-call: a look drops the calls that the windows of the later looks cannot reach" {
+@test "after-call: a look keeps the calls it has seen, for the window of another session's look can reach back past its own" {
     an_idle_call
     [ -s "${H}/state/s1.calls" ]
     sleep 0.3
     marked_call toolu_1
     passed
-    [ ! -s "${H}/state/s1.calls" ]
+    [ "$(wc -l < "${H}/state/s1.calls")" -eq 2 ]
+    # the call that left a mark is told from the one that left none
+    [ "$(sed -n 1p "${H}/state/s1.calls" | awk '{print $3}')" = u ]
+    [ "$(sed -n 2p "${H}/state/s1.calls" | awk '{print $3}')" = m ]
 }

@@ -12,7 +12,8 @@ session's work folder (in full). A folder inside the area that the session may n
 its own) is never looked at, and none of its files is named. Here, for a call with a mark only, every
 file in those places that changed during the call (call_changes) is read for the words of the area's
 own list (`<area>.txt`, the words that area's readers must not meet), and the agent is told which
-files hold such words and in which list. The words themselves are not printed. The files stay where they are:
+files hold such words and in which list. The words themselves are not printed. A file that is gone when the scan comes to read it is not told, and
+not counted among those that could not be read. The files stay where they are:
 the guard only observes, and the agent rewrites or removes them.
 
 Looking takes at most CHECK_LIMIT_S, the walk of the folders at most WALK_LIMIT_S of it. A call with
@@ -26,9 +27,11 @@ look was cut off is told once to a session for the same places (area_marks.cut_o
 call there would only say it again. What a command left running writes after its call has ended is
 seen by the next call that looks at the same place: the start of the look is this check's own
 (call_changes), which the calls it does not look after do not move. The files those calls put in the folders
-are not this call's: a call that left no mark is recorded when it has run (call_records), and a file whose
-change time is in one of them (a library unpacked by it, whatever modification time the archive gave) is
-left out, while one a command left running put there between two calls is told as before.
+are not this call's: every call of every session is recorded when it has run, with the session's work
+folder (call_records), and a file whose change time is in a call of this session that left no mark (a
+library unpacked by it, whatever modification time the archive gave) is left out, and so is a file whose
+change time is in no call of this session but in a call of another session that works in a folder that holds
+the file. One a command left running put there between two calls is told as before.
 
 A file in an agent's own folder (`<platform root>/agents/`) is the agent's notes and is not held to
 the list, as before a write: those folders are not walked. Each change of a file is judged once per
@@ -56,8 +59,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import call_changes  # noqa: E402
-import guard_places  # noqa: E402
 import call_records  # noqa: E402
+import guard_places  # noqa: E402
 from area_marks import (AreaMark, UNNAMED_CALL, cut_off_told, judged_before, keep_unlooked, remember,  # noqa: E402
                         remember_cut_off, take, take_unlooked)
 from path_forms import holds, holds_below  # noqa: E402
@@ -127,13 +130,13 @@ def reasons(event: dict, session: str, began: Callable[[], float]) -> tuple[list
     found). Both are empty when the call left no mark, wrote nothing there, or wrote nothing that
     carries such a word."""
     marks = take(session, event.get("tool_use_id") or UNNAMED_CALL)
+    call_records.record(event, session, marked=bool(marks))
     if not marks:
-        call_records.record(event, session)
         return [], []
     if not ANON_SCAN.is_file():
         return [], []
     since = began()
-    earlier_calls = call_records.load(session, forget_before=since - call_changes.SLACK_S)
+    left_out = call_records.load(session, since=since)
     check_deadline = time.monotonic() + CHECK_LIMIT_S
     agents = guard_places.agents_folder()
     unwalked = (agents,) if agents is not None else ()
@@ -144,7 +147,7 @@ def reasons(event: dict, session: str, began: Callable[[], float]) -> tuple[list
         changed, walked = call_changes.changed_files_within(
             mark.walks, since, hidden=True, deadline=walk_started + WALK_LIMIT_S, skipping=mark.skips + unwalked,
             stamp=call_changes.change_ns, tally=tally, arrived_since=call_changes.call_started(event),
-            earlier_calls=earlier_calls)
+            left_out=left_out)
         if at:
             check_deadline += time.monotonic() - walk_started
         found, cut = _judged(session, mark, changed, walked, tally.files, check_deadline)
@@ -317,11 +320,27 @@ def _scan(mark: AreaMark, files: list[Path], deadline: float, heavy: set[Path]) 
     for at, batch in enumerate(batches):
         scanned = _scan_batch(mark, batch, deadline - time.monotonic())
         if scanned is None:
-            return hits, unread, {path for rest in batches[at:] for path in rest}
+            return hits, _present(unread), {path for rest in batches[at:] for path in rest}
         found, missed = scanned
         hits.update(found)
         unread |= missed
-    return hits, unread, set()
+    return hits, _present(unread), set()
+
+
+def _present(unread: set[Path]) -> set[Path]:
+    """The files of `unread` that are there now. One that is gone (nor the folder it was in) has nothing left to
+    read: it was taken away while the scan was at work, which is not a failure to read it. One that cannot
+    be read for another reason (no right to read it) is there."""
+    kept = set()
+    for path in unread:
+        try:
+            path.stat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            pass
+        kept.add(path)
+    return kept
 
 
 def _batches(files: list[Path], heavy: set[Path]) -> list[list[Path]]:

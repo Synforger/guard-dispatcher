@@ -1,16 +1,20 @@
-"""When the calls ran that the check after a call (area_after.py) did not look after, one line per call.
+"""When each session's calls ran and in which folder it works, for the check after a call (area_after.py).
 
-Called by area_after.py after each tool call: a call that left no mark is recorded here (`record`), and a
-call that did leave one asks for the records (`load`) to tell what an earlier call put in an area's folder
-from what a command left running put there between two calls. A library an unmarked call unpacked has the
-change time of that call, inside the time it ran; what a command left running wrote after its own call
-has ended has a change time in no recorded call. Reading and writing the session's file only.
+Called by area_after.py after each tool call: every call is recorded when it has run (`record`), and a
+call that left a mark asks for the records (`load`) to tell which of the files that changed in its
+window are not its own writing. A library an unmarked call of the session unpacked has the change time
+of that call, inside the time it ran; a file another session's call wrote in that session's work folder
+has the change time of that call and lies in that folder; what a command left running wrote after its
+own call has ended has a change time in no recorded call. Reading and writing the sessions' files only.
 
-The records of a session are one file beside its marks (`<session>.calls`), a line `<start> <end>` in
-seconds for each call. A call whose duration Claude Code does not give is not recorded: its time is not
-known, and a file it put there is told by the next call that looks, as it was before the records. The
-file is kept to the last RECORDS_KEPT calls (a session of unmarked calls only never looks), and each look
-drops the calls that the windows of the later looks cannot reach (`forget_before`).
+The records of a session are two files beside its marks. `<session>.calls` has a line
+`<start> <end> <m|u>` in seconds for each call, `m` when the call left a mark and `u` when it left none (a
+line of two words is a call that left none). `<session>.work`
+is the session's work folder (`GUARD_WORK_FOLDER`), one line, and is not there for a session that has
+none. A call whose duration Claude Code does not give is not recorded: its time is not known, and a file
+it put there is told by the next call that looks, as it was before the records. The file is kept to the
+last RECORDS_KEPT calls: another session's window can reach back as far as that session's last look,
+which this one cannot know, so a look drops none of them.
 """
 
 from __future__ import annotations
@@ -21,6 +25,10 @@ import time
 from pathlib import Path
 
 import call_changes  # noqa: E402
+from path_forms import holds, resolved  # noqa: E402
+
+#: The calls of a session as the file keeps them: when each began, when it ended, whether it left a mark.
+Calls = list[tuple[float, float, bool]]
 
 # A call is taken to have begun this much before its duration says, and to have ended as the hook
 # runs. The duration is Claude Code's own clock and a file's change time is the file system's, so a
@@ -28,14 +36,17 @@ import call_changes  # noqa: E402
 # a command left running put there just before the call stays told. The variable that shortens the
 # slack of the windows for the tests shortens it too.
 PAD_S = min(call_changes.SLACK_S, 0.25)
-# How many calls the file keeps, at most. A line is 30 bytes (two times of ten digits, a point and three
-# digits, a space and a newline, up to the year 2286), so the file stays under 15 KB.
-RECORDS_KEPT = int(os.environ.get("GUARD_UNMARKED_CALLS_KEPT", "500"))
-LINE_BYTES = 30
+# How many calls the file keeps, at most. A line is 32 bytes (two times of ten digits, a point and three
+# digits, a space, `m` or `u` and a newline, up to the year 2286), so the file stays under 16 KB.
+RECORDS_KEPT = int(os.environ.get("GUARD_CALLS_KEPT", "500"))
+LINE_BYTES = 32
+WORK_FOLDER = "GUARD_WORK_FOLDER"
 
 
-def record(event: dict, session: str) -> None:
-    """Keep that this call ran from so long before now until now. A call with no duration is not kept."""
+def record(event: dict, session: str, *, marked: bool) -> None:
+    """Keep that this call ran from so long before now until now, and the session's work folder. A call
+    with no duration is not kept."""
+    _keep_work_folder(session)
     duration_ms = event.get("duration_ms")
     if isinstance(duration_ms, bool) or not isinstance(duration_ms, (int, float)):
         return
@@ -44,32 +55,81 @@ def record(event: dict, session: str) -> None:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a") as opened:
-            opened.write(f"{ended - duration_ms / 1000 - PAD_S:.3f} {ended:.3f}\n")
+            opened.write(f"{ended - duration_ms / 1000 - PAD_S:.3f} {ended:.3f} {'m' if marked else 'u'}\n")
         if path.stat().st_size > RECORDS_KEPT * LINE_BYTES:
             _save(path, _read(path)[-RECORDS_KEPT:])
     except OSError:
         pass
 
 
-def load(session: str, *, forget_before: float) -> call_changes.Within:
-    """Whether a time falls in a call of the session that left no mark. The calls that ended before
-    `forget_before` are dropped from the file: no later look reaches back to them."""
-    path = _file(session)
-    calls = _read(path)
-    kept = [call for call in calls if call[1] >= forget_before]
-    if len(kept) < len(calls):
+def load(session: str, *, since: float) -> call_changes.LeftOut:
+    """Whether a file whose change time is `moment` is not the writing of the call that looks: it is in a call
+    of the session that left no mark, or it is in no call of the session and in a call of another session
+    that works in a folder that holds the file. Of the other sessions, those that recorded a call since `since`
+    are read."""
+    calls = _read(_file(session))
+    unmarked = _within([call for call in calls if not call[2]])
+    own = _within(calls)
+    others = _others(session, since - call_changes.SLACK_S)
+
+    def left_out(moment: float, path: Path) -> bool:
+        if unmarked(moment):
+            return True
+        if own(moment):
+            return False
+        return any(within(moment) and holds(folder, path) for folder, within in others)
+
+    return left_out
+
+
+def _others(session: str, since: float) -> list[tuple[Path, call_changes.Within]]:
+    """(the work folder, the test of whether a time falls in a call) of each other session that has a work
+    folder and recorded a call since `since`."""
+    found = []
+    try:
+        entries = list(os.scandir(call_changes.STATE))
+    except OSError:
+        return found
+    for entry in entries:
+        name = entry.name
+        if not name.endswith(".calls") or name == _file(session).name:
+            continue
         try:
-            _save(path, kept)
+            if entry.stat().st_mtime < since:
+                continue
+            folder = _work_folder_file(name[:-len(".calls")]).read_text().strip()
         except OSError:
-            pass
-    return _within(kept)
+            continue
+        if folder:
+            found.append((Path(folder), _within(_read(Path(entry.path)))))
+    return found
 
 
-def _within(calls: list[tuple[float, float]]) -> call_changes.Within:
+def _keep_work_folder(session: str) -> None:
+    """Keep the session's work folder in its file, and take the file away when the session has none."""
+    value = os.environ.get(WORK_FOLDER)
+    folder = str(resolved(os.path.expanduser(os.path.expandvars(value)))) if value else ""
+    path = _work_folder_file(session)
+    try:
+        if path.read_text().strip() == folder:
+            return
+    except OSError:
+        pass
+    try:
+        if folder:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"{folder}\n")
+        else:
+            path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _within(calls: Calls) -> call_changes.Within:
     """The test of whether a time falls in one of the calls: they are put in order and the ones that
     overlap are joined, so a time is looked up in the call that began last before it."""
     joined: list[list[float]] = []
-    for started, ended in sorted(calls):
+    for started, ended, _ in sorted(calls):
         if joined and started <= joined[-1][1]:
             joined[-1][1] = max(joined[-1][1], ended)
         else:
@@ -83,7 +143,7 @@ def _within(calls: list[tuple[float, float]]) -> call_changes.Within:
     return within
 
 
-def _read(path: Path) -> list[tuple[float, float]]:
+def _read(path: Path) -> Calls:
     """The calls in the file, in the order written; a line that does not read is left out."""
     try:
         lines = path.read_text().splitlines()
@@ -93,18 +153,23 @@ def _read(path: Path) -> list[tuple[float, float]]:
     for line in lines:
         words = line.split()
         try:
-            calls.append((float(words[0]), float(words[1])))
+            calls.append((float(words[0]), float(words[1]), words[2:] == ["m"]))
         except (IndexError, ValueError):
             continue
     return calls
 
 
-def _save(path: Path, calls: list[tuple[float, float]]) -> None:
+def _save(path: Path, calls: Calls) -> None:
     """Write the calls as the file's whole content, by renaming a file written beside it."""
     scratch = path.with_name(f"{path.name}.{os.getpid()}")
-    scratch.write_text("".join(f"{started:.3f} {ended:.3f}\n" for started, ended in calls))
+    scratch.write_text("".join(f"{started:.3f} {ended:.3f} {'m' if marked else 'u'}\n"
+                               for started, ended, marked in calls))
     scratch.replace(path)
 
 
 def _file(session: str) -> Path:
     return call_changes.STATE / f"{session}.calls"
+
+
+def _work_folder_file(session: str) -> Path:
+    return call_changes.STATE / f"{session}.work"
