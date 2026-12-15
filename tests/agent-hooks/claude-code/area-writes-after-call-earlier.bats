@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agent-hooks/claude-code/call_changes.py + unmarked_calls.py + area_after.py — the check after a call that left a mark
+# agent-hooks/claude-code/call_changes.py + call_records.py + area_after.py — the check after a call that left a mark
 # holds to the area's word list the files that call changed, and not the ones an earlier call that left no mark put in the
 # same folder.
 #
