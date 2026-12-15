@@ -66,6 +66,17 @@ count() { grep -c . <<< "${output}"; }
     done
 }
 
+@test "shell_commands: env takes every word with an = after its first letter as an assignment, a name the shell would not" {
+    local c
+    for c in "env 'BASH_FUNC_f%%=() { :; }' ssh h x" "env -i 'a-b=1' ssh h x" "env 'a.b=1' c=2 ssh h x" "env A=1 'x y=2' ssh h x"; do
+        read_line "${c}"
+        grep -q '^{"words": \["ssh", "h", "x"\]' <<< "${output}" || { echo "not read: ${c} -> ${output}"; return 1; }
+    done
+    # a word that begins with `=` is the program, as env reads it
+    read_line "env =x ssh h x"
+    [ "$(words_of 1)" = "=x|ssh|h|x" ]
+}
+
 @test "shell_commands: the header and the end of a compound command run nothing" {
     read_line "for f in a b; do :; done; case \$x in a) echo a;; esac"
     [ "$(words_of 1)" = ":" ]

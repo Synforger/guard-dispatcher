@@ -256,8 +256,18 @@ def _local_takes_away() -> frozenset[str]:
     return registry.calls_with(["removes", "moves"], language="python", local=True)
 
 
+def _receiver_links() -> frozenset[str]:
+    return registry.methods_with(["links"], language="python", receiver=True)
+
+
+def _local_links() -> frozenset[str]:
+    return registry.calls_with(["links"], language="python", local=True)
+
+
 #: The keywords of the calls that move or remove a path that name the path they take away.
 _SOURCE_KEYWORDS = ("src", "path", "old")
+#: The keywords of the calls that make a link that name what the link leads to.
+_LINK_KEYWORDS = ("src", "target")
 #: Calls that run a command besides RUNS_COMMAND: a terminal's child and asyncio's subprocesses.
 RUNS_COMMAND_TOO = re.compile(r"pty\.\w*spawn|asyncio\.create_subprocess_\w+")
 #: git, as a word, and the ways to run it without its hooks (an option, a setting given a value, a variable).
@@ -400,6 +410,18 @@ def taken_away_code(code: str) -> str:
     except (SyntaxError, ValueError, RecursionError):
         return ""
     return reader.taken_away_targets()
+
+
+@functools.lru_cache(maxsize=None)
+def linked_code(code: str) -> str:
+    """The source of every part of `code` that names what a call makes a link to (`os.symlink(src, dst)` and
+    `os.link(src, dst)`: `src`; `Path(dst).symlink_to(target)` and `hardlink_to(target)`: `target`), one part a line, with
+    the strings its names were given (as `written_code` gives them). Nothing for code that does not parse."""
+    try:
+        reader = _writes_reader(code)
+    except (SyntaxError, ValueError, RecursionError):
+        return ""
+    return reader.linked_targets()
 
 
 @functools.lru_cache(maxsize=None)
@@ -574,6 +596,27 @@ class _Reader:
         for target in (t for node in self._calls for t in self._taken_away(node)):
             self._sources(target, seen, parts)
         return "\n".join(parts)
+
+    def linked_targets(self) -> str:
+        """The source of what the calls make a link to, and of the values their names were given."""
+        seen: set[int] = set()
+        parts: list[str] = []
+        for target in (t for node in self._calls for t in self._linked(node)):
+            self._sources(target, seen, parts)
+        return "\n".join(parts)
+
+    def _linked(self, call: ast.Call) -> list[ast.AST]:
+        """What `call` makes a link to: the first argument of a function of the program table that links local files
+        (`os.symlink`, `os.link`) and of a path's method that does (`symlink_to`, `hardlink_to`)."""
+        if self._defined_call(call):
+            return []
+        name = self._dotted(call.func)
+        if name is None and isinstance(call.func, ast.Attribute):
+            if call.func.attr not in _receiver_links():
+                return []
+        elif name not in _local_links():
+            return []
+        return [*call.args[:1], *(k.value for k in call.keywords if k.arg in _LINK_KEYWORDS)]
 
     def takes_away_where_unknown(self) -> bool:
         """Whether a call moves away or removes a path the code does not hold (a name an unknown call gave, a

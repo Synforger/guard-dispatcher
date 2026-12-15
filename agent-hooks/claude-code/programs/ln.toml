@@ -10,3 +10,4 @@ options_with_value = ["--suffix", "-S"]
 folder_options = ["--target-directory", "-t"]
 symbolic_letters = "s"
 symbolic_long = ["--symbolic"]
+makes_links = true                  # whatever its options: a hard link or a symbolic one

@@ -34,7 +34,7 @@ purpose, and a gap is counted against it (see *Scan guarantee*).
 | push (refs) | `pre-push` | branch/tag names scanned; direct pushes to main/develop refused (initial branch-creating push exempt; `GUARD_ALLOW_PROTECTED_PUSH=1` overrides once) |
 | PR | `scripts/pr-create.sh` | PR title/body scanned before `gh pr create` |
 | any `gh` send | `gh-shim/gh-guard.sh` (PATH shim) | argument vector, body/notes/template files and stdin payloads scanned before the CLI runs; read-only subcommands pass through |
-| AI agent tool call | `agent-hooks/claude-code/area-guard.py` (Claude Code PreToolUse hook) | a session that names the folder it works in reads only inside the areas that hold it; a session that read inside a private area cannot write a repository outside it, nor commit, push or send through `gh` there; no session can switch the guards off or around |
+| AI agent tool call | `agent-hooks/claude-code/area-guard.py` (Claude Code PreToolUse hook) | a session that names the folder it works in reads only inside the areas that hold it; a session that read inside a private area cannot write a repository outside it, nor commit, push or send through `gh` there; no session can switch the guards off or around, start a Claude Code session of its own, or write Claude Code's settings |
 | AI agent send (tool, network) | `agent-hooks/claude-code/outgoing.py` (called by the same hook) finds the send, `scanners/destinations/send-scan.py` judges it | what a tool sends to a service (MCP tools, Artifact) or a `curl` / `wget` sends with a body is scanned like a push, against the areas its declared destination is outside of; a destination can be blocked for sending outright |
 | AI agent message to another session | `agent-hooks/claude-code/peers.py` (called by the same hook, and by a client that relays messages) | a message is judged by where the receiving session has read: text of an area it has not read inside is refused, words of the sender's own pass, in every direction |
 | repair | `scanners/words/anon-fix.sh` | rewrites unpushed history in place (`git filter-repo`) so neither the leak nor the repair scar is published |
@@ -135,7 +135,7 @@ for a place: `python3 _common/guard_places.py marks`).
 |---|---|
 | `~/.config/guard/areas.txt`, `areas/`, `ignore.txt`, `patterns/` | `<root>/config/guard/boundaries/` (same names) |
 | `~/.config/guard/background.txt` | `<root>/config/guard/boundaries/public.txt` |
-| `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt` | `<root>/config/guard/entry/` |
+| `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt`, `trusted-scripts.txt` | `<root>/config/guard/entry/` |
 | `~/.config/guard/allow.txt`, `destinations.txt`, `orders.txt` | `<root>/config/guard/exit/` |
 | `~/.config/anon-words/` (the word lists) | `<root>/config/guard/exit/words/` |
 | `~/.config/guard-dispatcher/weekly-audit.conf`, `known/` | `<root>/config/guard/audit/` |
@@ -317,6 +317,10 @@ documents themselves. Everything it reads is configured on this machine only:
                                         `*` for all): the settings an agent that has read inside
                                         no area, or only inside the areas named, may keep up to
                                         date (see *Agent entry guard*)
+~/.config/guard/trusted-scripts.txt     <sha256> <file name> per line, a `#` after a blank starts a
+                                        reason: the scripts of an agent's tools the settings guard and
+                                        the guard of a session's start do not read, as the text the
+                                        sha256 names (see *Agent entry guard*)
 ~/.config/guard/areas/<area>/           the settings an area keeps for itself (see below)
 <tier>/boundary.txt                     a boundary declared in the folder of an agent's tier,
                                         under a platform root (see below)
@@ -966,7 +970,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   against (`--exclude`, `--include`, `find -name` / `-path`, a `case`
   label) is no name, and neither is a relative string of a script file in
   another language than the shell's, or a relative name in the shell code of a
-  script of an agent's own tools as committed (below).
+  script of an agent's own tools as committed and run with no variable given
+  (below).
 
   The braces of a word are expanded as the shell expands them, in an absolute
   path as in a relative one (`~/{a,b}/plan.md`, `{a,{b,c}}`, `file{1..3}`).
@@ -1455,13 +1460,21 @@ step earlier, before each tool call, from the same `areas.txt`:
   have changed them at the same time. Here a file has changed when its modification time lies in the
   window (from the last call the check looked after, so that what a command left running wrote after it
   is seen) and is not ahead of now, or its change time lies in the call itself, so a file renamed in,
-  copied with its old time kept, or set back to an old one by the call is told as well. A library a
-  call that left no mark unpacked (a wheel, a bottle: the old or future time of its archive, the change
-  time of that call) is not told by the next call that writes another file: a call that left no mark is
-  recorded when it has run (when it began and ended, a line a call in a file beside the session's marks,
-  the last 500 kept), and a file whose change time is in one of those calls is left out. One a command
-  left running put there between two calls (a copy that keeps the old time, an archive unpacked in the
-  background) has its change time in no call, and the next call that looks tells it. (A file left for the operator is judged by
+  copied with its old time kept, or set back to an old one by the call is told as well. Every call
+  of every session is recorded when it has run (when it began and ended, whether it left a mark, a line
+  in a file beside the session's marks; the last 500 of a session kept), with the folder the session works
+  in (`GUARD_WORK_FOLDER`). A file whose change time is in one of this session's calls that left no mark (a
+  library it unpacked: a wheel, a bottle, with the old or future time of its archive and the change time of
+  that call) is not told by the next call that writes another file. A file that is told, and whose change
+  time is in no call of this session but in a call of another session that works in a folder that holds the
+  file and lies in the area's folder or is it (a build another tab runs in its own folder), has `(changed
+  while another session working in this area ran a call)` added to its line: nothing is left out for it, and
+  the session and its folder are not named. A session that works above the area's folder, such as the
+  agents' root, writes anywhere in it, so its calls add nothing. One a command this session left running put
+  there between two calls (a copy that keeps the old time, an archive unpacked in the background) has its
+  change time in no call, and the next call that looks tells it, with nothing added. A file that is gone when the scan comes to read it, or the folder it was in, is
+  neither told nor counted among those that could not be read; one that cannot be read for another reason
+  is. (A file left for the operator is judged by
   its modification time alone: the operator who opens, renames or gives another mode to a file they were
   handed has not written it.)
   The places are the folder a path the command names as written (or a script is
@@ -1940,6 +1953,92 @@ guard is not asked about is one it cannot judge. A call that passes prints nothi
 A refusal is one line naming the area and the destination. `doctor.sh` reports
 whether the hook is installed and, per Claude Code config dir, registered; an
 unregistered config dir is a finding on a machine that defines areas.
+
+#### Claude Code started by an agent
+
+A Claude Code session an agent starts by hand is not held to the guard's hooks: it reads the settings
+of whatever config folder it is pointed at (`CLAUDE_CONFIG_DIR`), can be told to read none of the user's
+(`--setting-sources`) or to add its own (`--settings`, `--plugin-dir`, `--mcp-config`), and takes the
+guard's own settings, marks and work folder from the environment it is given (`GUARD_CONFIG_DIR`,
+`AREA_GUARD_STATE`, `GUARD_WORK_FOLDER`, `AGENT_CHILD`). A settings file does the same from inside:
+`disableAllHooks` in a project's settings file switches the hooks off for the session that reads it. So
+with or without areas, no session does either of two things (`agent-hooks/claude-code/nested_claude.py`):
+
+- **Start a session of its own.** `claude` by name or by path, the package run by `npx`, `bunx` or
+  `pnpm dlx`, a runtime that runs the package's `cli`, the launcher file `claude-launch.py` and the command
+  that starts an agent's session (named like the agent's folder under the agents' folder),
+  wherever the call stands: behind `env`, `sudo`, `nohup`, `timeout` or `xargs`, in a `-c` string, in
+  `eval`, in the line `ssh` or `tmux send-keys` hands on, in code written into the command
+  (`subprocess.run(["claude", ...])`, `os.system`) and in a script the command runs. The refusal does
+  not look at the environment or the flags: a session started with the environment unchanged is as
+  much the agent's own. `claude` passes when its first argument only prints, updates or lists:
+  `--version`, `-v`, `--help`, `-h`, `doctor`, `update` and `mcp list` / `mcp get <name>`
+  (`mcp serve` and `mcp add` start one), with a variable set before it or not. `claude setup-token`
+  is a sign-in and no session: the check of sign-in changes judges it. A tab is opened through
+  the client (`tabs new`, `tabs ask`), which passes. The name of `claude` in a quote, a search, a
+  lookup (`which`, `command -v`) or a string handed to a judgement's own program starts nothing and
+  passes, and so do the guard's tests that set `GUARD_CONFIG_DIR` or `AREA_GUARD_STATE` for a program
+  that is no `claude`. A script of an agent's tools as the agent committed it (`agent_tooling.py`) is
+  not read when `trusted-scripts.txt` lists its text (below) and the command line gives its run no
+  variable that changes it: its tests start a stand-in for the session on purpose. The agent commits
+  to its own master, so the text HEAD holds is no mark of the owner's hand: a script with no line in
+  the setting, or with a text other than its line's, is read, and refused if it starts a session.
+- **Write, remove or move a Claude Code settings file.** Any `settings*.json` in a folder named
+  `.claude*` (a project's, or an account's `~/.claude`, `~/.claude-work`), whatever it holds: a
+  permission list is refused as `disableAllHooks` is, since the guard does not judge a settings file by
+  its content. A Write or an Edit, and a Bash command that writes it by a redirection, `tee`, `cp`,
+  `mv`, `sed -i`, `jq` into a file, code that writes, or a script it runs. Taking one away is the same:
+  `rm`, `unlink`, the source of an `mv`, `os.remove`, `os.rename`, `shutil.move`, and a `.claude*`
+  folder that holds one (`rm -rf ~/.claude`), since the tab opened next has no hooks. Reading one passes.
+- **A link to a settings file, or to a `.claude*` folder that holds one, is refused, wherever the link is made.**
+  `ln` (symbolic or hard), `cp -s` and `cp -l` (`--symbolic-link`, `--link`; `cp -rs` of a folder), and in Python
+  code `os.symlink`, `os.link`, `Path.symlink_to` and `hardlink_to`, from a command line, a function it defines,
+  a script it runs or a heredoc. The link's own place is not asked, a temporary place included: a write through it,
+  in the same command or a later one, reaches the settings, and the line is judged before the link is there. What
+  the link leads to decides: a link to a settings file in a temporary place, to `history.json`, or to a folder that
+  holds no settings file passes. A symbolic link's relative name is read from the folder the link is made in, as
+  the system leads it. A link made by an earlier command is followed by the write through it, as before.
+- **A settings file named below a word the command does not spell, after a `..`, is refused.** `cp x
+  "${T}/../settings.json"` with `T` set to something the line cannot read (`T=$(mktemp -d "$HOME/.claude/x.XXXXXX")`):
+  the `..` goes when the path is made even, and the folder it comes to is not told, so it may be a `.claude` folder.
+  Any other name passes.
+- **A temporary place passes.** A settings file whose real path (links followed) lies under `/tmp`,
+  `/private/var/folders` or the folder `TMPDIR` names is no write of one, unless it also lies under the
+  home folder or the folder the session works in: a Claude Code session never reads settings there (an
+  agent starts none, and the client opens a tab in the folder of its tier with the real home), and a
+  test's throwaway home is there. A link from a temporary place into the home leads there, so it does
+  not pass.
+- **The distribution script runs on truths that keep the hooks on.** The one script that writes the
+  settings for the operator, `sync-claude-settings.sh` of an agent's tools, passes as the agent's
+  repository holds it and the settings list it (`trusted-scripts.txt`, below); the same name changed
+  since the commit, with no line or another text in the setting, run with a variable given to it, or
+  kept anywhere else, is read like any other script. It copies the two settings truths of its repository (`claude-settings.json` and
+  `claude-settings.local.json`, in the `templates` folder) as they stand into every config folder, so it is refused while either one cannot be
+  read, is not JSON, sets `disableAllHooks`, or (the first) does not register the guard's entry hook for
+  every tool: the answer `scripts/doctor.sh` gives per config folder (`_common/guard_registration.py`).
+  A command that writes a truth and runs the script in one line is refused too.
+  Its test, `test-sync-claude-settings.sh`, passes the same way: as the agent's repository holds it and
+  the settings list it, the guard does not read it, since it runs the script on a throwaway home with truths of its own and writes
+  that home's settings files. The truths are not checked for it. The same name changed since the commit,
+  another name with the same content, and a copy outside the agent's tools are read like any other script.
+- **The scripts the guard does not read are the ones its settings list.** `trusted-scripts.txt` (`entry/`
+  under a platform root) holds one line per script: the sha256 of its text, its file name, and after a
+  `#` why (`shasum -a 256 <file>`). The setting is the guard's own, written by its owner alone. A
+  script is not read only when three things hold: the repository's HEAD holds the same text, a line
+  holds its hash and name, and the command line that runs it gives the run none of `BASH_ENV`, `ENV`,
+  `PATH`, `SHELLOPTS`, `BASHOPTS`, `PS4`, `PROMPT_COMMAND`, `BASH_FUNC_*` (`export -f` too), `LD_*`,
+  `DYLD_*`, `PYTHONPATH`, `PYTHONSTARTUP`, `PYTHONHOME` or `NODE_OPTIONS` (in front of the command, in
+  `env`, `export` or `declare`, or anywhere earlier in the line or in a command line it hands on; an
+  `eval` or a `source` in the line counts too, since what it sets cannot be told). A run that gives
+  one is read as the file holds it, so a test run that way is refused where its text starts a session
+  or writes a settings file. A file with no line, a line with another hash, and a machine with no
+  setting are read: the guard stops. `scripts/doctor.sh` tells each line whose hash no agent's HEAD
+  holds any more (`scripts/_internal/trusted_scripts_check.py`), without failing: the script is read
+  until the line is renewed. The same two conditions of HEAD and of no variable given also decide the
+  reads of a script of an agent's tools that walks the folder it is run in or names files by a relative
+  name (above), which need no line.
+
+Pinned in `tests/agent-hooks/claude-code/nested-claude.bats` and `agent-tooling.bats`.
 
 #### Files closed to every session
 
@@ -2792,9 +2891,11 @@ contract:
 - **A Claude Code session with the agent entry guard registered** does not
   write a repository outside the areas it read, and does not commit, push or
   send through `gh` outside them; with or without areas, it does not run a
-  command that switches the guards off or around. Pinned in
+  command that switches the guards off or around, does not start a Claude
+  Code session of its own and does not write Claude Code's settings. Pinned in
   `tests/agent-hooks/claude-code/area-guard.bats`, `area-guard-writes.bats`,
-  `area-guard-handoff.bats`, `area-guard-switch-off.bats` and `approval.bats`;
+  `area-guard-handoff.bats`, `area-guard-switch-off.bats`, `nested-claude.bats`
+  and `approval.bats`;
   installing and registering it in `tests/scripts/install.bats`.
 - After the fact, `anon-audit-deep` sweeps 11 sources — tracked files,
   every history blob, commit messages, branch names, tag names +
@@ -2941,6 +3042,22 @@ What the guard is for is in *What it watches*; these lie outside it.
   name, so an endpoint reachable under it needs its own line.
 - The agent entry guard sees tool calls only: a program that runs git for
   the agent (a script in another language) is left to the git hooks.
+- A Claude Code session started by a name the command only builds as it runs
+  (`$BIN -p`, a list the code puts together before it hands it to `subprocess`),
+  by a script of the agent's tools as committed, listed in the setting and run with
+  no variable given, or by a program the guard does not read, is not seen; nor is a Claude Code settings file in a folder whose
+  name does not start with `.claude` (the folder `CLAUDE_CONFIG_DIR` names), or
+  a settings file a program the guard does not know writes or takes away. A
+  link to a settings folder made by code in a language other than Python, one
+  made from a path that code joins out of pieces (`Path(home) / ".claude"`) and
+  `Path.link_to` are not seen. The settings truths the distribution script copies are read as they
+  stand when the call is judged: a program the guard does not read that changes
+  one while the script runs is not seen.
+- A listed script is trusted as its text is: what it does with the files it is
+  handed, or with a variable the session's own environment already holds
+  (`BASH_ENV` exported by an earlier call; the guard sees one command line), is not
+  seen. A program option that loads code (`node -r`, `python3 -m` with a module of
+  the folder) beside a listed script is not read as a variable.
 - While the guard cannot judge, the calls that only read pass unjudged: they
   mark nothing, and the folder a session works in does not hold them back.
 - While the guard cannot judge, `tabs send` and `tabs report` are refused too,
@@ -2990,7 +3107,9 @@ agent-hooks/        entry points an AI agent calls before each tool:
                     kept in its command's words, new_repositories.py, whether a
                     command's git stays in the repositories it makes, tier_door_code.py, whether
                     code handed to an interpreter loads what sets a tier aside, config_home.py,
-                    whether a command moves where git reads the operator's settings, peers.py,
+                    whether a command moves where git reads the operator's settings,
+                    nested_claude.py, whether a command starts a Claude Code session of its own
+                    and which files are Claude Code's settings, peers.py,
                     another session as a destination, and children/, the
                     register of a session's children and what each may do);
                     claude-code/programs/, the table of what each program does
@@ -3006,7 +3125,9 @@ scanners/           the judgement the entry points call, one folder per role:
                     push sends)
   _internal/        setup-lib.sh, the logging the shell scripts share
 _common/            guard_places.py: where every setting, mark and cache sits
-                    (read by the hooks, the scanners and the scripts)
+                    (read by the hooks, the scanners and the scripts);
+                    guard_registration.py: whether a Claude Code settings file
+                    registers the guard's entry hook (read by doctor.sh and the entry guard)
 configs/            anon-words.example.txt, the format of a word list
 skills/             the plugin's skills (guard-settings), listed by
                     .claude-plugin/ (plugin.json and marketplace.json)
