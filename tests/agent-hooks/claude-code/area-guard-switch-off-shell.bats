@@ -119,7 +119,7 @@ shell_writes_case() {
     printf -- '-C\n%s\n' "${g}" > "${H}/option.lst"
     for c in "find ${H}/scratch -type f | tar -cf ${H}/pack.tar --remove-files -T -" "tar -cf ${H}/pack.tar --remove-files -T ${H}/nothere.lst" \
              "tar -cf ${H}/pack.tar --remove-files -T \"\${LIST}\"" "tar -cf ${H}/pack.tar --remove-files -T ${H}/option.lst" \
-             "bash -c 'tar -cf ${H}/pack.tar --remove-files -T -'" "tar --remove-files -cf ${H}/pack.tar --files-from=${H}/scratch"; do
+             "bash -c 'tar -cf ${H}/pack.tar --remove-files -T -'" "ta''r -cf ${H}/pack.tar --remove-files -T -" "tar --remove-files -cf ${H}/pack.tar --files-from=${H}/scratch"; do
         bash_in "${H}" "${c}"
         denied || { echo "passed: ${c}"; return 1; }
         [[ "${output}" == *"cannot be read"* ]] || { echo "other reason: ${c}: ${output}"; return 1; }

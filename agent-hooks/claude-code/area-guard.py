@@ -2599,7 +2599,11 @@ def packed_removed(tool: str, args: list[str], here: str, line: str) -> list[tup
 
 def unread_removal_lists(command: str, cwd: str, depth: int = 0) -> str | None:
     """The first list file (`-T`, `--files-from`) a call of the command line that takes away what it packs names and
-    the guard cannot read (removal_lists), as written, or None. The call may take away any file, so it is held."""
+    the guard cannot read (removal_lists), as written, or None. The call may take away any file, so it is held. A
+    line that holds no name of a program with an `archive` row, quotes and backslashes taken out (`ta''r`), is not read."""
+    spelled = re.sub(r"""[\\'"]""", "", command)
+    if not any(name in spelled for name in registry.names_with("archive")):
+        return None
     written = spell_home(in_run_order(command))
     line, _ = split_heredocs(written)
     standing = Standing(cwd, line=line)

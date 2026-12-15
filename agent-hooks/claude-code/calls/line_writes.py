@@ -254,6 +254,7 @@ def _file_writes(program: str, args: list[Word], fed: list[str] | None, place: _
                 else:
                     out.texts.setdefault(path, []).extend(fed)
     elif program in registry.names_with("writes", copies_content=True):      # put a file under another name, with the source's content
+        args = registry.long_forms(program, "writes", args)     # `ln --sy` is `ln --symbolic`
         _copied(program, args, _operands(program, args), place, values, out)
     elif program in registry.names_with("writes", fetch=True):      # write a file whose text the line does not hold
         options = registry.words_of(program, "writes", "fetch_options")

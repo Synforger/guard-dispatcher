@@ -308,6 +308,9 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
         "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -s ../fix.py scripts/ && python3 scripts/fix.py" \
         "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -s -t scripts ../fix.py && python3 scripts/fix.py" \
         "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -s --target-directory=scripts ../fix.py && python3 scripts/fix.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln --sy ../fix.py scripts/link.py && python3 scripts/link.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln --symb --target=scripts ../fix.py && python3 scripts/fix.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}gln -s ../fix.py scripts/link.py && python3 scripts/link.py" \
         "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}cd scripts && ln -s ../fix.py link.py && python3 link.py"
 }
 
