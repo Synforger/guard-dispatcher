@@ -927,10 +927,26 @@ def standing(stretch: str) -> list[str]:
     return found
 
 
+def _quoted(plain: str, closing: str) -> str:
+    """The body of a string literal as a regular expression: `plain` characters, and each run of backslashes
+    with the character after it. A backslash takes the character after it, or stands alone and leaves it, so a
+    run can be read two ways: the last backslash takes the next character, or the next character is left to the
+    string. The two matches differ only where the next character is one `closing` ends the string at, or a line
+    break, so only there are both offered. A run read a backslash at a time, each as a pair or alone, takes
+    twice as long with every backslash when the string never closes."""
+    return (rf"(?:{plain}"
+            r"|(?:\\\\)+(?=[^\\]|\Z)"                       # an even run in pairs: the next character is left
+            r"|(?:\\\\)*\\[^\\]"                            # an odd run: its last backslash takes the next one
+            rf"|\\(?:\\\\)*\\(?={closing})[^\\]"             # an even run, one alone: the last takes the next one
+            rf"|\\(?:\\\\)*(?={closing}|\Z))*")              # an odd run, one alone: the next one is left
+
+
 # A string literal of inline code, whatever the language: one in triple quotes or backticks may run
 # over lines, one in single or double quotes ends on its line (so an apostrophe in a comment does not
 # pair with a quote lines below).
-STRING = re.compile(r"""(\"{3}|'{3})((?:\\.|(?!\1).)*)\1|(["'])((?:\\.|(?!\3)[^\n])*)\3|`((?:\\.|[^`])*)`""", re.S)
+STRING = re.compile(r"""(\"{3}|'{3})(""" + _quoted(r"(?!\1)[^\\]", r"\1") + r""")\1"""
+                    r"""|(["'])(""" + _quoted(r"(?!\3)[^\n\\]", r"\n|\3") + r""")\3"""
+                    r"""|`(""" + _quoted(r"[^`\\]", "`") + r""")`""", re.S)
 CODE_BREAK = re.compile(r"[\s()\[\]{},;]+")
 
 
