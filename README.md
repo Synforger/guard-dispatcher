@@ -1982,6 +1982,18 @@ with or without areas, no session does either of two things (`agent-hooks/claude
   `mv`, `sed -i`, `jq` into a file, code that writes, or a script it runs. Taking one away is the same:
   `rm`, `unlink`, the source of an `mv`, `os.remove`, `os.rename`, `shutil.move`, and a `.claude*`
   folder that holds one (`rm -rf ~/.claude`), since the tab opened next has no hooks. Reading one passes.
+- **A link to a settings file, or to a `.claude*` folder that holds one, is refused, wherever the link is made.**
+  `ln` (symbolic or hard), `cp -s` and `cp -l` (`--symbolic-link`, `--link`; `cp -rs` of a folder), and in Python
+  code `os.symlink`, `os.link`, `Path.symlink_to` and `hardlink_to`, from a command line, a function it defines,
+  a script it runs or a heredoc. The link's own place is not asked, a temporary place included: a write through it,
+  in the same command or a later one, reaches the settings, and the line is judged before the link is there. What
+  the link leads to decides: a link to a settings file in a temporary place, to `history.json`, or to a folder that
+  holds no settings file passes. A symbolic link's relative name is read from the folder the link is made in, as
+  the system leads it. A link made by an earlier command is followed by the write through it, as before.
+- **A settings file named below a word the command does not spell, after a `..`, is refused.** `cp x
+  "${T}/../settings.json"` with `T` set to something the line cannot read (`T=$(mktemp -d "$HOME/.claude/x.XXXXXX")`):
+  the `..` goes when the path is made even, and the folder it comes to is not told, so it may be a `.claude` folder.
+  Any other name passes.
 - **A temporary place passes.** A settings file whose real path (links followed) lies under `/tmp`,
   `/private/var/folders` or the folder `TMPDIR` names is no write of one, unless it also lies under the
   home folder or the folder the session works in: a Claude Code session never reads settings there (an
@@ -3007,9 +3019,9 @@ What the guard is for is in *What it watches*; these lie outside it.
   not read, is not seen; nor is a Claude Code settings file in a folder whose
   name does not start with `.claude` (the folder `CLAUDE_CONFIG_DIR` names), or
   a settings file a program the guard does not know writes or takes away. A
-  link a command makes from a temporary place to a settings folder and writes
-  through in the same line is judged as the line stands, before the link is
-  there. The settings truths the distribution script copies are read as they
+  link to a settings folder made by code in a language other than Python, one
+  made from a path that code joins out of pieces (`Path(home) / ".claude"`) and
+  `Path.link_to` are not seen. The settings truths the distribution script copies are read as they
   stand when the call is judged: a program the guard does not read that changes
   one while the script runs is not seen.
 - While the guard cannot judge, the calls that only read pass unjudged: they

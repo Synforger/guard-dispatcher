@@ -55,6 +55,9 @@ SETTINGS_WHY = ("Claude Code's settings (the hooks and `disableAllHooks` among t
                 "operator or by the distribution script `sync-claude-settings.sh`")
 REMOVAL_WHY = ("a tab opened after it has no hooks: Claude Code's settings are kept by the operator and the "
                "distribution script `sync-claude-settings.sh`")
+UNPLACED_WHY = ("the folder it comes to is not told (a `..` goes back from a word the command does not spell), so it may "
+                "be a `.claude` folder's; " + SETTINGS_WHY)
+LINK_WHY = ("a link to Claude Code's settings lets a later write reach them; " + SETTINGS_WHY)
 TRUTH_WHY = ("the distribution script copies the settings truths as they are, so it runs only while they keep "
              "the hooks on and register the guard")
 
@@ -101,13 +104,18 @@ def _unless_helper(spelled: str, arguments: list[str]) -> str | None:
     return None if (arguments[:1] and arguments[0] in HELPER_ARGUMENTS) or lists else spelled
 
 
+def is_settings_name(name: str) -> bool:
+    """Whether a file name is one a Claude Code settings file has (`settings*.json`), whatever folder it is in; the name
+    is compared without case, as is_claude_settings does."""
+    return bool(_SETTINGS_NAME.fullmatch(name.casefold()))
+
+
 def is_claude_settings(path: Path) -> bool:
     """Whether a path is a Claude Code settings file: `settings*.json` in a folder named `.claude*`
     (a project's `.claude/settings.json` and `settings.local.json`, an account's `~/.claude/settings.json`
     and `~/.claude-work/settings.json`), in whatever folder. The name is compared without case: a file
     system may fold it."""
-    return bool(_SETTINGS_NAME.fullmatch(path.name.casefold())) \
-        and path.parent.name.casefold().startswith(_SETTINGS_FOLDER_PREFIX)
+    return is_settings_name(path.name) and path.parent.name.casefold().startswith(_SETTINGS_FOLDER_PREFIX)
 
 
 def truth_refusal(main_text: str | None, local_text: str | None) -> str | None:
