@@ -105,6 +105,7 @@ import code_writes  # noqa: E402
 import connected  # noqa: E402
 import curl_options  # noqa: E402
 import destination_words  # noqa: E402
+import jump_hosts  # noqa: E402
 import local_names  # noqa: E402
 import path_checks  # noqa: E402
 from programs import registry  # noqa: E402
@@ -971,7 +972,12 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
     corpus = corpus_module(send_scan) if roots else None
     places = sorted({f"host:{host}:{p}" for p in ABS_PATH.findall(payload)
                      if corpus and corpus.remote_area(host, p, roots)}) or [f"host:{host}"]
-    return [Send(place, payload, unreadable, unknown) for place in places]
+    sends = [Send(place, payload, unreadable, unknown) for place in places]
+    for jump in jump_hosts.of(options) if tool == "ssh" else []:       # the connection is made to each jump host too
+        jump = destination_words.filled(jump, values)
+        sends.append(Send(UNREAD, payload, unreadable, unknown or MACHINE_UNKNOWN) if expands(jump)
+                     else Send(f"host:{jump}", payload, unreadable, unknown))
+    return sends
 
 
 def mail_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path) -> list[Send]:

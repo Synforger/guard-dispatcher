@@ -270,6 +270,33 @@ PY
     passed
 }
 
+@test "destination reading: the jump hosts of ssh (-J, -o ProxyJump) are destinations beside the machine it names" {
+    places 'ssh -J blocked.example fine.example ls' \
+        'ssh -vJ u@blocked.example:2222 fine.example ls' \
+        'ssh -o ProxyJump=blocked.example fine.example ls' \
+        'ssh -oProxyJump=blocked.example fine.example ls' \
+        'ssh -J fine.example,u@blocked.example:2222 other.example ls' \
+        'ssh -J none fine.example ls' \
+        'ssh -o ProxyJump=none fine.example ls' \
+        'ssh -o ProxyCommand=true fine.example ls'
+    [ "${lines[0]}" = "host:blocked.example host:fine.example" ]
+    [ "${lines[1]}" = "host:blocked.example host:fine.example" ]
+    [ "${lines[2]}" = "host:blocked.example host:fine.example" ]
+    [ "${lines[3]}" = "host:blocked.example host:fine.example" ]
+    [ "${lines[4]}" = "host:blocked.example host:fine.example host:other.example" ]
+    [ "${lines[5]}" = "host:fine.example" ]
+    [ "${lines[6]}" = "host:fine.example" ]
+    [ "${lines[7]}" = "host:fine.example" ]
+    bash_call 'ssh -J blocked.example fine.example ls'
+    blocked
+    bash_call 'ssh -vJ blocked.example fine.example ls'
+    blocked
+    bash_call 'ssh -o ProxyJump=blocked.example fine.example ls'
+    blocked
+    bash_call 'ssh -J fine.example other.example ls'
+    passed
+}
+
 @test "destination reading: the file an scp sends is read when a variable the command line set names it" {
     printf '%s\n' "${SENTINEL}" > "${H}/repos/tool/f.txt"
     bash_call 'F=f.txt; scp "$F" u@fine.example:/tmp/x'
