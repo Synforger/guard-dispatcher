@@ -34,7 +34,7 @@ purpose, and a gap is counted against it (see *Scan guarantee*).
 | push (refs) | `pre-push` | branch/tag names scanned; direct pushes to main/develop refused (initial branch-creating push exempt; `GUARD_ALLOW_PROTECTED_PUSH=1` overrides once) |
 | PR | `scripts/pr-create.sh` | PR title/body scanned before `gh pr create` |
 | any `gh` send | `gh-shim/gh-guard.sh` (PATH shim) | argument vector, body/notes/template files and stdin payloads scanned before the CLI runs; read-only subcommands pass through |
-| AI agent tool call | `agent-hooks/claude-code/area-guard.py` (Claude Code PreToolUse hook) | a session that names the folder it works in reads only inside the areas that hold it; a session that read inside a private area cannot write a repository outside it, nor commit, push or send through `gh` there; no session can switch the guards off or around |
+| AI agent tool call | `agent-hooks/claude-code/area-guard.py` (Claude Code PreToolUse hook) | a session that names the folder it works in reads only inside the areas that hold it; a session that read inside a private area cannot write a repository outside it, nor commit, push or send through `gh` there; no session can switch the guards off or around, start a Claude Code session of its own, or write Claude Code's settings |
 | AI agent send (tool, network) | `agent-hooks/claude-code/outgoing.py` (called by the same hook) finds the send, `scanners/destinations/send-scan.py` judges it | what a tool sends to a service (MCP tools, Artifact) or a `curl` / `wget` sends with a body is scanned like a push, against the areas its declared destination is outside of; a destination can be blocked for sending outright |
 | AI agent message to another session | `agent-hooks/claude-code/peers.py` (called by the same hook, and by a client that relays messages) | a message is judged by where the receiving session has read: text of an area it has not read inside is refused, words of the sender's own pass, in every direction |
 | repair | `scanners/words/anon-fix.sh` | rewrites unpushed history in place (`git filter-repo`) so neither the leak nor the repair scar is published |
@@ -1949,6 +1949,41 @@ A refusal is one line naming the area and the destination. `doctor.sh` reports
 whether the hook is installed and, per Claude Code config dir, registered; an
 unregistered config dir is a finding on a machine that defines areas.
 
+#### Claude Code started by an agent
+
+A Claude Code session an agent starts by hand is not held to the guard's hooks: it reads the settings
+of whatever config folder it is pointed at (`CLAUDE_CONFIG_DIR`), can be told to read none of the user's
+(`--setting-sources`) or to add its own (`--settings`, `--plugin-dir`, `--mcp-config`), and takes the
+guard's own settings, marks and work folder from the environment it is given (`GUARD_CONFIG_DIR`,
+`AREA_GUARD_STATE`, `GUARD_WORK_FOLDER`, `AGENT_CHILD`). A settings file does the same from inside:
+`disableAllHooks` in a project's settings file switches the hooks off for the session that reads it. So
+with or without areas, no session does either of two things (`agent-hooks/claude-code/nested_claude.py`):
+
+- **Start a session of its own.** `claude` by name or by path, the package run by `npx`, `bunx` or
+  `pnpm dlx`, a runtime that runs the package's `cli`, the launcher file `claude-launch.py` and the command
+  that starts an agent's session (named like the agent's folder under the agents' folder),
+  wherever the call stands: behind `env`, `sudo`, `nohup`, `timeout` or `xargs`, in a `-c` string, in
+  `eval`, in the line `ssh` or `tmux send-keys` hands on, in code written into the command
+  (`subprocess.run(["claude", ...])`, `os.system`) and in a script the command runs. The refusal does
+  not look at the environment or the flags: a session started with the environment unchanged is as
+  much the agent's own. `claude` passes when its first argument only prints: `--version`, `-v`,
+  `--help`, `-h`, `doctor` and `update`, with a variable set before it or not. A tab is opened through
+  the client (`tabs new`, `tabs ask`), which passes. The name of `claude` in a quote, a search, a
+  lookup (`which`, `command -v`) or a string handed to a judgement's own program starts nothing and
+  passes, and so do the guard's tests that set `GUARD_CONFIG_DIR` or `AREA_GUARD_STATE` for a program
+  that is no `claude`. A script of an agent's tools as the agent committed it (`agent_tooling.py`) is
+  not read: its tests start a stand-in for the session on purpose.
+- **Write a Claude Code settings file.** Any `settings*.json` in a folder named `.claude*` (a
+  project's, or an account's `~/.claude`, `~/.claude-work`), whatever it holds: a permission list is
+  refused as `disableAllHooks` is, since the guard does not judge a settings file by its content. A
+  Write or an Edit, and a Bash command that writes it by a redirection, `tee`, `cp`, `mv`, `sed -i`,
+  `jq` into a file, code that writes, or a script it runs. Reading one passes. The one script that
+  writes them for the operator, `sync-claude-settings.sh` of an agent's tools, passes as the agent's
+  repository holds it; the same name changed since the commit, or kept anywhere else, is read like any
+  other script.
+
+Pinned in `tests/agent-hooks/claude-code/nested-claude.bats`.
+
 #### Files closed to every session
 
 Some files no session should ever hold: a service's signing key, its database,
@@ -2800,9 +2835,11 @@ contract:
 - **A Claude Code session with the agent entry guard registered** does not
   write a repository outside the areas it read, and does not commit, push or
   send through `gh` outside them; with or without areas, it does not run a
-  command that switches the guards off or around. Pinned in
+  command that switches the guards off or around, does not start a Claude
+  Code session of its own and does not write Claude Code's settings. Pinned in
   `tests/agent-hooks/claude-code/area-guard.bats`, `area-guard-writes.bats`,
-  `area-guard-handoff.bats`, `area-guard-switch-off.bats` and `approval.bats`;
+  `area-guard-handoff.bats`, `area-guard-switch-off.bats`, `nested-claude.bats`
+  and `approval.bats`;
   installing and registering it in `tests/scripts/install.bats`.
 - After the fact, `anon-audit-deep` sweeps 11 sources — tracked files,
   every history blob, commit messages, branch names, tag names +
@@ -2949,6 +2986,12 @@ What the guard is for is in *What it watches*; these lie outside it.
   name, so an endpoint reachable under it needs its own line.
 - The agent entry guard sees tool calls only: a program that runs git for
   the agent (a script in another language) is left to the git hooks.
+- A Claude Code session started by a name the command only builds as it runs
+  (`$BIN -p`, a list the code puts together before it hands it to `subprocess`),
+  by a script of the agent's tools as committed, or by a program the guard does
+  not read, is not seen; nor is a Claude Code settings file in a folder whose
+  name does not start with `.claude` (the folder `CLAUDE_CONFIG_DIR` names), or
+  a settings file a program the guard does not know writes.
 - While the guard cannot judge, the calls that only read pass unjudged: they
   mark nothing, and the folder a session works in does not hold them back.
 - While the guard cannot judge, `tabs send` and `tabs report` are refused too,
@@ -2998,7 +3041,9 @@ agent-hooks/        entry points an AI agent calls before each tool:
                     kept in its command's words, new_repositories.py, whether a
                     command's git stays in the repositories it makes, tier_door_code.py, whether
                     code handed to an interpreter loads what sets a tier aside, config_home.py,
-                    whether a command moves where git reads the operator's settings, peers.py,
+                    whether a command moves where git reads the operator's settings,
+                    nested_claude.py, whether a command starts a Claude Code session of its own
+                    and which files are Claude Code's settings, peers.py,
                     another session as a destination, and children/, the
                     register of a session's children and what each may do);
                     claude-code/programs/, the table of what each program does
