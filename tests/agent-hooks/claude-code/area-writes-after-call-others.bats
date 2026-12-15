@@ -41,8 +41,9 @@ other_call() {
     marked_call toolu_1
     reported
     [[ "${output}" == *"lib/mod.py: 1 place hold a word of company.txt (changed while another session working in this area ran a call)"* ]]
-    # neither the session nor its folder is named
-    [[ "${output}" != *"s2"* ]]
+    # neither the session nor its folder is named. The home's path is taken out first: the files are named by
+    # their whole path, which holds six random characters of bats' own, and two of them may spell the session.
+    [[ "${output//"${H}"/}" != *"s2"* ]]
 }
 
 @test "after-call: the same file, when the other session's work folder does not hold it, is reported without the word" {
