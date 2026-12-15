@@ -167,6 +167,7 @@ import search_call  # noqa: E402
 from path_forms import holds, holds_as_written, holds_below, line_holds, resolved  # noqa: E402
 import boundary_keys  # noqa: E402
 import tier_lines  # noqa: E402  (found where boundary_keys put it on the path)
+import trusted_scripts  # noqa: E402
 import orders_edit  # noqa: E402
 import service_reads  # noqa: E402
 from service_reads import search_exclude  # noqa: E402
@@ -3148,9 +3149,12 @@ def deployed_program(source: calls.Source) -> bool:
 
 def committed_script_named(source: calls.Source, names: tuple[str, ...]) -> bool:
     """Whether a file of code a command runs is one of `names` of an agent's tools as that agent committed it
-    (agent_tooling). The same name changed since the commit, or kept anywhere else, is not."""
+    (agent_tooling), and one the guard's settings list (trusted_scripts): the agent commits to its own master, so
+    its HEAD is no mark of the owner's hand. The same name changed since the commit, kept anywhere else, run with a
+    variable given to it or with no line of the settings is not."""
     return source.file is not None and not source.written_by_command and source.file.name in names \
-        and agent_tooling.is_committed_script(source.file, source.text, guard_places.agents_folder())
+        and agent_tooling.is_committed_script(source.file, source.text, guard_places.agents_folder()) \
+        and trusted_scripts.is_listed(source.file, source.text)
 
 
 def distribution_script(source: calls.Source) -> bool:
@@ -7149,13 +7153,14 @@ def started_claude(command: str, cwd: str, depth: int = 0) -> str | None:
     `-c` strings, `eval` and `trap`, and in the command lines a command hands on as text (`ssh`, `tmux
     send-keys`, ...); a shell script it runs from a file and the command lines the code written into the
     command runs (`subprocess.run(["claude", ...])`, `os.system`) are held to the same. A script of an agent's
-    tools as that agent committed it (agent_tooling) is not read: the tests of those scripts start a stand-in
-    for the session on purpose, and the agent that runs one starts no session itself. A name the command
-    builds as it runs (`$BIN -p`, a list the code puts together) is not read."""
+    tools as that agent committed it and the guard's settings list (agent_tooling, trusted_scripts) is not read: the
+    tests of those scripts start a stand-in for the session on purpose, and the agent that runs one starts no
+    session itself. A name the command builds as it runs (`$BIN -p`, a list the code puts together) is not read."""
     exempt = set()
     for source, here in ran_scripts_with_arguments(command, cwd) if depth < NESTED else []:
         if source.file is not None and not source.written_by_command \
-                and agent_tooling.is_committed_script(source.file, source.text, guard_places.agents_folder()):
+                and agent_tooling.is_committed_script(source.file, source.text, guard_places.agents_folder()) \
+                and trusted_scripts.is_listed(source.file, source.text):
             exempt.add((source.program, source.text, here))
             continue
         lines = ["\n".join(line for line in source.text.splitlines() if not line.lstrip().startswith("#"))] \

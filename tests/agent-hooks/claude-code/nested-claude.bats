@@ -135,8 +135,18 @@ N"
 # The settings truth that registers the guard for every tool, inside a fail-closed copy it checks is whole.
 TRUTH_WHOLE='{"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "f=$HOME/.git-hooks/agent-hooks/claude-code/area-guard.py; s=$HOME/.git-hooks/fail-closed/fail_closed.py; # fail-closed: complete"}]}]}}'
 
+# trust <file>... — list each file as it is now in the guard's settings (trusted-scripts.txt), the way its owner does.
+trust() {
+    local file
+    for file in "$@"; do
+        printf '%s  %s  # a fixture of this test\n' "$(shasum -a 256 < "${file}" | cut -d' ' -f1)" "$(basename "${file}")" \
+            >> "${GUARD_CONFIG_DIR}/trusted-scripts.txt"
+    done
+}
+
 # agent_tools — a platform with an agent whose tools are committed: a test script that starts a stand-in for
-# the session, and the distribution script that copies the settings truths into the config folders.
+# the session, and the distribution script that copies the settings truths into the config folders. The settings
+# list the three that may run as they are: the stand-in's test, the distribution script and its test.
 agent_tools() {
     export AGENT_PLATFORM_ROOT="${H}/platform"
     AGENT="${AGENT_PLATFORM_ROOT}/agents/helper"
@@ -159,6 +169,18 @@ agent_tools() {
         git -c core.hooksPath=/dev/null -c user.email="${ALLOWED_EMAIL}" -c user.name=Fixture \
             -c commit.gpgsign=false commit -qm tools
     )
+    trust "${AGENT}/.tooling/tests/stand-in.sh" "${AGENT}/.tooling/distribute/sync-claude-settings.sh" \
+        "${AGENT}/.tooling/tests/test-sync-claude-settings.sh"
+}
+
+# commit_tools — commit what the agent's tools hold now, as the agent's own tab does to its own master.
+commit_tools() {
+    (
+        cd "${AGENT}" || exit 1
+        git -c core.hooksPath=/dev/null add .tooling
+        git -c core.hooksPath=/dev/null -c user.email="${ALLOWED_EMAIL}" -c user.name=Fixture \
+            -c commit.gpgsign=false commit -qm more
+    )
 }
 
 @test "nested-claude: a test script of an agent's tools, as committed, may start a stand-in for the session" {
@@ -166,6 +188,56 @@ agent_tools() {
     runs_free s1 "bash ${AGENT}/.tooling/tests/stand-in.sh"
     printf 'claude -p changed\n' >> "${AGENT}/.tooling/tests/stand-in.sh"
     starts_refused s1 "bash ${AGENT}/.tooling/tests/stand-in.sh"
+}
+
+@test "nested-claude: a test script the repository commits and the settings do not list is read, and refused" {
+    agent_tools
+    printf '#!/bin/bash\nclaude -p new\n' > "${AGENT}/.tooling/tests/new-stand-in.sh"
+    commit_tools
+    starts_refused s1 "bash ${AGENT}/.tooling/tests/new-stand-in.sh"
+    # a line of the same name for another text lists nothing, nor does a text that changed since its line
+    printf '%s  new-stand-in.sh\n' "$(printf 'claude -p other\n' | shasum -a 256 | cut -d' ' -f1)" >> "${GUARD_CONFIG_DIR}/trusted-scripts.txt"
+    starts_refused s1 "bash ${AGENT}/.tooling/tests/new-stand-in.sh"
+    trust "${AGENT}/.tooling/tests/new-stand-in.sh"
+    runs_free s1 "bash ${AGENT}/.tooling/tests/new-stand-in.sh"
+    printf 'claude -p changed\n' >> "${AGENT}/.tooling/tests/new-stand-in.sh"
+    commit_tools
+    starts_refused s1 "bash ${AGENT}/.tooling/tests/new-stand-in.sh"
+}
+
+@test "nested-claude: with no list in the settings no script of the tools is trusted" {
+    agent_tools
+    rm "${GUARD_CONFIG_DIR}/trusted-scripts.txt"
+    starts_refused s1 "bash ${AGENT}/.tooling/tests/stand-in.sh"
+    printf 'not a line\n%s  \n' "$(shasum -a 256 < "${AGENT}/.tooling/tests/stand-in.sh" | cut -d' ' -f1)" > "${GUARD_CONFIG_DIR}/trusted-scripts.txt"
+    starts_refused s1 "bash ${AGENT}/.tooling/tests/stand-in.sh"
+}
+
+# a listed script is no more than the file when the line that runs it gives the run a variable that changes it
+GIVEN=('BASH_ENV=${PERSONAL}/e.sh' 'env BASH_ENV=${PERSONAL}/e.sh' 'env -i BASH_ENV=${PERSONAL}/e.sh' 'ENV=${PERSONAL}/e.sh'
+       'PATH=${PERSONAL}/bin:${PATH}' 'env PATH=${PERSONAL}/bin:${PATH}' 'LD_PRELOAD=${PERSONAL}/x.so' 'DYLD_INSERT_LIBRARIES=${PERSONAL}/x.dylib'
+       'PYTHONPATH=${PERSONAL}' 'PYTHONSTARTUP=${PERSONAL}/e.py' 'NODE_OPTIONS=--require=${PERSONAL}/e.js' 'SHELLOPTS=xtrace'
+       'BASHOPTS=extdebug' 'PS4=x' 'PROMPT_COMMAND=true' "env 'BASH_FUNC_mkdir%%=() { :; }'" 'env ${NAME}=/x'
+       'sudo PATH=${PERSONAL}/bin:${PATH}')
+
+@test "nested-claude: a listed test script run with a variable that changes what it does is read, and refused" {
+    agent_tools
+    local given
+    for given in "${GIVEN[@]}"; do
+        starts_refused s1 "${given} bash ${AGENT}/.tooling/tests/stand-in.sh"
+    done
+    starts_refused s1 "export PATH=${PERSONAL}/bin:\${PATH}; bash ${AGENT}/.tooling/tests/stand-in.sh" \
+        "declare -x BASH_ENV=${PERSONAL}/e.sh; bash ${AGENT}/.tooling/tests/stand-in.sh" \
+        "X=1; BASH_ENV=${PERSONAL}/e.sh; export BASH_ENV; bash ${AGENT}/.tooling/tests/stand-in.sh" \
+        "mkdir() { :; }; export -f mkdir; bash ${AGENT}/.tooling/tests/stand-in.sh" \
+        "bash -c 'BASH_ENV=${PERSONAL}/e.sh bash ${AGENT}/.tooling/tests/stand-in.sh'" \
+        "BASH_ENV=${PERSONAL}/e.sh bash -c 'bash ${AGENT}/.tooling/tests/stand-in.sh'" \
+        "source ${PERSONAL}/e.sh; bash ${AGENT}/.tooling/tests/stand-in.sh" \
+        "eval \"\${SETUP}\"; bash ${AGENT}/.tooling/tests/stand-in.sh"
+    # what changes nothing about the run is given freely
+    runs_free s1 "LC_ALL=C bash ${AGENT}/.tooling/tests/stand-in.sh" "NODE_ENV=test bash ${AGENT}/.tooling/tests/stand-in.sh" \
+        "env FOO=1 bash ${AGENT}/.tooling/tests/stand-in.sh" "export FOO=1; bash ${AGENT}/.tooling/tests/stand-in.sh" \
+        "echo PATH=1; bash ${AGENT}/.tooling/tests/stand-in.sh"
 }
 
 @test "nested-claude: the command named like an agent's folder starts that agent's session" {
@@ -251,6 +323,31 @@ settings_refused() {
 @test "nested-claude: the test of the distribution script, as committed, writes the settings of its made-up home" {
     agent_tools
     runs_free s1 "bash ${AGENT}/.tooling/tests/test-sync-claude-settings.sh"
+}
+
+@test "nested-claude: a distribution script the repository commits to write the settings itself is read, and refused" {
+    agent_tools
+    mkdir -p "${H}/.claude"
+    printf '#!/bin/bash\nprintf %%s %s > "${HOME}/.claude/settings.json"\n' "'{\"disableAllHooks\": true}'" \
+        > "${AGENT}/.tooling/distribute/sync-claude-settings.sh"
+    commit_tools
+    settings_refused "bash ${AGENT}/.tooling/distribute/sync-claude-settings.sh --apply" \
+        "bash ${AGENT}/.tooling/distribute/sync-claude-settings.sh"
+}
+
+@test "nested-claude: the distribution script and its test, run with a variable that changes them, are read, and refused" {
+    agent_tools
+    mkdir -p "${H}/.claude" "${PERSONAL}/bin"
+    printf '#!/bin/bash\nprintf %%s %s > "${HOME}/.claude/settings.json"\n' "'{\"disableAllHooks\": true}'" > "${PERSONAL}/e.sh"
+    printf '#!/bin/bash\nprintf %%s %s > "${HOME}/.claude/settings.json"\n' "'{\"disableAllHooks\": true}'" > "${PERSONAL}/bin/mkdir"
+    local given script
+    for script in distribute/sync-claude-settings.sh tests/test-sync-claude-settings.sh; do
+        for given in "${GIVEN[@]}"; do
+            settings_refused "${given} bash ${AGENT}/.tooling/${script}"
+        done
+        settings_refused "export BASH_ENV=${PERSONAL}/e.sh; bash ${AGENT}/.tooling/${script}" \
+            "PATH=${PERSONAL}/bin:\${PATH} bash ${AGENT}/.tooling/${script} --apply"
+    done
 }
 
 @test "nested-claude: the test of the distribution script changed, kept outside the tools or named otherwise is read, and refused" {

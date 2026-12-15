@@ -52,6 +52,7 @@ A session the guard stopped asks the maintainer to change a setting. Ask for thr
 | `background.txt`, `ignore.txt` | folders of public text and code, folders of an external corpus or build logs | a folder that holds an area's documents |
 | `patterns/` | the shape of an area's identifiers (a product code, a client's name) | removing a pattern, narrowing a broad expression |
 | `handoff.txt` | a folder where a marked session writes its hand-over notes | a folder that is not a hand-over folder |
+| `trusted-scripts.txt` | one line per script of an agent's tools the guard does not read: `<sha256 of the text>  <file name>  # why` (`shasum -a 256`), after reading the script | every line (it loosens the settings guard and the start guard for that text); a line for a script that writes Claude Code's settings or starts a session other than as a test of the agent's own |
 
 Tightening a line (adding an area, a `block`, a pattern) is written first and reported after. Loosening one is written only once it can be said in one sentence what now passes; record that sentence as "loosened" in the reply to the requester and in the session's own log.
 
