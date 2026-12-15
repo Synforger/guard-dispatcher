@@ -27,6 +27,25 @@ load _internal/area-guard
     done
 }
 
+@test "area-guard: code handed in a bundle of short options or joined to its option is read for the files it writes" {
+    read_case
+    local c
+    for c in "python3 -Ec \"open('${PERSONAL}/c.txt','w').write('x')\"" \
+             "python3 -c\"open('${PERSONAL}/c.txt','w').write('x')\"" \
+             "python3 -W ignore -Ec \"open('${PERSONAL}/c.txt','w')\"" \
+             "node -pe \"require('fs').writeFileSync('${PERSONAL}/d.txt','x')\"" \
+             "bash -ec 'echo x > ${PERSONAL}/e.txt'" "bash -ce 'echo x > ${PERSONAL}/e.txt'" \
+             "bash -o pipefail -c 'echo x > ${PERSONAL}/e.txt'" "bash -c -- 'echo x > ${PERSONAL}/e.txt'"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+    done
+    # the letters after an option that takes a value are its value: no code is handed
+    for c in "python3 -Wc \"open('${PERSONAL}/c.txt','w')\"" "bash -oc 'echo x > ${PERSONAL}/e.txt'"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}"; return 1; }
+    done
+}
+
 @test "area-guard: a client reader cannot remove or move away what it cannot write, in a repository or out of one" {
     mkdir -p "${H}/other/docs" "${H}/scratch"
     printf 'other ~/other\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
