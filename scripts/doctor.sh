@@ -153,29 +153,7 @@ check_agent() {
     for settings in ${CLAUDE_CONFIG_DIR:+"${CLAUDE_CONFIG_DIR}/settings.json"} "${HOME}"/.claude*/settings.json; do
         [ -f "${settings}" ] || continue
         found=1
-        python3 - "${settings}" <<'PY'
-import json
-import sys
-
-try:
-    settings = json.load(open(sys.argv[1]))
-except (OSError, ValueError):
-    sys.exit(1)
-groups = [g for g in settings.get("hooks", {}).get("PreToolUse", [])
-          if any(".git-hooks/agent-hooks/claude-code/area-guard.py" in h.get("command", "")
-                 for h in g.get("hooks", []))]
-if not groups:
-    sys.exit(1)
-# Registered for a list of tools only: a send through any other tool is never asked about.
-every = [g for g in groups if g.get("matcher") in ("*", "", None)]
-if not every:
-    sys.exit(3)
-# An entry that names the hook without the copy it runs inside (install.sh's fail-closed folder), or
-# runs the copy without looking for the mark of a whole file (fail_closed.COMPLETE_MARK).
-commands = [h.get("command", "") for g in every for h in g.get("hooks", [])]
-sys.exit(0 if any(".git-hooks/fail-closed/fail_closed.py" in c and "# fail-closed: complete" in c
-                  for c in commands) else 4)
-PY
+        python3 "${GUARD_ROOT}/_common/guard_registration.py" "${settings}"
         local registered=$?
         case "${registered}" in
             0 | 4)
