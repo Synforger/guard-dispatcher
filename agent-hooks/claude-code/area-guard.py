@@ -7131,8 +7131,9 @@ def skip_texts(command: str) -> list[str]:
     return texts + [body for program, body in fed if program not in carried or program in read]
 
 
-#: What stands for the send that `xargs` makes of a text it reads, where no command of the line spells it.
-FED_SEND = "a send that xargs makes of the text it reads"
+#: What stands for a send that a text a command hands on makes (`xargs` reads it, an alias, `eval`, `ssh` or a shell
+#: runs it), where no command of the line spells it.
+HIDDEN_SEND = "a send that a text the line hands on makes"
 
 
 def skip_variable(command: str, outside: tuple[str, ...]) -> str | None:
@@ -7196,11 +7197,13 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
         return Refused("a git config that widens the trust in a repository's own hooks") if writes_only_trust(writes) \
             else Refused("a git config that switches the hooks off", operators=True)
     sends, _, skipping, _, _, outside = send_places(command, cwd)
-    fed = skip_variables.hands_a_send_to_a_runner(command)
-    if not sends and not skipping and not fed:
+    hidden = skip_variables.hands_a_send_to_a_runner(command) or (
+        not sends and not skipping and bool(skip_variables.MENTIONED.search(command))
+        and skip_variables.hides_a_send(skip_texts(command)))
+    if not sends and not skipping and not hidden:
         return None
-    if fed:
-        outside = (*outside, FED_SEND)
+    if hidden:
+        outside = (*outside, HIDDEN_SEND)
     if reason := skip_variable(command, outside):
         return Refused(reason, operators=True)
     if skipping:
