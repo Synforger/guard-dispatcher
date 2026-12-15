@@ -3,7 +3,7 @@ command line has moved. Those settings arm the guard's hooks (`core.hooksPath`) 
 push goes (`url.*.insteadOf`), and the line may write the other ones just before its git runs: a send under
 them is not one the guard can read. area-guard.py (send_places) hands over each variable the line sets or
 takes away and keeps the answer; names and words alone are judged here. The other variables that move git's
-settings (`GIT_CONFIG_*`) are held by the line's text (BYPASS_ENV there)."""
+settings (`GIT_CONFIG_*`) are held by the words of the line's commands (BYPASS_ENV there)."""
 
 from __future__ import annotations
 

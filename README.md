@@ -1262,7 +1262,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   remote once `guard.scope corpus` lets the hook run. To have every commit
   compared as well, keep the repository out of `_exempt`.
 - On every machine, areas or not, a `Bash` command that switches the guards off
-  or around is refused: `--no-verify`, `git commit -n`, the skip variables,
+  or around is refused: `--no-verify`, `git commit -n`, the skip variables (set by a command, in front of a program,
+  in `env` or `export`, or in the code of a shell; not spelled in a sentence a command only carries: a commit message,
+  a pull request's text, an `echo`),
   `git -c core.hooksPath=…`, setting `core.hooksPath` / `guard.scope` /
   `guard.exemptPrefix`, widening the trust in a repository's own hooks
   (`guard.localHooks` / `guard.hookOwners`, set or given to one call with `git -c`), clearing the marks, creating the off switch, removing

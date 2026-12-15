@@ -169,6 +169,7 @@ import relative_links  # noqa: E402
 import search_call  # noqa: E402
 from path_forms import holds, holds_as_written, holds_below, line_holds, resolved  # noqa: E402
 import boundary_keys  # noqa: E402
+import carried_text  # noqa: E402
 import tier_lines  # noqa: E402  (found where boundary_keys put it on the path)
 import trusted_scripts  # noqa: E402
 import orders_edit  # noqa: E402
@@ -6943,7 +6944,7 @@ CP_REACHES_BACK = re.compile(r"-[A-Za-z]*[lst][A-Za-z]*|--(?:link|symbolic-link|
 #: a value (`-W`, `-X`), with what is written onto it.
 PYTHON_OPTION = re.compile(r"-[^-cimWX]*([cimWX])(.*)", re.S)
 #: Where a line may put a sentence that nothing will run: notes, and nowhere.
-NOTE_TARGET = re.compile(r".*\.(?:md|txt)|/dev/null")
+NOTE_TARGET = carried_text.NOTE_TARGET
 #: What Python code on the line may write, as written_code gives a name (quoted): notes. A Python file may be
 #: run by another program on its own (`usercustomize.py`, a hook).
 PYTHON_TARGET = re.compile(r"\.(?:md|txt)['\"]$")
@@ -7087,11 +7088,58 @@ CODE_GIT_BYPASS = re.compile(r"--no-ver(?:i|if|ify)?\b|core\.hookspath|GIT_CONFI
                              r"|\bHUSKY\b", re.I)
 
 
+def skip_texts(command: str) -> list[str]:
+    """The texts of `command` where a variable of the guards' own may be set: each simple command as its words,
+    less the words and the heredoc bodies of a command that only carries text (carried_text: a commit, a pull
+    request, an echo, Python code that stays here) and less a comment. A line that runs a program (runs_text) is
+    read whole, as the line spells it: what a command carries may reach that program through a file the line
+    writes. A line that cannot be split is one text, and a command whose output goes on to a program that does
+    not carry text, or is written anywhere but notes, keeps its words."""
+    line, fed = split_heredocs(spell_home(in_run_order(command)))
+    try:
+        steps = list(stepped_commands(line))
+    except ValueError:
+        return [command]
+    python_code = [body for program, body in fed if calls.language_of(program) == "python"]
+    heads, carriers = [], []
+    for words, redirects, here_string, _ in steps:
+        head = program_words(words)[0]
+        delimiters = {target for operator, target in redirects if operator in ("<<", "<<-")}   # stand among the words
+        inline = carried_text.inline_python([word for word in head if word not in delimiters])
+        python_stays = inline is not None and bool(inline or python_code or here_string is not None) and all(
+            map(code_writes.python.stays_here, [*inline, *python_code, *([] if here_string is None else [here_string])]))
+        heads.append(head)
+        carriers.append(carried_text.carries_text(head) or python_stays)
+    if any(runs_text(words, head) and not carrier for (words, *_), head, carrier in zip(steps, heads, carriers)):
+        return [command]
+    texts: list[str] = []
+    carried: set[str] = set()       # the programs a heredoc feeds that carry its body as text
+    read: set[str] = set()          # those it feeds that may run it
+    ends_in_carriers = True         # what the step writes or pipes on goes to carriers and notes only (read from the last step back)
+    stays = []
+    for (words, redirects, _, ended_by), carrier in reversed(list(zip(steps, carriers))):
+        ends_in_carriers = (carrier or not words) and all(
+            carried_text.keeps_nothing(target) for operator, target in redirects if ">" in operator) and (
+                ended_by in ("", ";", "&&", "||", "&") or ends_in_carriers)
+        stays.append(ends_in_carriers)
+    for (words, redirects, here_string, _), head, carries in zip(steps, heads, reversed(stays)):
+        kept = [*words[:len(words) - len(head)], *head[:1]] if carries else words
+        texts.append(" ".join([*kept, *(f"{operator} {target}" for operator, target in redirects)]))
+        if here_string is not None and not carries:
+            texts.append(here_string)
+        if any(operator in ("<<", "<<-") for operator, _ in redirects):
+            (carried if carries else read).add(os.path.basename(head[0]) if head else "")
+    return texts + [body for program, body in fed if program not in carried or program in read]
+
+
 def skip_variable(command: str, outside: tuple[str, ...]) -> str | None:
-    """Why a variable a sending command sets switches the guards off, or None. A git config of the
-    command's own (new_repositories.CONFIG_VARIABLES) passes where nothing of its git reaches past the
-    repositories it makes in new folders: `outside`, what does (send_places), is empty."""
-    names = [m.group(1) for m in BYPASS_ENV.finditer(command)]
+    """Why a variable a sending command sets switches the guards off, or None. Only the words of its commands
+    set one (skip_texts): a sentence that spells `GUARD_X=1` where a commit message or a pull request's text
+    stands sets nothing. A git config of the command's own (new_repositories.CONFIG_VARIABLES) passes where
+    nothing of its git reaches past the repositories it makes in new folders: `outside`, what does
+    (send_places), is empty."""
+    names = [m.group(1) for text in skip_texts(command) for m in BYPASS_ENV.finditer(text)] \
+        if BYPASS_ENV.search(command) else []
     if other := next((name for name in names if name not in new_repositories.CONFIG_VARIABLES), None):
         return f"sends with {other} set"
     if names and outside:
