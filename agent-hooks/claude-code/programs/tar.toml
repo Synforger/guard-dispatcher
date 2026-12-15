@@ -18,6 +18,8 @@ read_modes = ["t", "d", "--list", "--diff", "--compare"]
 file_options = ["-f", "--file"]
 folder_options = ["-C", "--directory"]
 valued_options = ["-b", "-T", "-X", "--files-from", "--exclude-from", "--blocking-factor", "--exclude", "--include"]
+list_options = ["-T", "--files-from"]   # the options whose value is a file that lists the names to pack, one to a line (`--null`: to a NUL)
+shortest_list_option = "--files"      # GNU tar reads `--files-from` written as the start of it down to this; `--file` is another option
 
 # `--remove-files` takes away each file after it is packed, so the files the call is handed are removed as `rm` removes
 # them (GNU tar reads an option shortened to a prefix of it; `--rem` is the shortest that no other option shares).

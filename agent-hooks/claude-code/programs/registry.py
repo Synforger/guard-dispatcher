@@ -244,6 +244,42 @@ def _words_of(name: str, kind: str, key: str, language: str, keys: tuple[tuple[s
     return frozenset(out)
 
 
+def long_forms(name: str, kind: str, args: Iterable[str], /) -> list[str]:
+    """`args` of a program with each long option it is given as the start of one of its long options written out in full,
+    as getopt_long reads it: a word that is one of the options (`long_options` of the entries of `kind`) stays, else the
+    one option it starts, with what follows its `=` kept. A word that starts none, or more than one (`--s` of `ln`:
+    `--suffix`, `--symbolic`), stays as written, and so do the words after a `--` and the value of an option that
+    takes one. A program with no `long_options` gets its words back."""
+    longs = words_of(name, kind, "long_options")
+    if not longs:
+        return list(args)
+    valued = words_of(name, kind, "options_with_value") | words_of(name, kind, "folder_options")
+    found: list[str] = []
+    value_next = ended = False
+    for word in args:
+        if value_next or ended or not word.startswith("-"):
+            found.append(word)
+            value_next = False
+            continue
+        if word == "--":
+            ended = True
+            found.append(word)
+            continue
+        if word.startswith("--"):
+            option, equals, value = word.partition("=")
+            starts = [each for each in sorted(longs) if each.startswith(option)]
+            option = option if option in longs or len(starts) != 1 else starts[0]
+            value_next = not equals and option in valued
+            found.append(option + equals + value)
+            continue
+        for at, letter in enumerate(word[1:], 2):
+            if f"-{letter}" in valued:
+                value_next = at == len(word)
+                break
+        found.append(word)
+    return found
+
+
 def letters_of(name: str, kind: str, key: str, /, *, language: str = "", **keys: Any) -> frozenset[str]:
     """The letters of the strings listed under `key` (short options written as one string: `"cFi"`)."""
     return frozenset("".join(words_of(name, kind, key, language=language, **keys)))

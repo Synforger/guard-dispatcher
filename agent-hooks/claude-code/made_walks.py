@@ -21,10 +21,15 @@ def made_by(line: str, cwd: str) -> dict[str, list[str]]:
 
 def with_links(made: dict[str, list[str]], words: list[str], here: str) -> dict[str, list[str]]:
     """`made`, with the links a command makes when it is a symbolic `ln` (its words from the program on) run
-    in `here`: wherever it stands in the line (`then ln -s …`), and also with the link's name left out."""
-    if not words or os.path.basename(words[0]) != "ln" or not _symbolic(words[1:]):
+    in `here`: wherever it stands in the line (`then ln -s …`), and also with the link's name left out. The program is
+    any name of the table's rows that make links (`ln`, `gln`), its long options read as getopt_long reads them."""
+    tool = os.path.basename(words[0]) if words else ""
+    if tool not in registry.names_with("writes", makes_links=True):
         return made
-    options, operands, folder = iter(words[1:]), [], None
+    args = registry.long_forms(tool, "writes", words[1:])
+    if not _symbolic(tool, args):
+        return made
+    options, operands, folder = iter(args), [], None
     for word in options:
         if word in ("-t", "--target-directory"):
             folder = next(options, None)
@@ -42,7 +47,7 @@ def with_links(made: dict[str, list[str]], words: list[str], here: str) -> dict[
         into = os.path.join(here, os.path.expanduser(folder or "."))
         links = [(source, os.path.join(into, os.path.basename(source.rstrip("/")))) for source in operands]
     added = dict(made)
-    relative = relative_links.is_relative("ln", words[1:])
+    relative = relative_links.is_relative(tool, args)
     for source, link in links:
         place = os.path.join(os.path.realpath(os.path.dirname(link)), os.path.basename(link.rstrip("/")))
         # A relative source is read from the folder the link stands in; with -r also from where the command stands.
@@ -59,8 +64,8 @@ def places(folder: Path, made: dict[str, list[str]]) -> list[Path]:
                       for source in sources)]
 
 
-def _symbolic(args: list[str]) -> bool:
-    letters = registry.letters_of("ln", "writes", "symbolic_letters")
-    long_options = registry.words_of("ln", "writes", "symbolic_long")
+def _symbolic(tool: str, args: list[str]) -> bool:
+    letters = registry.letters_of(tool, "writes", "symbolic_letters")
+    long_options = registry.words_of(tool, "writes", "symbolic_long")
     return any(word in long_options or (word.startswith("-") and not word.startswith("--") and letters & set(word[1:]))
                for word in args)

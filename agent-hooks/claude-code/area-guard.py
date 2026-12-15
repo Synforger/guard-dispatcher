@@ -289,6 +289,9 @@ def order_module():
 SHELLS = "|".join(re.escape(name) for name in sorted(registry.names_with("code", shell_option="-c")))
 #: The names find goes by, from the program table.
 FIND_NAMES = frozenset(registry.row("find").names)
+#: The names of the programs that make links (`ln`, `gln`), from the program table, and the same as a pattern.
+LINK_NAMES = registry.names_with("writes", makes_links=True)
+LINKS = "|".join(re.escape(name) for name in sorted(LINK_NAMES))
 # A heredoc: `<<` or `<<-`, an optional quote and the delimiter (not a `<<<` here-string).
 HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(['\"]?)([A-Za-z_][\w.-]*)\2(?!<)")
 # Programs that run what a heredoc feeds them as code, and those that only pass on to the next word.
@@ -2315,7 +2318,9 @@ def link_made(tool: str, args: list[str], here: str) -> list[tuple[str, str]]:
     `here`: the sources of an `ln`, and of a `cp` with `-s`, `-l`, `--link` or `--symbolic-link` (the program table's
     `makes_links`, `link_letters` and `link_long`), each name read in the folder the link is made in when the link
     is a symbolic one (a symbolic link leads from where it stands) and in `here` for a hard one, and a source of
-    a symbolic link made with `-r` in both. A link named in no folder (`ln -s /a/b`, one operand) is made in `here`."""
+    a symbolic link made with `-r` in both. A link named in no folder (`ln -s /a/b`, one operand) is made in `here`.
+    A long option written as the start of one (`ln --sy`) is read as that one (registry.long_forms)."""
+    args = registry.long_forms(tool, "writes", args)
     letters = registry.letters_of(tool, "writes", "link_letters")
     long_options = registry.words_of(tool, "writes", "link_long")
     options = [a for a in args if a.startswith("-") and a != "-"]
@@ -2346,7 +2351,7 @@ def copy_arrivals(tool: str, args: list[str], sources: list[str], destination: s
     source under the name it brings. One whose words name no such name (`lib/.`, `lib/`, any for ditto) brings what it
     holds. A destination that is no folder yet may be the copy itself, or a folder the command makes first."""
     target = from_folder(destination, stood)
-    walks = tool in ("mv", "ditto", "ln") or _copy_recursive(tool, args)
+    walks = tool in ("mv", "ditto") or tool in LINK_NAMES or _copy_recursive(tool, args)
     places: list[str] = []
     for source in sources:
         name = os.path.basename(source.partition(":")[2] if REMOTE.match(source) else source)
@@ -2525,6 +2530,28 @@ def archive_use(tool: str, args: list[str]) -> ArchiveUse:
     return ArchiveUse(mode, archive if mode == "write" and archive != "-" else None, folder if mode == "unpack" else None)
 
 
+def _packing_words(tool: str, args: list[str], here: str, line: str) -> Iterator[tuple[str | None, str | None, int, str]]:
+    """The words of a call that packs an archive in a mode of its own, each as archive_words tells it (the option or None,
+    its value or the word, its place) with the folder it is read from: the command's folder `here`, moved by every
+    `-C` / `--directory` before the word, each from where the one before left it. Nothing for any other call."""
+    def listed(key: str) -> frozenset[str]:
+        return registry.words_of(tool, "archive", key)
+
+    if not listed("write_modes") or archive_use(tool, args).mode != "write":
+        return
+    folder_options = listed("folder_options")
+    folder = here
+    for option, value, place in archive_words(args, folder_options | listed("file_options") | listed("valued_options")):
+        yield option, value, place, folder
+        if option in folder_options and value:
+            if UNKNOWN.search(value):
+                value = with_values_held(value, line)
+            if not UNKNOWN.search(value):
+                folder = str(real(value, folder))
+            elif value.startswith("$") and (down := standing(value)):
+                folder = str(real(down[0]))
+
+
 def packed_from(tool: str, args: list[str], here: str, line: str) -> list[tuple[int, str]]:
     """The files a call that packs an archive in a mode of its own (tar: `-c`, `-r`, `-u`, `--create`, ...)
     is handed, each as (its place among `args`, the folder it is read from): the command's folder `here`,
@@ -2533,36 +2560,69 @@ def packed_from(tool: str, args: list[str], here: str, line: str) -> list[tuple[
     there (with_values_held, as for a `cd`). Where one is left, a folder spelled from a variable that
     goes up by `..` is the one it comes down to (standing), and any other leaves the command where it was.
     Nothing for any other call."""
-    def listed(key: str) -> frozenset[str]:
-        return registry.words_of(tool, "archive", key)
-
-    if not listed("write_modes") or archive_use(tool, args).mode != "write":
-        return []
-    folder_options = listed("folder_options")
-    folder, found = here, []
-    for option, value, place in archive_words(args, folder_options | listed("file_options") | listed("valued_options")):
-        if option is None:
-            found.append((place, folder))
-        elif option in folder_options and value:
-            if UNKNOWN.search(value):
-                value = with_values_held(value, line)
-            if not UNKNOWN.search(value):
-                folder = str(real(value, folder))
-            elif value.startswith("$") and (down := standing(value)):
-                folder = str(real(down[0]))
-    return found
+    return [(place, folder) for option, _, place, folder in _packing_words(tool, args, here, line) if option is None]
 
 
-def packed_removed(tool: str, args: list[str], here: str, line: str) -> list[tuple[int, str]]:
-    """The files a call of tar takes away after it packs them (`--remove-files`, the option the table's `removes` row
-    names), each as packed_from tells it; nothing when the call has no such option."""
+def removal_lists(tool: str, args: list[str], here: str, line: str) -> tuple[list[tuple[str, str]], list[str]]:
+    """What a call of tar that takes away what it packs (`--remove-files`, the option the table's `removes` row names)
+    is handed to take away, as ((each name, the folder it is read from), the lists it names that the guard cannot
+    read, as written): the files it is handed, and the names the files of its `-T` / `--files-from` options hold
+    (archive_removals.listed_names), each from the folder `-C` has moved it to by then. Nothing when the call has no
+    such option or does not pack."""
+    args = archive_removals.with_lists_written_out(tool, args)
+
     def listed(key: str) -> frozenset[str]:
         return registry.words_of(tool, "archive", key)
 
     words = archive_words(args, listed("folder_options") | listed("file_options") | listed("valued_options"))
     if not archive_removals.removes_packed(tool, (option for option, _, _ in itertools.takewhile(lambda each: each[0] != "--", words))):
-        return []
-    return packed_from(tool, args, here, line)
+        return [], []
+    names: list[tuple[str, str]] = []
+    unread: list[str] = []
+    for option, value, place, folder in _packing_words(tool, args, here, line):
+        if option is None:
+            names.append((args[place], folder))
+        elif option in listed("list_options") and value is not None:
+            read = archive_removals.listed_names(value, [here, folder], null=archive_removals.NULL_OPTION in args)
+            if read is None:
+                unread.append(value)
+            else:
+                names.extend((name, folder) for name in read)
+    return names, unread
+
+
+def packed_removed(tool: str, args: list[str], here: str, line: str) -> list[tuple[str, str]]:
+    """The files a call of tar takes away after it packs them, each as (the name, the folder it is read from): the
+    ones it is handed and the ones its lists hold (removal_lists)."""
+    return removal_lists(tool, args, here, line)[0]
+
+
+def unread_removal_lists(command: str, cwd: str, depth: int = 0) -> str | None:
+    """The first list file (`-T`, `--files-from`) a call of the command line that takes away what it packs names and
+    the guard cannot read (removal_lists), as written, or None. The call may take away any file, so it is held."""
+    written = spell_home(in_run_order(command))
+    line, _ = split_heredocs(written)
+    standing = Standing(cwd, line=line)
+    for words, _, _, ended_by in read_steps(line, written=written):
+        rest, lines, nested = program_words(words)
+        inner = [*lines, *map(shlex.join, nested)]
+        if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
+            tool, args = os.path.basename(rest[0]), rest[1:]
+            if SHELL_CODE.fullmatch(tool):
+                inner += [args[at + 1] for at, word in enumerate(args[:-1]) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
+            if tool in registry.names_with("archive"):
+                for here in standing.of_call(words):
+                    if unread := removal_lists(tool, args, here, line)[1]:
+                        return unread[0]
+        for code in inner if depth < NESTED else []:
+            for here in standing.of_call(words):
+                if (unread := unread_removal_lists(code, here, depth + 1)) is not None:
+                    return unread
+        if ended_by == "(":
+            standing.open()
+        elif ended_by == ")":
+            standing.close()
+    return None
 
 
 def unpacks_into(tool: str, args: list[str]) -> str | None:
@@ -2774,7 +2834,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             one(inner, None, [])
         if not words:
             return
-        tool, args = os.path.basename(words[0]), [filled(a) for a in words[1:]]
+        tool = os.path.basename(words[0])
+        args = registry.long_forms(tool, "writes", [filled(a) for a in words[1:]])
         if standing.move(tool, args):
             return
         for here in standing.of_call(leading, line):
@@ -2793,7 +2854,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 if tool in registry.names_with("moves", operand="all_but_last"):
                     removed.extend((p, here) for p in sources)
                     folder_orders.extend((p, here, ABOVE_HOME) for p in sources)
-                if tool == "ln":
+                if tool in LINK_NAMES:
                     order = (destination, here, RECORDS if destination.endswith("/") else ABOVE_HOME)
                 else:
                     order = (destination, here, CONFIG_HOMES if _copy_recursive(tool, args) else RECORDS)
@@ -2822,9 +2883,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             elif tool in registry.names_with("archive") and (archive := archive_written(tool, args)) is not None:
                 written.append((archive, here))
                 folder_orders.append((archive, here, RECORDS))
-                for place, folder in packed_removed(tool, args, here, line):
-                    removed.append((args[place], folder))
-                    folder_orders.append((args[place], folder, ABOVE_HOME))
+                for name, folder in packed_removed(tool, args, here, line):
+                    removed.append((name, folder))
+                    folder_orders.append((name, folder, ABOVE_HOME))
             elif tool in registry.names_with("removes", operand="all"):
                 removed.extend((p, here) for p in paths)
                 folder_orders.extend((p, here, ABOVE_HOME) for p in operands)
@@ -3038,6 +3099,10 @@ SETTINGS_WHY = "what the guard lets through is judged from it"
 OPENINGS_NAME = "openings.txt"
 ADDS_ONLY = "an agent only adds openings to it, with an Edit or a Write"
 TRANSCRIPT_WHY = "an order for a send is judged from it"
+UNREAD_LIST_WHY = ("the call takes away each file it packs and the list that names them cannot be read (the standard input, "
+                   "a name the line does not spell, a file that is not there yet, or one with an option in it), so the "
+                   "files it takes away are not known, and the settings and the transcripts may be among them: name the "
+                   "files as words of the call, or pack them from a list that is already there")
 TRANSCRIPT = re.compile(r"\.claude[^/]*/projects/.+\.jsonl", re.I)
 
 
@@ -3400,7 +3465,7 @@ def changes_session_names(words: list[str]) -> bool:
 
 
 #: The programs whose last operand is where they put the others.
-COPIERS = frozenset({"cp", "mv", "ln", "rsync", "ditto", "install"})
+COPIERS = frozenset({"cp", "mv", "rsync", "ditto", "install"}) | LINK_NAMES
 
 
 def copies_of(command: str, cwd: str) -> list[tuple[Path, bool, list[Path]]]:
@@ -3658,6 +3723,8 @@ def kept_by(command: str, cwd: str, transcript: str | None,
             return "the folder holding the guard's settings", SETTINGS_WHY
         if holds_openings(path):
             return "a folder holding openings of relayed messages", f"{SETTINGS_WHY}, and {ADDS_ONLY}"
+    if (unread := unread_removal_lists(command, cwd)) is not None:
+        return f"a list of files an archive takes away ({unread})", UNREAD_LIST_WHY
     if (handed := operator_file_handed(command, cwd)) is not None:
         return (f"the guard's settings ({handed.name})",
                 f"{SETTINGS_WHY}; only the operator writes it, and a program the guard does not know may write a "
@@ -4800,7 +4867,7 @@ def taken_whole(command: str, cwd: str, depth: int = 0) -> tuple[list[Path], lis
             if SHELL_CODE.fullmatch(tool):
                 inner += [args[at + 1] for at, word in enumerate(args[:-1]) if re.fullmatch(r"-[A-Za-z]*c", word)][:1]
             for here in places:
-                if tool == "ln":
+                if tool in LINK_NAMES:
                     folders += [real(each, here) for word in (operands[:-1] if len(operands) > 1 else operands)
                                 for each in brace_expanded(word)]
                 folders += [real(each, folder) for place, folder in packed_from(tool, args, here, line)
@@ -7069,7 +7136,7 @@ def spells_marks_write(text: str, marks: str) -> bool:
     (their name in a source, none in the destination) reads them."""
     if re.search(rf">\s*\S*(?:{marks})", text):
         return True
-    for verb in re.finditer(r"\b(rm|mv|cp|truncate|tee|touch|ln)\b", text):
+    for verb in re.finditer(rf"\b(rm|mv|cp|truncate|tee|touch|{LINKS})\b", text):
         rest = text[verb.start():]
         if not re.match(rf"\w+\b[^|;&]*(?:{marks})", rest):
             continue
@@ -7298,10 +7365,10 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
             spells_marks_write(text, marks) for text in (texts if commands is None else commands)):
         return Refused(MARKS_REWRITE, operators=True)
     if reached == "switches the entry guard off" or any(
-            re.search(r"\b(mv|cp|tee|touch|ln|install)\b[^|;&]*agent-off|>\s*\S*agent-off", text) for text in texts):
+            re.search(rf"\b(mv|cp|tee|touch|{LINKS}|install)\b[^|;&]*agent-off|>\s*\S*agent-off", text) for text in texts):
         return Refused("switches the entry guard off")
     if reached == HOOKS_REMOVED or any(
-            re.search(r"\b(rm|mv|unlink|ln)\b[^|;&]*\.git-hooks(/agent-hooks)?/?(\s|$|[;&|])", text) for text in texts):
+            re.search(rf"\b(rm|mv|unlink|{LINKS})\b[^|;&]*\.git-hooks(/agent-hooks)?/?(\s|$|[;&|])", text) for text in texts):
         return Refused(HOOKS_REMOVED)
     ordered_line = in_run_order(command)
     if (writes := guard_key_writes(ordered_line)) and not writes_derived_scope(ordered_line, cwd):
