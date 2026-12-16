@@ -103,6 +103,7 @@ reads_text = true
 operand = "last"                  # which operands are written: "all", or "last" (the destination)
 remote = true                     # the last operand may be `host:path`
 when_option_prefix = ["-i"]       # it writes only with such an option (`sed -i`)
+when_option_letters = "wdc"       # it writes only with one of these short option letters, alone or in a bundle (`xattr -w`, `-rw`)
 copies_content = true             # a file put under another name keeps the source's content
 options_with_value = ["-m"]       # its options that take the next word (not a file)
 long_options = ["--mode", "--force"]   # all its long options: registry.long_forms writes out one given as the start of one that no other shares (GNU `ln --sy`)

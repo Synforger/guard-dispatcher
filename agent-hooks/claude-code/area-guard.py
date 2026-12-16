@@ -2388,6 +2388,13 @@ def find_deletes(args: list[str]) -> list[str]:
 OUTPUT_OPTIONS = frozenset({"--output", "--output-file", "--output-document", "--outfile", "--out-file", "--log-file"})
 
 
+def option_letters_write(tool: str, args: list[str]) -> bool:
+    """Whether a call of a program that writes only with some options (the `when_option_letters` of its `writes` row:
+    `xattr -w`) is handed one, alone or in a bundle of short options (`-rw`)."""
+    letters = registry.letters_of(tool, "writes", "when_option_letters")
+    return bool(letters) and any(re.fullmatch(r"-[A-Za-z]+", word) and letters & set(word[1:]) for word in args)
+
+
 def output_options(tool: str, args: list[str]) -> list[str]:
     """The files the options of a command name as where it writes (OUTPUT_OPTIONS): the next word (after
     short flags run together too: `-sSo file`), the value after `=` of a long one, or what is glued to a
@@ -2856,7 +2863,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 link_names.extend(link_made(tool, args, here))
             paths = [a for a in args if not a.startswith("-")]
             operands = _operands(args, set())       # what follows `--` is a name too, `-home-tool` included
-            if tool in registry.names_with("writes", operand="all", when_option_prefix=None):
+            if tool in registry.names_with("writes", operand="all", when_option_prefix=None, when_option_letters=None):
                 written.extend((p, here) for p in paths)
             elif tool in registry.names_with("writes", operand="last", remote=None) \
                     and (target_directory(args) is not None or len(paths) >= 2):
@@ -2902,8 +2909,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             elif tool in registry.names_with("removes", operand="all"):
                 removed.extend((p, here) for p in paths)
                 folder_orders.extend((p, here, ABOVE_HOME) for p in operands)
-            elif (in_place := registry.words_of(tool, "writes", "when_option_prefix")) \
-                    and any(a.startswith(tuple(in_place)) for a in args):
+            elif ((in_place := registry.words_of(tool, "writes", "when_option_prefix"))
+                  and any(a.startswith(tuple(in_place)) for a in args)) or option_letters_write(tool, args):
                 written.extend((p, here) for p in paths if path_checks.is_file(Path(real(p, here)), untold=True))
             elif tool == "dd":
                 written.extend((a[3:], here) for a in args if a.startswith("of="))
