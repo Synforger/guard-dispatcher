@@ -5,6 +5,7 @@
 # A throwaway repository holds two versions of a stand-in area-guard.py: the second refuses STOPME (for an area) and
 # RECORDME (for a record), the first refuses RELEASE (for a record); both refuse ALWAYS.
 
+bats_require_minimum_version 1.5.0
 load ../_internal/helpers
 
 setup() {
@@ -50,7 +51,7 @@ stamp() { python3 -c 'import datetime, sys; print((datetime.datetime.now(datetim
 call() { jq -nc --arg at "$(stamp "$1")" --arg command "$2" --arg cwd "${H}" \
     '{timestamp: $at, cwd: $cwd, message: {content: [{type: "tool_use", name: "Bash", input: {command: $command}}]}}'; }
 
-new_stops() { run bash "${NEW_STOPS}" first second --repo "${G}" "$@"; }
+new_stops() { run --separate-stderr bash "${NEW_STOPS}" first second --repo "${G}" "$@"; }
 
 fill_records() {
     { call 1 "echo STOPME one"; call 2 "ls RELEASE"; call 3 "echo plain"; call 4 "echo ALWAYS x"; call 20 "echo STOPME old"; } > "${R}/a.jsonl"
@@ -115,8 +116,32 @@ fill_records() {
     [[ "${output}" == *"nowhere is no commit"* ]]
     new_stops --match STOPME --records "${T}/absent"
     [ "${status}" -ne 0 ]
-    [[ "${output}" == *"neither"* ]]
+    [[ "${stderr}" == *"neither"* ]]
     new_stops --match STOPME --records "${R}"
     [ "${status}" -eq 0 ]
     [ -z "$(ls -A "${T}/tmp")" ]
+}
+
+@test "new-stops: before judging, one line on the standard error says how many commands matched and about how long judging takes, and the standard output keeps its two lines" {
+    fill_records
+    new_stops --match 'STOPME|RELEASE|ALWAYS' --records "${R}"
+    [ "${status}" -eq 0 ]
+    [ "${stderr}" = "matched 3 of 4 commands in 2 records; judging takes about 0.0 min" ]
+    [ "$(printf '%s\n' "${output}" | sed -n 1p)" = "records 2 / commands 4 / matched 3" ]
+}
+
+@test "new-stops: --count-only prints that line and ends with 0 without exporting a version or judging a command" {
+    fill_records
+    run --separate-stderr bash "${NEW_STOPS}" first nowhere --repo "${G}" --match 'STOPME|RELEASE|ALWAYS' --records "${R}" --count-only
+    [ "${status}" -eq 0 ]
+    [ "${stderr}" = "matched 3 of 4 commands in 2 records; judging takes about 0.0 min" ]
+    [ -z "${output}" ]
+    [ -z "$(ls -A "${T}/tmp")" ]
+}
+
+@test "new-stops: the time of judging is reckoned from the number of matched commands" {
+    local index
+    for index in $(seq 1 240); do call 1 "echo STOPME ${index}"; done > "${R}/a.jsonl"
+    new_stops --match STOPME --records "${R}" --count-only
+    [ "${stderr}" = "matched 240 of 240 commands in 1 records; judging takes about 2.0 min" ]
 }

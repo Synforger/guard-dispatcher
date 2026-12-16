@@ -7,7 +7,7 @@
 # unless `--show` asks for the head of it.
 #
 # Usage: bash scripts/new-stops.sh <version before> <version after> --match <regex> [--match <regex> ...]
-#          [--with <regex>] [--days 14] [--records unmarked|<folder or file of records>...] [--show] [--repo <repository>]
+#          [--with <regex>] [--days 14] [--records unmarked|<folder or file of records>...] [--count-only] [--show] [--repo <repository>]
 set -euo pipefail
 
 exec python3 "$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)/_internal/new_stops.py" "$@"
