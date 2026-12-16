@@ -9,3 +9,9 @@ recursive_options = ["w"]
 follow_options = ["L"]
 options_with_value = ["-B", "-E", "-G", "-T", "-U", "-b", "-f", "-o", "-p", "-s", "-x"]
 reads_piped_names = true     # `find dir | pax -w`
+
+# `-w` writes the archive `-f` names (`pax -w -f a.pax dir`); with `-r` as well (`-rw`) it copies a tree and names none.
+[[archive]]
+write_modes = ["w"]
+file_options = ["-f"]
+valued_options = ["-B", "-E", "-G", "-T", "-U", "-b", "-o", "-p", "-s", "-x"]

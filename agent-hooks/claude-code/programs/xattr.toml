@@ -1,0 +1,6 @@
+# xattr: reads and changes the extended attributes of files; -w writes one, -d takes one away, -c clears them
+names = ["xattr"]
+
+[[writes]]
+operand = "all"
+when_option_letters = "wdc"

@@ -28,6 +28,7 @@ options_with_value = [
 
 [[writes]]
 subcommand = "config"
+puts_text = true
 read_words = [
   "--get", "--get-all", "--get-color", "--get-colorbool", "--get-regexp", "--get-urlmatch",
   "--list", "-l", "get", "list",
@@ -40,6 +41,29 @@ options_with_value = ["--blob", "--comment", "--default", "--file", "--type", "-
 unset_words = ["--unset", "--unset-all", "unset"]
 elsewhere_options = ["--blob", "--file", "--global", "--system", "-f"]
 
+# `puts_text`: the call writes the words it is handed (a message, a value) into the repository it runs in (repo_writes.py). `git config`
+# is read by its own words above. A tag or a note with no word at all only lists; a note is written by one of its verbs, a stash by
+# a message.
+[[writes]]
+subcommand = "tag"
+puts_text = true
+words_needed = true
+read_words = [
+  "--column", "--contains", "--format", "--list", "--merged", "--no-column", "--no-contains", "--no-merged",
+  "--points-at", "--sort", "--verify", "-l", "-n", "-v",
+]
+
+[[writes]]
+subcommand = "notes"
+puts_text = true
+write_verbs = ["add", "append", "copy", "edit", "merge", "prune", "remove"]
+options_with_value = ["--ref"]
+
+[[writes]]
+subcommand = "stash"
+puts_text = true
+write_words = ["--message", "-m", "save"]
+
 [[writes]]
 subcommand = "add"
 everything_letters = "Au"
@@ -49,6 +73,7 @@ unknown_long = ["--interactive", "--patch", "--edit", "--pathspec-from-file"]
 
 [[writes]]
 subcommand = "commit"
+puts_text = true
 all_letter = "a"
 all_long = ["--all"]
 unknown_letters = "p"
