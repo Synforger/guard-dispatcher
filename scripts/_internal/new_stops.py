@@ -8,12 +8,15 @@ counted (new_stops_match.py). Nothing is run and nothing is written but the hook
 sit under a session id of this run in the real folder of marks: the folder is not moved, for the guard
 stops a session that moves it.
 
+Before it judges, it writes one line to the standard error (how many commands the patterns picked, and about how long
+judging them takes); `--count-only` stops there and judges nothing.
+
 Prints two lines (`records N / commands N / matched N`, then the pairs such as `pass->stop=3`), then one line per command whose
 verdict changed: its number, the verdict before and after, and the kind of the reason. Never the command or the
 reason, which may carry a word of a boundary; `--show` adds the head of the command, for records outside one.
 
 usage: new-stops.sh <version before> <version after> --match <regex> [--match <regex> ...] [--with <regex>]
-                    [--days 14] [--records unmarked|<folder or file>...] [--show] [--repo <repository>]
+                    [--days 14] [--records unmarked|<folder or file>...] [--count-only] [--show] [--repo <repository>]
 """
 from __future__ import annotations
 
@@ -70,6 +73,7 @@ def parse(arguments: list[str]) -> argparse.Namespace:
     parser.add_argument("--days", type=float, default=DEFAULT_DAYS, help="count the calls of this many days (default 14)")
     parser.add_argument("--records", nargs="+", default=[new_stops_records.UNMARKED], metavar="unmarked|PATH",
                         help="`unmarked`: the records of the sessions with no mark of an area; or folders and files of records")
+    parser.add_argument("--count-only", action="store_true", help="print how many commands the patterns pick and about how long judging takes, then stop without judging")
     parser.add_argument("--show", action="store_true", help="print the head of each changed command, for records outside a boundary")
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2], help="the repository the versions are in")
     return parser.parse_args(arguments)
@@ -80,6 +84,9 @@ def main(arguments: list[str]) -> int:
     files = new_stops_records.record_files(parsed.records, parsed.days)
     calls = new_stops_records.distinct_calls(files, parsed.days)
     matched = [call for call in calls if new_stops_match.is_picked(call.command, parsed.match, parsed.required)]
+    print(new_stops_match.matched_line(record_count=len(files), command_count=len(calls), matched_count=len(matched)), file=sys.stderr)
+    if parsed.count_only:
+        return 0
     try:
         with (new_stops_versions.exported_tree(parsed.repo, parsed.before) as before_tree,
               new_stops_versions.exported_tree(parsed.repo, parsed.after) as after_tree):

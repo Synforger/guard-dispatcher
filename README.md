@@ -3230,7 +3230,7 @@ does the whole count in one command:
 
 ```sh
 bash scripts/new-stops.sh <version before> <version after> --match <regex> [--match <regex> ...] \
-    [--with <regex>] [--days 14] [--records unmarked|<folder or file of records>...] [--show]
+    [--with <regex>] [--days 14] [--records unmarked|<folder or file of records>...] [--count-only] [--show]
 ```
 
 It exports both versions with `git archive` (the copies are removed at the end), reads the Bash calls made within
@@ -3241,6 +3241,10 @@ version on them under a trial session id of its own. Nothing is run. It prints t
 each command whose verdict changed: its number, the verdict before and after, and the kind of the reason. It
 prints neither a command nor a reason, which may carry a word of a boundary; `--show` adds the first 80
 characters of each changed command, for records that hold none.
+
+Before it judges, it writes one line to the standard error, `matched N of M commands in R records; judging takes
+about T min`, so a wide pattern shows its size first. `--count-only` writes that line and stops with exit code 0,
+without exporting a version or judging a command; narrow the patterns until the time is short, then run the count.
 
 `--records unmarked`, the default, reads the records of every session whose mark file names no area (a session with
 no mark file counts), found by the names and times of the entries of the folders of records, so the record of a

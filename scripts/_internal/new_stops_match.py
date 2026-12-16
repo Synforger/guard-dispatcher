@@ -16,6 +16,9 @@ SHOWN_CHARACTERS = 80
 #: Stands for a refusal whose reason fits no kind.
 NO_KIND = "-"
 NOTHING_MATCHED = "no command matched"
+#: The seconds the judgement of one matched command is reckoned to take, both versions judging side by side.
+SECONDS_PER_JUDGEMENT = 0.5
+SECONDS_PER_MINUTE = 60
 
 
 def compile_pattern(text: str) -> re.Pattern[str]:
@@ -31,6 +34,12 @@ def stated(verdict: str) -> str:
 def is_picked(command: str, matches: list[re.Pattern[str]], required: re.Pattern[str] | None) -> bool:
     """Whether the count takes the command in: one of the `--match` patterns finds it, and so does `--with` when given."""
     return any(pattern.search(command) for pattern in matches) and (required is None or required.search(command) is not None)
+
+
+def matched_line(*, record_count: int, command_count: int, matched_count: int) -> str:
+    """The line that says, before any judging, how many commands the patterns picked and about how long judging them takes."""
+    minutes = matched_count * SECONDS_PER_JUDGEMENT / SECONDS_PER_MINUTE
+    return f"matched {matched_count} of {command_count} commands in {record_count} records; judging takes about {minutes:.1f} min"
 
 
 def pair_counts(pairs: Iterable[tuple[str, str]]) -> collections.Counter[tuple[str, str]]:
