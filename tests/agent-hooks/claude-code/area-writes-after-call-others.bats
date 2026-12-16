@@ -126,6 +126,32 @@ SH
     passed
 }
 
+# stand_in_bash — a `bash` on PATH that turns each file of ${VANISH} into a folder as the word-list scan starts, and
+# hands the call to the real one: every file the scan was given is no file when it comes to look at one, and is still there.
+stand_in_bash() {
+    mkdir -p "${H}/vanish"
+    cat > "${H}/vanish/bash" <<'SH'
+#!/bin/sh
+case "$1" in
+    */anon-scan.sh) for file in ${VANISH}; do rm -f "${file}" && mkdir "${file}"; done ;;
+esac
+exec "${REAL_BASH}" "$@"
+SH
+    chmod +x "${H}/vanish/bash"
+}
+
+@test "after-call: a file that is no file when the scan comes to it is not told as one that could not be read" {
+    marked_call toolu_0
+    passed
+    stand_in_bash
+    command="python3 build.py ${H}/org/team/settings.txt notes-clean.txt"
+    before "${command}" toolu_1
+    ran "${command}; printf 'x: %s\n' '${SENTINEL}' > ${H}/org/team/swapped.txt"
+    VANISH="${H}/org/team/settings.txt ${H}/org/team/swapped.txt" REAL_BASH="$(command -v bash)" PATH="${H}/vanish:${PATH}" GUARD_CALL_SLACK_S=0 \
+        after toolu_1 100
+    passed
+}
+
 @test "after-call: a file that cannot be read is still told as one that could not be read" {
     marked_call toolu_0
     passed

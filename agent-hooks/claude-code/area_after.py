@@ -72,6 +72,8 @@ ANON_SCAN = Path(__file__).resolve().parents[2] / "scanners/words/anon-scan.sh"
 # The names of the files one scan is given ride in an environment variable, which the system holds to
 # about a megabyte together with the rest of the environment.
 SCAN_BATCH_CHARS = 100_000
+# What the scan prints on stderr, with exit code 2, when it was given paths and none of them was a file.
+NOTHING_SCANNED = "anon-scan: nothing scanned"
 # One scan starts a process and loads the word list (about 0.1 s) and then reads each file (about
 # 4.5 ms: 2,000 small files took 9.2 s). A batch this size takes under half a second, so a look that
 # runs out of time wastes at most that much of work in the batch it stops in.
@@ -387,6 +389,10 @@ def _scan_batch(mark: AreaMark, files: list[Path], timeout_s: float) -> tuple[di
     except OSError:
         return {}, set(files)
     if r.returncode == 0:
+        return {}, set()
+    # exit 2 and "nothing scanned": every file of the batch was gone (or no file) when the scan came to
+    # it; a file taken away before it was read has nothing left to tell, as `_present` holds below
+    if r.returncode == 2 and NOTHING_SCANNED in r.stderr:
         return {}, set()
     named = {str(path): path for path in files}
     hits = _counted(r.stdout, named)
