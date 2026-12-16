@@ -36,7 +36,9 @@ load _internal/agent-words
         "mkdir -pv ${AGENT}/_scratch/x & echo hi > ${C}/t.txt" \
         "P=${AGENT}/_scratch/x mkdir -p \"\$P\"; echo hi > ${C}/t.txt" \
         "echo ${AGENT}/_scratch/x > ${H}/outside-note; cat ${H}/outside-note > ${C}/t.txt" \
-        "mkdir -p ${AGENT}/_scratch/x 2> ${H}/outside-err; cat ${H}/outside-err > ${C}/t.txt"
+        "mkdir -p ${AGENT}/_scratch/x 2> ${H}/outside-err; cat ${H}/outside-err > ${C}/t.txt" \
+        "ln -s ${AGENT}/_scratch/in.txt ${H}/outside-link; cp -P ${H}/outside-link ${C}/doc.txt" \
+        "cp -s ${AGENT}/_scratch/in.txt ${H}/outside-link && cp -P ${H}/outside-link ${C}/doc.txt"
 }
 
 @test "agent folder arguments: a path in a word that holds more than a path, or that a program prints, stays held" {

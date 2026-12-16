@@ -6118,7 +6118,8 @@ PIPES = ("|", "|&")
 
 def reaches_no_area(steps: list, at: int, depth: int, writing: bool) -> bool:
     """Whether the command at `at` of a line (a step as stepped_commands gives it, standing `depth` groups deep) is one
-    whose output reaches no area: it writes into none (`writing`) and to no file at all, takes no part in a pipe,
+    whose output reaches no area: it writes into none (`writing`), to no file at all and makes no symbolic link,
+    takes no part in a pipe,
     stands in no group, subshell, loop or function, and leaves nothing behind for the commands after it
     (STATE_SETTERS, an assignment, `printf -v`). What such a command is handed is no word written where the line writes."""
     words, redirects, _, ended_by = steps[at]
@@ -6126,6 +6127,8 @@ def reaches_no_area(steps: list, at: int, depth: int, writing: bool) -> bool:
     if writing or depth or compound_nesting(words) or ended_by in PIPES + ("(", ")") or (at and steps[at - 1][3] in PIPES):
         return False
     if any(">" in operator for operator, _ in redirects):     # a file it writes may be copied into an area later
+        return False
+    if head and makes_symbolic_links(os.path.basename(head[0]), head[1:]):   # so may a link, holding the path typed
         return False
     if not head or len(head) != len(words) or lines or nested or os.path.basename(head[0]) in STATE_SETTERS:
         return False
