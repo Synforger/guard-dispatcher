@@ -6094,7 +6094,30 @@ def put_words(words: list[str], head: list[str], here: str, *, errors_redirected
     return list(words)
 
 
-def writing_parts(command: str, cwd: str, holds, *, mask: Callable[[str], str] | None = None) -> list[str]:
+@functools.cache
+def naming_programs() -> frozenset[str]:
+    """The programs whose output or whose work holds the paths they are handed: they print the files they read, tell
+    of a path, list the names below a folder, or keep the name in what they make (a copy, a move, a link, an archive)."""
+    return (registry.names_with("reads", prints=("all", "one")) | registry.names_with("reads", attributes_only=True)
+            | registry.names_with("walks", recursive_when="names") | registry.names_with("archive")
+            | registry.names_with("writes", operand="last", remote=None))
+
+
+def handed_paths(words: list[str]) -> frozenset[str]:
+    """The words of a command that its program is handed as places to work on: its own path, its operands and the
+    values of its options, but not the code an option hands it. None for a program that carries its words as text
+    (carried_text), for the naming_programs, and for one that runs the words after it on (`xargs`, `find -exec`)."""
+    head, lines, nested = program_words(words)
+    if not head or lines or nested:
+        return frozenset()
+    tool = os.path.basename(head[0])
+    if tool in naming_programs() or carried_text.carries_text(head):
+        return frozenset()
+    return frozenset(head) - {handed.text for handed in code_options.code_words(tool, head[1:])}
+
+
+def writing_parts(command: str, cwd: str, holds, *, mask: Callable[[str], str] | None = None,
+                  paths_mask: Callable[[str], str] | None = None) -> list[str]:
     """What a command line puts where `holds` says yes, read command by command as the shell runs
     them (a `cd` moves the rest, a subshell gives the place back): every command from the head of the
     line up to the last one that writes there, and up to the close of the loop or group around it.
@@ -6106,8 +6129,10 @@ def writing_parts(command: str, cwd: str, holds, *, mask: Callable[[str], str] |
     loops and groups do not close, and when a command within that stretch acts later in the line
     (one sent to the background, a trap, a function defined, an `exec` that only opens a file), or
     hands on to run what does, at any depth (code_acts_later). `mask` is put over what comes from the
-    line itself (its words, heredocs and here-strings), not over the code of the scripts it runs."""
+    line itself (its words, heredocs and here-strings), not over the code of the scripts it runs;
+    `paths_mask` over the words a program is handed as places (handed_paths), one by one."""
     mask = mask or (lambda line: line)
+    paths_mask = paths_mask or (lambda word: word)
     whole = [mask(command), *(code for _, code, _ in ran_scripts(command, cwd))]
     line, fed = split_heredocs(spell_home(in_run_order(command)))
     try:
@@ -6140,7 +6165,9 @@ def writing_parts(command: str, cwd: str, holds, *, mask: Callable[[str], str] |
                 step += f" <<< {shlex.quote(here_string)}"
             writing = any(holds(target) for target in write_targets(step, standing.here))
             later = later or code_acts_later(step, standing.here)
-            put = [mask(part) for part in put_words(words, head, standing.here, errors_redirected=errors_redirected)] \
+            handed = handed_paths(words)
+            put = [mask(paths_mask(part) if part in handed else part)
+                   for part in put_words(words, head, standing.here, errors_redirected=errors_redirected)] \
                 + [mask(body) for _, body in mine] \
                 + ([mask(here_string)] if here_string is not None else []) \
                 + [code for _, code, _ in ran_scripts(step, standing.here)]
@@ -6177,14 +6204,16 @@ def area_words_refusal(tool: str, args: dict, cwd: str, areas) -> str | None:
         targets = write_targets(command, cwd, fresh_temporary=names_new_temporary_places(command, cwd))
         held = area_word_lists(targets, areas)
         held_targets = {target for _, target in held.values()}
-        # A path into an agent's folder that the command only reads or runs names the folder, not
-        # what is written: the folder's name is left out of the line there (agent_roots).
+        # A path into an agent's folder that the command only reads or runs, or is handed as a place to work
+        # on, names the folder, not what is written: the folder's name is left out of the line there
+        # (agent_roots), all of them when each stands where a path is read or run, else one by one.
         spellings = agent_roots.pattern(guard_places.agents_folder())
         read_or_run = agent_roots.inside(spellings, read_or_run_paths(command, cwd))
         masks = agent_roots.masked(command, spellings, read_or_run) != command
         text = "\n".join(writing_parts(
             command, cwd, lambda path: bool(area_word_lists([path], areas)),
-            mask=(lambda line: spellings.sub(agent_roots.PLACEHOLDER, line)) if masks else None)) \
+            mask=(lambda line: spellings.sub(agent_roots.PLACEHOLDER, line)) if masks else None,
+            paths_mask=lambda word: agent_roots.masked_word(word, spellings))) \
             if held_targets else ""
     else:
         return None
