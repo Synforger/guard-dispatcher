@@ -33,12 +33,15 @@ set -euo pipefail
 # Exit code:
 #   0 = clean
 #   1 = personal identifier found, or a file that could not be read
-#   2 = word list missing, empty or not compiling (configuration error)
+#   2 = word list missing, empty or not compiling (configuration error), or paths named in
+#       ANON_SCAN_PATHS and none of them a file that was scanned ("nothing scanned")
 #
 # Optional env:
 #   ANON_SCAN_PATHS  newline-separated subset of files to scan (how the hooks
 #                    limit the scan to what is being sent). Empty = the tracked
-#                    files of the repository here, or the whole tree outside one.
+#                    files of the repository here, or the whole tree outside one. A named path that
+#                    is not a file is said on stderr (`not a file, not scanned: <path>`) and left out;
+#                    one a glob below leaves out stays silent.
 #   ANON_SHOW_MATCH  report each hit as the word and the text around it.
 # =============================================================================
 
@@ -189,10 +192,18 @@ is_excluded_basename() {
 }
 
 scan_paths=()
+# A named path that is not a file (missing, or a folder) is said, one line each, and counted: a scan
+# that looked at none of what it was asked to must not end as "clean" (a list of two paths joined by a
+# space is one path that is not there).
+named_nonfile_count=0
 if [ -n "${ANON_SCAN_PATHS:-}" ]; then
     while IFS= read -r p; do
         [ -z "$p" ] && continue
-        [ -f "$p" ] || continue
+        if [ ! -f "$p" ]; then
+            echo "anon-scan: not a file, not scanned: ${p}" >&2
+            named_nonfile_count=$((named_nonfile_count + 1))
+            continue
+        fi
         is_excluded_basename "$p" && continue
         scan_paths+=("$p")
     done <<< "${ANON_SCAN_PATHS}"
@@ -225,6 +236,7 @@ fi
 
 found=0
 plain=()
+scanned_count=0
 for path in "${scan_paths[@]}"; do
     # Skip, by the name, the formats whose text cannot be read in them: an image
     # (.png .jpg .jpeg .gif), a compressed stream (.gz), a file a build made
@@ -241,6 +253,7 @@ for path in "${scan_paths[@]}"; do
             ;;
         # Office documents are zips whose text is in the XML inside them.
         *.pptx|*.potx|*.pptm|*.docx|*.dotx|*.docm|*.xlsx|*.xltx|*.xlsm)
+            scanned_count=$((scanned_count + 1))
             if ! scan_office "$path"; then
                 found=1
             fi
@@ -249,6 +262,11 @@ for path in "${scan_paths[@]}"; do
     esac
     plain+=("$path")
 done
+scanned_count=$((scanned_count + ${#plain[@]}))
+if [ "${scanned_count}" -eq 0 ] && [ "${named_nonfile_count}" -gt 0 ]; then
+    echo "anon-scan: nothing scanned (${named_nonfile_count} named paths are not files)" >&2
+    exit 2
+fi
 # Every other file in one process: started once per file, perl spent most of a repository of many
 # small files starting up.
 if [ "${#plain[@]}" -gt 0 ] && ! printf '%s\0' "${plain[@]}" | perl "${SCRIPT_DIR}/_internal/scan_files.pl" --stdin0; then

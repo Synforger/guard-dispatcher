@@ -31,6 +31,60 @@ WIDE_SENTINEL='ＸＬＥＡＫＸ７ｑ３ｚ'
     [ "$status" -eq 0 ]
 }
 
+# --- named paths that are not files -------------------------------------------
+# A path named in ANON_SCAN_PATHS that is not a file was skipped without a word, so two paths joined by
+# a space (one path that is not there) ended as "clean" with nothing read.
+
+@test "anon-scan: two paths joined by a space exit 2 and say they are not files" {
+    mk_repo other
+    printf '%s\n' "${WIDE_SENTINEL}" > one.txt
+    printf 'hello\n' > two.txt
+    ANON_SCAN_PATHS="$(pwd)/one.txt $(pwd)/two.txt" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"anon-scan: not a file, not scanned: $(pwd)/one.txt $(pwd)/two.txt"* ]]
+    [[ "$output" == *"anon-scan: nothing scanned (1 named paths are not files)"* ]]
+    [[ "$output" != *"anon-scan: clean"* ]]
+}
+
+@test "anon-scan: a path that is not there is said, and the rest is still scanned and its hit found" {
+    mk_repo other
+    printf '%s\n' "${WIDE_SENTINEL}" > leak.txt
+    ANON_SCAN_PATHS="$(pwd)/gone.txt
+$(pwd)/leak.txt" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"anon-scan: not a file, not scanned: $(pwd)/gone.txt"* ]]
+    [[ "$output" == *"Personal identifiers detected"* ]]
+}
+
+@test "anon-scan: a folder named as a path is not a file, and a clean file beside it is scanned" {
+    mk_repo other
+    mkdir folder
+    printf 'hello\n' > clean.txt
+    ANON_SCAN_PATHS="$(pwd)/folder
+$(pwd)/clean.txt" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"anon-scan: not a file, not scanned: $(pwd)/folder"* ]]
+    [[ "$output" == *"anon-scan: clean"* ]]
+}
+
+@test "anon-scan: named files that all exist stay clean and say nothing about files" {
+    mk_repo other
+    printf 'hello\n' > a.txt
+    printf 'world\n' > b.txt
+    ANON_SCAN_PATHS="$(pwd)/a.txt
+$(pwd)/b.txt" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+    [ "$status" -eq 0 ]
+    [ "$output" = "anon-scan: clean" ]
+}
+
+@test "anon-scan: a file a glob leaves out stays silent and clean" {
+    mk_repo other
+    printf '%s\n' "${WIDE_SENTINEL}" > package-lock.json
+    ANON_SCAN_PATHS="$(pwd)/package-lock.json" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+    [ "$status" -eq 0 ]
+    [ "$output" = "anon-scan: clean" ]
+}
+
 # --- files that define the pattern --------------------------------------------
 # A scanner cannot flag the file whose job is to name what must not appear: the
 # word list does it, and so does the configuration of any other guard that bans
