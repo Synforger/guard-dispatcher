@@ -168,7 +168,6 @@ import push_options  # noqa: E402
 import records  # noqa: E402
 import refusal_hints  # noqa: E402
 import relative_links  # noqa: E402
-import repo_writes  # noqa: E402
 import search_call  # noqa: E402
 from path_forms import holds, holds_as_written, holds_below, line_holds, resolved  # noqa: E402
 import boundary_keys  # noqa: E402
@@ -3106,19 +3105,6 @@ def read_or_run_paths(command: str, cwd: str, depth: int = 0) -> tuple[str, ...]
 def write_targets(command: str, cwd: str, *, fresh_temporary: bool = False) -> list[Path]:
     """Paths a Bash command names as a place it writes (see named_with_folders; `fresh_temporary` is handed to it)."""
     return list(named_with_folders(command, cwd, fresh_temporary=fresh_temporary)[0])
-
-
-def repository_targets(command: str, cwd: str) -> list[Path]:
-    """The folders of the repositories the `git` calls of a command line write the words they are handed into (git_puts_text),
-    each where the call runs (send_places: `cd`, `-C`, a shell's `-c` string). No command is run."""
-    return list(distinct([place for places, subcommand, rest, _ in send_places(command, cwd)[4] for place in places
-                          if git_puts_text(subcommand, rest)]))
-
-
-def text_targets(command: str, cwd: str, *, fresh_temporary: bool = False) -> list[Path]:
-    """The places a Bash command puts words into, for the word list of the area they lie in: where it writes
-    (write_targets) and the repository it writes a message, a note or a value into."""
-    return list(distinct([*write_targets(command, cwd, fresh_temporary=fresh_temporary), *repository_targets(command, cwd)]))
 
 
 # What the guard judges from: the whole of its settings folder, and a session's transcript (an order
@@ -6203,7 +6189,7 @@ def writing_parts(command: str, cwd: str, holds, *, mask: Callable[[str], str] |
             step += "".join(f" <<'GUARD_BODY_{n}'\n{body}\nGUARD_BODY_{n}" for n, (_, body) in enumerate(mine))
             if here_string is not None:
                 step += f" <<< {shlex.quote(here_string)}"
-            writing = any(holds(target) for target in text_targets(step, standing.here))
+            writing = any(holds(target) for target in write_targets(step, standing.here))
             later = later or code_acts_later(step, standing.here)
             alone = reaches_no_area(steps, at, depth, writing)
             put = [mask(paths_mask(part) if alone else part)
@@ -6241,7 +6227,7 @@ def area_words_refusal(tool: str, args: dict, cwd: str, areas) -> str | None:
         text = written_text(tool, args)
     elif tool == "Bash":
         command = args.get("command", "")
-        targets = text_targets(command, cwd, fresh_temporary=names_new_temporary_places(command, cwd))
+        targets = write_targets(command, cwd, fresh_temporary=names_new_temporary_places(command, cwd))
         held = area_word_lists(targets, areas)
         held_targets = {target for _, target in held.values()}
         # A path into an agent's folder that the command only reads or runs, or that a command reaching no area
@@ -6732,15 +6718,6 @@ def reads_git_config(words: list[str]) -> bool:
     while at < len(words) and words[at].startswith("-"):
         at += 2 if words[at] in git_valued() else 1
     return words[at:at + 1] == ["config"] and not config_writes(*config_arguments(words[at + 1:]))
-
-
-def git_puts_text(subcommand: str, rest: Sequence[str]) -> bool:
-    """Whether a `git` call (its subcommand and the words after it) writes the words it is handed into the repository it runs in:
-    a commit's message, a note, a tag's message, a stash's message, a config value (`repo_writes.puts_text`; a `git config` by
-    `config_writes`, as the guard keys are read)."""
-    if subcommand == "config":
-        return config_writes(*config_arguments(list(rest)))
-    return repo_writes.puts_text("git", subcommand, rest)
 
 
 #: The folders a program named by its whole path is the machine's own.
@@ -7324,17 +7301,12 @@ def calls_of_runners(command: str, cwd: str, depth: int = 0) -> tuple[tuple[tupl
     return distinct(found)
 
 
-def git_call(words: list[str]) -> tuple[str, list[str]]:
-    """(the subcommand, the words after it) of the words of one `git` command, its program first, past the options before it."""
+def git_subcommand(words: list[str]) -> str:
+    """The subcommand of the words of one `git` command, its program first, past the options before it."""
     at = 1
     while at < len(words) and words[at].startswith("-"):
         at += 2 if words[at] in git_valued() else 1
-    return (words[at], words[at + 1:]) if at < len(words) else ("", [])
-
-
-def git_subcommand(words: list[str]) -> str:
-    """The subcommand of the words of one `git` command, its program first, past the options before it."""
-    return git_call(words)[0]
+    return words[at] if at < len(words) else ""
 
 
 def spells_send(line: str, depth: int = 0) -> bool:

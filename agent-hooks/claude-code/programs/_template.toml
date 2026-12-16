@@ -124,10 +124,6 @@ local = true                      # a function that changes only the files of th
 opens = true                      # a call that opens a file, for writing when its mode says so
 receiver = true                   # a method that changes the file its object stands for
 takes_target = true               # a move that names its target too
-# A subcommand that writes the words it is handed (a message, a value) into the repository it runs in carries `puts_text = true`
-# (`git commit`, `tag`, `notes`, `stash`; repo_writes.py reads it). `write_verbs`: it writes when its first word is one of them;
-# `write_words`: when one of them stands anywhere; `read_words`: not when one of them stands; `words_needed`: a call with no word only
-# lists; none of these: it writes whatever its words are.
 # Sub-tables of a subcommand (`git config`, `git add`, `git commit`, `rclone copy`): `subcommand` names it and the
 # other keys are the subcommand's own words (`read_words`, `write_words`, `unset_words`, `elsewhere_options`,
 # `everything_letters`, `everything_long`, `unknown_letters`, `unknown_long`, `all_letter`, `all_long`, `subcommands`,
