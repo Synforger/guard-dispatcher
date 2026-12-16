@@ -2310,6 +2310,18 @@ def target_directory(args: list[str]) -> str | None:
     return None
 
 
+def makes_symbolic_links(tool: str, args: list[str]) -> bool:
+    """Whether the options of a command make the links it makes symbolic (`ln -s`, `cp -s`, a bundle such as
+    `-sf`, a long option or the start of one): a symbolic link holds the path it leads to, as typed."""
+    args = registry.long_forms(tool, "writes", args)
+    letters = registry.letters_of(tool, "writes", "link_letters")
+    long_options = registry.words_of(tool, "writes", "link_long")
+    symbolic_letters = registry.letters_of(tool, "writes", "symbolic_letters") | (letters & {"s"})
+    symbolic_long = registry.words_of(tool, "writes", "symbolic_long") | (long_options & {"--symbolic-link"})
+    return any(a in symbolic_long or (re.fullmatch(r"-[A-Za-z]+", a) and symbolic_letters & set(a[1:]))
+               for a in args if a.startswith("-") and a != "-")
+
+
 def link_made(tool: str, args: list[str], here: str) -> list[tuple[str, str]]:
     """(the name as written, the folder it is read from) of what a command makes links to, the command standing in
     `here`: the sources of an `ln`, and of a `cp` with `-s`, `-l`, `--link` or `--symbolic-link` (the program table's
@@ -2324,9 +2336,7 @@ def link_made(tool: str, args: list[str], here: str) -> list[tuple[str, str]]:
     if tool not in registry.names_with("writes", makes_links=True) and not any(
             a in long_options or (re.fullmatch(r"-[A-Za-z]+", a) and letters & set(a[1:])) for a in options):
         return []
-    symbolic_letters = registry.letters_of(tool, "writes", "symbolic_letters") | (letters & {"s"})
-    symbolic_long = registry.words_of(tool, "writes", "symbolic_long") | (long_options & {"--symbolic-link"})
-    symbolic = any(a in symbolic_long or (re.fullmatch(r"-[A-Za-z]+", a) and symbolic_letters & set(a[1:])) for a in options)
+    symbolic = makes_symbolic_links(tool, args)
     folder = target_directory(args)
     operands = [word for word in _operands(args, set(registry.words_of(tool, "writes", "options_with_value")))
                 if word != folder]
@@ -3077,7 +3087,7 @@ def read_or_run_paths(command: str, cwd: str, depth: int = 0) -> tuple[str, ...]
                     found += read_or_run_paths(code, here, depth + 1)
             elif tool in registry.names_with("reads", copies=True):   # copy what files hold, print none of their names
                 files = [word for word in rest[1:] if not word.startswith("-")]
-                found += files if tool == "cat" else files[:-1]
+                found += files if tool == "cat" else [] if makes_symbolic_links(tool, rest[1:]) else files[:-1]
         if ended_by == "(":
             standing.open()
         elif ended_by == ")":
@@ -6074,7 +6084,8 @@ ERRORS_REDIRECTED = re.compile(r"(?<![\w$])2>|&>|>&|\|&")
 
 def put_words(words: list[str], head: list[str], here: str, *, errors_redirected: bool = False) -> list[str]:
     """The words of a command that can be put where it writes. A copy (cp, mv, install, ln) puts the
-    last name of each path it is handed, not the folders above it. A program that writes what a file
+    last name of each path it is handed, not the folders above it, except the paths a symbolic link is made
+    to (it holds them as typed). A program that writes what a file
     holds (`prints` all of a file) puts none of the files it is handed that are there now: what it writes of
     them is not seen, as what any program reads is not -- unless the line redirects the standard error
     (`errors_redirected`), where an error names the file, or a sed script holds an `F` (GNU sed writes
@@ -6082,8 +6093,11 @@ def put_words(words: list[str], head: list[str], here: str, *, errors_redirected
     tool = os.path.basename(head[0]) if head else ""
     lead = words[:len(words) - len(head)]
     if tool in registry.names_with("writes", operand="last", remote=None):
-        return lead + [head[0]] + [word if word.startswith("-") else os.path.basename(word.rstrip("/"))
-                                   for word in head[1:]]
+        # A symbolic link holds the path it leads to: the paths it is made to are put whole.
+        leads_to = {source for source, _ in link_made(tool, head[1:], here)} \
+            if makes_symbolic_links(tool, head[1:]) else set()
+        return lead + [head[0]] + [word if word.startswith("-") or word in leads_to
+                                   else os.path.basename(word.rstrip("/")) for word in head[1:]]
     if tool in registry.names_with("reads", prints=("all", "one")) and not errors_redirected:
         files = [word for word in head[1:]
                  if not word.startswith("-") and path_checks.is_file(Path(real(word, here)), untold=False)]
