@@ -51,6 +51,9 @@ DEADLINE_VARIABLE = "GUARD_HOOK_DEADLINE_S"
 #: back.
 MISSING_WAIT_S = 2.0
 MISSING_STEP_S = 0.1
+#: What a session id of a command run for another machine starts with (remote_runs.SESSION_PREFIX, spelled again:
+#: this file imports nothing of the guard).
+RUN_SESSION_PREFIX = "remote-run-"
 #: What a refusal says passes meanwhile.
 STILL_PASSES = ("calls that only read still pass (Read / Grep / Glob, and a command of ls, cat, grep, git status "
                 "and the like)")
@@ -189,7 +192,10 @@ def _shown(filename: str, clone: Path) -> str:
 def _refuse_unless_read(text: str, why: str) -> None:
     try:
         event, reader = json.loads(text), _reader()
-        if reader is not None and reader.reads_only(event.get("tool_name"), event.get("tool_input")):
+        # A command run for another machine marks no session after it, so a read that passed would be unmarked:
+        # it is refused as everything else is.
+        run_for_other = str(event.get("session_id", "")).startswith(RUN_SESSION_PREFIX)
+        if reader is not None and not run_for_other and reader.reads_only(event.get("tool_name"), event.get("tool_input")):
             _keep_for_later(event)
             return
     except Exception:  # noqa: BLE001 — a call that cannot be read is not known to only read, or kept
