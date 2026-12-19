@@ -7445,6 +7445,14 @@ def ssh_command_refusal(words: list[str], cwd: str, command: str, setter: str) -
     return None
 
 
+def after_assignment(command: str, name: str) -> str:
+    """The part of a command line from the first place it gives `name` a value (`NAME=`, `NAME+=`) on: a send that
+    stands before it (`git fetch && export PATH=x && make`) runs without the value. A line that gives the value without
+    spelling `NAME=` (`read NAME`, `printf -v NAME`, `for NAME in`) is read whole, so the send is held to it."""
+    found = re.search(rf"(?<![\w$]){re.escape(name)}\+?=", command)
+    return command[found.start():] if found else command
+
+
 def swapped_send(command: str, swapped: tuple[str, ...] = (), cwd: str = "") -> Refused | None:
     """Why a command that sends or fetches (send_program_variables.fetches: `push`, `fetch`, `pull`, `ls-remote`,
     `clone`, `remote update`, `submodule update`, `submodule sync`) runs another git or connects with another program,
@@ -7457,7 +7465,7 @@ def swapped_send(command: str, swapped: tuple[str, ...] = (), cwd: str = "") -> 
     given_command = False
     for step in send_program_variables.swapping_steps(command):
         name = step.word.partition("=")[0].rstrip("+")
-        calls = fetch_calls(step.before or command)
+        calls = fetch_calls(step.before or after_assignment(command, name))
         if not calls:
             continue
         if name == "PATH" and send_program_variables.names_system_programs(step.word.partition("=")[2]):

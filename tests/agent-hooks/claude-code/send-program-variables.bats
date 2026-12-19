@@ -114,7 +114,9 @@ refused_each() {
                 'GIT_SSH_COMMAND=ssh git log -1' 'git -c user.name=x -c core.pager=cat log -1' \
                 'git -c core.sshCommand=ssh status' 'echo PATH=x; git push origin main' \
                 'git commit -m "PATH=x GIT_SSH_COMMAND=y git push"' 'git config --global user.name x' \
-                'git config --global alias.co checkout' "git log --grep 'PATH=x'"; do
+                'git config --global alias.co checkout' "git log --grep 'PATH=x'" \
+                'git fetch -q origin && export PATH=/x:$PATH && make' 'git fetch -q origin && (export PATH=/x:$PATH; make)' \
+                'git push origin main; export GIT_SSH_COMMAND=y; make'; do
         bash_in "${PERSONAL}" "${line}"
         passed || { echo "refused: ${line}: ${output}"; return 1; }
     done
