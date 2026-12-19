@@ -4400,11 +4400,11 @@ ASSIGNED = re.compile(r"(?:[A-Za-z_]\w*)\+?=")
 
 def _program_opens(words: list[str]) -> bool:
     """Whether the program of a command may open the words it is given: it is none of NAME_SHOWERS (`ls` lists
-    names, and walks them with `-R`)."""
+    names, and walks them with `-R`). Only a bare name is one of them: `./echo` or `/bin/echo` is a script or a
+    program by a path, which may open them."""
     program = next((word for word in words if word not in BEFORE_TAKING and "=" not in word), "")
-    name = os.path.basename(program)
-    return bool(program) and (name not in NAME_SHOWERS or (
-        name == "ls" and any(_gives(w, "-R") or _gives(w, "--recursive") for w in words[1:])))
+    return bool(program) and (program not in NAME_SHOWERS or (
+        program == "ls" and any(_gives(w, "-R") or _gives(w, "--recursive") for w in words[1:])))
 
 
 def _opens_substituted(step: tuple) -> bool:
@@ -8124,6 +8124,7 @@ def main() -> int:
     if tool == "Bash" and "command" in args:
         args = {**args, "command": syntax_checks.as_reads(args["command"])}
         HINTS.extend(refusal_hints.for_syntax_check(split_heredocs(args["command"])[0]))
+        HINTS.extend(refusal_hints.for_carried_find(args["command"]))
     cdpath.judging(split_heredocs(monitor_calls.as_shell(tool, args)[1].get("command", ""))[0])
     # A closed file stays closed whatever the session read, and on a machine with no areas.
     if why := closed_refusal(*monitor_calls.as_shell(tool, args), cwd):
