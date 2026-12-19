@@ -148,21 +148,27 @@ places() {
 
 @test "settings files: git config writes a key that moves a send to a global or system file, and it is refused" {
     export XDG_CONFIG_HOME="${H}/xdg" HOMEBREW_PREFIX="${H}/brew"
-    local key value command path
-    while read -r key value; do
-        for command in "git config --global ${key} ${value}" "git config --global --add ${key} ${value}" \
-                       "git config --system ${key} ${value}" \
-                       "git config --file ${H}/.gitconfig ${key} ${value}" \
-                       "git config -f ${H}/.config/git/config ${key} ${value}" \
-                       "git config --file ${H}/xdg/git/config ${key} ${value}" \
-                       "git config --file /opt/homebrew/etc/gitconfig ${key} ${value}" \
-                       "git config --file /etc/gitconfig ${key} ${value}" \
-                       "git config --file ${H}/brew/etc/gitconfig ${key} ${value}" \
-                       "git config --global --replace-all ${key} ${value}"; do
-            bash_in "${PERSONAL}" "${command}"
-            denied "moves where git sends" || { echo "not refused: ${command}: ${output}"; return 1; }
-        done
-    done <<< "${MOVING_SETTINGS}"
+    local key value command at=0
+    local -a keys=() forms=("git config --global %s %s" "git config --global --add %s %s" "git config --system %s %s"
+        "git config --file ${H}/.gitconfig %s %s" "git config -f ${H}/.config/git/config %s %s"
+        "git config --file ${H}/xdg/git/config %s %s" "git config --file /opt/homebrew/etc/gitconfig %s %s"
+        "git config --file /etc/gitconfig %s %s" "git config --file ${H}/brew/etc/gitconfig %s %s"
+        "git config --global --replace-all %s %s")
+    while read -r key value; do keys+=("${key} ${value}"); done <<< "${MOVING_SETTINGS}"
+    # Each key once in the operator's file, and each way of writing once, with the keys taken in turn: what is judged is
+    # the key and the file apart, so their product adds no form.
+    for pair in "${keys[@]}"; do
+        command="git config --global ${pair}"
+        bash_in "${PERSONAL}" "${command}"
+        denied "moves where git sends" || { echo "not refused: ${command}: ${output}"; return 1; }
+    done
+    for form in "${forms[@]}"; do
+        read -r key value <<< "${keys[at % ${#keys[@]}]}"; at=$((at + 1))
+        # shellcheck disable=SC2059
+        printf -v command "${form}" "${key}" "${value}"
+        bash_in "${PERSONAL}" "${command}"
+        denied "moves where git sends" || { echo "not refused: ${command}: ${output}"; return 1; }
+    done
 }
 
 @test "settings files: a key that moves nothing, a read, a remote added the usual way and a file that is no settings pass" {
@@ -273,29 +279,45 @@ places() {
     done
 }
 
-@test "settings files: a file put in the place of one of git's, whatever it holds, is refused, and a copy taken from one passes" {
+@test "settings files: a file put in the place of one of git's, whatever it holds, is refused" {
     export XDG_CONFIG_HOME="${H}/xdg" HOMEBREW_PREFIX="${H}/brew"
-    local name path command
-    while read -r name path; do
-        for command in "cp x ${path}" "cp -f /tmp/x ${path}" "ln -sf x ${path}" "ln -s /tmp/x ${path}" "mv x ${path}" \
-                       "install -m 644 x ${path}" "rsync -a x ${path}" "ditto x ${path}" "dd if=x of=${path}" \
-                       "cat x | tee ${path}" "tee -a ${path} < x"; do
-            bash_in "${PERSONAL}" "${command}"
-            denied "moves where git sends" || { echo "not refused: ${command}: ${output}"; return 1; }
-        done
-    done < <(places)
+    local name path command form at=0
+    local -a paths=()
+    while read -r name path; do paths+=("${path}"); done < <(places)
+    # Each place once, and each program once with the places taken in turn (the place and the program are judged apart).
+    for path in "${paths[@]}"; do
+        bash_in "${PERSONAL}" "cp x ${path}"
+        denied "moves where git sends" || { echo "not refused: cp x ${path}: ${output}"; return 1; }
+    done
+    for form in "cp -f /tmp/x %s" "ln -sf x %s" "ln -s /tmp/x %s" "mv x %s" "install -m 644 x %s" "rsync -a x %s" \
+                "ditto x %s" "dd if=x of=%s" "cat x | tee %s" "tee -a %s < x"; do
+        # shellcheck disable=SC2059
+        printf -v command "${form}" "${paths[at % ${#paths[@]}]}"; at=$((at + 1))
+        bash_in "${PERSONAL}" "${command}"
+        denied "moves where git sends" || { echo "not refused: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "settings files: a copy, a move, a link or a read taken from one of git's or ssh's files passes" {
+    export XDG_CONFIG_HOME="${H}/xdg" HOMEBREW_PREFIX="${H}/brew"
+    local name path command form at=0
+    local -a paths=()
+    while read -r name path; do paths+=("${path}"); done < <(places; echo "ssh ${H}/.ssh/config")
     printf '[user]\n\tname = a\n' > "${H}/.gitconfig"
     mkdir -p "${H}/.ssh" "${H}/scratch" && printf 'Host *\n' > "${H}/.ssh/config"
     # The file itself is the source of a copy, a move, a link or a read: only what lands in its place is refused.
-    while read -r name path; do
-        for command in "cp ${path} ${H}/scratch/x" "cp -p ${path} ${H}/scratch/" "cp -t ${H}/scratch ${path}" \
-                       "mv ${path} ${H}/scratch/x" "ln -s ${path} ${H}/scratch/x" "install ${path} ${H}/scratch/x" \
-                       "rsync -a ${path} ${H}/scratch/x" "ditto ${path} ${H}/scratch/x" "dd if=${path} of=${H}/scratch/x" \
-                       "tee ${H}/scratch/x < ${path}" "cat ${path} | tee ${H}/scratch/x"; do
-            bash_in "${PERSONAL}" "${command}"
-            passed || { echo "refused: ${command}: ${output}"; return 1; }
-        done
-    done < <(places; echo "ssh ${H}/.ssh/config")
+    for path in "${paths[@]}"; do
+        bash_in "${PERSONAL}" "cp ${path} ${H}/scratch/x"
+        passed || { echo "refused: cp ${path} ${H}/scratch/x: ${output}"; return 1; }
+    done
+    for form in "cp -p %s ${H}/scratch/" "cp -t ${H}/scratch %s" "mv %s ${H}/scratch/x" "ln -s %s ${H}/scratch/x" \
+                "install %s ${H}/scratch/x" "rsync -a %s ${H}/scratch/x" "ditto %s ${H}/scratch/x" \
+                "dd if=%s of=${H}/scratch/x" "tee ${H}/scratch/x < %s" "cat %s | tee ${H}/scratch/x"; do
+        # shellcheck disable=SC2059
+        printf -v command "${form}" "${paths[at % ${#paths[@]}]}"; at=$((at + 1))
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
     for command in "cp ~/.gitconfig /tmp/backup" "cp ${H}/.gitconfig ${H}/scratch.txt" "cp ${H}/.config/git/config /tmp/backup" \
                    "rsync ${H}/.gitconfig /tmp/backup" "dd if=${H}/.gitconfig of=/tmp/backup" "tee /tmp/copy < ${H}/.gitconfig" \
                    "ln -s ${H}/.gitconfig /tmp/link" "cat ${H}/.gitconfig" "mv x /tmp/y"; do
