@@ -211,6 +211,57 @@ declare_owners() {
     bash_in "${H}" "env -u GH_TOKEN gh repo create acme-co/x --private"; passed
 }
 
+# The ways the shell's own commands assign a variable, with VAR for it: a creation after one stays a send outside.
+builtin_assignments() {
+    printf '%s\n' 'printf -v VAR /tmp/h' 'read VAR <<< /tmp/h' 'read -r -p x VAR <<< /tmp/h' 'read -a VAR <<< /tmp/h' \
+        'mapfile -t VAR < /dev/null' 'readarray VAR < /dev/null' 'getopts a VAR -a' 'for VAR in /tmp/h; do :; done' \
+        'select VAR in /tmp/h; do break; done <<< 1' 'let VAR=1' '(( VAR = 1 ))' '(( VAR++ ))' 'echo $(( VAR = 1 ))' \
+        ': ${VAR:=/tmp/h}' 'unset VAR' 'exec {VAR}>/dev/null' 'wait -p VAR' 'coproc VAR { :; }' 'declare -n ref=VAR'
+}
+
+# stays_outside <variable> [form...] — a creation after each way of assigning the variable (all of them, or those named)
+# is refused.
+stays_outside() {
+    local variable="$1" template command
+    shift
+    while IFS= read -r template; do
+        [ "$#" -eq 0 ] || [[ " $* " == *" ${template%% *} "* ]] || continue
+        command="${template//VAR/${variable}}; gh repo create acme-co/x --private"
+        bash_in "${H}" "${command}"
+        denied || { echo "passed: ${command}: ${output}"; return 1; }
+    done < <(builtin_assignments)
+}
+
+@test "area-guard: a creation after a shell builtin that assigns HOME stays a send outside" {
+    declare_owners
+    read_case
+    stays_outside HOME
+}
+
+@test "area-guard: a creation after a shell builtin that assigns GH_HOST stays a send outside" {
+    declare_owners
+    read_case
+    stays_outside GH_HOST
+}
+
+@test "area-guard: a creation after a shell builtin that assigns the folder of gh's settings stays a send outside" {
+    declare_owners
+    read_case
+    stays_outside GH_CONFIG_DIR printf read for mapfile getopts
+    stays_outside XDG_CONFIG_HOME printf read for mapfile getopts
+}
+
+@test "area-guard: a creation after a builtin that assigns a variable deciding nothing passes as before" {
+    declare_owners
+    read_case
+    local command
+    for command in 'printf -v other /tmp/h; gh repo create acme-co/x --private' 'read other <<< x; gh repo create acme-co/x --private' \
+                   'for i in a; do :; done; gh repo create acme-co/x --private' '(( n == 1 )); gh repo create acme-co/x --private'; do
+        bash_in "${H}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: a creation under an owner another boundary, no boundary or nothing declares stays a send outside" {
     declare_owners
     read_case
