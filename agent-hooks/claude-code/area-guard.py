@@ -185,6 +185,7 @@ import service_reads  # noqa: E402
 from service_reads import search_exclude  # noqa: E402
 import session_state  # noqa: E402
 import syntax_checks  # noqa: E402
+import text_reads  # noqa: E402
 import ticket_places  # noqa: E402
 import work_reads  # noqa: E402
 import words_file  # noqa: E402
@@ -1118,6 +1119,8 @@ def _alone(code: str, m: re.Match) -> bool:
 
 
 @functools.lru_cache(maxsize=None)
+@text_reads.kept("literals", variants=({}, {"globs": True}), encode=lambda found: [list(each) for each in found],
+                 decode=lambda kept: tuple((text, whole) for text, whole in kept))
 def literals(code: str, *, globs: bool = False) -> tuple[tuple[str, bool], ...]:
     """Inline code as the stretches that can name a file: (text, whether it is a whole string).
     A string literal on one line is one stretch, whole -- unless it is a piece of a path the code

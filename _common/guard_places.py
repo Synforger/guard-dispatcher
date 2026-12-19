@@ -12,6 +12,7 @@ With `AGENT_PLATFORM_ROOT` set, everything sits under that root, in a folder per
     <root>/config/guard/audit/        weekly-audit.conf, known/
     <root>/state/guard/marks/         what each session has read
     <root>/state/guard/marks/relayed/ the prints of the text each area's sessions relayed (relayed_text.py)
+    <root>/state/guard/marks/text-reads/  what was read of the files a Python call imports (text_reads.py)
     <root>/state/guard/word-tables/   which words may go where, one table per area (words_file.py)
     <root>/state/guard/audit/         the weekly audit's logs
     <root>/cache/guard/corpus/        the tables of the areas' text
@@ -35,6 +36,8 @@ ROOT_VARIABLE = "AGENT_PLATFORM_ROOT"
 WORD_TABLES = "word-tables"
 #: The folder of the prints of relayed text, inside the folder of the marks.
 RELAYED = "relayed"
+#: The folder of what was read of the files a Python call imports, inside the folder of the marks.
+TEXT_READS = "text-reads"
 
 #: Each setting by the name it has in the flat folder, and where it sits under `<root>/config/guard/`.
 SETTINGS = {
@@ -142,6 +145,12 @@ def relayed_folder() -> Path:
     return marks_folder() / RELAYED
 
 
+def text_reads_folder() -> Path:
+    """Where what was read of the files a Python call imports is kept, one folder per version of the reading:
+    inside the folder of the marks, which an agent may not write into."""
+    return marks_folder() / TEXT_READS
+
+
 def word_tables_folder() -> Path:
     """Where the tables of which words may go where are written, one per area: next to the folder of
     the session marks, which an agent may not write into either."""
@@ -179,6 +188,7 @@ PLACES = {
     "words": words_folder,
     "master-words": master_words,
     "marks": marks_folder,
+    "text-reads": text_reads_folder,
     "word-tables": word_tables_folder,
     "audit-logs": audit_logs_folder,
     "corpus": corpus_folder,

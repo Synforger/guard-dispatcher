@@ -34,6 +34,7 @@ from typing import NamedTuple
 
 import nested_listings
 import path_values
+import text_reads
 from programs import registry
 from syntax_trees import own_tree, parsed, walked_of
 
@@ -117,6 +118,10 @@ class Pointed(NamedTuple):
     complete: bool = True
 
 
+@text_reads.kept("walk_of",
+                 encode=lambda walk: None if walk is None else [list(walk.folders), list(walk.patterns), walk.complete,
+                                                                walk.follows],
+                 decode=lambda kept: None if kept is None else Walk(tuple(kept[0]), tuple(kept[1]), kept[2], kept[3]))
 def walk_of(code: str) -> Walk | None:
     """What the code walks (see the module's docstring), or None when it walks nothing."""
     tree = _parsed(code)
