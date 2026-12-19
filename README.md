@@ -2906,7 +2906,11 @@ contract:
   holds is read from the tips it reports itself (`git ls-remote`, one call per
   remote of the boundary), not from the remote-tracking refs, which a
   command can write to anything: a commit number is a digest of its history,
-  so what is reached from a reported tip is the remote's. A remote that does
+  so what is reached from a reported tip is the remote's. The remote is asked
+  at the very address its boundary was drawn from (its push address), from a
+  folder outside the repository, so the repository's own settings
+  (`remote.<name>.url`, `url.*.insteadOf`) cannot send the question somewhere
+  else; the operator's own settings (credentials) apply. A remote that does
   not answer holds nothing for this.
   Pinned in `tests/git-hooks/hooks.bats` (a check added without what the destination
   holds fails it) and `tests/scanners/corpus/corpus-scan.bats`.

@@ -29,7 +29,10 @@ rewrite they stopped it one after another, for the same reason.
                   What a remote holds is read from the tips it reports itself (`git ls-remote`),
                   not from the refs under refs/remotes, which a command can write to anything: a
                   number is a digest of its history, so what is reached from a reported tip is
-                  the remote's. A remote that does not answer holds nothing for this.
+                  the remote's. The remote is asked at the very address its boundary was drawn
+                  from, from a folder outside this repository: the repository's own settings
+                  (`remote.<name>.url`, `url.*.insteadOf`) can send a question for a name
+                  somewhere else. A remote that does not answer holds nothing for this.
 
 pre-push fetches the destination once, for a rewrite only, and hands every check the folder
 `build` wrote. An empty folder argument means the destination is known to hold nothing more than
@@ -63,6 +66,7 @@ import importlib.util
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ZERO = "0" * 40
@@ -167,21 +171,35 @@ def declared_place(url: str) -> str | None:
     return None if place is None or place.lower() == "outside" else place
 
 
-def kin_remotes(destination: str) -> list[str]:
-    """The remotes whose `repo:` line declares the boundary the destination's does (`destination` is a
-    remote's name, or the URL itself)."""
+def kin_urls(destination: str) -> list[str]:
+    """The push addresses of the remotes whose `repo:` line declares the boundary the destination's does
+    (`destination` is a remote's name, or the URL itself): the address a boundary is drawn from is the one
+    to ask."""
     url = {name: git("remote", "get-url", "--push", name).strip() for name in git("remote").split()}
     place = declared_place(url.get(destination, destination))
-    return [] if place is None else [name for name, address in url.items() if declared_place(address) == place]
+    return [] if place is None else sorted({address for address in url.values() if declared_place(address) == place})
 
 
-def reported_tips(remote: str) -> list[str]:
-    """The commits at the tips of the branches and tags the remote itself reports (`git ls-remote`) that
-    this repository holds; none when it does not answer. A ref under refs/remotes says what a command
-    wrote there, and a tip it names is a commit of the remote only when the remote reports it too."""
+# What a command can set to make git read another repository or other settings than the folder it
+# stands in: left out of the question to a remote, so that the repository's own words do not answer it.
+REPOSITORY_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT")
+
+
+def reported_tips(url: str) -> list[str]:
+    """The commits at the tips of the branches and tags the remote at `url` itself reports (`git ls-remote`)
+    that this repository holds; none when it does not answer. A ref under refs/remotes says what a command
+    wrote there, and a tip it names is a commit of the remote only when the remote reports it too.
+
+    The question is put from an empty folder outside any repository, so what this repository's settings say of
+    the address (`remote.*.url`, `url.*.insteadOf`) does not move it; the operator's own settings (credentials)
+    are the ones git reads there."""
+    env = {k: v for k, v in os.environ.items()
+           if k not in REPOSITORY_VARIABLES and not k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))}
+    env["GIT_TERMINAL_PROMPT"] = "0"
     try:
-        r = subprocess.run(["git", "ls-remote", remote, "refs/heads/*", "refs/tags/*"], capture_output=True,
-                           text=True, timeout=LS_REMOTE_TIMEOUT_S, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        with tempfile.TemporaryDirectory() as outside:
+            r = subprocess.run(["git", "ls-remote", url, "refs/heads/*", "refs/tags/*"], capture_output=True,
+                               text=True, timeout=LS_REMOTE_TIMEOUT_S, env=env, cwd=outside)
     except (subprocess.TimeoutExpired, OSError):
         return []
     # the peeled line of an annotated tag (`<sha> refs/tags/x^{}`) is its commit
@@ -321,8 +339,8 @@ def addresses(folder: Path | None, rest: list[str]) -> None:
     known = held(folder, ADDRESSES)
     sent = stamps(*revs, "--not", "--remotes")
     kin: set[tuple[str, ...]] = set()
-    if sent and (names := kin_remotes(destination)):
-        if tips := [tip for name in names for tip in reported_tips(name)]:
+    if sent and (urls := kin_urls(destination)):
+        if tips := [tip for url in urls for tip in reported_tips(url)]:
             kin = {row[3] for row in stamps(*tips)}
     found = {a for _, ae, ce, who in sent if who not in kin for a in (ae, ce)}
     for address in sorted(found - known):

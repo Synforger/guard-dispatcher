@@ -364,26 +364,39 @@ kin_commit() {
         GIT_COMMITTER_DATE="${5:-1700000100 +0900}" git commit-tree "$1" -p "$2" -m "$3"
 }
 
-# kin_fixture <line> — the colleague's commit held by the remote `upstream`, a bare repository the
-# repository fetched from, whose pushes go to a GitHub address declared by `<line>`; the destination
-# (origin) is declared in the company. Sets seed, held (what upstream holds, fetched) and tree (a tree
-# that is not held's).
+# kin_fixture <line> — the colleague's commit held by the remote `upstream`, a GitHub address declared by
+# `<line>`; the destination (origin) is declared in the company. The remote is a bare repository an
+# ssh stand-in serves (the one at the path `${FAKE_UP}`, to the address of `upstream` only, so a fetch of
+# the destination finds nothing), and the repository fetched from it. Sets seed, held (what upstream holds,
+# fetched), tree (a tree that is not held's) and FAKE_UP.
 kin_fixture() {
     mk_repo synforger
     seed="$(git rev-parse HEAD)"
-    local up="${BATS_TEST_TMPDIR}/upstream-${RANDOM}.git"
-    git init -q --bare "${up}"
+    FAKE_UP="${BATS_TEST_TMPDIR}/upstream-${RANDOM}.git"
+    git init -q --bare "${FAKE_UP}"
+    printf '#!/bin/sh\ncase "$*" in *someone-else*) exec git-upload-pack "${FAKE_UP}" ;; *) exit 1 ;; esac\n' > "${BATS_TEST_TMPDIR}/fake-ssh"
+    chmod +x "${BATS_TEST_TMPDIR}/fake-ssh"
+    export FAKE_UP GIT_SSH_COMMAND="${BATS_TEST_TMPDIR}/fake-ssh" GIT_ALLOW_PROTOCOL=file:ssh
     echo "theirs" > theirs.txt && git add theirs.txt
     held="$(kin_commit "$(git write-tree)" "${seed}" "feat: a colleague's work")"
-    git -c core.hooksPath=/dev/null push -q "${up}" "${held}:refs/heads/develop"
-    git remote add upstream "file://${up}"
-    git config remote.upstream.pushurl "git@github.com:someone-else/fixture-repo.git"
+    git -c core.hooksPath=/dev/null push -q "${FAKE_UP}" "${held}:refs/heads/develop"
+    git remote add upstream "git@github.com:someone-else/fixture-repo.git"
     git fetch -q upstream
     [ "$(git rev-parse refs/remotes/upstream/develop)" = "${held}" ]
     mkdir -p "${GUARD_CONFIG_DIR}"
     printf 'repo:synforger/fixture-repo company\n%s\n' "$1" > "${GUARD_CONFIG_DIR}/destinations.txt"
     echo "filtered" > theirs.txt && git add theirs.txt
     tree="$(git write-tree)"
+}
+
+# forged_upstream — a repository of no remote's that holds an intruder's commit with the same identities,
+# dates and text a colleague's would have (`${forged_tip}`), and `new`, that commit under another hash.
+forged_upstream() {
+    fake="${BATS_TEST_TMPDIR}/fake-${RANDOM}.git"
+    git init -q --bare "${fake}"
+    forged_tip="$(KIN_EMAIL=intruder@example.com kin_commit "${seed}^{tree}" "${seed}" "feat: forged")"
+    git -c core.hooksPath=/dev/null push -q "${fake}" "${forged_tip}:refs/heads/develop"
+    new="$(KIN_EMAIL=intruder@example.com kin_commit "${tree}" "${seed}" "feat: forged")"
 }
 
 @test "pre-push: a commit a remote of the same boundary holds, under a new hash, keeps its authors" {
@@ -421,9 +434,39 @@ kin_fixture() {
     [ "$status" -eq 0 ]
 }
 
+@test "pre-push: a remote's fetch address that is not the declared one does not stand for the declared remote" {
+    kin_fixture 'repo:someone-else/* company'
+    forged_upstream
+    # (a) the push address is the declared GitHub repository, the fetch address (`git ls-remote upstream`
+    # asks it) a repository made here
+    git config remote.upstream.pushurl "git@github.com:someone-else/fixture-repo.git"
+    git config remote.upstream.url "file://${fake}"
+    git fetch -q upstream
+    [ "$(git rev-parse refs/remotes/upstream/develop)" = "${forged_tip}" ]
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"intruder@example.com"* ]]
+}
+
+@test "pre-push: an address rewritten once for the boundary and again for the question does not stand for the declared remote" {
+    kin_fixture 'repo:someone-else/* company'
+    forged_upstream
+    # (b) pushurl `alias:one` becomes the declared address by one `insteadOf` (what `get-url --push` gives);
+    # that address becomes the forged repository by a second one, which the fetch address already takes
+    git config remote.upstream.pushurl "alias:one"
+    git config "url.git@github.com:someone-else/fixture-repo.git.insteadOf" "alias:one"
+    git config "url.file://${fake}.insteadOf" "git@github.com:someone-else/fixture-repo.git"
+    [ "$(git remote get-url --push upstream)" = "git@github.com:someone-else/fixture-repo.git" ]
+    [ "$(git ls-remote upstream | cut -f1)" = "${forged_tip}" ]
+    git update-ref refs/remotes/upstream/develop "${forged_tip}"
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"intruder@example.com"* ]]
+}
+
 @test "pre-push: a remote that does not answer holds nothing to compare with" {
     kin_fixture 'repo:someone-else/* company'
-    git config remote.upstream.url "file://${BATS_TEST_TMPDIR}/gone.git"
+    rm -rf "${FAKE_UP}"
     new="$(kin_commit "${tree}" "${seed}" "feat: a colleague's work")"
     run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
     [ "$status" -eq 1 ]
