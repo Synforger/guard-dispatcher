@@ -25,8 +25,6 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
-import guard_places
-
 #: Which files of the guard the readings run on, by their ending.
 VERSIONED_ENDINGS = (".py", ".toml")
 #: How many characters of the version's hash name its folder.
@@ -164,7 +162,15 @@ def _file(digest: str) -> Path:
 
 
 def _folder() -> Path:
-    return guard_places.text_reads_folder() / version()[:VERSION_NAME_LENGTH]
+    return _root() / version()[:VERSION_NAME_LENGTH]
+
+
+def _root() -> Path:
+    """The folder of every version's kept readings. guard_places is loaded here, where it is used: a reader that only
+    imports a module carrying `kept` (code_walks, read without the shared folder on its path) needs none of it."""
+    import guard_places
+
+    return guard_places.text_reads_folder()
 
 
 def _prune() -> None:
@@ -175,7 +181,7 @@ def _prune() -> None:
     _pruned = True
     import shutil
 
-    own, root = _folder(), guard_places.text_reads_folder()
+    own, root = _folder(), _root()
     if not root.is_dir():
         return
     for old in root.iterdir():
@@ -199,6 +205,8 @@ def version() -> str:
 
 def _guard_folders() -> tuple[Path, Path]:
     """The hook's folder and the shared one, where the readings and their tables are."""
+    import guard_places
+
     return Path(__file__).resolve().parent, Path(guard_places.__file__).resolve().parent
 
 
