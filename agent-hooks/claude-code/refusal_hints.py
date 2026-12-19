@@ -14,8 +14,9 @@ _SYNTAX_CHECK = ("To check a script's syntax, run `bash -n FILE` as a call of it
 _PYTHON_FILE = ("To write a `.py` file, use the editor tool (Edit / Write) instead of a heredoc: a line that writes "
                 "one with Python is read as one that may run what it says.")
 _CARRIED_FIND = ("A search by a name that hands its names on (`$(find …)`, a variable, `xargs`) is read as every file "
-                 "under the folder it walks: walk the folder of your own area (`find <that folder> -name …`), or "
-                 "write the path out.")
+                 "under the folder it walks: walk the folder of your own area (`find <that folder> -name …`), "
+                 "write the path out, or find the one file with Glob (a listing of names marks nothing) and open "
+                 "the path it gives, which is judged by that path alone.")
 # A walk that lists names (find, fd, rg --files, git ls-files) taken into a substitution, or piped to xargs.
 _CARRIED_WALK = re.compile(r"(?:\$\(|`)\s*(?:find|fd|rg\s+--files|git\s+ls-files)\b|"
                            r"\b(?:find|fd)\b[^|;&]*\|\s*xargs\b")
