@@ -251,6 +251,20 @@ stays_outside() {
     stays_outside XDG_CONFIG_HOME printf read for mapfile getopts
 }
 
+@test "area-guard: a creation after a line that may write a variable unseen stays a send outside" {
+    declare_owners
+    read_case
+    local command
+    for command in "shopt -s expand_aliases; alias r='read HOME'; gh repo create acme-co/x --private" \
+                   'enable -f /tmp/h.so r; gh repo create acme-co/x --private' \
+                   'declare -i n; n=HOME=3; gh repo create acme-co/x --private' \
+                   '"de"clare -ri n; n=HOME=3; gh repo create acme-co/x --private' \
+                   'x=abc; : "${x:HOME=1}"; gh repo create acme-co/x --private'; do
+        bash_in "${H}" "${command}"
+        denied || { echo "passed: ${command}: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: a creation after a builtin that assigns a variable deciding nothing passes as before" {
     declare_owners
     read_case

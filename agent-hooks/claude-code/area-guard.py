@@ -5848,19 +5848,42 @@ def push_urls(repo: Path, named: str | None, settings: Sequence[str] = ()) -> li
 #: folder of its configuration, and the folders that stand for it): a line that sets one, or whose assignments
 #: the reading cannot follow, may send somewhere the owner's `repo:` line says nothing about.
 GH_HOST_VARIABLES = frozenset({"GH_HOST", "GH_CONFIG_DIR", "XDG_CONFIG_HOME", "HOME"})
+#: The words after which a line may write a variable in a way the reading of assignments does not follow: a builtin
+#: loaded from a shared object (`enable`), an alias, which a shell expands once `shopt` turns it on, and the
+#: integer attribute, under which a later plain assignment is an arithmetic that may assign another variable.
+UNFOLLOWED_WRITERS = frozenset({"enable", "alias", "shopt"})
+DECLARING_WORDS = frozenset({"declare", "typeset", "local", "readonly", "export"})
+INTEGER_ATTRIBUTE = re.compile(r"[-+][A-Za-z]*i[A-Za-z]*")
+#: A substring expansion, whose offset and length are arithmetic (`${x:HOME=1}`), and the `:=` form beside it.
+SUBSTRING_ARITHMETIC = re.compile(r"\$\{[^}]*:[^}]*=")
 
 
 def created_in(command: str, dest_args: list[str], areas) -> Path | None:
     """The root of the boundary a gh call creates a private repository in, or None when the call is no creation
     that created_repository reads, or the `repo:` line that fits its owner declares no boundary of these areas
     (`outside` and a name that is no area included): what a repository that does not exist yet has no clone to
-    tell, the owner declares. A line that sets what decides the host (GH_HOST_VARIABLES) is not read."""
-    if dest_args[:1] != ["--gh-argv-inline"] or given_variables.sets_any(command, GH_HOST_VARIABLES):
+    tell, the owner declares. A line that sets what decides the host (GH_HOST_VARIABLES), or that may write a
+    variable in a way the reading does not follow (_writes_unfollowed), is not read."""
+    if dest_args[:1] != ["--gh-argv-inline"] or given_variables.sets_any(command, GH_HOST_VARIABLES) \
+            or _writes_unfollowed(shell_words(command)):
         return None
     created = created_repository_module()
     slug = created.created_repository(dest_args[1:])
     boundary = created.declared_boundary(slug, corpus_module().repo_rules()) if slug else None
     return next((root for name, root in areas if name == boundary and name != NO_AREA), None)
+
+
+def _writes_unfollowed(words: list[str]) -> bool:
+    """Whether a command's words, unquoted, hold a way of writing a variable the reading of assignments does not
+    follow (UNFOLLOWED_WRITERS, an integer attribute given by a declaring builtin, a substring expansion)."""
+    for at, word in enumerate(words):
+        if word in UNFOLLOWED_WRITERS or SUBSTRING_ARITHMETIC.search(word):
+            return True
+        if word in DECLARING_WORDS and any(INTEGER_ATTRIBUTE.fullmatch(option) for option in
+                                           itertools.takewhile(lambda following: following[:1] in ("-", "+"),
+                                                               words[at + 1:])):
+            return True
+    return False
 
 
 def destination(target: Path, dest_args: list[str]) -> tuple[Path | None, str | None]:
