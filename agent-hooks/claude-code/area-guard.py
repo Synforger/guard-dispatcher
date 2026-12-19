@@ -171,6 +171,7 @@ from programs import registry  # noqa: E402
 import push_options  # noqa: E402
 import records  # noqa: E402
 import refusal_hints  # noqa: E402
+import remote_runs  # noqa: E402
 import relative_links  # noqa: E402
 import search_call  # noqa: E402
 from path_forms import holds, holds_as_written, holds_below, line_holds, resolved  # noqa: E402
@@ -7863,16 +7864,32 @@ def agent_launchers() -> frozenset[str]:
 
 def started_claude(command: str, cwd: str, depth: int = 0) -> str | None:
     """What of a Bash command starts a Claude Code session (nested_claude.session_started_by), spelled as the
-    command spells it, or None. Every simple command is read past what runs it, inside command substitutions,
+    command spells it, or None. A script of an agent's tools as that agent committed it and the guard's settings
+    list (agent_tooling, trusted_scripts) is not read: the tests of those scripts start a stand-in for the session
+    on purpose, and the agent that runs one starts no session itself. A name the command builds as it runs
+    (`$BIN -p`, a list the code puts together) is not read. The reading is that of `started_by`."""
+    return started_by(command, cwd,
+                      lambda words: nested_claude.session_started_by(words, agent_launchers()),
+                      trusted=True, skip=nested_claude.only_looks_up, depth=depth)
+
+
+def started_remote_run(command: str, cwd: str) -> str | None:
+    """`tabs remote-run` when a Bash command calls it (remote_runs.starts), spelled as `started_by` reads it."""
+    return started_by(command, cwd, remote_runs.starts)
+
+
+def started_by(command: str, cwd: str, starts: Callable[[list[str]], str | None], *, trusted: bool = False,
+               skip: Callable[[list[str]], bool] = lambda words: False, depth: int = 0) -> str | None:
+    """What of a Bash command `starts` (it is given a simple command's words, from its program on, and says what
+    the command starts, or None), spelled as the command spells it, or None. `skip` says a simple command is no
+    start as it is written. With `trusted`, a script of an agent's tools that the guard's settings list is not read.
+    Every simple command is read past what runs it, inside command substitutions,
     `-c` strings, `eval` and `trap`, and in the command lines a command hands on as text (`ssh`, `tmux
     send-keys`, ...); a shell script it runs from a file and the command lines the code written into the
-    command runs (`subprocess.run(["claude", ...])`, `os.system`) are held to the same. A script of an agent's
-    tools as that agent committed it and the guard's settings list (agent_tooling, trusted_scripts) is not read: the
-    tests of those scripts start a stand-in for the session on purpose, and the agent that runs one starts no
-    session itself. A name the command builds as it runs (`$BIN -p`, a list the code puts together) is not read."""
+    command runs (`subprocess.run(["claude", ...])`, `os.system`) are held to the same."""
     exempt = set()
     for source, here in ran_scripts_with_arguments(command, cwd) if depth < NESTED else []:
-        if source.file is not None and not source.written_by_command \
+        if trusted and source.file is not None and not source.written_by_command \
                 and agent_tooling.is_committed_script(source.file, source.text, guard_places.agents_folder()) \
                 and trusted_scripts.is_listed(source.file, source.text):
             exempt.add((source.program, source.text, here))
@@ -7880,27 +7897,27 @@ def started_claude(command: str, cwd: str, depth: int = 0) -> str | None:
         lines = ["\n".join(line for line in source.text.splitlines() if not line.lstrip().startswith("#"))] \
             if SHELL_CODE.fullmatch(source.program) else code_command_lines(source.program, source.text)
         for line in lines:
-            if found := started_claude(line, here, depth + 1):
+            if found := started_by(line, here, starts, trusted=trusted, skip=skip, depth=depth + 1):
                 return f"{found}, in a script the command runs"
     for program, code, here in handed_code(command, cwd) if depth < NESTED else []:
         if (program, code, here) in exempt:
             continue
         for line in code_command_lines(program, code):
-            if found := started_claude(line, here, depth + 1):
+            if found := started_by(line, here, starts, trusted=trusted, skip=skip, depth=depth + 1):
                 return f"{found}, in code the command runs"
     line = in_run_order(heredoc_bodies_as_words(shell_heredocs_as_code(command)))
     for words, _, _, _ in read_steps(line, written=command, rough_line=command):
-        if nested_claude.only_looks_up(words):
+        if skip(words):
             continue
         rest, lines, nested = program_words(words)
         for candidate in (rest, *(program_words(inner)[0] for inner in nested)):
-            if found := nested_claude.session_started_by(candidate, agent_launchers()):
+            if found := starts(candidate):
                 return found
         tool = os.path.basename(rest[0]) if rest else ""
         if SHELL_CODE.fullmatch(tool):
             lines = [*lines, *code_options.first_code(tool, rest[1:])]
         for handed in [*lines, *credentials.handed_lines(rest)] if depth < NESTED else []:
-            if found := started_claude(handed, cwd, depth + 1):
+            if found := started_by(handed, cwd, starts, trusted=trusted, skip=skip, depth=depth + 1):
                 return found
     return None
 
@@ -8365,6 +8382,13 @@ def main() -> int:
         return 0
     tool, args, cwd = event.get("tool_name", ""), event.get("tool_input", {}), event.get("cwd", os.getcwd())
     session = event.get("session_id", "unknown")
+    # A command run for another machine (remote_runs) is judged from the folder it runs in alone: without one, every
+    # boundary would be readable. Its session is one run long, so nothing is kept of it (`keeps`).
+    run_for_other = remote_runs.is_run_session(session)
+    keeps = not run_for_other
+    if run_for_other and work_folder() is None:
+        deny(remote_runs.NO_WORK_FOLDER.format(session=session))
+        return 0
     shown = monitor_calls.as_shell(tool, args)[1]       # the call as the operator sees it: a send's order is held against it
     if tool == "Bash" and "command" in args:
         args = {**args, "command": syntax_checks.as_reads(args["command"])}
@@ -8386,7 +8410,7 @@ def main() -> int:
         if not mends_areas(tool, args, cwd):
             raise
         areas, mending = [], True   # judged as a change of the settings, with the session's marks
-    if areas:
+    if areas and keeps:
         mark_passed_reads(session, areas)
         ide_attachments.mark(event.get("transcript_path"), session, lambda file: areas_of_read(
             {"tool_name": "Read", "tool_input": {"file_path": file}, "cwd": cwd}, areas),
@@ -8398,7 +8422,7 @@ def main() -> int:
     if tool == "Bash":
         calls.judging(args.get("command", ""), cwd)
     tab = os.environ.get("PWA_SID")
-    if areas:
+    if areas and keeps:
         children.registry.save_session(tab, session)
     child = children.registry.registration_of(tab) if areas else None
     state = load_state(session) if areas or mending else {"areas": [], "tabs": {}}
@@ -8544,7 +8568,7 @@ def main() -> int:
     if areas and tool in WRITES and tool != "Write" and (why := area_whole_edit_refusal(tool, args, cwd, areas)):
         deny(why)
         return 0
-    if areas and tool == "Bash":
+    if areas and keeps and tool == "Bash":
         area_marks.leave(session, event.get("tool_use_id"), code_write_marks(args.get("command", ""), cwd, areas))
 
     if tool == "Bash" and ticket_places.lists_every_place(args.get("command", "")):
@@ -8590,7 +8614,8 @@ def main() -> int:
     if areas and (host := outgoing_module().opened_host(tool, args)):
         opened = {tab: host for tab in outgoing_module().tab_ids(args)}
         tabs.update(opened)
-        session_state.add(STATE, session, tabs=opened)
+        if keeps:
+            session_state.add(STATE, session, tabs=opened)
     if not areas:
         return 0
     touched: list[Path] = []
@@ -8681,6 +8706,9 @@ def main() -> int:
         # and counts as reading what is left.
         if beyond <= read - doors.areas and not unchecked:
             narrowed = narrowed_search(tool, args, reachable, beyond)
+        if narrowed is not None and run_for_other:
+            deny(remote_runs.GIVES_INPUT.format(what="a search that reads beyond the folder"))
+            return 0
         if narrowed is None:
             deny(f"area-guard: this session reads only inside {', '.join(sorted(reachable)) or 'no area'} "
                  f"(it works in {work_folder()}), and this call reads inside {', '.join(sorted(beyond))}"
@@ -8702,7 +8730,13 @@ def main() -> int:
              f"({guard_places.setting('destinations.txt')}), and this one has read inside {', '.join(sorted(held))}, "
              f"counting this call. Reading it still works (a GET with no body); write to it from another session")
         return 0
-    if new - marks or narrowed:
+    if tool == "Bash" and started_remote_run(args.get("command", ""), cwd):
+        standing = area_of(real(cwd), areas)
+        if why := remote_runs.stopped_for((read_marks | marks | new) - {EXEMPT, NO_AREA},
+                                          standing if standing not in (None, EXEMPT, NO_AREA) else None):
+            deny(why)
+            return 0
+    if keeps and (new - marks or narrowed):
         session_state.add(STATE, session, areas=read_marks | new, narrowed=searches)
     if narrowed:
         replace_input(narrowed.arguments)

@@ -2118,6 +2118,50 @@ with or without areas, no session does either of two things (`agent-hooks/claude
 
 Pinned in `tests/agent-hooks/claude-code/nested-claude.bats`, `agent-tooling.bats` and `startup-files.bats`.
 
+#### A command run for another machine
+
+`tabs remote-run <machine> ... -- <command...>` has the backend of another machine run a command in a
+throwaway worktree of a pushed commit and hand the last lines of its log back to the tab that called. The
+other machine's guard does not see that command, so a tab that has read inside a boundary could have it read
+there what the tab may not, and the log would carry the text home. Two guards hold it, one on each side.
+
+- **The calling side refuses the call.** A Bash command that runs `tabs remote-run` is refused when the session
+  has read inside a boundary (the areas of its marks, counting what the call itself reads; `_exempt` and what is
+  in no area do not count), or when the call is made from a folder inside a boundary (its working directory).
+  The command is read as every other: behind `env`, `nice` and the like, in a shell's `-c` string, in `eval`, in
+  a command line handed to `ssh`, in a script or in code that runs it, and with `--agent-dir <folder>` before the
+  subcommand. The refusal says what stopped and that a new tab opened in a folder outside every boundary can run
+  it. A machine with no `areas.txt` has no boundary, so nothing is refused there.
+- **The receiving side is asked before the command runs.** A machine that accepts such commands has its client
+  run this guard once for each command, after the worktree is cut and before the command starts. What the client
+  and the guard agree on:
+  - The client's setting `remote_run_check` is a list of words, the command that runs this file as the guard's
+    hook (`python3`, then the path of `agent-hooks/claude-code/area-guard.py` of the deployed clone). A machine
+    with no such setting refuses every command.
+  - The call is the JSON of a `PreToolUse` hook for `Bash` on standard input:
+    `{"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": <the command, joined as
+    the shell reads it>, "description": "remote-run <label>"}, "cwd": <the root of the worktree, or the folder
+    `--cwd` names>, "session_id": "remote-run-<the 32 digits of the run id>"}`. There is no `transcript_path`
+    and no `tool_use_id`. `nice` and the heavy-run wrapper are not added to the command.
+  - The environment carries `GUARD_WORK_FOLDER=<the root of the worktree, or the folder `--cwd` names>`. What
+    the command may read is what a session of that folder may read (the first point of this section's list):
+    the areas that hold the folder, the ones around them and the ones its `guard-reads.txt` names. A folder
+    outside every boundary reads inside none.
+  - The command runs when the guard ends with 0 and prints nothing, or prints a JSON with neither a
+    `permissionDecision` nor an `updatedInput`. It is refused when the guard prints `permissionDecision` `deny`
+    or ends with 2. Any other end, a guard that takes more than 30 seconds, and an output that cannot be read
+    refuse it as well (the client fails closed). A client that is handed an `updatedInput` refuses too.
+  - The guard never hands back an `updatedInput` for such a call: a call it would have narrowed (a search that
+    reads beyond the folder) is refused instead, since the client runs only what it asked about.
+  - The guard keeps no mark of such a session: a session id that starts with `remote-run-` is one run long, so
+    nothing reads it again, and neither the marks, the pages of a browser nor the reads of a call that
+    passed unjudged are written for it.
+  - A command with no `GUARD_WORK_FOLDER` is refused (fail closed): without it every boundary would be
+    readable. A guard that breaks while it judges refuses the call, a read included: the reads that pass
+    unjudged for a tab are marked to the session afterwards, and this session is never marked.
+
+Pinned in `tests/agent-hooks/claude-code/remote-run.bats`.
+
 #### Files closed to every session
 
 Some files no session should ever hold: a service's signing key, its database,
@@ -3097,6 +3141,12 @@ What the guard is for is in *What it watches*; these lie outside it.
 
 ### Not covered — gaps inside the purpose
 
+- The calling side of `tabs remote-run` (*A command run for another machine*)
+  is read from the command line a tab types. A program that calls it with a
+  name it puts together (the repository template's `heavy_run.py --where`) is
+  not read, so a session that has read inside a boundary can still hand the
+  words of a command to another machine that way. What the command reads
+  there is judged by the receiving machine as for any other call.
 - A tier's `boundary.txt` is changed unseen by a git that names no file
   (`pull`, `rebase`, `reset`, `stash`, a `checkout` of a branch), by a program
   that edits in place a file it is handed and the guard does not know to write
