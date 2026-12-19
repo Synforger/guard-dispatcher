@@ -357,25 +357,31 @@ in_agent_folder() {
 # kin_commit <tree> <parent> <message> [author date] [committer date] — a commit by a colleague (an
 # address the allow-list does not hold), made the way `git filter-repo` writes one: the identities, the
 # dates and the text are given, so the same arguments with another tree are the same commit under a new hash
-# (KIN_COMMITTER names another committer).
+# (KIN_COMMITTER names another committer, KIN_EMAIL another address).
 kin_commit() {
-    GIT_AUTHOR_NAME=Colleague GIT_AUTHOR_EMAIL=colleague@example.com GIT_AUTHOR_DATE="${4:-1700000000 +0900}" \
-        GIT_COMMITTER_NAME="${KIN_COMMITTER:-Colleague}" GIT_COMMITTER_EMAIL=colleague@example.com GIT_COMMITTER_DATE="${5:-1700000100 +0900}" \
-        git commit-tree "$1" -p "$2" -m "$3"
+    GIT_AUTHOR_NAME=Colleague GIT_AUTHOR_EMAIL="${KIN_EMAIL:-colleague@example.com}" GIT_AUTHOR_DATE="${4:-1700000000 +0900}" \
+        GIT_COMMITTER_NAME="${KIN_COMMITTER:-Colleague}" GIT_COMMITTER_EMAIL="${KIN_EMAIL:-colleague@example.com}" \
+        GIT_COMMITTER_DATE="${5:-1700000100 +0900}" git commit-tree "$1" -p "$2" -m "$3"
 }
 
-# kin_fixture <upstream line> — the colleague's commit held by the remote `upstream` of a repository
-# whose destination (origin) is declared in the company; `${upstream_line}` is how `upstream` is declared.
-# Sets seed, held (what upstream holds) and tree (a tree that is not held's).
+# kin_fixture <line> — the colleague's commit held by the remote `upstream`, a bare repository the
+# repository fetched from, whose pushes go to a GitHub address declared by `<line>`; the destination
+# (origin) is declared in the company. Sets seed, held (what upstream holds, fetched) and tree (a tree
+# that is not held's).
 kin_fixture() {
     mk_repo synforger
     seed="$(git rev-parse HEAD)"
-    git remote add upstream "git@github.com:someone-else/fixture-repo.git"
-    mkdir -p "${GUARD_CONFIG_DIR}"
-    printf 'repo:synforger/fixture-repo company\n%s\n' "$1" > "${GUARD_CONFIG_DIR}/destinations.txt"
+    local up="${BATS_TEST_TMPDIR}/upstream-${RANDOM}.git"
+    git init -q --bare "${up}"
     echo "theirs" > theirs.txt && git add theirs.txt
     held="$(kin_commit "$(git write-tree)" "${seed}" "feat: a colleague's work")"
-    git update-ref refs/remotes/upstream/develop "${held}"
+    git -c core.hooksPath=/dev/null push -q "${up}" "${held}:refs/heads/develop"
+    git remote add upstream "file://${up}"
+    git config remote.upstream.pushurl "git@github.com:someone-else/fixture-repo.git"
+    git fetch -q upstream
+    [ "$(git rev-parse refs/remotes/upstream/develop)" = "${held}" ]
+    mkdir -p "${GUARD_CONFIG_DIR}"
+    printf 'repo:synforger/fixture-repo company\n%s\n' "$1" > "${GUARD_CONFIG_DIR}/destinations.txt"
     echo "filtered" > theirs.txt && git add theirs.txt
     tree="$(git write-tree)"
 }
@@ -394,6 +400,34 @@ kin_fixture() {
     [ "$status" -eq 1 ]
     [[ "$output" == *"intruder@example.com"* ]]
     [[ "$output" != *"colleague@example.com"* ]]
+}
+
+@test "pre-push: a ref written by hand under a remote's name does not make a commit that remote's" {
+    kin_fixture 'repo:someone-else/* company'
+    # the same four things as an intruder's commit, written as a tracking ref of upstream by hand
+    forged="$(KIN_EMAIL=intruder@example.com kin_commit "${seed}^{tree}" "${seed}" "feat: forged")"
+    git update-ref refs/remotes/upstream/forged "${forged}"
+    new="$(KIN_EMAIL=intruder@example.com kin_commit "${tree}" "${seed}" "feat: forged")"
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"intruder@example.com"* ]]
+    # a tracking ref moved onto the forged commit does not hide what the remote reports either
+    git update-ref refs/remotes/upstream/develop "${forged}"
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+    # the real commit, fetched, still passes under a new hash
+    new="$(kin_commit "${tree}" "${seed}" "feat: a colleague's work")"
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 0 ]
+}
+
+@test "pre-push: a remote that does not answer holds nothing to compare with" {
+    kin_fixture 'repo:someone-else/* company'
+    git config remote.upstream.url "file://${BATS_TEST_TMPDIR}/gone.git"
+    new="$(kin_commit "${tree}" "${seed}" "feat: a colleague's work")"
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"colleague@example.com"* ]]
 }
 
 @test "pre-push: a commit whose author, committer, dates or text differs from the held one in anything is checked" {

@@ -2902,7 +2902,12 @@ contract:
   keeps these, so a colleague's commit in it is not taken for one made here.
   The tree is not compared (the cut changes it; the word scan and the
   document scan still read what is in it), and one thing differing, a date or a
-  word of the text, sends the commit to the check as before.
+  word of the text, sends the commit to the check as before. What the remote
+  holds is read from the tips it reports itself (`git ls-remote`, one call per
+  remote of the boundary), not from the remote-tracking refs, which a
+  command can write to anything: a commit number is a digest of its history,
+  so what is reached from a reported tip is the remote's. A remote that does
+  not answer holds nothing for this.
   Pinned in `tests/git-hooks/hooks.bats` (a check added without what the destination
   holds fails it) and `tests/scanners/corpus/corpus-scan.bats`.
   The scan runs while git holds the connection to the remote open, so a

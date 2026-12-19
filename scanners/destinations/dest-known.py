@@ -26,6 +26,10 @@ rewrite they stopped it one after another, for the same reason.
                   these. The tree is not compared (the cut changes it; the word scan and the
                   document scan read what is in it). Only a `repo:` line of destinations.txt
                   declares a boundary: a remote declared `outside` or not at all is not compared.
+                  What a remote holds is read from the tips it reports itself (`git ls-remote`),
+                  not from the refs under refs/remotes, which a command can write to anything: a
+                  number is a digest of its history, so what is reached from a reported tip is
+                  the remote's. A remote that does not answer holds nothing for this.
 
 pre-push fetches the destination once, for a rewrite only, and hands every check the folder
 `build` wrote. An empty folder argument means the destination is known to hold nothing more than
@@ -56,6 +60,7 @@ import fnmatch
 import functools
 import hashlib
 import importlib.util
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -64,6 +69,8 @@ ZERO = "0" * 40
 CORPUS = Path(__file__).resolve().parents[1] / "corpus" / "corpus-scan.py"
 # How long a destination's areas may take to tell (a GitHub repository's visibility is asked once).
 CHECKED_TIMEOUT_S = 60
+# How long a remote may take to report its tips.
+LS_REMOTE_TIMEOUT_S = 30
 OBJECTS = "objects.txt"
 MESSAGES = "messages.txt"
 ADDRESSES = "addresses.txt"
@@ -166,6 +173,24 @@ def kin_remotes(destination: str) -> list[str]:
     url = {name: git("remote", "get-url", "--push", name).strip() for name in git("remote").split()}
     place = declared_place(url.get(destination, destination))
     return [] if place is None else [name for name, address in url.items() if declared_place(address) == place]
+
+
+def reported_tips(remote: str) -> list[str]:
+    """The commits at the tips of the branches and tags the remote itself reports (`git ls-remote`) that
+    this repository holds; none when it does not answer. A ref under refs/remotes says what a command
+    wrote there, and a tip it names is a commit of the remote only when the remote reports it too."""
+    try:
+        r = subprocess.run(["git", "ls-remote", remote, "refs/heads/*", "refs/tags/*"], capture_output=True,
+                           text=True, timeout=LS_REMOTE_TIMEOUT_S, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    except (subprocess.TimeoutExpired, OSError):
+        return []
+    # the peeled line of an annotated tag (`<sha> refs/tags/x^{}`) is its commit
+    shas = sorted({line.split("\t")[0] for line in r.stdout.splitlines() if "\t" in line}) if r.returncode == 0 else []
+    if not shas:
+        return []
+    kinds = subprocess.run(["git", "cat-file", "--batch-check=%(objecttype) %(objectname)"], input="\n".join(shas) + "\n",
+                           capture_output=True, text=True).stdout.splitlines()
+    return [line.split()[1] for line in kinds if line.startswith("commit ")]
 
 
 def push_range(remote: str, local: str, remote_sha: str, scanned: list[str]) -> tuple[bool, str] | None:
@@ -291,13 +316,14 @@ def authors(folder: Path | None, revs: list[str]) -> None:
 def addresses(folder: Path | None, rest: list[str]) -> None:
     # Only commits no remote holds yet were made here: a colleague's commit or a workflow's, fetched
     # from the org and pushed on to another remote, has its own right author. So is one that a remote
-    # of the destination's boundary holds under another hash (a history cut out of it).
+    # of the destination's boundary reports holding under another hash (a history cut out of it).
     destination, revs = rest[0], rest[1:]
     known = held(folder, ADDRESSES)
     sent = stamps(*revs, "--not", "--remotes")
     kin: set[tuple[str, ...]] = set()
     if sent and (names := kin_remotes(destination)):
-        kin = {row[3] for row in stamps(*(f"--remotes={name}" for name in names))}
+        if tips := [tip for name in names for tip in reported_tips(name)]:
+            kin = {row[3] for row in stamps(*tips)}
     found = {a for _, ae, ce, who in sent if who not in kin for a in (ae, ce)}
     for address in sorted(found - known):
         sys.stdout.write(f"{address}\n")
