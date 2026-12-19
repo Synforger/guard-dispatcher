@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 from collections.abc import Iterable, Iterator
 from typing import NamedTuple
 
@@ -74,6 +75,8 @@ class Step(NamedTuple):
     kind: str           # "set", "move" (a builtin of MOVING), "opaque" (`eval`, `source`) or "function" (one is defined)
     word: str           # the assignment; the folder a move names, "~" where it names none
     handed: bool        # in a command line the line hands on: a substitution, `-c`, `eval`, a heredoc, a file
+    before: str = ""    # for an assignment that stands before a program (`X=1 git push`): that program's words, as a line
+    removes: bool = False   # a "set" that takes the name away (`unset`): it gives it no value
 
 
 def steps(line: str, depth: int = 0, written: dict[str, list[str]] | None = None) -> Iterator[Step]:
@@ -147,7 +150,8 @@ def _of_command(words: list[Word], fed: list[str], depth: int, written: dict[str
     program, lines, nested = program_of(words)
     start = next((place for place, word in enumerate(words) if program and word is program[0]), len(words))
     # A word handed on as a command line (`eval "X=1 y"`) is that line, read below, not an assignment here.
-    yield from (Step("set", str(word), depth > 0) for word in words[:start]
+    running = shlex.join(map(str, program))
+    yield from (Step("set", str(word), depth > 0, running) for word in words[:start]
                 if word not in lines and ASSIGNMENT.fullmatch(word))
     codes = list(lines)
     yield from _written_around(words, depth)
@@ -307,7 +311,7 @@ def _written(names: Iterable[str], depth: int, *, unread: bool = True) -> Iterat
         if name == UNSPELLED_NAME:
             yield Step("opaque", "", depth > 0)
         else:
-            yield Step("set", f"{name}={UNREAD_VALUE if unread else ''}", depth > 0)
+            yield Step("set", f"{name}={UNREAD_VALUE if unread else ''}", depth > 0, removes=not unread)
 
 
 def _expanded(text: str, depth: int) -> Iterator[Step]:

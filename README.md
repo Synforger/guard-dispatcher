@@ -1304,7 +1304,20 @@ step earlier, before each tool call, from the same `areas.txt`:
   the variable in front of it, and code of another language that spells a send is refused; `make push GUARD_X=1` hands it
   to the recipes of the makefile `make` reads, which are read the same way); not
   spelled in a sentence a command only carries: a commit message, a pull request's text, an `echo`),
-  `git -c core.hooksPath=…`, setting `core.hooksPath` / `guard.scope` /
+  `git -c core.hooksPath=…`, a variable that swaps the git or the program it connects with
+  (`PATH`, `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_SSH_VARIANT`, `GIT_EXEC_PATH`, `GIT_PROXY_COMMAND`, `GIT_SSL_NO_VERIFY`,
+  `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, and every `*_PROXY` and `*_proxy`) given to a `git push`, `fetch`, `pull`, `ls-remote`,
+  `clone`, `remote update`, `submodule update` or `submodule sync` (in front of it, in `env`, or set before it by `export`,
+  `declare`, `printf -v`, `read` and the others above; one in front of another command, `PATH=x make; git push`, is that
+  command's; taking one away with `unset`, `env -u` or `env -i` passes), and the same call with `git -c` giving
+  `core.sshCommand`, `core.gitProxy`, a `http.*proxy*`, `http.sslVerify`, `http.sslCAInfo`, `http.sslCAPath` or a `url.*`,
+  writing the files git and ssh read their settings from (the operator's global git config files, the one in the home
+  folder and the one in its config folder, whether or not `XDG_CONFIG_HOME` names it, and the machine's `/etc/gitconfig`,
+  Homebrew's and the command line tools': by `Write`,
+  `Edit`, a redirect, `tee`, `git config --global`, `--system` or `--file`) with a key of `url.*`, `remote.*`, `include*`,
+  `credential.*`, `core.sshCommand`, `core.gitProxy`, `http.*proxy*`, `http.sslVerify`, `http.sslCAInfo` or `http.sslCAPath`
+  that the file did not hold (any other key, a read and taking a key away pass), and any write of ssh's own config file in
+  the operator's `.ssh` folder, setting `core.hooksPath` / `guard.scope` /
   `guard.exemptPrefix`, widening the trust in a repository's own hooks
   (`guard.localHooks` / `guard.hookOwners`, set or given to one call with `git -c`), clearing the marks, creating the off switch, removing
   the installed hooks, or sending from a repository the git hooks do not reach (a `git commit`, `git push` or `gh` call that
@@ -1667,7 +1680,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   to change:
   - *The operator's own to do by hand*, which no tab does, the guard's tab included: setting
     `core.hooksPath`, `guard.scope` or `guard.exemptPrefix`; `--no-verify`, `git commit -n`,
-    `git -c core.hooksPath=` and the skip variables; a git skip in code; a commit or push from a
+    `git -c core.hooksPath=` and the skip variables; a variable or a `git -c` setting that swaps the program a send
+    connects with, and a write of the files git and ssh read their settings from; a git skip in code; a commit or push from a
     repository the git hooks do not reach; clearing the marks; the machine's and the operator's own
     sign-in; and a push that forces a default branch of a repository whose `repo:` line ends with `order`.
   - *The guard's tab's*: the guard's settings (the whole of `$GUARD_CONFIG_DIR`, the operator's own

@@ -153,6 +153,7 @@ import word_table  # noqa: E402
 import followed_links  # noqa: E402
 from fresh_folders import FRESH_FOLDER_NAME, leaves_fresh_folder  # noqa: E402
 import force_push  # noqa: E402
+import git_settings_files  # noqa: E402
 import given_variables  # noqa: E402
 import guard_places  # noqa: E402
 import ide_attachments  # noqa: E402
@@ -177,6 +178,7 @@ import boundary_keys  # noqa: E402
 import carried_text  # noqa: E402
 import container_commands  # noqa: E402
 import makefile_recipes  # noqa: E402
+import send_program_variables  # noqa: E402
 import skip_variables  # noqa: E402
 import tier_lines  # noqa: E402  (found where boundary_keys put it on the path)
 import trusted_scripts  # noqa: E402
@@ -7325,6 +7327,35 @@ def skip_variable(command: str, outside: tuple[str, ...], given: tuple[str, ...]
     return None
 
 
+#: What a refusal says of a variable or a setting that swaps what a send runs or connects with.
+SWAPS = "which swaps the git or the program it connects with"
+
+
+def swapped_send(command: str, swapped: tuple[str, ...] = ()) -> Refused | None:
+    """Why a command that sends or fetches (send_program_variables.fetches: `push`, `fetch`, `pull`, `ls-remote`,
+    `clone`, `remote update`, `submodule update`, `submodule sync`) runs another git or connects with another program,
+    or None: a variable that does (send_program_variables.NAMES) stands before that call, or is set by a command
+    before it, or one of git's own settings given to it with `-c` does. A variable in front of another command
+    (`PATH=x make; git push`) is that command's. `swapped` is what the commands around this one set, which the code
+    it runs gets in its environment."""
+    spells = send_program_variables.fetches
+    for step in send_program_variables.swapping_steps(command):
+        if spells_call(step.before or command, spells):
+            return Refused(f"sends with {step.word.partition('=')[0].rstrip('+')} set, {SWAPS}", operators=True)
+    if swapped and spells_call(command, spells):
+        return Refused(f"sends with {swapped[0]} set, {SWAPS}", operators=True)
+    if send_program_variables.SETTING_GIVEN.search(command):
+        keys: list[str] = []
+
+        def gives_one(words: list[str]) -> bool:
+            keys[:] = send_program_variables.swapping_settings(words) if spells(words) else []
+            return bool(keys)
+
+        if spells_call(command, gives_one):
+            return Refused(f"sends with the setting {keys[0]} given by -c, {SWAPS}", operators=True)
+    return None
+
+
 #: Why a send a container runs is refused: the repository it works in is one the guard's git hooks do not reach.
 CONTAINER_SEND = "a git commit, a git push or a gh call run in a container, in a repository the guard's git hooks do not reach"
 
@@ -7369,21 +7400,31 @@ def git_subcommand(words: list[str]) -> str:
     return words[at] if at < len(words) else ""
 
 
-def spells_send(line: str, depth: int = 0) -> bool:
-    """Whether a command line has a command that is a `git commit`, a `git push` or a `gh` call, in its words or in a
-    command line they hand on (a shell's `-c` string, `eval`, `env -S`). What a command only carries as text, an `echo`
-    of the words, is none."""
+def spells_call(line: str, is_wanted: Callable[[list[str]], bool], depth: int = 0) -> bool:
+    """Whether a command line has a command that `is_wanted` (it is given the words of the command, its program first,
+    past what runs it), in its words or in a command line they hand on (a shell's `-c` string, `eval`, `env -S`).
+    What a command only carries as text, an `echo` of the words, is none."""
     for words, _, _, _ in read_steps(line, written=line):
         rest, lines, nested = program_words(words)
-        program = os.path.basename(rest[0]) if rest else ""
-        if program == "gh" or (program == "git" and git_subcommand(rest) in ("commit", "push")):
+        if is_wanted(rest):
             return True
         codes = [*lines, *map(shlex.join, nested)]
-        if SHELL_CODE.fullmatch(program):
+        if SHELL_CODE.fullmatch(os.path.basename(rest[0]) if rest else ""):
             codes += code_options.first_code(os.path.basename(rest[0]), rest[1:])
-        if depth < NESTED and any(spells_send(code, depth + 1) for code in codes):
+        if depth < NESTED and any(spells_call(code, is_wanted, depth + 1) for code in codes):
             return True
     return False
+
+
+def is_send(words: list[str]) -> bool:
+    """Whether the words of one command are a `git commit`, a `git push` or a `gh` call."""
+    program = os.path.basename(words[0]) if words else ""
+    return program == "gh" or (program == "git" and git_subcommand(words) in ("commit", "push"))
+
+
+def spells_send(line: str, depth: int = 0) -> bool:
+    """Whether a command line has a command that is a `git commit`, a `git push` or a `gh` call (spells_call)."""
+    return spells_call(line, is_send, depth)
 
 
 def container_send(words: tuple[str, ...]) -> bool:
@@ -7399,7 +7440,7 @@ def container_send(words: tuple[str, ...]) -> bool:
 
 
 def made_or_contained_send(command: str, cwd: str, areas, depth: int, outermost: tuple[str, str],
-                           given: tuple[str, ...]) -> Refused | None:
+                           given: tuple[str, ...], swapped: tuple[str, ...] = ()) -> Refused | None:
     """Why a `make` call, or a call that runs a command in a container, switches the guards off or around, or None. The
     recipes of the makefile a `make` reads are held as a script's lines are, with the variables `given` (what the
     commands around the call set): `make push GUARD_X=1` runs the `git push` of its recipe with `GUARD_X=1` in front. A
@@ -7409,8 +7450,10 @@ def made_or_contained_send(command: str, cwd: str, areas, depth: int, outermost:
         return None
     for words, here in calls_of_runners(command, cwd):
         if os.path.basename(words[0]) in makefile_recipes.programs():
+            made = tuple(word.partition("=")[0] for word in words[1:]
+                         if ASSIGNMENT.fullmatch(word) and send_program_variables.swaps(word.partition("=")[0]))
             for name, script in makefile_recipes.recipes_of(words, here):
-                if reason := bypass(script, here, areas, depth + 1, outermost, given):
+                if reason := bypass(script, here, areas, depth + 1, outermost, given, (*swapped, *made)):
                     return reason._replace(reason=f"{reason.reason}, in a recipe of {name}")
         elif container_send(words):
             return Refused(CONTAINER_SEND, operators=True)
@@ -7418,7 +7461,8 @@ def made_or_contained_send(command: str, cwd: str, areas, depth: int, outermost:
 
 
 def bypass(command: str, cwd: str, areas, depth: int = 0,
-           outermost: tuple[str, str] | None = None, given: tuple[str, ...] = ()) -> Refused | None:
+           outermost: tuple[str, str] | None = None, given: tuple[str, ...] = (),
+           swapped: tuple[str, ...] = ()) -> Refused | None:
     """Why a command switches the guards off or around, or None, and whose it is to do (Refused.operators):
     the hooks' own settings, a skip, a repository the hooks do not reach and the marks are the operator's
     own; the switch, the installed hooks and the trust in a repository's own hooks are the guard's tab's.
@@ -7430,17 +7474,21 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
     `given` is the guards' variables the commands around this one set, which the code it runs gets in its
     environment: a line of that code is read as if the variables stood in front of it (`GUARD_X=1 python3 -c
     '...git push...'` runs `GUARD_X=1 git push`), and code of another language that spells a send is held to them
-    as a text, as skip_variables.hides_a_send holds it."""
+    as a text, as skip_variables.hides_a_send holds it. `swapped` is the same for the variables that swap what a send
+    runs or connects with (send_program_variables): the code a line runs is read as a send with them set."""
     outermost = outermost or (command, cwd)
     given = tuple(dict.fromkeys([*given, *variables_set(command)]))
+    around = swapped
+    swapped = tuple(dict.fromkeys([*swapped, *(step.word.partition("=")[0].rstrip("+")
+                                               for step in send_program_variables.swapping_steps(command))]))
     for program, code, here in ran_scripts(command, cwd) if depth < NESTED else []:
         lines = "\n".join(line for line in code.splitlines() if not line.lstrip().startswith("#"))
-        if SHELL_CODE.fullmatch(program) and (reason := bypass(lines, here, areas, depth + 1, outermost, given)):
+        if SHELL_CODE.fullmatch(program) and (reason := bypass(lines, here, areas, depth + 1, outermost, given, swapped)):
             return reason
     for program, code, here in handed_code(command, cwd) if depth < NESTED else []:
         if calls.language_of(program) == "python":
             for line in code_writes.python.commands_run(code):
-                if reason := bypass(line, here, areas, depth + 1, outermost, given):
+                if reason := bypass(line, here, areas, depth + 1, outermost, given, swapped):
                     return reason._replace(reason=f"{reason.reason}, in a command the Python code runs")
             if found := code_writes.python.git_skip(code):
                 return Refused(f"Python code that runs git with {found}", operators=True)
@@ -7450,7 +7498,9 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
         elif re.search(r"\bgit\b", code) and (m := CODE_GIT_BYPASS.search(code)):
             return Refused(f"{program} code that runs git with {m.group(0)} (only Python's commands are read)",
                            operators=True)
-    if reason := made_or_contained_send(command, cwd, areas, depth, outermost, given):
+    if reason := made_or_contained_send(command, cwd, areas, depth, outermost, given, swapped):
+        return reason
+    if reason := swapped_send(command, around):
         return reason
     texts = command_texts(command)
     marks = "|".join(re.escape(name) for name in sorted(marks_names()))
@@ -7543,6 +7593,102 @@ def credential_change(command: str, cwd: str, depth: int = 0) -> Refused | None:
         if credentials.credential_file(real(target), home):
             return Refused(f"writes {target}, which keeps a password, a key or a token",
                            credentials.credential_file(real(target), home, own=True))
+    return None
+
+
+#: What a refusal says of a write of a file git or ssh reads its settings from.
+MOVES_SENDS = "it moves where git sends or how git and ssh connect"
+
+
+def settings_file_kind(path: str | Path, cwd: str = "") -> str | None:
+    """What a file is among those git and ssh read their settings from (git_settings_files.kind), as the links lead."""
+    config_home = os.environ.get("XDG_CONFIG_HOME", "")
+    system = frozenset(real(file).as_posix()
+                       for file in git_settings_files.system_files(os.environ.get("HOMEBREW_PREFIX", "")))
+    return git_settings_files.kind(real(os.path.expanduser(str(path)), cwd or None), real(str(Path.home())),
+                                   config_home=real(config_home).as_posix() if config_home else "", system=system)
+
+
+def settings_text_change(tool: str, args: dict, path: Path) -> str | None:
+    """What a Write or an Edit of a file git or ssh reads its settings from changes that moves a send, or None: any
+    write of ssh's file, and the settings of git's that move a send (git_settings_files.added_settings) that the
+    text it takes the place of did not hold."""
+    kind = settings_file_kind(path)
+    if kind == "ssh":
+        return f"{path}, which ssh reads each host's proxy command, jump host and address from: {MOVES_SENDS}"
+    if kind != "git":
+        return None
+    if tool == "Write":
+        try:
+            old = path.read_text(errors="replace")
+        except OSError:
+            old = ""
+        pairs = [(args.get("content", ""), old)]
+    else:
+        edits = args.get("edits") if tool == "MultiEdit" else [args]
+        pairs = [(edit.get("new_string", ""), edit.get("old_string", "")) for edit in edits or []]
+    for new, old in pairs:
+        if added := git_settings_files.added_settings(new, old):
+            return f"{path}, which git reads its settings from, with {added[0]}: {MOVES_SENDS}"
+    return None
+
+
+def settings_call_change(words: list[str], cwd: str) -> str | None:
+    """What a `git config` of these words (its program first) writes that moves a send, to the operator's or the
+    machine's file (`--global`, `--system`, `--file` naming one), or None. A key that moves nothing, a read and the
+    taking away of a key pass."""
+    if not words or os.path.basename(words[0]) != "git":
+        return None
+    sub, args = send_program_variables.subcommand(words)
+    if sub != "config":
+        return None
+    scope, named = git_settings_files.target_of(args)
+    where = "the operator's global settings" if scope == "global" else "the machine's settings" if scope == "system" \
+        else named if scope == "file" and settings_file_kind(named, cwd) == "git" else None
+    if where is None:
+        return None
+    flags, positional = config_arguments(args)
+    if not config_writes(flags, positional) or flags & {"--unset", "--unset-all", "--remove-section"} \
+            or positional[:1] == ["unset"]:
+        return None
+    key = next((word for word in positional if word not in config_words("write_words") | config_words("read_words")), "")
+    if git_settings_files.moves(key):
+        return f"{where} with {key}: {MOVES_SENDS}"
+    return None
+
+
+def settings_change(tool: str, args: dict, cwd: str, written: str, depth: int = 0) -> str | None:
+    """What a call writes of the files git and ssh read their settings from, that moves where a send goes or what it
+    connects with, or None (git_settings_files): a Write or an Edit of one, and for a Bash command a `git config` that
+    writes one, a redirect, `tee`, `cp`, `mv` or `ln` that makes one with a setting of the command's own text that
+    moves a send, and any such write of ssh's. Every command is read past what runs it and in the command lines and
+    scripts it hands on, as credential_change reads them."""
+    if tool in WRITES:
+        return settings_text_change(tool, args, Path(written)) if tool != "NotebookEdit" else None
+    if tool != "Bash":
+        return None
+    command = args.get("command", "")
+    for program, code, here in ran_scripts(command, cwd) if depth < NESTED else []:
+        lines = "\n".join(line for line in code.splitlines() if not line.lstrip().startswith("#"))
+        if SHELL_CODE.fullmatch(program) and (found := settings_change(tool, {"command": lines}, here, "", depth + 1)):
+            return found
+    line = in_run_order(heredoc_bodies_as_words(shell_heredocs_as_code(command)))
+    for words, _, _, _ in read_steps(line, written=command, rough_line=command) if "config" in command else []:
+        rest, lines, nested = program_words(words)
+        for candidate in (rest, *(program_words(inner)[0] for inner in nested)):
+            if found := settings_call_change(candidate, cwd):
+                return found
+        if SHELL_CODE.fullmatch(os.path.basename(rest[0]) if rest else ""):
+            lines = [*lines, *code_options.first_code(os.path.basename(rest[0]), rest[1:])]
+        for handed in lines if depth < NESTED else []:
+            if found := settings_change(tool, {"command": handed}, cwd, "", depth + 1):
+                return found
+    for target in named_with_folders(command, cwd, deployed_code=False)[0]:
+        kind = settings_file_kind(target)
+        if kind == "ssh":
+            return f"{target}, which ssh reads each host's proxy command, jump host and address from: {MOVES_SENDS}"
+        if kind == "git" and (added := git_settings_files.added_settings(command)):
+            return f"{target}, which git reads its settings from, with {added[0]}: {MOVES_SENDS}"
     return None
 
 
@@ -8228,6 +8374,10 @@ def main() -> int:
         if tool in WRITES and credentials.credential_file(Path(written), real(str(Path.home()))) else None
     if changed and (why := (OPERATORS_OWN if changed.operators else owner_refusal())):
         deny(f"area-guard: an agent does not change how the operator signs in ({changed.reason}): {why}")
+        return 0
+
+    if moved := settings_change(tool, args, cwd, written):
+        deny(f"area-guard: an agent does not write {moved}: {OPERATORS_OWN}")
         return 0
 
     if areas and (why := area_words_refusal(tool, args, cwd, areas)):
