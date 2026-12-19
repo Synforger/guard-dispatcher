@@ -106,7 +106,20 @@ repository's clone. A call that names its repository (`-R`, `--repo`,
 inside an area, wherever the call is typed; one that names none, or names
 only the remotes of the folder it is typed in, takes that folder's list. A
 named repository with no clone inside an area, or with clones that disagree,
-is scanned with the operator master.
+is scanned with the operator master. A private repository being created
+(`gh repo create <owner>/<name> --private|--internal`, or `gh api -X POST
+orgs/<owner>/repos` with `name` and a private `private` / `visibility` field)
+has no clone yet: it takes the list of the boundary a `repo:<owner>/* <boundary>`
+line of the destinations declares for it (`<boundary>.txt` beside the master
+list). With no such line or list, no owner (an account's own repositories, a bare name), or a
+repository that is not private, it is scanned as any call that names no clone.
+A creation is read as private only when everything in it says so, and is
+otherwise scanned the same way: a `--public` / `--private` / `--internal`
+flag whose last value is not the only one that is true (or has a value `gh`
+does not parse as a boolean), a `gh api` call that has `--input`, a field
+whose value starts with `@`, `name`, `private` or `visibility` given twice,
+or `private` and `visibility` that disagree, grouped short flags such as
+`-cr`, and a host other than github.com (`--hostname`, `GH_HOST`).
 
 A send of a tool or a network command to a destination outside every area
 skips step 2: it takes the operator master, whatever list the folder the
