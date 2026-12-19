@@ -4327,11 +4327,22 @@ BEFORE_TAKING = frozenset({"!", "builtin", "command", "do", "if", "then", "time"
 #: The programs that only show or test the words a substitution gives them, and open none of them (NAME_SINKS
 #: is no such list: it names the programs a listing is piped into, and `grep` and `wc` open the files they are
 #: given). `ls` walks them with `-R`. Any other program that holds a substitution may open what it hands on.
-NAME_SHOWERS = frozenset({"basename", "declare", "dirname", "echo", "export", "ls", "local", "printf",
-                          "readonly", "typeset", "unset"})
+NAME_SHOWERS = frozenset({"[", "[[", "basename", "declare", "dirname", "echo", "export", "ls", "local", "printf",
+                          "readonly", "test", "typeset", "unset"})
 #: A word that holds a command substitution, whose output the program puts among its arguments: not a `<( )`,
 #: which gives it a file to read, and not the names an assignment gives a variable.
 SUBSTITUTED = re.compile(r"\$\(|`")
+#: A word that sets a variable: its name, and whether the value is a substitution that goes on in the next step.
+ASSIGNED = re.compile(r"(?:[A-Za-z_]\w*)\+?=")
+
+
+def _program_opens(words: list[str]) -> bool:
+    """Whether the program of a command may open the words it is given: it is none of NAME_SHOWERS (`ls` lists
+    names, and walks them with `-R`). Only a bare name is one of them: `./echo` or `/bin/echo` is a script or a
+    program by a path, which may open them."""
+    program = next((word for word in words if word not in BEFORE_TAKING and "=" not in word), "")
+    return bool(program) and (program not in NAME_SHOWERS or (
+        program == "ls" and any(_gives(w, "-R") or _gives(w, "--recursive") for w in words[1:])))
 
 
 def _opens_substituted(step: tuple) -> bool:
@@ -4339,20 +4350,48 @@ def _opens_substituted(step: tuple) -> bool:
     substitution hands it: it has a word with one (`grep y "$(find …)"`, `--include-from=$(find …)`), or ends
     in the `$` before a `(` that split it off, and it is no program of NAME_SHOWERS."""
     words = step[0]
-    program = next((word for word in words if word not in BEFORE_TAKING and "=" not in word), "")
-    if not program or not (any(SUBSTITUTED.search(word) for word in words)
-                           or (step[3] == "(" and words[-1].endswith("$"))):
-        return False
-    name = os.path.basename(program)
-    return name not in NAME_SHOWERS or (name == "ls" and any(_gives(w, "-R") or _gives(w, "--recursive")
-                                                              for w in words[1:]))
+    return _program_opens(words) and (any(SUBSTITUTED.search(word) for word in words)
+                                      or (step[3] == "(" and words[-1].endswith("$")))
+
+
+def _assigned(step: tuple) -> set[str]:
+    """The variables a step sets from a substitution: `x=$(`, `x="$(…)"`, a substitution in backticks, or `x=(`
+    that opens an array of them, also after `export`, `local` or `declare`."""
+    words, _, _, ended_by = step
+    found = set()
+    for at, word in enumerate(words):
+        if (set_by := ASSIGNED.match(word)) and (SUBSTITUTED.search(word) or (
+                at == len(words) - 1 and ended_by == "(" and word.endswith(("$", "=")))):
+            found.add(set_by.group(0).rstrip("+="))
+    return found
+
+
+def _variable_opened(steps: list, end: int, holder: int | None) -> bool:
+    """Whether the names the walk ending at `end` gives a variable are opened by a command after it that uses the
+    variable (`x=$(find …); grep y $x`, `x=( $(find …) ); grep y "${x[@]}"`), a variable set from that one
+    (`y="$x"`) included. The step that sets it is the `holder` after the walk, or the command before it (an
+    array's list). A variable no later command uses, or only a program of NAME_SHOWERS, opens nothing."""
+    before = next((step for step in reversed(steps[:end]) if step[0]), ([], None, None, ""))
+    names = _assigned(before) | (_assigned(steps[holder]) if holder is not None else set())
+    for step in steps[end + 1:]:
+        if not names:
+            return False
+        used = re.compile(r"\$\{?(?:%s)(?![A-Za-z0-9_])" % "|".join(map(re.escape, names)))
+        if not any(used.search(word) for word in step[0]):
+            continue
+        if _program_opens(step[0]):
+            return True
+        if all(ASSIGNED.match(word) for word in step[0]):       # `y="$x"`: y holds the names now
+            names |= {ASSIGNED.match(word).group(0).rstrip("+=") for word in step[0]}
+    return False
 
 
 def _names_taken(steps: list, end: int) -> bool:
     """Whether a later command takes the names the walk ending at `end` writes out, however it picks them: a
     pipe into a `read`, or the substitution the walk stands in handed to a `read`, `mapfile`, `for`, `xargs`
-    or a loop's `done` (the copy of it with_inner_first puts ahead of the command that holds it), or to any
-    other program that may open what it is handed (`grep -l y $(find …)`: _opens_substituted)."""
+    or a loop's `done` (the copy of it with_inner_first puts ahead of the command that holds it), to any
+    other program that may open what it is handed (`grep -l y $(find …)`: _opens_substituted), or to a variable
+    that a later program opens (`x=$(find …); grep y $x`: _variable_opened)."""
     def takes(words: list[str]) -> bool:
         program = next((word for word in words if word not in BEFORE_TAKING and "=" not in word), "")
         return os.path.basename(program) in TAKING
@@ -4368,8 +4407,10 @@ def _names_taken(steps: list, end: int) -> bool:
         at += 1                                 # a line break before the `)` leaves a command of no words
         if at >= len(steps) or steps[at][0] or steps[at][3] != ")":
             return False
-    holder = next((step for step in steps[at + 1:] if step[0]), ([], None, None, ""))
-    return holder[0][:1] in (["done"], ["for"]) or takes(holder[0]) or _opens_substituted(holder)
+    place = next((i for i in range(at + 1, len(steps)) if steps[i][0]), None)
+    holder = steps[place] if place is not None else ([], None, None, "")
+    return (holder[0][:1] in (["done"], ["for"]) or takes(holder[0]) or _opens_substituted(holder)
+            or _variable_opened(steps, end, place))
 
 
 def _program_walked(rest: list[str], steps: list, index: int, standing: Standing, depth: int,
@@ -8021,6 +8062,7 @@ def main() -> int:
     if tool == "Bash" and "command" in args:
         args = {**args, "command": syntax_checks.as_reads(args["command"])}
         HINTS.extend(refusal_hints.for_syntax_check(split_heredocs(args["command"])[0]))
+        HINTS.extend(refusal_hints.for_carried_find(args["command"]))
     cdpath.judging(split_heredocs(monitor_calls.as_shell(tool, args)[1].get("command", ""))[0])
     # A closed file stays closed whatever the session read, and on a machine with no areas.
     if why := closed_refusal(*monitor_calls.as_shell(tool, args), cwd):

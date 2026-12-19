@@ -1046,7 +1046,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   `-r` / `--relative` (GNU `ln`, `gln`) the source is read from where the command stands as well as from the link's folder. The
   names a `find` picks are read where a later `read`, `mapfile`, `for` or `xargs` takes them, and where a `$( … )` or backticks
   hand them to any other program (`grep -l y $(find <folder> -name x)`) but one that only shows them (`echo`, `printf`, `ls` without
-  `-R`, `basename`, `dirname`). A `cd` inside a
+  `-R`, `basename`, `dirname`). The same holds for the names put in a variable (`x=$(find <folder> -name a); grep y $x`,
+  an array too) that a later program other than those uses. A `cd` inside a
   `<( … )` that a program takes as an option's value moves nothing of the line. That, and a folder
   `find -name` prunes, counts only where the pattern takes the name as the disk
   holds it: a case only areas.txt writes keeps nothing out.
