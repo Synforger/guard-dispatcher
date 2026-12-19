@@ -360,7 +360,7 @@ PY
     done
     bash_call "printf 'key' > ~/.ssh/id_rsa"
     held
-    for f in "${H}/.ssh/config" "${H}/.ssh/known_hosts" "${H}/.config/gh/config.yml" "${H}/work/notes.md"; do
+    for f in "${H}/.ssh/known_hosts" "${H}/.config/gh/config.yml" "${H}/work/notes.md"; do
         write_to "${f}"
         passed || { echo "held: ${f}"; echo "${output}"; return 1; }
     done

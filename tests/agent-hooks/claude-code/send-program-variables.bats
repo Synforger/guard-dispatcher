@@ -108,6 +108,7 @@ refused_each() {
     for line in 'git push origin main' 'git fetch origin' 'unset GIT_SSH_COMMAND; git push origin main' \
                 'unset PATH; git push origin main' 'env -u GIT_SSH_COMMAND git push origin main' \
                 'env -u PATH git fetch origin' 'env -i PATH=/usr/bin make' 'PATH=x make' \
+                'PATH=/usr/bin:/bin git push origin main' 'PATH=/usr/bin:/opt/homebrew/bin git fetch origin' \
                 'PATH=x make && git push origin main' 'export PATH=x; ( make ); git status' \
                 'HTTPS_PROXY=x curl -s http://localhost/ >/dev/null' 'GIT_SSH_COMMAND=ssh git status' \
                 'GIT_SSH_COMMAND=ssh git log -1' 'git -c user.name=x -c core.pager=cat log -1' \

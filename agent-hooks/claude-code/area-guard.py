@@ -7459,6 +7459,8 @@ def swapped_send(command: str, swapped: tuple[str, ...] = (), cwd: str = "") -> 
         calls = fetch_calls(step.before or command)
         if not calls:
             continue
+        if name == "PATH" and send_program_variables.names_system_programs(step.word.partition("=")[2]):
+            continue
         if name != "GIT_SSH_COMMAND" or step.word.partition("=")[0].endswith("+"):
             return Refused(f"sends with {name} set, {SWAPS}", operators=True)
         given_command = True
@@ -7606,7 +7608,9 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
     given = tuple(dict.fromkeys([*given, *variables_set(command)]))
     around = swapped
     swapped = tuple(dict.fromkeys([*swapped, *(step.word.partition("=")[0].rstrip("+")
-                                               for step in send_program_variables.swapping_steps(command))]))
+                                               for step in send_program_variables.swapping_steps(command)
+                                               if not (step.word.startswith("PATH=")
+                                                       and send_program_variables.names_system_programs(step.word[5:])))]))
     for program, code, here in ran_scripts(command, cwd) if depth < NESTED else []:
         lines = "\n".join(line for line in code.splitlines() if not line.lstrip().startswith("#"))
         if SHELL_CODE.fullmatch(program) and (reason := bypass(lines, here, areas, depth + 1, outermost, given, swapped)):

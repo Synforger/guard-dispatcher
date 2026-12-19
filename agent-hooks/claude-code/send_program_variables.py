@@ -44,6 +44,17 @@ SWAPPING_SETTING = re.compile(
 SETTING_GIVEN = re.compile(r"\bgit\b.*\s(?:-c\s*\S|--config-env)", re.DOTALL)
 
 
+#: The folders of programs the machine itself keeps: a `PATH` of these alone finds no program that was made up.
+SYSTEM_PROGRAM_FOLDERS = frozenset({"/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/opt/homebrew/bin"})
+
+
+def names_system_programs(value: str) -> bool:
+    """Whether a value of `PATH`, as the line spells it, names the machine's own program folders and nothing else (no
+    variable, no folder of its own): `env -i PATH=/usr/bin:/bin git push` runs the git the machine keeps."""
+    folders = value.split(":")
+    return bool(value) and "$" not in value and all(folder in SYSTEM_PROGRAM_FOLDERS for folder in folders)
+
+
 def swaps(name: str) -> bool:
     """Whether a variable of this name swaps what a send runs or connects with (the `+` of `NAME+=x` left out)."""
     name = name.rstrip("+")
