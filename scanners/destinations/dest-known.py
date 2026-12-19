@@ -20,6 +20,12 @@ rewrite they stopped it one after another, for the same reason.
                                     for the word scan (a rewrite that changed only the name sends
                                     the new name)
                   What the rewrite made new is checked as before.
+  of the authors  a commit whose author, committer, both dates and text are those of a commit a
+                  remote declared in the destination's boundary holds is that remote's own: a
+                  history cut out of it (`git filter-repo`) numbers every commit anew and keeps
+                  these. The tree is not compared (the cut changes it; the word scan and the
+                  document scan read what is in it). Only a `repo:` line of destinations.txt
+                  declares a boundary: a remote declared `outside` or not at all is not compared.
 
 pre-push fetches the destination once, for a rewrite only, and hands every check the folder
 `build` wrote. An empty folder argument means the destination is known to hold nothing more than
@@ -38,13 +44,18 @@ its remote-tracking refs say.
                                             <dir> does not hold
     dest-known.py authors <dir> <rev>...    "<name> <<address>> / <name> <<address>>" of the
                                             commits whose author or committer <dir> does not hold
-    dest-known.py addresses <dir> <rev>...  the author and committer addresses of the commits no
-                                            remote holds, less those <dir> holds
+    dest-known.py addresses <dir> <destination> <rev>...
+                                            the author and committer addresses of the commits no
+                                            remote holds, less those <dir> holds and those of
+                                            a commit a remote of <destination>'s boundary holds
+                                            (<destination>: a remote's name or a URL)
 """
 from __future__ import annotations
 
+import fnmatch
 import functools
 import hashlib
+import importlib.util
 import subprocess
 import sys
 from pathlib import Path
@@ -74,14 +85,24 @@ def text_id(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
 
 
+def log_rows(fields: str, *revs: str) -> list[list[str]]:
+    """One row per commit of `git log`, a column per git placeholder of `fields` (`%H`, `%B`, ...)."""
+    names = fields.split()
+    out = git("log", "--date=raw", "--format=" + "".join(f"%x00{name}" for name in names) + "%x00", *revs).split("\0")
+    width = len(names) + 1
+    return [out[i:i + len(names)] for i in range(1, len(out) - len(names), width)]
+
+
 def commits(*revs: str) -> list[tuple[str, str, str, str, str, str]]:
     """(sha, text, author name, author address, committer name, committer address)."""
-    out = git("log", "--format=%x00%H%x00%B%x00%an%x00%ae%x00%cn%x00%ce%x00", *revs).split("\0")
-    rows = []
-    for i in range(1, len(out) - 6, 7):
-        sha, text, an, ae, cn, ce = out[i:i + 6]
-        rows.append((sha, text, an, ae, cn, ce))
-    return rows
+    return [tuple(row) for row in log_rows("%H %B %an %ae %cn %ce", *revs)]  # type: ignore[misc]
+
+
+def stamps(*revs: str) -> list[tuple[str, str, str, tuple[str, ...]]]:
+    """(sha, author address, committer address, who and when and what) of each commit: the last is what
+    makes two commits the same one under another hash, the tree apart."""
+    return [(sha, ae, ce, (an, ae, ad, cn, ce, cd, text_id(text)))
+            for sha, text, an, ae, ad, cn, ce, cd in log_rows("%H %B %an %ae %ad %cn %ce %cd", *revs)]
 
 
 def held(folder: Path | None, name: str) -> set[str]:
@@ -117,6 +138,34 @@ def same_boundary(remote: str) -> tuple[str, ...]:
     if this is None:
         return ()
     return tuple(name for name in names if name != remote and checked_by(url[name]) == this)
+
+
+@functools.lru_cache(maxsize=None)
+def corpus_scan():
+    """corpus-scan.py as a module (its name is no identifier): it reads the `repo:` lines."""
+    spec = importlib.util.spec_from_file_location("corpus_scan", CORPUS)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def declared_place(url: str) -> str | None:
+    """The boundary the first `repo:` line that fits the GitHub repository at `url` declares, or None
+    when no line fits, the address is no GitHub one, or the line says `outside`: what sits outside is
+    in no boundary, and a repository nothing declares is in none we know of."""
+    corpus = corpus_scan()
+    slug = corpus.github_repo(url)
+    place = next((target for pattern, target, _ in corpus.repo_rules()
+                  if slug and fnmatch.fnmatchcase(slug, pattern)), None)
+    return None if place is None or place.lower() == "outside" else place
+
+
+def kin_remotes(destination: str) -> list[str]:
+    """The remotes whose `repo:` line declares the boundary the destination's does (`destination` is a
+    remote's name, or the URL itself)."""
+    url = {name: git("remote", "get-url", "--push", name).strip() for name in git("remote").split()}
+    place = declared_place(url.get(destination, destination))
+    return [] if place is None else [name for name, address in url.items() if declared_place(address) == place]
 
 
 def push_range(remote: str, local: str, remote_sha: str, scanned: list[str]) -> tuple[bool, str] | None:
@@ -239,18 +288,25 @@ def authors(folder: Path | None, revs: list[str]) -> None:
             sys.stdout.write(f"{an} <{ae}> / {cn} <{ce}>\n")
 
 
-def addresses(folder: Path | None, revs: list[str]) -> None:
+def addresses(folder: Path | None, rest: list[str]) -> None:
     # Only commits no remote holds yet were made here: a colleague's commit or a workflow's, fetched
-    # from the org and pushed on to another remote, has its own right author.
+    # from the org and pushed on to another remote, has its own right author. So is one that a remote
+    # of the destination's boundary holds under another hash (a history cut out of it).
+    destination, revs = rest[0], rest[1:]
     known = held(folder, ADDRESSES)
-    found = {a for _, _, _, ae, _, ce in commits(*revs, "--not", "--remotes") for a in (ae, ce)}
+    sent = stamps(*revs, "--not", "--remotes")
+    kin: set[tuple[str, ...]] = set()
+    if sent and (names := kin_remotes(destination)):
+        kin = {row[3] for row in stamps(*(f"--remotes={name}" for name in names))}
+    found = {a for _, ae, ce, who in sent if who not in kin for a in (ae, ce)}
     for address in sorted(found - known):
         sys.stdout.write(f"{address}\n")
 
 
 def main(argv: list[str]) -> int:
     commands = {"range", "ranges", "build", "patch", "messages", "authors", "addresses"}
-    if not argv or argv[0] not in commands or len(argv) < (4 if argv[0] == "range" else 2):
+    needs = {"range": 4, "addresses": 3}
+    if not argv or argv[0] not in commands or len(argv) < needs.get(argv[0], 2):
         sys.stderr.write(__doc__ or "")
         return 2
     command = argv[0]

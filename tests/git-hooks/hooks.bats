@@ -354,6 +354,78 @@ in_agent_folder() {
     [ -z "$(git for-each-ref refs/guard-dest)" ]
 }
 
+# kin_commit <tree> <parent> <message> [author date] [committer date] — a commit by a colleague (an
+# address the allow-list does not hold), made the way `git filter-repo` writes one: the identities, the
+# dates and the text are given, so the same arguments with another tree are the same commit under a new hash
+# (KIN_COMMITTER names another committer).
+kin_commit() {
+    GIT_AUTHOR_NAME=Colleague GIT_AUTHOR_EMAIL=colleague@example.com GIT_AUTHOR_DATE="${4:-1700000000 +0900}" \
+        GIT_COMMITTER_NAME="${KIN_COMMITTER:-Colleague}" GIT_COMMITTER_EMAIL=colleague@example.com GIT_COMMITTER_DATE="${5:-1700000100 +0900}" \
+        git commit-tree "$1" -p "$2" -m "$3"
+}
+
+# kin_fixture <upstream line> — the colleague's commit held by the remote `upstream` of a repository
+# whose destination (origin) is declared in the company; `${upstream_line}` is how `upstream` is declared.
+# Sets seed, held (what upstream holds) and tree (a tree that is not held's).
+kin_fixture() {
+    mk_repo synforger
+    seed="$(git rev-parse HEAD)"
+    git remote add upstream "git@github.com:someone-else/fixture-repo.git"
+    mkdir -p "${GUARD_CONFIG_DIR}"
+    printf 'repo:synforger/fixture-repo company\n%s\n' "$1" > "${GUARD_CONFIG_DIR}/destinations.txt"
+    echo "theirs" > theirs.txt && git add theirs.txt
+    held="$(kin_commit "$(git write-tree)" "${seed}" "feat: a colleague's work")"
+    git update-ref refs/remotes/upstream/develop "${held}"
+    echo "filtered" > theirs.txt && git add theirs.txt
+    tree="$(git write-tree)"
+}
+
+@test "pre-push: a commit a remote of the same boundary holds, under a new hash, keeps its authors" {
+    kin_fixture 'repo:someone-else/* company'
+    new="$(kin_commit "${tree}" "${seed}" "feat: a colleague's work")"
+    [ "${new}" != "${held}" ]
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 0 ]
+    # a tag over the same commit goes too, and a commit made here on top of it is still checked
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}" "refs/tags/v1 ${new} refs/tags/v1 ${ZERO_SHA}"
+    [ "$status" -eq 0 ]
+    mine="$(GIT_AUTHOR_EMAIL=intruder@example.com GIT_COMMITTER_EMAIL=intruder@example.com git commit-tree "${tree}" -p "${new}" -m "feat: wrong identity")"
+    run_pre_push "refs/heads/develop ${mine} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"intruder@example.com"* ]]
+    [[ "$output" != *"colleague@example.com"* ]]
+}
+
+@test "pre-push: a commit whose author, committer, dates or text differs from the held one in anything is checked" {
+    kin_fixture 'repo:someone-else/* company'
+    local name
+    for name in author-date committer-date text; do
+        case "${name}" in
+            author-date)    new="$(kin_commit "${tree}" "${seed}" "feat: a colleague's work" "1700000001 +0900")" ;;
+            committer-date) new="$(kin_commit "${tree}" "${seed}" "feat: a colleague's work" "" "1700000101 +0900")" ;;
+            text)           new="$(kin_commit "${tree}" "${seed}" "feat: a colleague's work, reworded")" ;;
+        esac
+        run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+        [ "$status" -eq 1 ] || { echo "passed: ${name}"; return 1; }
+        [[ "$output" == *"colleague@example.com"* ]]
+    done
+    # the committer alone another: the author's identity is held, the committer's is not the held one
+    new="$(KIN_COMMITTER=Other kin_commit "${tree}" "${seed}" "feat: a colleague's work")"
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+}
+
+@test "pre-push: a remote declared outside, in another boundary, or not at all is not compared" {
+    local line
+    for line in 'repo:someone-else/* outside' 'repo:someone-else/* client' '# upstream is declared nowhere'; do
+        kin_fixture "${line}"
+        new="$(kin_commit "${tree}" "${seed}" "feat: a colleague's work")"
+        run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+        [ "$status" -eq 1 ] || { echo "passed: ${line}"; return 1; }
+        [[ "$output" == *"colleague@example.com"* ]]
+    done
+}
+
 @test "pre-push: what a push sends is decided in dest-known.py alone, and every check is handed it" {
     hook="${GUARD_ROOT}/git-hooks/pre-push"
     # no check reads the history on its own (= the range, the rewrite and the authors come from it)

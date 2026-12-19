@@ -2894,6 +2894,15 @@ contract:
   too, so the destination is fetched once and every check leaves out the
   same things — files whose blob it holds, commit texts it holds, authors
   and committers it carries. What the rewrite made new is checked as before.
+  A commit whose author, committer, both dates and text are those of a commit
+  a remote declared in the destination's boundary (`repo:` lines of
+  `destinations.txt`; a remote declared `outside`, or not at all, is not
+  compared) holds counts as that remote's own in the identity check: a history
+  cut out of a repository with `git filter-repo` numbers every commit anew and
+  keeps these, so a colleague's commit in it is not taken for one made here.
+  The tree is not compared (the cut changes it; the word scan and the
+  document scan still read what is in it), and one thing differing, a date or a
+  word of the text, sends the commit to the check as before.
   Pinned in `tests/git-hooks/hooks.bats` (a check added without what the destination
   holds fails it) and `tests/scanners/corpus/corpus-scan.bats`.
   The scan runs while git holds the connection to the remote open, so a
