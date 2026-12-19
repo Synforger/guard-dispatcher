@@ -156,6 +156,7 @@ import force_push  # noqa: E402
 import given_variables  # noqa: E402
 import guard_places  # noqa: E402
 import ide_attachments  # noqa: E402
+import listed_names  # noqa: E402
 import local_doors  # noqa: E402
 import made_walks  # noqa: E402
 import monitor_calls  # noqa: E402
@@ -1855,6 +1856,8 @@ def record_areas(tool: str, args: dict, cwd: str) -> set[str]:
             folders.append(real(args.get("path") or cwd, cwd))
     elif tool == "Bash":
         command = args.get("command", "")
+        if lists_only_names(command):     # a listing writes out the names of records and opens none
+            return set()
         walked = walked_reads(command, cwd)
         files += [*([] if path_only(command) else named_paths(command, cwd)), *walked.files]
         folders += [folder for folder, _ in [*recursive_reads(command, cwd), *walked.folders,
@@ -1901,6 +1904,17 @@ def path_only(command: str) -> bool:
         return False
     name, args = words[0], words[1:]
     return name in registry.names_with("reads", attributes_only=True) or (name == "ls" and ls_names_only(args))
+
+
+def lists_only_names(command: str) -> bool:
+    """True when the command line only lists names (listed_names): `ls` without -R, a glob or not, and the
+    names it writes out piped to a program that takes no file. Any doubt is False."""
+    text = NOWHERE.sub(" ", spell_home(command))
+    try:
+        steps = split_steps(text)
+    except ValueError:
+        return False
+    return listed_names.only_lists_names(text, steps)
 
 
 # The options of an `mv` that only moves: none of them has it open a file or names another path.

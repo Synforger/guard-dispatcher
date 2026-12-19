@@ -1646,7 +1646,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   folder that holds it) reads inside the areas that session read inside (its marks, a
   child's inherited ones too): a session that may not read there is refused before it
   reads, and one that may holds those areas from then on. A transcript of a session that
-  read inside no area, and a listing of names (`Glob`, `ls`), mark nothing.
+  read inside no area, and a listing of names (`Glob`, `ls`), mark nothing: an `ls` without `-R`, a glob or not, alone or
+  after a `cd`, and the names it writes out piped to `awk`, `sort`, `head`, `tail`, `wc` or `cut` given no file
+  (`ls -l <folder>/*.jsonl | awk '{print $5}'`). `xargs`, `while read`, `cat $(ls …)`, a redirection and a program
+  given a file open what they name, and mark.
   Config folders may share one `projects` through a link: a recursive read of any of
   them counts the records behind the link, whether or not the program would follow it.
 - **A change an agent does not make** (`owner_refusal`): a call the guard keeps from an agent

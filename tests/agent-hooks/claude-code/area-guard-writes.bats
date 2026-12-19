@@ -1137,6 +1137,34 @@ two_listings() {
     bash_in "${PERSONAL}" "rsync --list-only ${H}/vault/ /tmp/x"; passed
 }
 
+# `ls` without -R prints names, a glob or not: what it writes out goes on only to a program that takes no file
+# and reads what is piped, or is shown. A program that opens the names (`xargs`, `while read`, `cat $(ls ...)`),
+# or opens a file of its own, reads the records.
+@test "area-guard: a listing of conversation records by ls, with a glob, reads none of them" {
+    local id="0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d" f="${H}/.claude/projects/-work" c wrong=0
+    record_of "${id}" client
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    for c in "ls -l ${f}/*.jsonl" "ls ${f}/*.jsonl" "ls -lt ${f}/*.jsonl | head -3" "ls -l ${f}/*.jsonl | awk '{print \$5}'" \
+             "ls -l ${f}/*.jsonl | sort" "ls -1 ${f}/*.jsonl | wc -l" "ls ${f}/*.jsonl | cut -d/ -f9 | tail -1" \
+             "cd ${f} && ls -l *.jsonl" "cd ${f} && ls -l *.jsonl | awk '{print \$5}'" "ls -ld ${f}/*.jsonl" \
+             "ls -l ${f}/${id}.jsonl" "ls -l ${f}/*.jsonl 2>/dev/null | wc -l"; do
+        bash_in "${PERSONAL}" "${c}"
+        passed || { echo "refused: ${c}"; wrong=1; }
+    done
+    for c in "ls ${f}/*.jsonl | xargs cat" "ls ${f}/*.jsonl | while read p; do cat \"\$p\"; done" "cat \$(ls ${f}/*.jsonl)" \
+             "awk '{print}' ${f}/*.jsonl" "ls -l ${f}/*.jsonl | awk '{print}' ${f}/${id}.jsonl" "ls ${f}/*.jsonl | sort ${f}/${id}.jsonl" \
+             "ls -l ${f}/*.jsonl | head ${f}/${id}.jsonl" "ls -l ${f}/*.jsonl | xargs -I{} head {}" "cat ${f}/*.jsonl" \
+             "ls ${f}/*.jsonl | sort -o ${f}/${id}.jsonl" "ls ${f}/*.jsonl | wc --files0-from=-" "ls -R ${f}/*.jsonl | xargs cat" \
+             "ls ${f}/*.jsonl; cat ${f}/${id}.jsonl" "ls ${f}/*.jsonl > l.txt; xargs cat < l.txt" "ls ${f}/*.jsonl | tee l.txt" \
+             "ls ${f}/*.jsonl | awk '{system(\"cat \" \$9)}'" "ls ${f}/*.jsonl | awk -f prog.awk" "ls ${f}/*.jsonl | awk '{print \$9 > \"x\"}'" \
+             "ls ${f}/*.jsonl | grep x | xargs cat" "ls --recursive ${f}/*.jsonl | xargs cat" "ls ${f}/*.jsonl | sort | xargs cat" \
+             "cd ${f} && cat *.jsonl" "cd ${f} && ls *.jsonl | xargs cat"; do
+        bash_in "${PERSONAL}" "${c}"
+        denied || { echo "passed: ${c}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
 # What a command is handed is what it reads: not the folder it happens to stand in.
 @test "area-guard: a command that lists or walks only the folder it is given reads nothing of the one it stands in" {
     export GUARD_WORK_FOLDER="${PERSONAL}"
