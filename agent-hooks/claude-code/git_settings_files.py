@@ -49,13 +49,27 @@ MOVING_KEY = re.compile(
 #: words of the command, so the place alone is refused (`dd` only with an `of=`).
 PLACING = frozenset({"cp", "mv", "ln", "install", "rsync", "ditto", "dd", "tee"})
 
+#: The keys of a repository's own settings that move a send or what it connects with: the address of a remote and the
+#: rewriting of one, the ssh and proxy commands, the proxy of http.
+REPO_MOVING_KEY = re.compile(
+    r"url\..+\.(?:push)?insteadof|remote\..+\.(?:push)?url|core\.(?:sshcommand|gitproxy)|http\.(?:.*\.)?\w*proxy\w*", re.I)
+#: The same for the text of such a file: the sections and the keys of them, as MOVING_SECTIONS and MOVING_KEYS say it.
+REPO_SECTION_KEYS = {
+    "url": re.compile(r"(?:push)?insteadof", re.I),
+    "remote": re.compile(r"(?:push)?url", re.I),
+    "core": re.compile(r"sshcommand|gitproxy", re.I),
+    "http": re.compile(r"\w*proxy\w*", re.I),
+}
+REPO_LOOSE_KEY = re.compile(r"(?:push)?insteadof|(?:push)?url|sshcommand|gitproxy|\w*proxy\w*", re.I)
+
 #: The files of ssh: every write is refused, whatever it holds.
 SSH_FILES = (".ssh/config",)
 
 
-def moving_settings(text: str) -> set[str]:
+def moving_settings(text: str, *, repository: bool = False) -> set[str]:
     """The settings a text of a git config file puts that move a send, as `section.key = value` (the section's own name,
-    lower-cased, without its subsection). A key before any section header counts by its name alone (LOOSE_KEY)."""
+    lower-cased, without its subsection). A key before any section header counts by its name alone (LOOSE_KEY). With
+    `repository`, the text is a repository's own file, and only the keys of REPO_MOVING_KEY count."""
     found: set[str] = set()
     section = ""
     for piece in _PIECE.finditer(_BLANKS.sub(" ", text)):
@@ -63,7 +77,10 @@ def moving_settings(text: str) -> set[str]:
             section = piece.group("section").lower()
             continue
         key, value = piece.group("key"), piece.group("value").strip()
-        if section:
+        if repository:
+            keys = REPO_SECTION_KEYS.get(section)
+            moves = bool(keys.fullmatch(key)) if keys is not None else not section and bool(REPO_LOOSE_KEY.fullmatch(key))
+        elif section:
             keys = MOVING_KEYS.get(section)
             moves = section in MOVING_SECTIONS or (keys is not None and bool(keys.fullmatch(key)))
         else:
@@ -73,15 +90,16 @@ def moving_settings(text: str) -> set[str]:
     return found
 
 
-def added_settings(new: str, old: str = "") -> list[str]:
+def added_settings(new: str, old: str = "", *, repository: bool = False) -> list[str]:
     """The settings of `new` that move a send and that `old` (the text it takes the place of) did not hold, in order of
     their names: a file written back with the lines it already had adds none."""
-    return sorted(moving_settings(new) - moving_settings(old))
+    return sorted(moving_settings(new, repository=repository) - moving_settings(old, repository=repository))
 
 
-def moves(key: str) -> bool:
-    """Whether a key given to `git config` (`url.x.insteadOf`) moves a send."""
-    return bool(MOVING_KEY.fullmatch(key))
+def moves(key: str, *, repository: bool = False) -> bool:
+    """Whether a key given to `git config` (`url.x.insteadOf`) moves a send; with `repository`, in a repository's own
+    settings (REPO_MOVING_KEY)."""
+    return bool((REPO_MOVING_KEY if repository else MOVING_KEY).fullmatch(key))
 
 
 def system_files(prefix: str = "") -> frozenset[str]:
@@ -100,6 +118,8 @@ def kind(path: Path, home: Path, *, config_home: str = "", system: frozenset[str
              *([Path(config_home) / "git" / "config"] if config_home else [])}
     if path in owned:
         return "git"
+    if path.name in ("config", "config.worktree") and ".git" in path.parts[:-1]:
+        return "repository"
     try:
         relative = path.relative_to(home).as_posix()
     except ValueError:

@@ -155,7 +155,7 @@ for a place: `python3 _common/guard_places.py marks`).
 | `~/.config/guard/areas.txt`, `areas/`, `ignore.txt`, `patterns/` | `<root>/config/guard/boundaries/` (same names) |
 | `~/.config/guard/background.txt` | `<root>/config/guard/boundaries/public.txt` |
 | `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt`, `trusted-scripts.txt` | `<root>/config/guard/entry/` |
-| `~/.config/guard/allow.txt`, `destinations.txt`, `orders.txt` | `<root>/config/guard/exit/` |
+| `~/.config/guard/allow.txt`, `destinations.txt`, `routes.txt`, `orders.txt` | `<root>/config/guard/exit/` |
 | `~/.config/anon-words/` (the word lists) | `<root>/config/guard/exit/words/` |
 | `~/.config/guard-dispatcher/weekly-audit.conf`, `known/` | `<root>/config/guard/audit/` |
 | `~/.cache/area-guard/` (the marks) | `<root>/state/guard/marks/` |
@@ -439,7 +439,7 @@ folder is (see *Agent entry guard*).
 
 #### Settings an area keeps for itself
 
-An area can keep its own `areas.txt`, `destinations.txt`, `allow.txt`, `ignore.txt`,
+An area can keep its own `areas.txt`, `destinations.txt`, `routes.txt`, `allow.txt`, `ignore.txt`,
 `patterns/` and `reads.txt` in `~/.config/guard/areas/<area>/`, so whoever decides the area's
 boundaries writes them without touching the machine's files. A line there works
 inside the area only:
@@ -448,6 +448,7 @@ inside the area only:
 |---|---|---|
 | `areas.txt` | a sub-area whose folders lie inside the area's; a `_carries` line between areas within it | `_exempt` / `_outside` / `_shows`, an area of the machine's own file outside it, a folder outside it |
 | `destinations.txt` | a destination placed in the area or an area within it, or `block`ed; `+<area>` and `order` as in the machine's file (on a `repo:` line `order` holds a forced push and a deletion of a default branch) | `outside`, a pattern that catches every destination (`*`), an area outside it; a `+<area>` word that cannot stand is left out alone and the rest of its line is read |
+| `routes.txt` | `<glob of hosts> <the whole ssh command>`: the one ssh command a send or a fetch to such a host may be given (`GIT_SSH_COMMAND`, `-c core.sshCommand`, the repository's `core.sshCommand`), for the hosts the area's own `destinations.txt` places inside it | a line for a host the area's `destinations.txt` does not place inside it (skipped, and the refusal says so) |
 | `allow.txt` | a phrase fine to send of the text of the areas within it | — |
 | `patterns/<name>.txt` | a shape of the identifiers of an area within it | a shape that does not compile |
 | `ignore.txt` | a folder inside it that holds none of its documents; with a wildcard in a name, when the names before it lead to the area or a folder inside it | a folder outside it |
@@ -1309,14 +1310,22 @@ step earlier, before each tool call, from the same `areas.txt`:
   `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, and every `*_PROXY` and `*_proxy`) given to a `git push`, `fetch`, `pull`, `ls-remote`,
   `clone`, `remote update`, `submodule update` or `submodule sync` (in front of it, in `env`, or set before it by `export`,
   `declare`, `printf -v`, `read` and the others above; one in front of another command, `PATH=x make; git push`, is that
-  command's; taking one away with `unset`, `env -u` or `env -i` passes), and the same call with `git -c` giving
-  `core.sshCommand`, `core.gitProxy`, a `http.*proxy*`, `http.sslVerify`, `http.sslCAInfo`, `http.sslCAPath` or a `url.*`,
+  command's; taking one away with `unset`, `env -u` or `env -i` passes; `GIT_SSH_COMMAND` and the `core.sshCommand` of
+  `git -c` or of the repository pass where a line of `routes.txt` (`<glob of hosts> <the whole ssh command>`, the
+  machine's, or an area's own for the hosts its `destinations.txt` places inside it) spells that very command, as the shell
+  cut it into words, for each host the call goes to, read as a push is read: the address of the remote, its `pushurl`,
+  `url.*.insteadOf` resolved, an ssh alias resolved; the refusal names the file, and the area's owner tab writes the
+  line), and the same call with `git -c` giving
+  `core.gitProxy`, a `http.*proxy*`, `http.sslVerify`, `http.sslCAInfo`, `http.sslCAPath` or a `url.*`,
   writing the files git and ssh read their settings from (the operator's global git config files, the one in the home
   folder and the one in its config folder, whether or not `XDG_CONFIG_HOME` names it, and the machine's `/etc/gitconfig`,
   Homebrew's and the command line tools': by `Write`,
   `Edit`, a redirect, `git config --global`, `--system` or `--file`) with a key of `url.*`, `remote.*`, `include*`,
   `credential.*`, `core.sshCommand`, `core.gitProxy`, `http.*proxy*`, `http.sslVerify`, `http.sslCAInfo` or `http.sslCAPath`
-  that the file did not hold (any other key, a read and taking a key away pass), a file put in the place of one of them
+  that the file did not hold (a repository's own settings, `git config` with no scope, `--local`, or its `.git/config`
+  written by `Write`, `Edit`, a redirect or a file put there: the keys `url.*.insteadOf`, `url.*.pushInsteadOf`,
+  `remote.*.url`, `remote.*.pushurl`, `core.sshCommand`, `core.gitProxy` and `http.*proxy*`; `git remote add` and
+  `git remote set-url` pass) (any other key, a read and taking a key away pass), a file put in the place of one of them
   by `cp`, `mv`, `ln`, `install`, `rsync`, `ditto`, `dd of=` or `tee`, whatever it holds (a copy taken from one passes), and
   any write of ssh's own config file in the operator's `.ssh` folder. Not read: a variable's name the command does not
   spell (`eval`, `export "$n"=…`), code of a language other than Python, a shell and `make` that is given a swapping variable

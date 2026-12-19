@@ -79,9 +79,9 @@ def subcommand(words: list[str]) -> tuple[str, list[str]]:
     return (words[at], words[at + 1:]) if at < len(words) else ("", [])
 
 
-def swapping_settings(words: list[str]) -> Iterator[str]:
-    """The keys of the settings the words of one git call give it (`-c key=value`, `-ckey=value`, `--config-env key=VAR`)
-    that swap what it connects with (SWAPPING_SETTING)."""
+def swapping_settings(words: list[str]) -> Iterator[tuple[str, str]]:
+    """(the key, the value) of the settings the words of one git call give it (`-c key=value`, `-ckey=value`,
+    `--config-env key=VAR`) that swap what it connects with (SWAPPING_SETTING)."""
     at = 1
     while at < len(words) and words[at].startswith("-"):
         word = words[at]
@@ -93,6 +93,7 @@ def swapping_settings(words: list[str]) -> Iterator[str]:
             setting = word.partition("=")[2]
         elif word.startswith("-c") and not word.startswith("--"):
             setting = word[2:]
-        if setting is not None and SWAPPING_SETTING.fullmatch(setting.partition("=")[0]):
-            yield setting.partition("=")[0]
+        key, _, value = (setting or "").partition("=")
+        if setting is not None and SWAPPING_SETTING.fullmatch(key):
+            yield key, ("$" + value if word.startswith("--config-env") else value)
         at += 2 if word in ("-C", "--git-dir", "--work-tree", "--namespace") else 1

@@ -179,6 +179,7 @@ import carried_text  # noqa: E402
 import container_commands  # noqa: E402
 import makefile_recipes  # noqa: E402
 import send_program_variables  # noqa: E402
+import ssh_routes  # noqa: E402
 import skip_variables  # noqa: E402
 import tier_lines  # noqa: E402  (found where boundary_keys put it on the path)
 import trusted_scripts  # noqa: E402
@@ -7329,30 +7330,155 @@ def skip_variable(command: str, outside: tuple[str, ...], given: tuple[str, ...]
 
 #: What a refusal says of a variable or a setting that swaps what a send runs or connects with.
 SWAPS = "which swaps the git or the program it connects with"
+#: What a refusal says of an ssh command no line of a routes file declares for the host a call goes to.
+ROUTES_HINT = ("only an ssh command that a line of {file}, or of the boundary's own `areas/<area>/routes.txt`, spells "
+               "for the host it goes to (`<glob of hosts> <the whole command>`) passes: the boundary's owner tab "
+               "writes that line")
+#: The seconds git is given to name the address of a remote, and to read its settings.
+GIT_ASK_TIMEOUT_S = 10
 
 
-def swapped_send(command: str, swapped: tuple[str, ...] = ()) -> Refused | None:
+def fetch_calls(line: str) -> list[list[str]]:
+    """The words of each command of a line (read as spells_call reads it) that sends or fetches
+    (send_program_variables.fetches), in order."""
+    found: list[list[str]] = []
+
+    def collect(words: list[str]) -> bool:
+        if send_program_variables.fetches(words):
+            found.append(words)
+        return False
+
+    spells_call(line, collect)
+    return found
+
+
+def git_answer(repo: str, *args: str) -> str:
+    """What `git -C <repo> <args>` prints, or "" when it prints none or fails."""
+    import subprocess
+
+    try:
+        done = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                              timeout=GIT_ASK_TIMEOUT_S)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def call_repository(words: list[str], cwd: str) -> str:
+    """The folder a git call works in: where the command stands, moved by each `-C` it is given."""
+    repo, at = cwd, 1
+    while at < len(words) and words[at].startswith("-"):
+        if words[at] == "-C" and at + 1 < len(words):
+            repo = str(real(words[at + 1], repo))
+        at += 2 if words[at] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env") else 1
+    return repo
+
+
+def destination_hosts(words: list[str], cwd: str) -> list[str] | None:
+    """The hosts a git call that sends or fetches goes to, read as the guard reads where a push goes (push_urls: the
+    address of the remote, its `pushurl`, `url.*.insteadOf` resolved) and with the name of an ssh alias resolved
+    (ssh_hostname), or None when a destination is no host (a folder of this machine, a submodule's address, a remote
+    that does not exist)."""
+    repo = call_repository(words, cwd)
+    sub, after = send_program_variables.subcommand(words)
+    named = [word for word in after if not word.startswith("-")]
+    if sub == "push":
+        urls = push_urls(Path(repo), push_options.remote(after))
+    elif sub == "clone":
+        urls = named[:1]
+    elif sub in ("fetch", "pull", "ls-remote"):
+        urls = [git_answer(repo, "ls-remote", "--get-url", *named[:1])]
+    elif sub == "remote":
+        urls = [git_answer(repo, "ls-remote", "--get-url", remote) for remote in git_answer(repo, "remote").split()]
+    else:
+        return None
+    hosts = [ssh_routes.host_of(url) for url in urls]
+    return [ssh_hostname(host) for host in hosts] if urls and all(hosts) else None
+
+
+def declared_route(host: str, command: str) -> tuple[ssh_routes.Route | None, list[str]]:
+    """(the route that declares `command` for `host`, why the lines that would have are not used). The machine's
+    `routes.txt` stands for every host; a boundary's own file for the hosts its `destinations.txt` places inside it."""
+    skipped: list[str] = []
+    machine = guard_places.setting("routes.txt")
+    try:
+        found = ssh_routes.declares(ssh_routes.parse(machine.read_text().splitlines()), host, command) \
+            if machine.is_file() else None
+    except OSError:
+        found = None
+    if found:
+        return found, skipped
+    try:
+        corpus = corpus_module()
+        areas = corpus.load_areas(AREAS)
+        placed = [(owner, line.split()[0][len("host:"):], word) for owner, _, line in
+                  corpus.kept_lines("destinations.txt", areas) if line.split()[:1] and line.split()[0].startswith("host:")
+                  for word in line.split()[1:] if not word.startswith("+") and word not in ("order", "block", "outside")]
+        for owner, _, line in corpus.kept_lines("routes.txt", areas):
+            route = ssh_routes.declares(ssh_routes.parse([line], owner), host, command)
+            if route is None:
+                continue
+            if any(o == owner and fnmatch.fnmatchcase(host, glob.lower()) and corpus.within(word, owner, areas)
+                   for o, glob, word in placed):
+                return route, skipped
+            skipped.append(f"the line of {owner}'s routes.txt for {route.hosts} is not used: its destinations.txt places "
+                           f"{host} outside {owner}")
+    except Exception:  # noqa: BLE001 — boundary files that cannot be read declare nothing
+        pass
+    return None, skipped
+
+
+def ssh_command_refusal(words: list[str], cwd: str, command: str, setter: str) -> Refused | None:
+    """Why the ssh command a call is given (`setter` names how: `GIT_SSH_COMMAND`, `-c core.sshCommand`, the
+    repository's `core.sshCommand`) is no way a routes file declares for the hosts the call goes to, or None."""
+    hosts = destination_hosts(words, cwd)
+    hint = ROUTES_HINT.format(file=guard_places.setting("routes.txt"))
+    if not hosts or "$" in command:
+        return Refused(f"sends with {setter} set to a command no line of routes.txt can name, {SWAPS}; {hint}",
+                       operators=True)
+    for host in hosts:
+        route, skipped = declared_route(host, command)
+        if route is None:
+            return Refused(f"sends with {setter} set, {SWAPS}, and no line of routes.txt declares it for {host}; {hint}"
+                           + "".join(f" ({why})" for why in skipped), operators=True)
+    return None
+
+
+def swapped_send(command: str, swapped: tuple[str, ...] = (), cwd: str = "") -> Refused | None:
     """Why a command that sends or fetches (send_program_variables.fetches: `push`, `fetch`, `pull`, `ls-remote`,
     `clone`, `remote update`, `submodule update`, `submodule sync`) runs another git or connects with another program,
     or None: a variable that does (send_program_variables.NAMES) stands before that call, or is set by a command
     before it, or one of git's own settings given to it with `-c` does. A variable in front of another command
     (`PATH=x make; git push`) is that command's. `swapped` is what the commands around this one set, which the code
-    it runs gets in its environment."""
-    spells = send_program_variables.fetches
+    it runs gets in its environment. An ssh command (`GIT_SSH_COMMAND`, `-c core.sshCommand`, the `core.sshCommand` of
+    the repository) passes where a line of a routes file spells it for each host the call goes to (ssh_command_refusal);
+    every other swap is refused."""
+    given_command = False
     for step in send_program_variables.swapping_steps(command):
-        if spells_call(step.before or command, spells):
-            return Refused(f"sends with {step.word.partition('=')[0].rstrip('+')} set, {SWAPS}", operators=True)
-    if swapped and spells_call(command, spells):
+        name = step.word.partition("=")[0].rstrip("+")
+        calls = fetch_calls(step.before or command)
+        if not calls:
+            continue
+        if name != "GIT_SSH_COMMAND" or step.word.partition("=")[0].endswith("+"):
+            return Refused(f"sends with {name} set, {SWAPS}", operators=True)
+        given_command = True
+        for words in calls:
+            if reason := ssh_command_refusal(words, cwd or ".", step.word.partition("=")[2], name):
+                return reason
+    if swapped and spells_call(command, send_program_variables.fetches):
         return Refused(f"sends with {swapped[0]} set, {SWAPS}", operators=True)
-    if send_program_variables.SETTING_GIVEN.search(command):
-        keys: list[str] = []
-
-        def gives_one(words: list[str]) -> bool:
-            keys[:] = send_program_variables.swapping_settings(words) if spells(words) else []
-            return bool(keys)
-
-        if spells_call(command, gives_one):
-            return Refused(f"sends with the setting {keys[0]} given by -c, {SWAPS}", operators=True)
+    for words in fetch_calls(command) if send_program_variables.SETTING_GIVEN.search(command) else []:
+        for key, value in send_program_variables.swapping_settings(words):
+            if key.lower() != "core.sshcommand":
+                return Refused(f"sends with the setting {key} given by -c, {SWAPS}", operators=True)
+            if reason := ssh_command_refusal(words, cwd or ".", value, "-c core.sshCommand"):
+                return reason
+    if not given_command and cwd:
+        for words in fetch_calls(command):
+            repo = call_repository(words, cwd)
+            if configured := git_answer(repo, "config", "--get", "core.sshCommand"):
+                if reason := ssh_command_refusal(words, cwd, configured, "the core.sshCommand of the repository"):
+                    return reason
     return None
 
 
@@ -7500,7 +7626,7 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
                            operators=True)
     if reason := made_or_contained_send(command, cwd, areas, depth, outermost, given, swapped):
         return reason
-    if reason := swapped_send(command, around):
+    if reason := swapped_send(command, around, cwd):
         return reason
     texts = command_texts(command)
     marks = "|".join(re.escape(name) for name in sorted(marks_names()))
@@ -7611,12 +7737,12 @@ def settings_file_kind(path: str | Path, cwd: str = "") -> str | None:
 
 def settings_text_change(tool: str, args: dict, path: Path) -> str | None:
     """What a Write or an Edit of a file git or ssh reads its settings from changes that moves a send, or None: any
-    write of ssh's file, and the settings of git's that move a send (git_settings_files.added_settings) that the
-    text it takes the place of did not hold."""
+    write of ssh's file, and the settings of git's, global, system or a repository's own, that move a send
+    (git_settings_files.added_settings) that the text it takes the place of did not hold."""
     kind = settings_file_kind(path)
     if kind == "ssh":
         return f"{path}, which ssh reads each host's proxy command, jump host and address from: {MOVES_SENDS}"
-    if kind != "git":
+    if kind not in ("git", "repository"):
         return None
     if tool == "Write":
         try:
@@ -7628,7 +7754,7 @@ def settings_text_change(tool: str, args: dict, path: Path) -> str | None:
         edits = args.get("edits") if tool == "MultiEdit" else [args]
         pairs = [(edit.get("new_string", ""), edit.get("old_string", "")) for edit in edits or []]
     for new, old in pairs:
-        if added := git_settings_files.added_settings(new, old):
+        if added := git_settings_files.added_settings(new, old, repository=kind == "repository"):
             return f"{path}, which git reads its settings from, with {added[0]}: {MOVES_SENDS}"
     return None
 
@@ -7643,8 +7769,10 @@ def settings_call_change(words: list[str], cwd: str) -> str | None:
     if sub != "config":
         return None
     scope, named = git_settings_files.target_of(args)
+    kind = settings_file_kind(named, cwd) if scope == "file" else None
+    repository = scope in ("local", "worktree") or kind == "repository"
     where = "the operator's global settings" if scope == "global" else "the machine's settings" if scope == "system" \
-        else named if scope == "file" and settings_file_kind(named, cwd) == "git" else None
+        else "this repository's settings" if scope in ("local", "worktree") else named if kind in ("git", "repository") else None
     if where is None:
         return None
     flags, positional = config_arguments(args)
@@ -7652,7 +7780,7 @@ def settings_call_change(words: list[str], cwd: str) -> str | None:
             or positional[:1] == ["unset"]:
         return None
     key = next((word for word in positional if word not in config_words("write_words") | config_words("read_words")), "")
-    if git_settings_files.moves(key):
+    if git_settings_files.moves(key, repository=repository):
         return f"{where} with {key}: {MOVES_SENDS}"
     return None
 
@@ -7687,9 +7815,10 @@ def settings_change(tool: str, args: dict, cwd: str, written: str, depth: int = 
         kind = settings_file_kind(target)
         if kind == "ssh":
             return f"{target}, which ssh reads each host's proxy command, jump host and address from: {MOVES_SENDS}"
-        if kind == "git" and (added := git_settings_files.added_settings(command)):
+        if kind in ("git", "repository") and (
+                added := git_settings_files.added_settings(command, repository=kind == "repository")):
             return f"{target}, which git reads its settings from, with {added[0]}: {MOVES_SENDS}"
-        if kind == "git" and (placing := placing_program(command)):
+        if kind in ("git", "repository") and (placing := placing_program(command)):
             return f"{target}, which git reads its settings from, put there by {placing}: {MOVES_SENDS}"
     return None
 
