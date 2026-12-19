@@ -1314,10 +1314,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   writing the files git and ssh read their settings from (the operator's global git config files, the one in the home
   folder and the one in its config folder, whether or not `XDG_CONFIG_HOME` names it, and the machine's `/etc/gitconfig`,
   Homebrew's and the command line tools': by `Write`,
-  `Edit`, a redirect, `tee`, `git config --global`, `--system` or `--file`) with a key of `url.*`, `remote.*`, `include*`,
+  `Edit`, a redirect, `git config --global`, `--system` or `--file`) with a key of `url.*`, `remote.*`, `include*`,
   `credential.*`, `core.sshCommand`, `core.gitProxy`, `http.*proxy*`, `http.sslVerify`, `http.sslCAInfo` or `http.sslCAPath`
-  that the file did not hold (any other key, a read and taking a key away pass), and any write of ssh's own config file in
-  the operator's `.ssh` folder, setting `core.hooksPath` / `guard.scope` /
+  that the file did not hold (any other key, a read and taking a key away pass), a file put in the place of one of them
+  by `cp`, `mv`, `ln`, `install`, `rsync`, `ditto`, `dd of=` or `tee`, whatever it holds (a copy taken from one passes), and
+  any write of ssh's own config file in the operator's `.ssh` folder. Not read: a variable's name the command does not
+  spell (`eval`, `export "$n"=…`), code of a language other than Python, a shell and `make` that is given a swapping variable
+  from outside, and the files `Include` brings into ssh's config; a variable set inside a subshell counts for the push after it, setting `core.hooksPath` / `guard.scope` /
   `guard.exemptPrefix`, widening the trust in a repository's own hooks
   (`guard.localHooks` / `guard.hookOwners`, set or given to one call with `git -c`), clearing the marks, creating the off switch, removing
   the installed hooks, or sending from a repository the git hooks do not reach (a `git commit`, `git push` or `gh` call that

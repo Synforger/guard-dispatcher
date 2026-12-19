@@ -267,3 +267,23 @@ places() {
         denied "moves where git sends" || { echo "redirect not refused (${xdg}): ${output}"; return 1; }
     done
 }
+
+@test "settings files: a file put in the place of one of git's, whatever it holds, is refused, and a copy taken from one passes" {
+    export XDG_CONFIG_HOME="${H}/xdg" HOMEBREW_PREFIX="${H}/brew"
+    local name path command
+    while read -r name path; do
+        for command in "cp x ${path}" "cp -f /tmp/x ${path}" "ln -sf x ${path}" "ln -s /tmp/x ${path}" "mv x ${path}" \
+                       "install -m 644 x ${path}" "rsync -a x ${path}" "ditto x ${path}" "dd if=x of=${path}" \
+                       "cat x | tee ${path}" "tee -a ${path} < x"; do
+            bash_in "${PERSONAL}" "${command}"
+            denied "moves where git sends" || { echo "not refused: ${command}: ${output}"; return 1; }
+        done
+    done < <(places)
+    printf '[user]\n\tname = a\n' > "${H}/.gitconfig"
+    for command in "cp ~/.gitconfig /tmp/backup" "cp ${H}/.gitconfig ${H}/scratch.txt" "cp ${H}/.config/git/config /tmp/backup" \
+                   "rsync ${H}/.gitconfig /tmp/backup" "dd if=${H}/.gitconfig of=/tmp/backup" "tee /tmp/copy < ${H}/.gitconfig" \
+                   "ln -s ${H}/.gitconfig /tmp/link" "cat ${H}/.gitconfig" "mv x /tmp/y"; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}

@@ -7689,7 +7689,23 @@ def settings_change(tool: str, args: dict, cwd: str, written: str, depth: int = 
             return f"{target}, which ssh reads each host's proxy command, jump host and address from: {MOVES_SENDS}"
         if kind == "git" and (added := git_settings_files.added_settings(command)):
             return f"{target}, which git reads its settings from, with {added[0]}: {MOVES_SENDS}"
+        if kind == "git" and (placing := placing_program(command)):
+            return f"{target}, which git reads its settings from, put there by {placing}: {MOVES_SENDS}"
     return None
+
+
+def placing_program(command: str) -> str | None:
+    """The program of a command line that puts a file, or what it is fed, in a place (git_settings_files.PLACING), or
+    None: what lands there is not in the words of the command."""
+    found: list[str] = []
+
+    def places(words: list[str]) -> bool:
+        program = os.path.basename(words[0]) if words else ""
+        if program in git_settings_files.PLACING and (program != "dd" or any(w.startswith("of=") for w in words)):
+            found.append(program)
+        return bool(found)
+
+    return found[0] if spells_call(command, places) else None
 
 
 @functools.lru_cache(maxsize=None)

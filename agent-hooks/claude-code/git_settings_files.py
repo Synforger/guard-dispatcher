@@ -45,6 +45,10 @@ MOVING_KEY = re.compile(
     r"(?:url|remote|include|includeif|credential)\..+|core\.(?:sshcommand|gitproxy)"
     r"|http\.(?:.*\.)?(?:\w*proxy\w*|sslverify|sslcainfo|sslcapath)", re.I)
 
+#: The programs that put a file, or what they are fed, in the place of a file of settings: what lands there is not in the
+#: words of the command, so the place alone is refused (`dd` only with an `of=`).
+PLACING = frozenset({"cp", "mv", "ln", "install", "rsync", "ditto", "dd", "tee"})
+
 #: The files of ssh: every write is refused, whatever it holds.
 SSH_FILES = (".ssh/config",)
 
