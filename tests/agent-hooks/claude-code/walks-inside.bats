@@ -112,3 +112,19 @@ from() {
         "/bin/bash -c \"cd ${PERSONAL} >(cat); git push\"" "/bin/bash -c \"pushd ${PERSONAL} <(true); git push\"" \
         "cd ${PERSONAL} <(true) && git push" "cd ${PERSONAL} <(true); git push"
 }
+
+@test "walks inside: a folder a find walks is read when a substitution hands its names to a program that opens them" {
+    beside_an_area
+    local data="${H}/data" plain="${H}/data/plain"
+    from "${H}/out" denied "grep -l y \$(find ${data} -name x)" "grep -l y \`find ${data} -name x\`" \
+        "cat \$(find ${data} -name x)" "cat \"\$(find ${data} -name x)\"" "wc -l \$(find ${data} -name x)" \
+        "head -n 1 \$(find ${data} -name x)" "sort \$(find ${data} -name x)" "python3 run.py \$(find ${data} -name x)" \
+        "diff \$(find ${data} -name x) /dev/null" "jq . \$(find ${data} -path '*/held/*' -name '*.json')" \
+        "grep -l y --include-from=\$(find ${data} -name x) ${H}/out" "ls -R \$(find ${data} -name x)" \
+        "cat \$(ls ${data}/*)" "find ${data} -name x | xargs grep y" "find ${data} | xargs grep y"
+    from "${H}/out" passed "grep -l y \$(find ${plain} -name x)" "cat \`find ${plain} -name x\`" \
+        "wc -l \$(find ${plain} -name x)" "ls \$(find ${data} -name x)" "echo \$(find ${data} -name x)" \
+        "printf '%s\\n' \$(find ${data} -name x)" "files=\$(find ${data} -name x)" "export files=\$(find ${data} -name x)" \
+        "basename \$(find ${data} -name x)" "grep -l y <(find ${data} -name x)" "grep -l y ${plain}/base" \
+        "find ${data} -name x"
+}
