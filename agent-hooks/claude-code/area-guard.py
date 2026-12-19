@@ -4310,12 +4310,35 @@ def _walked(words: list[str], steps: list, index: int, standing: Standing, depth
 #: command says nothing of that (`IFS= read`, `while read`).
 TAKING = frozenset({"mapfile", "read", "readarray", "xargs"})
 BEFORE_TAKING = frozenset({"!", "builtin", "command", "do", "if", "then", "time", "until", "while", "{"})
+#: The programs that only show or test the words a substitution gives them, and open none of them (NAME_SINKS
+#: is no such list: it names the programs a listing is piped into, and `grep` and `wc` open the files they are
+#: given). `ls` walks them with `-R`. Any other program that holds a substitution may open what it hands on.
+NAME_SHOWERS = frozenset({"basename", "declare", "dirname", "echo", "export", "ls", "local", "printf",
+                          "readonly", "typeset", "unset"})
+#: A word that holds a command substitution, whose output the program puts among its arguments: not a `<( )`,
+#: which gives it a file to read, and not the names an assignment gives a variable.
+SUBSTITUTED = re.compile(r"\$\(|`")
+
+
+def _opens_substituted(step: tuple) -> bool:
+    """Whether the command that holds a substitution (its step, as split_steps gives it) may open what the
+    substitution hands it: it has a word with one (`grep y "$(find …)"`, `--include-from=$(find …)`), or ends
+    in the `$` before a `(` that split it off, and it is no program of NAME_SHOWERS."""
+    words = step[0]
+    program = next((word for word in words if word not in BEFORE_TAKING and "=" not in word), "")
+    if not program or not (any(SUBSTITUTED.search(word) for word in words)
+                           or (step[3] == "(" and words[-1].endswith("$"))):
+        return False
+    name = os.path.basename(program)
+    return name not in NAME_SHOWERS or (name == "ls" and any(_gives(w, "-R") or _gives(w, "--recursive")
+                                                              for w in words[1:]))
 
 
 def _names_taken(steps: list, end: int) -> bool:
     """Whether a later command takes the names the walk ending at `end` writes out, however it picks them: a
     pipe into a `read`, or the substitution the walk stands in handed to a `read`, `mapfile`, `for`, `xargs`
-    or a loop's `done` (the copy of it with_inner_first puts ahead of the command that holds it)."""
+    or a loop's `done` (the copy of it with_inner_first puts ahead of the command that holds it), or to any
+    other program that may open what it is handed (`grep -l y $(find …)`: _opens_substituted)."""
     def takes(words: list[str]) -> bool:
         program = next((word for word in words if word not in BEFORE_TAKING and "=" not in word), "")
         return os.path.basename(program) in TAKING
@@ -4331,8 +4354,8 @@ def _names_taken(steps: list, end: int) -> bool:
         at += 1                                 # a line break before the `)` leaves a command of no words
         if at >= len(steps) or steps[at][0] or steps[at][3] != ")":
             return False
-    holder = next((step[0] for step in steps[at + 1:] if step[0]), [])
-    return holder[:1] in (["done"], ["for"]) or takes(holder)
+    holder = next((step for step in steps[at + 1:] if step[0]), ([], None, None, ""))
+    return holder[0][:1] in (["done"], ["for"]) or takes(holder[0]) or _opens_substituted(holder)
 
 
 def _program_walked(rest: list[str], steps: list, index: int, standing: Standing, depth: int,

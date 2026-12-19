@@ -502,7 +502,9 @@ def places(session: str | None) -> list[Path]:
     return [p for p in found if session is None or covers_place(session, p, None)]
 
 
-def main() -> int:
+def argument_parser() -> argparse.ArgumentParser:
+    """The options peers.py takes: main reads them, and the platform check of the client's settings reads
+    their names from here (scripts/_internal/client_checks.py)."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--to", help="the receiving session: its id, or its name")
     parser.add_argument("--text", type=Path, help="a file holding the message")
@@ -530,6 +532,11 @@ def main() -> int:
     parser.add_argument("--covers-place", metavar="FOLDER", type=Path, help="exit 0 when the --to session may "
                         "read every boundary of this ticket folder, 1 when not")
     parser.add_argument("--places", action="store_true", help="print every folder tickets sit in")
+    return parser
+
+
+def main() -> int:
+    parser = argument_parser()
     args = parser.parse_args()
     if args.roles:
         if args.folder is None:
