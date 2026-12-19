@@ -12,7 +12,6 @@ that carries names, a program that passes on, counts or cuts the lines it is han
 
 from __future__ import annotations
 
-import os
 import re
 
 #: What ends a command and goes on to the next, or ends the line: no group, loop, background job or other pipe.
@@ -29,12 +28,13 @@ SINKS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
     "cut": (frozenset({"-d", "-f", "-c", "-b", "--delimiter", "--fields", "--characters", "--bytes"}), ()),
     "sort": (frozenset({"-k", "-t", "-S", "-T", "--key", "--field-separator", "--buffer-size",
                         "--temporary-directory"}),
-             ("-o", "--output", "--files0-from", "--compress-program")),
+             ("-o", "--output", "--files0-from", "--compress-program", "--random-source")),
 }
 AWKS = frozenset({"awk", "gawk", "mawk", "nawk"})
 AWK_VALUED = frozenset({"-F", "-v"})
-#: What an `awk` program holds to run a command, open a file or write to one.
-AWK_REACHES_OUT = re.compile(r"system|getline|close\s*\(|ENVIRON|@(?:include|load)|[>|]")
+#: What an `awk` program holds to run a command, open a file or write to one (`ARGV` and `ARGC` set the files it
+#: reads: any word of them tips it over, even a read).
+AWK_REACHES_OUT = re.compile(r"system|getline|close\s*\(|ENVIRON|ARGV|ARGC|@(?:include|load)|[>|]")
 
 
 def only_lists_names(text: str, steps: list[tuple]) -> bool:
@@ -50,7 +50,9 @@ def only_lists_names(text: str, steps: list[tuple]) -> bool:
             if ended_by == "|":
                 return False
             continue
-        name = os.path.basename(words[0])
+        name = words[0]
+        if "/" in name:         # a script by a path (`./ls`, `/tmp/x/sort`) is no `ls`; nor is `/bin/ls` told from it
+            return False
         if name == "ls" and _lists(words[1:]):
             listed = produces = True
         elif name == "cd" and not fed and len(words) == 2 and not words[1].startswith("-"):

@@ -1158,7 +1158,11 @@ two_listings() {
              "ls ${f}/*.jsonl; cat ${f}/${id}.jsonl" "ls ${f}/*.jsonl > l.txt; xargs cat < l.txt" "ls ${f}/*.jsonl | tee l.txt" \
              "ls ${f}/*.jsonl | awk '{system(\"cat \" \$9)}'" "ls ${f}/*.jsonl | awk -f prog.awk" "ls ${f}/*.jsonl | awk '{print \$9 > \"x\"}'" \
              "ls ${f}/*.jsonl | grep x | xargs cat" "ls --recursive ${f}/*.jsonl | xargs cat" "ls ${f}/*.jsonl | sort | xargs cat" \
-             "cd ${f} && cat *.jsonl" "cd ${f} && ls *.jsonl | xargs cat"; do
+             "cd ${f} && cat *.jsonl" "cd ${f} && ls *.jsonl | xargs cat" \
+             "ls ${f}/*.jsonl | awk 'BEGIN{ARGV[1]=\"${f}/${id}.jsonl\"; ARGC=2}{print; exit}'" \
+             "ls ${f}/*.jsonl | awk 'BEGIN{print ARGV[0]}'" "ls ${f}/*.jsonl | sort --random-source=${f}/${id}.jsonl" \
+             "ls ${f}/*.jsonl | sort --random-source ${f}/${id}.jsonl" "./ls -l ${f}/*.jsonl" "/bin/ls -l ${f}/*.jsonl" \
+             "ls -l ${f}/*.jsonl | /tmp/x/sort" "ls -l ${f}/*.jsonl | ./head -3" "cd ${f} && ./ls -l *.jsonl"; do
         bash_in "${PERSONAL}" "${c}"
         denied || { echo "passed: ${c}"; wrong=1; }
     done
