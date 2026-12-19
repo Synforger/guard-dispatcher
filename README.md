@@ -117,8 +117,8 @@ A creation is read as private only when everything in it says so, and is
 otherwise scanned the same way: a `--public` / `--private` / `--internal`
 flag whose last value is not the only one that is true (or has a value `gh`
 does not parse as a boolean), a `gh api` call that has `--input`, a field
-whose value starts with `@`, `name`, `private` or `visibility` given twice,
-or `private` and `visibility` that disagree, grouped short flags such as
+whose value starts with `@`, `name`, `private` or `visibility` given twice
+or as an array or an object (`visibility[]=…`), or `private` and `visibility` that disagree, grouped short flags such as
 `-cr`, and a host other than github.com (`--hostname`, `GH_HOST`).
 
 A send of a tool or a network command to a destination outside every area

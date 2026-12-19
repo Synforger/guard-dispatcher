@@ -401,6 +401,19 @@ words_by_declared_owner() {
     ! ran
 }
 
+@test "gh-guard: an api creation with private, visibility or name as an array or an object is scanned with the whole list" {
+    words_by_declared_owner
+    run gh api -X POST orgs/acmecorpx/repos -f name=x -F private=true -f 'visibility[]=public'
+    [ "$status" -ne 0 ]
+    ! ran
+    run gh api -X POST orgs/acmecorpx/repos -f name=x -F 'private[x]=true'
+    [ "$status" -ne 0 ]
+    ! ran
+    run gh api -X POST orgs/acmecorpx/repos -f 'name[]=x' -F private=true
+    [ "$status" -ne 0 ]
+    ! ran
+}
+
 @test "gh-guard: an api creation whose private and visibility fields disagree is scanned with the whole list" {
     words_by_declared_owner
     run gh api -X POST orgs/acmecorpx/repos -f name=x -F private=false -f visibility=private
