@@ -194,6 +194,23 @@ declare_owners() {
     done
 }
 
+@test "area-guard: a creation after a line that sets what decides the gh host, or that cannot be followed, stays a send outside" {
+    declare_owners
+    read_case
+    local command
+    for command in 'export "GH_HO"ST=ghe.example.com && gh repo create acme-co/x --private' \
+                   "GH_CONFIG_DIR=${H}/gh gh repo create acme-co/x --private" \
+                   "HOME=${H}/other gh repo create acme-co/x --private" \
+                   "XDG_CONFIG_HOME=${H}/other gh repo create acme-co/x --private" \
+                   "env GH_HOST=ghe.example.com gh repo create acme-co/x --private" \
+                   'eval "${setup}" && gh repo create acme-co/x --private' \
+                   "source ./env.sh && gh repo create acme-co/x --private"; do
+        bash_in "${H}" "${command}"
+        denied || { echo "passed: ${command}: ${output}"; return 1; }
+    done
+    bash_in "${H}" "env -u GH_TOKEN gh repo create acme-co/x --private"; passed
+}
+
 @test "area-guard: a creation under an owner another boundary, no boundary or nothing declares stays a send outside" {
     declare_owners
     read_case

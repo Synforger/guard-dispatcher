@@ -39,14 +39,13 @@ importable one; send-scan.py loads it the same way.
 
 from __future__ import annotations
 
-import fnmatch
 import importlib.util
 import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
 
-from created_repository import created_repository
+from created_repository import created_repository, declared_boundary
 
 CORPUS = Path(__file__).resolve().parents[2] / "scanners" / "corpus" / "corpus-scan.py"
 
@@ -76,8 +75,8 @@ def words_folder(argv: list[str], here: Path) -> Path | None:
 def boundary_list(slug: str, corpus: ModuleType) -> Path | None:
     """The word list of the boundary the first `repo:` line that fits `slug` declares, or None when no
     line fits, the line puts it outside every boundary, or the boundary has no list on this machine."""
-    boundary = next((target for pattern, target, _ in corpus.repo_rules() if fnmatch.fnmatchcase(slug, pattern)), None)
-    if boundary is None or boundary == "outside":
+    boundary = declared_boundary(slug, corpus.repo_rules())
+    if boundary is None:
         return None
     path = corpus.guard_places.words_folder() / f"{boundary}.txt"
     return path if path.is_file() else None

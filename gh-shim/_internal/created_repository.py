@@ -11,8 +11,10 @@ other than github.com leaves it unread, and an unread call has no owner here (No
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import re
+from collections.abc import Iterable
 
 #: `gh repo create` options that take their value as the next argument.
 REPO_CREATE_VALUE_OPTIONS = {"-d", "--description", "-g", "--gitignore", "-h", "--homepage", "-l", "--license",
@@ -47,6 +49,14 @@ def created_repository(argv: list[str]) -> str | None:
     if words[:1] == ["api"]:
         return _api_created_repository(argv[argv.index("api") + 1:])
     return None
+
+
+def declared_boundary(slug: str, rules: Iterable[tuple[str, str, bool]]) -> str | None:
+    """The boundary the first of `rules` (the `repo:` lines of the destinations, as corpus-scan.py's
+    `repo_rules()` gives them) that fits `slug` declares, or None when no line fits or the line puts the
+    repository outside every boundary. Reads no file: the caller hands the lines over."""
+    boundary = next((target for pattern, target, _ in rules if fnmatch.fnmatchcase(slug, pattern)), None)
+    return None if boundary == "outside" else boundary
 
 
 def _positionals(arguments: list[str], value_options: set[str]) -> list[str]:

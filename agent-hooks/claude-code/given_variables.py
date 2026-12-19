@@ -51,6 +51,15 @@ def gives_variables(command: str) -> bool:
 
 
 @functools.lru_cache(maxsize=None)
+def sets_any(command: str, names: frozenset[str]) -> bool:
+    """Whether a command line sets, anywhere `gives_variables` looks, one of `names` (an assignment, `export`,
+    `env`, in an earlier command of the line or one it hands on), or runs what the reading of assignments cannot
+    follow (`eval`, `source`, HIDDEN_ASSIGNMENT): then what the line does not say may be what the names change."""
+    return any(step.kind == "opaque" or (step.kind == "set" and step.word.partition("=")[0].rstrip("+") in names)
+               for step in steps(command)) or HIDDEN_ASSIGNMENT.search(command) is not None
+
+
+@functools.lru_cache(maxsize=None)
 def startup_files(command: str) -> tuple[str | None, ...]:
     """The file each BASH_ENV and ENV a command line sets, anywhere `gives_variables` looks, names, as the line
     spells it (`$HOME` and `~/` written out as the home folder). None for one the line does not spell out: a name an

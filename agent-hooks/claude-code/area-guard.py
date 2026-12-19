@@ -5844,18 +5844,22 @@ def push_urls(repo: Path, named: str | None, settings: Sequence[str] = ()) -> li
     return [name if any((top / f"{name}{end}").exists() for end in ("", ".git")) else ""]
 
 
+#: The variables that change which host `gh` sends to, or which settings it reads its default host from (the
+#: folder of its configuration, and the folders that stand for it): a line that sets one, or whose assignments
+#: the reading cannot follow, may send somewhere the owner's `repo:` line says nothing about.
+GH_HOST_VARIABLES = frozenset({"GH_HOST", "GH_CONFIG_DIR", "XDG_CONFIG_HOME", "HOME"})
+
+
 def created_in(command: str, dest_args: list[str], areas) -> Path | None:
     """The root of the boundary a gh call creates a private repository in, or None when the call is no creation
     that created_repository reads, or the `repo:` line that fits its owner declares no boundary of these areas
     (`outside` and a name that is no area included): what a repository that does not exist yet has no clone to
-    tell, the owner declares. `GH_HOST` set in the command is a host the line says nothing about: not read."""
-    if dest_args[:1] != ["--gh-argv-inline"] or "GH_HOST" in command:
+    tell, the owner declares. A line that sets what decides the host (GH_HOST_VARIABLES) is not read."""
+    if dest_args[:1] != ["--gh-argv-inline"] or given_variables.sets_any(command, GH_HOST_VARIABLES):
         return None
-    slug = created_repository_module().created_repository(dest_args[1:])
-    if not slug:
-        return None
-    boundary = next((target for pattern, target, _ in corpus_module().repo_rules()
-                     if fnmatch.fnmatchcase(slug, pattern)), None)
+    created = created_repository_module()
+    slug = created.created_repository(dest_args[1:])
+    boundary = created.declared_boundary(slug, corpus_module().repo_rules()) if slug else None
     return next((root for name, root in areas if name == boundary and name != NO_AREA), None)
 
 
