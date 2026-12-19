@@ -903,7 +903,8 @@ One creation is read by its owner instead: `area-guard.py` reads a private repos
 (`gh repo create <owner>/<name> --private`, or `gh api -X POST orgs/<owner>/repos`, read as `gh-shim/_internal/created_repository.py`
 reads it for the word list) as a send into the boundary a `repo:<owner>/* <boundary>` line declares for it, so a session that
 read inside that boundary may create it there. A creation that is public or cannot be read as private, an owner no line declares,
-one declared in another boundary or `outside`, and a command that sets `GH_HOST` stay a send outside every area.
+one declared in another boundary or `outside`, and a command line that sets `GH_HOST`, `GH_CONFIG_DIR`, `XDG_CONFIG_HOME` or `HOME`
+(which decide the host `gh` sends to) or runs what the reading of assignments cannot follow (`eval "$x"`, `source`) stay a send outside every area.
 
 Visibility is asked without credentials first (only a public repository
 answers), then as each account `gh` holds, and remembered for ten minutes.
