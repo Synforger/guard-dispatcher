@@ -64,7 +64,13 @@ The guards run from the clone in place, so keep it on the branch you want to
 run and do work in progress elsewhere (a `git worktree`). An updater that moves the clone by
 itself asks a new commit first: `bash scripts/self-test.sh`, run in a checkout of it, has that
 checkout's entry guard judge a table of sample calls on the machine's own settings (running none of
-them) and exits 1, naming the forms, when the guard raises, hangs or prints what is not JSON.
+them) and exits 1, naming the forms, when the guard raises, hangs or prints what is not JSON. A form
+is given a base number of seconds, longer by the one-minute load per core when that is above 1 (up to a
+ceiling), because a loaded machine only slows the guard; the whole run has a deadline under the 600 s
+an updater gives a command, and a form left unjudged by it is named on a line of its own, as not
+judged under load, with exit 3 when no form failed. The last line says the seconds, the load, the core
+count and the longest time a form was given; `--times` adds the seconds of each form, `--limit` prints what
+a form is given now (the numbers are the constants of `scripts/_internal/self_test.py`).
 
 To hold Claude Code to the same areas, name each of its settings files
 (one per config dir):

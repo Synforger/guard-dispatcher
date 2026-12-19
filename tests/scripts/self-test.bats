@@ -104,3 +104,63 @@ HOOK="agent-hooks/claude-code/area-guard.py"
     [ "${status}" -eq 1 ]
     [[ "${output}" == *"self-test: read a file: exit 1, SyntaxError at ${HOOK}:"* ]]
 }
+
+# limit_at <load> <cores>: the seconds one form is given on a machine with that one-minute load
+limit_at() {
+    SELF_TEST_LOAD="$1" SELF_TEST_CORE_COUNT="$2" bash "${COPY}/scripts/self-test.sh" --limit
+}
+
+@test "self-test: a form is given longer as the load per core rises, up to a ceiling" {
+    base="$(limit_at 0 8)"
+    # a machine that is not loaded, or loaded below one per core, gives the base
+    [ "$(limit_at 8 8)" = "${base}" ]
+    # 4 per core gives 4 times the base
+    [ "$(limit_at 32 8)" = "$(awk -v base="${base}" 'BEGIN { print 4 * base }')" ]
+    # a load far above every ceiling stops at one value, longer than 4 times the base
+    ceiling="$(limit_at 1000000 8)"
+    [ "$(limit_at 100000000 8)" = "${ceiling}" ]
+    awk -v base="${base}" -v ceiling="${ceiling}" 'BEGIN { exit !(ceiling > 4 * base) }'
+    # the same load takes the same limit from fewer cores, which gives more of it per core
+    [ "$(limit_at 32 4)" = "$(awk -v base="${base}" 'BEGIN { print 8 * base }')" ]
+}
+
+@test "self-test: the variable of the tests shortens the limit of a form and never lengthens it" {
+    base="$(limit_at 0 8)"
+    [ "$(SELF_TEST_TIMEOUT_S=3 limit_at 0 8)" = "3" ]
+    [ "$(SELF_TEST_TIMEOUT_S=100000 limit_at 0 8)" = "${base}" ]
+}
+
+@test "self-test: the last line says the seconds, the load, the cores and the limit of a form" {
+    export SELF_TEST_LOAD=32 SELF_TEST_CORE_COUNT=8
+    limit="$(bash "${COPY}/scripts/self-test.sh" --limit)"
+    run bash "${COPY}/scripts/self-test.sh"
+    [ "${status}" -eq 0 ]
+    [[ "${lines[-1]}" =~ \(([0-9.]+)" s; load 32.0 on 8 cores; up to "${limit}" s a form)"$ ]]
+}
+
+@test "self-test: forms the whole run had no time left for are told apart from a form that failed" {
+    add_after "${HOOK}" '    event = json.load(sys.stdin)' \
+        '    if event.get("tool_name") == "WebSearch": __import__("time").sleep(600)
+    if event.get("tool_name") == "Glob": raise RuntimeError("broken on purpose")'
+    export SELF_TEST_DEADLINE_S=12
+    run bash "${COPY}/scripts/self-test.sh"
+    [ "${status}" -eq 1 ]
+    [ "$(grep -c '^self-test: list files by a pattern: exit 1, RuntimeError at ' <<< "${output}")" -eq 1 ]
+    [ "$(grep -cxF 'self-test: search the web: not judged, the 12 s of the run ran out under load' <<< "${output}")" -eq 1 ]
+    # a form that ran out of time is not a failure, and a failure is not one that ran out of time
+    [ "$(grep -c '^self-test: list files by a pattern: not judged' <<< "${output}")" -eq 0 ]
+    [ "$(grep -c '^self-test: search the web: exit\|^self-test: search the web: did not' <<< "${output}")" -eq 0 ]
+    [[ "${lines[-1]}" =~ ^"self-test: 1 of "([0-9]+)" failed, "([0-9]+)" not judged under load (" ]]
+    [ "${BASH_REMATCH[2]}" -ge 1 ]
+}
+
+@test "self-test: when only forms were left unjudged under load it exits 3, not 1" {
+    add_after "${HOOK}" '    event = json.load(sys.stdin)' \
+        '    if event.get("tool_name") == "WebSearch": __import__("time").sleep(600)'
+    export SELF_TEST_DEADLINE_S=12
+    run bash "${COPY}/scripts/self-test.sh"
+    [ "${status}" -eq 3 ]
+    [[ "${output}" == *"self-test: search the web: not judged, the 12 s of the run ran out under load"* ]]
+    [ "$(grep -c ': exit [0-9]\|: did not finish\|: printed something' <<< "${output}")" -eq 0 ]
+    [[ "${lines[-1]}" =~ ^"self-test: "([0-9]+)" of "([0-9]+)" not judged under load (" ]]
+}
