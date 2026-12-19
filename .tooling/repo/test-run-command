@@ -1,0 +1,1 @@
+python3 .tooling/runners/run_bats.py --limit 6 --selection -
