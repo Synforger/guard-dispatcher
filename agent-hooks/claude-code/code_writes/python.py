@@ -61,6 +61,7 @@ import typing
 import warnings
 from collections.abc import Iterator
 
+import text_reads
 from programs import registry
 from syntax_trees import own_tree, parsed, walked, walked_of
 
@@ -381,6 +382,7 @@ def _writes_reader(code: str) -> _Reader:
 
 
 @functools.lru_cache(maxsize=None)
+@text_reads.kept("written_code", variants=({}, {"known_writes_only": True}))
 def written_code(code: str, *, known_writes_only: bool = False) -> str:
     """The source of every part of `code` that can name a file it writes, one part a line, or the
     whole code when it does not parse. With `known_writes_only`, only the names a call known to
@@ -401,6 +403,7 @@ def written_code(code: str, *, known_writes_only: bool = False) -> str:
 
 
 @functools.lru_cache(maxsize=None)
+@text_reads.kept("taken_away_code")
 def taken_away_code(code: str) -> str:
     """The source of every part of `code` that names a path a call moves away or removes (`os.rename(src, dst)`:
     `src`; `shutil.rmtree(folder)`: `folder`; `Path(p).rename(dst)`: `Path(p)`), one part a line, with the strings
@@ -413,6 +416,7 @@ def taken_away_code(code: str) -> str:
 
 
 @functools.lru_cache(maxsize=None)
+@text_reads.kept("linked_code")
 def linked_code(code: str) -> str:
     """The source of every part of `code` that names what a call makes a link to (`os.symlink(src, dst)` and
     `os.link(src, dst)`: `src`; `Path(dst).symlink_to(target)` and `hardlink_to(target)`: `target`), one part a line, with
@@ -485,6 +489,7 @@ def commands_run(code: str) -> list[str]:
 
 
 @functools.lru_cache(maxsize=None)
+@text_reads.kept("commands_run", encode=list, decode=tuple)
 def _commands_run(code: str) -> tuple[str, ...]:
     try:
         return tuple(_reader(code).commands_run())
@@ -504,6 +509,7 @@ def without_printed_text(code: str) -> str:
     return reader.without_printed_text()
 
 
+@text_reads.kept("git_skip")
 def git_skip(code: str) -> str | None:
     """The way to run git without its hooks that a call running a command is handed together with git,
     or None. Every string the call's arguments are made of counts, through the values their names
@@ -525,6 +531,7 @@ def stays_here(code: str) -> bool:
     return reaches_out(code) is None
 
 
+@text_reads.kept("reaches_out")
 def reaches_out(code: str) -> str | None:
     """Why `code` may reach past this machine, in a few words naming the first part that does, or None
     when it can do nothing but compute and read or write this machine's files: it parses,

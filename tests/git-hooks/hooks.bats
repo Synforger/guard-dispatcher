@@ -354,6 +354,246 @@ in_agent_folder() {
     [ -z "$(git for-each-ref refs/guard-dest)" ]
 }
 
+# kin_commit <tree> <parent> <message> [author date] [committer date] — a commit by a colleague (an
+# address the allow-list does not hold), made the way `git filter-repo` writes one: the identities, the
+# dates and the text are given, so the same arguments with another tree are the same commit under a new hash
+# (KIN_COMMITTER names another committer, KIN_EMAIL another address).
+kin_commit() {
+    GIT_AUTHOR_NAME=Colleague GIT_AUTHOR_EMAIL="${KIN_EMAIL:-colleague@example.com}" GIT_AUTHOR_DATE="${4:-1700000000 +0900}" \
+        GIT_COMMITTER_NAME="${KIN_COMMITTER:-Colleague}" GIT_COMMITTER_EMAIL="${KIN_EMAIL:-colleague@example.com}" \
+        GIT_COMMITTER_DATE="${5:-1700000100 +0900}" git commit-tree "$1" -p "$2" -m "$3"
+}
+
+# stand_in_ssh <file> <repository> — an ssh that answers a question for an address of `someone-else`
+# with the bare repository at <repository> (the way a host would), and refuses any other address, so a
+# fetch of the destination finds nothing.
+stand_in_ssh() {
+    printf '#!/bin/sh\ncase "$*" in *someone-else*) exec "%s/git-upload-pack" "%s" ;; *) exit 1 ;; esac\n' \
+        "$(git --exec-path)" "$2" > "$1"
+    chmod +x "$1"
+}
+
+# kin_fixture <line> — the colleague's commit held by the remote `upstream`, a GitHub address declared by
+# `<line>`; the destination (origin) is declared in the company. The remote is a bare repository (`${up}`)
+# that an `ssh` first in PATH serves, and the repository fetched from it. Sets seed, held (what upstream
+# holds, fetched), tree (a tree that is not held's) and up.
+kin_fixture() {
+    mk_repo synforger
+    seed="$(git rev-parse HEAD)"
+    up="${BATS_TEST_TMPDIR}/upstream-${RANDOM}.git"
+    git init -q --bare "${up}"
+    mkdir -p "${BATS_TEST_TMPDIR}/bin"
+    stand_in_ssh "${BATS_TEST_TMPDIR}/bin/ssh" "${up}"
+    export PATH="${BATS_TEST_TMPDIR}/bin:${PATH}" GIT_ALLOW_PROTOCOL=file:ssh:fixture
+    echo "theirs" > theirs.txt && git add theirs.txt
+    held="$(kin_commit "$(git write-tree)" "${seed}" "feat: a colleague's work")"
+    git -c core.hooksPath=/dev/null push -q "${up}" "${held}:refs/heads/develop"
+    git remote add upstream "git@github.com:someone-else/fixture-repo.git"
+    git fetch -q upstream
+    [ "$(git rev-parse refs/remotes/upstream/develop)" = "${held}" ]
+    mkdir -p "${GUARD_CONFIG_DIR}"
+    printf 'repo:synforger/fixture-repo company\n%s\n' "$1" > "${GUARD_CONFIG_DIR}/destinations.txt"
+    echo "filtered" > theirs.txt && git add theirs.txt
+    tree="$(git write-tree)"
+}
+
+# forged_upstream — a repository of no remote's that holds an intruder's commit with the same identities,
+# dates and text a colleague's would have (`${forged_tip}`), `new`, that commit under another hash, and
+# `${forged_ssh}`, an ssh that answers for the remote with that repository.
+forged_upstream() {
+    fake="${BATS_TEST_TMPDIR}/fake-${RANDOM}.git"
+    git init -q --bare "${fake}"
+    forged_ssh="${BATS_TEST_TMPDIR}/forged-ssh"
+    stand_in_ssh "${forged_ssh}" "${fake}"
+    forged_tip="$(KIN_EMAIL=intruder@example.com kin_commit "${seed}^{tree}" "${seed}" "feat: forged")"
+    git -c core.hooksPath=/dev/null push -q "${fake}" "${forged_tip}:refs/heads/develop"
+    new="$(KIN_EMAIL=intruder@example.com kin_commit "${tree}" "${seed}" "feat: forged")"
+}
+
+@test "pre-push: a commit a remote of the same boundary holds, under a new hash, keeps its authors" {
+    kin_fixture 'repo:someone-else/* company'
+    new="$(kin_commit "${tree}" "${seed}" "feat: a colleague's work")"
+    [ "${new}" != "${held}" ]
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 0 ]
+    # a tag over the same commit goes too, and a commit made here on top of it is still checked
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}" "refs/tags/v1 ${new} refs/tags/v1 ${ZERO_SHA}"
+    [ "$status" -eq 0 ]
+    mine="$(GIT_AUTHOR_EMAIL=intruder@example.com GIT_COMMITTER_EMAIL=intruder@example.com git commit-tree "${tree}" -p "${new}" -m "feat: wrong identity")"
+    run_pre_push "refs/heads/develop ${mine} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"intruder@example.com"* ]]
+    [[ "$output" != *"colleague@example.com"* ]]
+}
+
+@test "pre-push: a ref written by hand under a remote's name does not make a commit that remote's" {
+    kin_fixture 'repo:someone-else/* company'
+    # the same four things as an intruder's commit, written as a tracking ref of upstream by hand
+    forged="$(KIN_EMAIL=intruder@example.com kin_commit "${seed}^{tree}" "${seed}" "feat: forged")"
+    git update-ref refs/remotes/upstream/forged "${forged}"
+    new="$(KIN_EMAIL=intruder@example.com kin_commit "${tree}" "${seed}" "feat: forged")"
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"intruder@example.com"* ]]
+    # a tracking ref moved onto the forged commit does not hide what the remote reports either
+    git update-ref refs/remotes/upstream/develop "${forged}"
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+    # the real commit, fetched, still passes under a new hash
+    new="$(kin_commit "${tree}" "${seed}" "feat: a colleague's work")"
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 0 ]
+}
+
+@test "pre-push: a remote's fetch address that is not the declared one does not stand for the declared remote" {
+    kin_fixture 'repo:someone-else/* company'
+    forged_upstream
+    # (a) the push address is the declared GitHub repository, the fetch address (`git ls-remote upstream`
+    # asks it) a repository made here
+    git config remote.upstream.pushurl "git@github.com:someone-else/fixture-repo.git"
+    git config remote.upstream.url "file://${fake}"
+    git fetch -q upstream
+    [ "$(git rev-parse refs/remotes/upstream/develop)" = "${forged_tip}" ]
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"intruder@example.com"* ]]
+}
+
+@test "pre-push: an address rewritten once for the boundary and again for the question does not stand for the declared remote" {
+    kin_fixture 'repo:someone-else/* company'
+    forged_upstream
+    # (b) pushurl `alias:one` becomes the declared address by one `insteadOf` (what `get-url --push` gives);
+    # that address becomes the forged repository by a second one, which the fetch address already takes
+    git config remote.upstream.pushurl "alias:one"
+    git config "url.git@github.com:someone-else/fixture-repo.git.insteadOf" "alias:one"
+    git config "url.file://${fake}.insteadOf" "git@github.com:someone-else/fixture-repo.git"
+    [ "$(git remote get-url --push upstream)" = "git@github.com:someone-else/fixture-repo.git" ]
+    [ "$(git ls-remote upstream | cut -f1)" = "${forged_tip}" ]
+    git update-ref refs/remotes/upstream/develop "${forged_tip}"
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"intruder@example.com"* ]]
+}
+
+# A push line can carry a variable, and it passes from git to the hook to the question put to the remote.
+# One that moves the program asking (ssh, a transport helper, a proxy, the home git reads its settings from)
+# makes the question reach a remote that is not the one the push goes to, while the push itself goes the
+# real way. Each test below sets one on the push line, with the intruder's commit held by that other remote:
+# the answer must come from the remote the address names.
+
+# helper_remote <dir> <repository> — in <dir>, a transport helper `git-remote-fixture` that serves the
+# bare repository (the way git-remote-https serves a host), for an address of the scheme `fixture://`.
+helper_remote() {
+    mkdir -p "$1"
+    printf '#!/bin/sh\nwhile read -r cmd rest; do case "$cmd" in\n  capabilities) printf "connect\\n\\n" ;;\n  connect) printf "\\n"; exec "%s/git-upload-pack" "%s" ;;\n  "") exit 0 ;;\nesac; done\n' \
+        "$(git --exec-path)" "$2" > "$1/git-remote-fixture"
+    chmod +x "$1/git-remote-fixture"
+}
+
+@test "pre-push: GIT_SSH_COMMAND or GIT_SSH on the push line does not make a remote answer with another's commit" {
+    kin_fixture 'repo:someone-else/* company'
+    forged_upstream
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+    local name
+    for name in GIT_SSH_COMMAND GIT_SSH; do
+        export "${name}=${forged_ssh}"
+        run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+        unset "${name}"
+        [ "$status" -eq 1 ] || { echo "passed: ${name}"; return 1; }
+        [[ "$output" == *"intruder@example.com"* ]]
+    done
+}
+
+@test "pre-push: GIT_EXEC_PATH on the push line does not make a transport helper answer with another's commit" {
+    kin_fixture 'repo:someone-else/* company'
+    forged_upstream
+    helper_remote "${BATS_TEST_TMPDIR}/bin" "${up}"
+    git remote add helper "fixture://github.com/someone-else/fixture-repo.git"
+    [ "$(git ls-remote helper refs/heads/develop | cut -f1)" = "${held}" ]
+    local forged_helpers="${BATS_TEST_TMPDIR}/forged-exec"
+    mkdir -p "${forged_helpers}"
+    ln -s "$(git --exec-path)"/* "${forged_helpers}/"
+    rm -f "${forged_helpers}/git-remote-fixture"
+    helper_remote "${forged_helpers}" "${fake}"
+    # what the helper of the real remote holds passes under another hash; the same push line with a
+    # GIT_EXEC_PATH that holds a forging helper does not change that for the intruder's commit
+    git remote remove upstream
+    export GIT_EXEC_PATH="${forged_helpers}"
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    unset GIT_EXEC_PATH
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"intruder@example.com"* ]]
+}
+
+@test "pre-push: a HOME moved on the push line does not make a remote answer with another's commit" {
+    kin_fixture 'repo:someone-else/* company'
+    forged_upstream
+    mkdir -p "${BATS_TEST_TMPDIR}/home"
+    git config --file "${BATS_TEST_TMPDIR}/home/.gitconfig" core.sshCommand "${forged_ssh}"
+    HOME="${BATS_TEST_TMPDIR}/home" run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"intruder@example.com"* ]]
+}
+
+@test "dest-known: the question to a remote keeps what is listed and the operator's own home, whatever the push line sets" {
+    home="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')"
+    run env -i PATH="${PATH}" LANG=C LC_ALL=C SSH_AUTH_SOCK=/sock GH_TOKEN=t HOME="${BATS_TEST_TMPDIR}/elsewhere" \
+        GIT_SSH_COMMAND=x GIT_SSH=x GIT_EXEC_PATH=x GIT_PROXY_COMMAND=x GIT_SSL_NO_VERIFY=1 GIT_SSL_CAINFO=x \
+        GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.x.insteadOf GIT_CONFIG_VALUE_0=y GIT_DIR=x GIT_CONFIG_GLOBAL=x \
+        HTTPS_PROXY=x https_proxy=x HTTP_PROXY=x http_proxy=x ALL_PROXY=x all_proxy=x NO_PROXY=x SSL_CERT_FILE=x \
+        XDG_CONFIG_HOME=x SSH_ASKPASS=x \
+        python3 -I -c "
+import importlib.util, json
+spec = importlib.util.spec_from_file_location('dest_known', '${GUARD_ROOT}/scanners/destinations/dest-known.py')
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+print(json.dumps(module.question_environment(), sort_keys=True))"
+    [ "$status" -eq 0 ]
+    [ "$(jq -c 'keys' <<< "${output}")" = '["GH_TOKEN","GIT_TERMINAL_PROMPT","HOME","LANG","LC_ALL","PATH","SSH_AUTH_SOCK"]' ]
+    [ "$(jq -r '.HOME' <<< "${output}")" = "${home}" ]
+    [ "$(jq -r '.GIT_TERMINAL_PROMPT' <<< "${output}")" = 0 ]
+}
+
+@test "pre-push: a remote that does not answer holds nothing to compare with" {
+    kin_fixture 'repo:someone-else/* company'
+    rm -rf "${up}"
+    new="$(kin_commit "${tree}" "${seed}" "feat: a colleague's work")"
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"colleague@example.com"* ]]
+}
+
+@test "pre-push: a commit whose author, committer, dates or text differs from the held one in anything is checked" {
+    kin_fixture 'repo:someone-else/* company'
+    local name
+    for name in author-date committer-date text; do
+        case "${name}" in
+            author-date)    new="$(kin_commit "${tree}" "${seed}" "feat: a colleague's work" "1700000001 +0900")" ;;
+            committer-date) new="$(kin_commit "${tree}" "${seed}" "feat: a colleague's work" "" "1700000101 +0900")" ;;
+            text)           new="$(kin_commit "${tree}" "${seed}" "feat: a colleague's work, reworded")" ;;
+        esac
+        run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+        [ "$status" -eq 1 ] || { echo "passed: ${name}"; return 1; }
+        [[ "$output" == *"colleague@example.com"* ]]
+    done
+    # the committer alone another: the author's identity is held, the committer's is not the held one
+    new="$(KIN_COMMITTER=Other kin_commit "${tree}" "${seed}" "feat: a colleague's work")"
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+}
+
+@test "pre-push: a remote declared outside, in another boundary, or not at all is not compared" {
+    local line
+    for line in 'repo:someone-else/* outside' 'repo:someone-else/* client' '# upstream is declared nowhere'; do
+        kin_fixture "${line}"
+        new="$(kin_commit "${tree}" "${seed}" "feat: a colleague's work")"
+        run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+        [ "$status" -eq 1 ] || { echo "passed: ${line}"; return 1; }
+        [[ "$output" == *"colleague@example.com"* ]]
+    done
+}
+
 @test "pre-push: what a push sends is decided in dest-known.py alone, and every check is handed it" {
     hook="${GUARD_ROOT}/git-hooks/pre-push"
     # no check reads the history on its own (= the range, the rewrite and the authors come from it)

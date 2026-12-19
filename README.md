@@ -160,6 +160,7 @@ for a place: `python3 _common/guard_places.py marks`).
 | `~/.config/guard-dispatcher/weekly-audit.conf`, `known/` | `<root>/config/guard/audit/` |
 | `~/.cache/area-guard/` (the marks) | `<root>/state/guard/marks/` |
 | `~/.cache/area-guard/relayed/` (the prints of text each area's sessions relayed, inside the marks) | `<root>/state/guard/marks/relayed/` |
+| `~/.cache/area-guard/text-reads/` (what was read of the files a Python call imports, inside the marks) | `<root>/state/guard/marks/text-reads/` |
 | `~/.cache/word-tables/` (which words may go where, beside the marks) | `<root>/state/guard/word-tables/` |
 | `~/.local/state/guard-dispatcher/` (the audit's logs) | `<root>/state/guard/audit/` |
 | `~/.cache/guard-corpus/` (the tables of the areas' text) | `<root>/cache/guard/corpus/` |
@@ -1850,7 +1851,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   between the assignment and the call, the call is refused. It is refused too
   where the same command writes such a file or puts files where one would be
   looked for (a recursive copy, a move, a glob, an unpacked archive), and where
-  one cannot be read (a file that is not text, more than 140 files). What git
+  one cannot be read (a file that is not text, a file over 512 KiB, one that is compiled only, or more files
+  than any call can judge in time, about 1,370). A package too large to read in one call is read
+  over a few: each call reads the files it can in its time and is refused until they are all read (it
+  says how many of the files found so far were read, and to run the command again); what was read of
+  a file's text is kept under the sha256 of the text, in a folder of the marks for each version of the
+  readings, and taken from there by the next call. A file rewritten is read again; a kept reading that
+  cannot be read back is read again. What git
   puts there (`clone`, `worktree add`, `checkout`, `pull`) and what code copies
   or unpacks itself is not counted. A
   shell script's comment lines are not held to the lines about switching the
@@ -2900,6 +2907,32 @@ contract:
   too, so the destination is fetched once and every check leaves out the
   same things — files whose blob it holds, commit texts it holds, authors
   and committers it carries. What the rewrite made new is checked as before.
+  A commit whose author, committer, both dates and text are those of a commit
+  a remote declared in the destination's boundary (`repo:` lines of
+  `destinations.txt`; a remote declared `outside`, or not at all, is not
+  compared) holds counts as that remote's own in the identity check: a history
+  cut out of a repository with `git filter-repo` numbers every commit anew and
+  keeps these, so a colleague's commit in it is not taken for one made here.
+  The tree is not compared (the cut changes it; the word scan and the
+  document scan still read what is in it), and one thing differing, a date or a
+  word of the text, sends the commit to the check as before. What the remote
+  holds is read from the tips it reports itself (`git ls-remote`, one call per
+  remote of the boundary), not from the remote-tracking refs, which a
+  command can write to anything: a commit number is a digest of its history,
+  so what is reached from a reported tip is the remote's. The remote is asked
+  at the very address its boundary was drawn from (its push address), from a
+  folder outside the repository, so the repository's own settings
+  (`remote.<name>.url`, `url.*.insteadOf`) cannot send the question somewhere
+  else. The question goes out with a listed environment only: `PATH`, `LANG`
+  and `LC_*`, `SSH_AUTH_SOCK` (ssh's keys), `GH_TOKEN` and `GITHUB_TOKEN` (what
+  the `gh auth git-credential` helper reads), and the operator's own home
+  from the password database, not the variable. Every `GIT_*` variable and
+  every proxy variable is dropped, because a push line can carry
+  `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_PROXY_COMMAND`, a `GIT_EXEC_PATH` with a
+  helper of its own, or a proxy with `GIT_SSL_NO_VERIFY`, and they reach the
+  question but not the push, which goes the real way. A proxy the operator
+  needs is read from git's own settings in the home, not the environment.
+  A remote that does not answer holds nothing for this.
   Pinned in `tests/git-hooks/hooks.bats` (a check added without what the destination
   holds fails it) and `tests/scanners/corpus/corpus-scan.bats`.
   The scan runs while git holds the connection to the remote open, so a
