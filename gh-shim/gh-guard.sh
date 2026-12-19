@@ -221,7 +221,12 @@ if [ -z "${ANON_WORDS_FILE:-}" ]; then
         printf '[gh-guard] could not tell which word list this command is scanned with — refusing to send.\n' >&2
         exit 1
     }
-    if [ -z "${words_dir}" ]; then
+    # `list:<file>`: a repository being created under an owner declared in a boundary that has a list.
+    if [ "${words_dir#list:}" != "${words_dir}" ]; then
+        ANON_WORDS_FILE="${words_dir#list:}"
+        export ANON_WORDS_FILE
+        words_dir="${PWD}"
+    elif [ -z "${words_dir}" ]; then
         words_dir="${PWD}"
         master="$(python3 "${GUARD_ROOT}/_common/guard_places.py" master-words)"
         if [ -f "${master}" ]; then
