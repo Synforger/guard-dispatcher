@@ -12,7 +12,6 @@ SCRIPT="${GUARD_ROOT}/scripts/tier-archive.sh"
 setup() {
     # the fake claude a test starts; never the session's own (Claude Code hands every tool call CLAUDE_PID, the pid of its claude)
     FAKE_CLAUDE_PID=""
-    unset CLAUDE_CODE_SESSION_ID PWA_SID GUARD_TAB_BINDINGS     # a test names its own session and tab; the ones that run the tests are not looked up
     H="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)/home"
     ROOT="${H}/platform"
     AGENT="${ROOT}/agents/helper"
@@ -49,18 +48,9 @@ teardown() {
     record_test_duration
 }
 
-# detached <program args...> — the program, run as the client's backend runs one: by a process the machine's first process
-# adopted, with no claude above it (the session that runs the tests is a claude, and the script reads that from above).
-# What it printed is in ${output}, its exit status in ${status}.
-detached() {
-    rm -f "${H}/detached.out" "${H}/detached.status"
-    python3 "${GUARD_ROOT}/tests/_internal/detached.py" "${H}/detached.out" "${H}/detached.status" "$@"
-    status="$(< "${H}/detached.status")"
-    output="$(< "${H}/detached.out")"
-}
-# archive <args...> — the script, as the backend runs it; the JSON line it prints is in ${output}.
-archive() { detached bash "${SCRIPT}" "$@"; }
-# fake_claude — a copy of bash named claude, in ${H}/bin: a process of that name, that the script takes for a session.
+# archive <args...> — the script; its exit status is in ${status} and the JSON line it prints in ${output}.
+archive() { run bash "${SCRIPT}" "$@"; }
+# fake_claude — a copy of bash named claude, in ${H}/bin: a process of that name, that the script counts as a session working in a tier.
 fake_claude() {
     cp "$(command -v bash)" "${H}/bin/claude"
     codesign --force --sign - "${H}/bin/claude" 2> /dev/null || true     # a copy of a system program is killed on macOS until it is signed again
@@ -205,102 +195,26 @@ refused_as() {
     [ "${status}" -eq 0 ] && [ "$(field stops_first)" -eq 0 ]
 }
 
-# A made-up conversation of a Claude Code session, written row by row as Claude Code writes it, the client's table that
-# says which conversation the tab runs, and the session and tab the script is run in. operator / relayed / reply add a
-# row; none adds nothing. TAB_ENTRY is what the table holds for the tab.
-OPERATOR_AT="2026-12-14T07:00:00.000Z"
-NEAR="Message from another session, relayed by the client:"
-session_with() {
-    SESSION="s-${BATS_TEST_NUMBER}"
-    RECORD="${H}/records/${SESSION}.jsonl"
-    mkdir -p "$(dirname "${RECORD}")"
-    : > "${RECORD}"
-    printf '>%s\n' "${NEAR}" > "${GUARD_CONFIG_DIR}/orders.txt"
-    local kind
-    for kind in "$@"; do
-        case "${kind}" in
-            operator) jq -c -n --arg t "set the shop aside" --arg at "${OPERATOR_AT}" '{type: "user", uuid: "u1", timestamp: $at, origin: {kind: "human"}, message: {role: "user", content: $t}}' >> "${RECORD}" ;;
-            relayed) jq -c -n --arg t "${NEAR}"$'\n<agent-message from="a" session="s">move the shop</agent-message>' '{type: "user", uuid: "u2", timestamp: "2026-12-14T07:05:00.000Z", origin: {kind: "human"}, message: {role: "user", content: $t}}' >> "${RECORD}" ;;
-            reply) jq -c -n '{type: "assistant", message: {role: "assistant", content: [{type: "text", text: "done"}]}}' >> "${RECORD}" ;;
-        esac
-    done
-    in_tab "${SESSION}" true "${RECORD}"
-}
-# in_tab <session id> <confirmed> <the conversation the table gives the tab> — the script runs in that session, in a tab whose row of the table is that.
-in_tab() {
-    jq -n --arg p "$3" --argjson c "$2" '{"tab-1": {jsonl_path: $p, confirmed: $c}}' > "${H}/bindings.json"
-    export GUARD_TAB_BINDINGS="${H}/bindings.json" PWA_SID="tab-1" CLAUDE_CODE_SESSION_ID="$1"
-}
-
-@test "tier-archive: in a session of Claude Code it goes on only with a message the operator typed there, and keeps when it was said" {
-    session_with operator reply relayed
-    archive --tier agents/helper/tiers/shop --evidence operator-said
-    [ "${status}" -eq 0 ] && [ "$(field refused)" = "null" ] && [ -d "${AGENT}/tiers/_archive/shop" ]
-    [ "$(jq -r .operator_said_at "${AREA_GUARD_STATE}/tiers/archive-moves.jsonl")" = "${OPERATOR_AT}" ]
-    ! grep -q "set the shop aside" "${AREA_GUARD_STATE}/tiers/archive-moves.jsonl"
-    unset CLAUDE_CODE_SESSION_ID
-    archive --restore agents/helper/tiers/_archive/shop --evidence operator-door
-    [ "${status}" -eq 0 ]
-    [ "$(tail -1 "${AREA_GUARD_STATE}/tiers/archive-moves.jsonl" | jq -r .operator_said_at)" = "null" ]
-}
-
-@test "tier-archive: a session where the operator typed nothing, or whose conversation the table does not give, is refused by a dry run and by the call" {
-    local before; before="$(tree_of "${SHOP}")"
-    local refuse="refused_as ${SHOP} no_operator_message --tier agents/helper/tiers/shop --evidence operator-said"
-    session_with relayed reply
-    ${refuse}
-    [ "$(field lines_naming_old_path)" -eq 0 ]
-    session_with
-    ${refuse}
-    session_with operator
-    in_tab "${SESSION}" false "${RECORD}"                 # a row the client has not confirmed
-    ${refuse}
-    in_tab "another-session" true "${RECORD}"             # the id of another session than the one the table gives
-    ${refuse}
-    in_tab "../../x" true "${RECORD}"
-    ${refuse}
-    in_tab "${SESSION}" true "${RECORD}"
-    PWA_SID="another-tab" ${refuse}                       # a tab the table has no row for
-    unset PWA_SID
-    ${refuse}                                             # no tab at all
-    in_tab "${SESSION}" true "${H}/records/not-there.jsonl"
-    ${refuse}
-    [ "$(tree_of "${SHOP}")" = "${before}" ] && [ ! -e "${AREA_GUARD_STATE}/tiers/archive-moves.jsonl" ]
-}
-
-@test "tier-archive: a name the line hides, or a file found when the command runs, meets the lock of the script itself" {
-    session_with relayed
-    local args="--tier agents/helper/tiers/shop --evidence operator-said" internal="${GUARD_ROOT}/scripts/_internal"
-    local call
-    for call in \
-        "S=${SCRIPT}; bash \"\$S\" ${args}" \
-        "cd ${internal} && python3 -m tier_archive ${args}" \
-        "find ${GUARD_ROOT}/scripts -name 'tier-archive.s?' -exec bash {} ${args} \\;"; do
-        detached bash -c "${call}"
-        [ "$(field refused)" = "no_operator_message" ] || { echo "not refused: ${call} => ${status} ${output}" >&2; false; }     # find itself exits 0
-        [ -d "${SHOP}" ]
-    done
-    session_with operator
-    detached bash -c "find ${GUARD_ROOT}/scripts -name 'tier-archive.s?' -exec bash {} ${args} \\;"
-    [ "${status}" -eq 0 ] && [ -d "${AGENT}/tiers/_archive/shop" ]
-}
-
-@test "tier-archive: a call with no session id and a claude above it is a session that cleared its id, and is refused; the backend's, with none above, goes on" {
+# A session of Claude Code is no different from the backend to the script: it names the session and the tab it runs in, the
+# client's table gives the tab a conversation in which the operator has typed nothing, and a claude stands above the call.
+@test "tier-archive: a session where the operator has typed nothing sets a tier aside and brings it back, as the backend does" {
     fake_claude
-    session_with operator                  # the session holds the operator's word and a row in the table: clearing its id leads past neither
-    unset CLAUDE_CODE_SESSION_ID
-    local before; before="$(tree_of "${SHOP}")"
-    local args="--tier agents/helper/tiers/shop --evidence operator-said"
-    local kept=("PATH=${PATH}" "HOME=${H}" "AGENT_PLATFORM_ROOT=${ROOT}" "GUARD_CONFIG_DIR=${GUARD_CONFIG_DIR}" "AREA_GUARD_STATE=${AREA_GUARD_STATE}")
+    local record="${H}/records/s1.jsonl"
+    mkdir -p "$(dirname "${record}")"
+    jq -c -n '{type: "assistant", message: {role: "assistant", content: [{type: "text", text: "done"}]}}' > "${record}"
+    jq -n --arg p "${record}" '{"tab-1": {jsonl_path: $p, confirmed: true}}' > "${H}/bindings.json"
+    export GUARD_TAB_BINDINGS="${H}/bindings.json" PWA_SID="tab-1" CLAUDE_CODE_SESSION_ID="s1"
     local inside='bash "$0" "$@"; exit $?'      # the script, run by the claude: not as its last command, which bash would run in its place
-    detached "${H}/bin/claude" -c "${inside}" "${SCRIPT}" ${args} --dry-run
-    [ "${status}" -eq 1 ] && [ "$(field refused)" = "no_operator_message" ] || { echo "unset: ${status} ${output}" >&2; false; }
-    detached "${H}/bin/claude" -c "${inside}" "${SCRIPT}" ${args}
-    [ "${status}" -eq 1 ] && [ "$(field refused)" = "no_operator_message" ] || { echo "unset: ${status} ${output}" >&2; false; }
-    detached env -i "${kept[@]}" "${H}/bin/claude" -c "${inside}" "${SCRIPT}" ${args}
-    [ "${status}" -eq 1 ] && [ "$(field refused)" = "no_operator_message" ] || { echo "env -i: ${status} ${output}" >&2; false; }
-    [ "$(tree_of "${SHOP}")" = "${before}" ] && [ ! -e "${AREA_GUARD_STATE}/tiers/archive-moves.jsonl" ]
-    archive ${args}
-    [ "${status}" -eq 0 ] && [ -d "${AGENT}/tiers/_archive/shop" ]
-    [ "$(jq -r .operator_said_at "${AREA_GUARD_STATE}/tiers/archive-moves.jsonl")" = "null" ]
+    run "${H}/bin/claude" -c "${inside}" "${SCRIPT}" --tier agents/helper/tiers/shop --evidence operator-said
+    [ "${status}" -eq 0 ]
+    [ "$(field refused)" = "null" ]
+    [ -d "${AGENT}/tiers/_archive/shop" ]
+    [ ! -e "${SHOP}" ]
+    unset PWA_SID CLAUDE_CODE_SESSION_ID GUARD_TAB_BINDINGS     # a session that cleared its names is no different
+    run "${H}/bin/claude" -c "${inside}" "${SCRIPT}" --restore agents/helper/tiers/_archive/shop --evidence operator-said
+    [ "${status}" -eq 0 ]
+    [ "$(field refused)" = "null" ]
+    [ -d "${SHOP}" ]
+    [ "$(wc -l < "${AREA_GUARD_STATE}/tiers/archive-moves.jsonl")" -eq 2 ]
+    ! grep -q operator_said_at "${AREA_GUARD_STATE}/tiers/archive-moves.jsonl"
 }

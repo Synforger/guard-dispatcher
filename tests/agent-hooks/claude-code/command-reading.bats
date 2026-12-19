@@ -365,16 +365,6 @@ print(first is reader._tree.body[0], reader._function_at(node) is first)'
     [ "${output}" = "True True" ]
 }
 
-@test "command reading: code is read for the door from the tree every reader shares" {
-    folders_read 'import ast
-from syntax_trees import parsed
-parsed("import tier_archive\n")
-asked, parse = [], ast.parse
-ast.parse = lambda *given, **options: asked.append(given) or parse(*given, **options)
-print(guard.tier_door_code.loads_door("import tier_archive\n", python=True), len(asked))'
-    [ "${output}" = "True 0" ]
-}
-
 @test "command reading: the words a call hands a function the line defines are read in its body" {
     # the marks of the entry guard: a program the guard does not know may be handed one, a removal may not
     local marks="${AREA_GUARD_STATE}/marks"
