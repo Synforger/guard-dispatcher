@@ -7,9 +7,10 @@ load _internal/corpus-scan
 
 # --- a full walk that is due does not hold up the scan -----------------------------------
 #
-# A full walk runs as a process of its own; the scan waits for it up to GUARD_CORPUS_WALK_WAIT
-# and then goes on with the tables on disk, which catch_up() has just brought up to date. A send
-# is judged within its own time limit however long the walk takes.
+# A full walk runs as a process of its own; a scan that finds one due does not wait for it
+# (GUARD_CORPUS_DUE_WALK_WAIT, 0 unless a test sets it): it goes on with the tables on disk, which
+# catch_up() has just brought up to date. A send is judged within its own time limit however long
+# the walk takes.
 
 # built_at — when the tables on disk were last built (summary.json), as a number.
 built_at() {
@@ -46,6 +47,71 @@ wait_for_walk() {
     PATH="${STUB}:${PATH}" scan_last
     [ "$status" -eq 1 ]
     [[ "$output" == *"goes on apart from this scan"* ]]
+    wait_for_walk "${before}"
+}
+
+# slow_walk <seconds> — a walk (a run of corpus-scan.py with --walk) writes ${BATS_TEST_TMPDIR}/walk-started, then waits
+# for ${BATS_TEST_TMPDIR}/walk-release for at most <seconds>, then writes walk-ended and walks. The scan itself is no walk.
+slow_walk() {
+    mkdir -p "${BATS_TEST_TMPDIR}/slow-walk"
+    cat > "${BATS_TEST_TMPDIR}/slow-walk/sitecustomize.py" <<PYTHON
+import os, sys, time
+if "--walk" in sys.argv:
+    open("${BATS_TEST_TMPDIR}/walk-started", "w").close()
+    end = time.time() + $1
+    while time.time() < end and not os.path.exists("${BATS_TEST_TMPDIR}/walk-release"):
+        time.sleep(0.05)
+    open("${BATS_TEST_TMPDIR}/walk-ended", "w").close()
+PYTHON
+    export PYTHONPATH="${BATS_TEST_TMPDIR}/slow-walk"
+}
+
+@test "corpus: a walk that is due while tables fit the areas is not waited for, and what changed is still caught" {
+    unset GUARD_CORPUS_DUE_WALK_WAIT
+    export GUARD_CORPUS_MAX_AGE=0
+    spotlight_stub ""
+    printf '#!/bin/sh\necho "\tIndexing disabled."\n' > "${STUB}/mdutil"
+    mk_repo other
+    commit_line "nothing private"
+    PATH="${STUB}:${PATH}" scan_last               # first look: nothing built yet, waited for
+    [ "$status" -eq 0 ]
+    local before
+    before="$(built_at)"
+    slow_walk 10
+    printf 'the dye lot for the spring run arrives on the ninth\n' > "${CLIENT}/received/late.md"
+    commit_line "the dye lot for the spring run arrives on the ninth"
+    PATH="${STUB}:${PATH}" scan_last
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"a full walk is due: its walk goes on apart from this scan"* ]]
+    [ ! -e "${BATS_TEST_TMPDIR}/walk-ended" ]       # the scan answered while the walk was still at it
+    touch "${BATS_TEST_TMPDIR}/walk-release"
+    wait_for_walk "${before}"
+}
+
+@test "corpus: a walk the scan is set to wait for is used as if walked here, and one that outlasts the wait goes on apart" {
+    export GUARD_CORPUS_MAX_AGE=0 GUARD_CORPUS_DUE_WALK_WAIT=60
+    mk_repo other
+    commit_line "nothing private"
+    scan_last
+    [ "$status" -eq 0 ]
+    local before
+    before="$(built_at)"
+    slow_walk 2
+    commit_line "expected: ${CLIENT_TEXT}"
+    scan_last
+    [ "$status" -eq 1 ]
+    [ -e "${BATS_TEST_TMPDIR}/walk-ended" ]         # the scan returned after the walk
+    [[ "$output" != *"goes on apart"* ]]
+    python3 -c "import json,sys; sys.exit(0 if json.load(open('$(prints_dir)/summary.json'))['built'] > float(sys.argv[1]) else 1)" "${before}"
+    rm -f "${BATS_TEST_TMPDIR}/walk-ended" "${BATS_TEST_TMPDIR}/walk-started"
+    slow_walk 10
+    export GUARD_CORPUS_DUE_WALK_WAIT=1
+    commit_line "expected again: ${CLIENT_TEXT}"
+    scan_last
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"takes longer than 1s"* ]]
+    [ ! -e "${BATS_TEST_TMPDIR}/walk-ended" ]
+    touch "${BATS_TEST_TMPDIR}/walk-release"
     wait_for_walk "${before}"
 }
 

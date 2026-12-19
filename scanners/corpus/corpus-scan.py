@@ -80,11 +80,12 @@ whose modification time moved are listed again (a file created, removed or
 renamed changes its folder's time): a document edited, deleted or created since
 the last look is caught at once without walking everything. A full walk still comes at least every six
 hours (MAX_AGE), and when more than MAX_DELTA documents changed since the last one. A scan that finds
-one due starts it as a process of its own and waits for it up to WALK_WAIT; past that, the scan goes
-on with the tables it has just brought up to date and the walk finishes apart (a send is judged
-within its own time limit however long the walk takes). With no tables on disk that fit the areas
-(a fresh cache, or areas.txt naming other areas) the build starts the same way; a scan it is not
-done for by WALK_WAIT refuses to judge. Only one process at a time walks or writes the fingerprints
+one due starts it as a process of its own and does not wait for it (DUE_WALK_WAIT): it goes on with
+the tables it has just brought up to date and the walk finishes apart, so a send is judged within its
+own time limit however long the walk takes. With no tables on disk that fit the areas
+(a fresh cache, or areas.txt naming other areas) the build starts the same way and the scan waits for it up to
+WALK_WAIT, and refuses to judge when it is not done by then; so does a scan that finds the tables built
+against other settings or another table of public text. Only one process at a time walks or writes the fingerprints
 (a lock file in the cache); the rest use what is already there rather than wait or walk beside it.
 
 What is checked depends on where the text is going: every area but the
@@ -309,11 +310,16 @@ MAX_DELTA = int(os.environ.get("GUARD_CORPUS_MAX_DELTA", "200"))
 SPOTLIGHT_WAIT = float(os.environ.get("GUARD_SPOTLIGHT_WAIT", "30"))
 # The least a question already asked is given past that time: one that has finished is still read.
 SPOTLIGHT_READ = 0.05
-# How long a scan waits for a full walk it started (walk_apart). Past it the scan goes on with the
-# tables on disk and the walk finishes apart. A caller that gives the whole scan a time (--budget,
-# send-scan.py) gets less when bringing the tables up to date has already used it: reading thousands
-# of documents a checkout rewrote takes most of a minute.
+# How long a scan waits for a walk or a build it started when the tables on disk cannot judge (none fit
+# the areas, or they were merged against other settings: walk_apart, build_apart). Past it the scan goes on
+# with the tables on disk, or refuses when there are none, and the walk finishes apart. A caller that gives
+# the whole scan a time (--budget, send-scan.py) gets less when bringing the tables up to date has already
+# used it: reading thousands of documents a checkout rewrote takes most of a minute.
 WALK_WAIT = int(os.environ.get("GUARD_CORPUS_WALK_WAIT", "60"))
+# How long a scan waits for a full walk that is due while the tables on disk fit the areas (past MAX_AGE, or
+# more than MAX_DELTA documents changed): none. The tables catch_up() has just brought up to date judge, and
+# the walk finishes apart.
+DUE_WALK_WAIT = int(os.environ.get("GUARD_CORPUS_DUE_WALK_WAIT", "0"))
 # What a scan given a time keeps of it for judging the text once the tables are read: under 1s on a
 # machine of 156,000 documents, 20 times that.
 LOOKUP_ROOM = float(os.environ.get("GUARD_CORPUS_LOOKUP_ROOM", "20"))
@@ -2537,7 +2543,8 @@ def build_apart(areas: dict[str, list[Path]], wait: float = WALK_WAIT) -> dict:
 
 def load(areas: dict[str, list[Path]], refresh: bool, deadline: float | None = None) -> dict[str, list[array]]:
     """Per area, the tables a sent line is looked up in: the full build and what changed since.
-    `deadline` is when the caller gives up on the scan (none: it waits WALK_WAIT for a walk)."""
+    `deadline` is when the caller gives up on the scan (none: it waits WALK_WAIT for a walk or a build
+    that tables which cannot judge call for, and does not wait for a walk that is only due)."""
     summary = None
     # The table of public text first: an edited background.txt is read before the areas' tables
     # are held against it.
@@ -2556,7 +2563,9 @@ def load(areas: dict[str, list[Path]], refresh: bool, deadline: float | None = N
         else:
             summary = catch_up(areas, summary)
             if summary is not None and (summary.get("walk_due") or time.time() - summary["built"] >= MAX_AGE):
-                summary = walk_apart(summary, walk_wait(deadline))
+                summary = walk_apart(summary, min(DUE_WALK_WAIT, walk_wait(deadline)),
+                                     unwaited="a full walk is due" if not DUE_WALK_WAIT else
+                                     "this scan has no time left to wait for a walk")
             elif summary is not None and summary.get("walk_soon"):
                 # A large area's document was rewritten: its old prints go with a walk this scan
                 # does not wait for.
