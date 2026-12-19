@@ -154,6 +154,7 @@ for a place: `python3 _common/guard_places.py marks`).
 | `~/.config/guard-dispatcher/weekly-audit.conf`, `known/` | `<root>/config/guard/audit/` |
 | `~/.cache/area-guard/` (the marks) | `<root>/state/guard/marks/` |
 | `~/.cache/area-guard/relayed/` (the prints of text each area's sessions relayed, inside the marks) | `<root>/state/guard/marks/relayed/` |
+| `~/.cache/area-guard/text-reads/` (what was read of the files a Python call imports, inside the marks) | `<root>/state/guard/marks/text-reads/` |
 | `~/.cache/word-tables/` (which words may go where, beside the marks) | `<root>/state/guard/word-tables/` |
 | `~/.local/state/guard-dispatcher/` (the audit's logs) | `<root>/state/guard/audit/` |
 | `~/.cache/guard-corpus/` (the tables of the areas' text) | `<root>/cache/guard/corpus/` |
@@ -1844,7 +1845,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   between the assignment and the call, the call is refused. It is refused too
   where the same command writes such a file or puts files where one would be
   looked for (a recursive copy, a move, a glob, an unpacked archive), and where
-  one cannot be read (a file that is not text, more than 140 files). What git
+  one cannot be read (a file that is not text, a file over 512 KiB, one that is compiled only, or more files
+  than any call can judge in time, about 1,370). A package too large to read in one call is read
+  over a few: each call reads the files it can in its time and is refused until they are all read (it
+  says how many of the files found so far were read, and to run the command again); what was read of
+  a file's text is kept under the sha256 of the text, in a folder of the marks for each version of the
+  readings, and taken from there by the next call. A file rewritten is read again; a kept reading that
+  cannot be read back is read again. What git
   puts there (`clone`, `worktree add`, `checkout`, `pull`) and what code copies
   or unpacks itself is not counted. A
   shell script's comment lines are not held to the lines about switching the
