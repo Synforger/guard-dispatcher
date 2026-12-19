@@ -2910,8 +2910,16 @@ contract:
   at the very address its boundary was drawn from (its push address), from a
   folder outside the repository, so the repository's own settings
   (`remote.<name>.url`, `url.*.insteadOf`) cannot send the question somewhere
-  else; the operator's own settings (credentials) apply. A remote that does
-  not answer holds nothing for this.
+  else. The question goes out with a listed environment only: `PATH`, `LANG`
+  and `LC_*`, `SSH_AUTH_SOCK` (ssh's keys), `GH_TOKEN` and `GITHUB_TOKEN` (what
+  the `gh auth git-credential` helper reads), and the operator's own home
+  from the password database, not the variable. Every `GIT_*` variable and
+  every proxy variable is dropped, because a push line can carry
+  `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_PROXY_COMMAND`, a `GIT_EXEC_PATH` with a
+  helper of its own, or a proxy with `GIT_SSL_NO_VERIFY`, and they reach the
+  question but not the push, which goes the real way. A proxy the operator
+  needs is read from git's own settings in the home, not the environment.
+  A remote that does not answer holds nothing for this.
   Pinned in `tests/git-hooks/hooks.bats` (a check added without what the destination
   holds fails it) and `tests/scanners/corpus/corpus-scan.bats`.
   The scan runs while git holds the connection to the remote open, so a

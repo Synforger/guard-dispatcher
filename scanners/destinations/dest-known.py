@@ -30,9 +30,12 @@ rewrite they stopped it one after another, for the same reason.
                   not from the refs under refs/remotes, which a command can write to anything: a
                   number is a digest of its history, so what is reached from a reported tip is
                   the remote's. The remote is asked at the very address its boundary was drawn
-                  from, from a folder outside this repository: the repository's own settings
-                  (`remote.<name>.url`, `url.*.insteadOf`) can send a question for a name
-                  somewhere else. A remote that does not answer holds nothing for this.
+                  from, from a folder outside this repository and with only the environment that
+                  is listed (KEPT_VARIABLES, the operator's own home): the repository's own
+                  settings (`remote.<name>.url`, `url.*.insteadOf`) and the push line's variables
+                  (GIT_SSH_COMMAND, GIT_SSH, GIT_EXEC_PATH, GIT_PROXY_COMMAND, *_PROXY, HOME) can
+                  send a question for a name somewhere else. A remote that does not answer holds
+                  nothing for this.
 
 pre-push fetches the destination once, for a rewrite only, and hands every check the folder
 `build` wrote. An empty folder argument means the destination is known to hold nothing more than
@@ -64,6 +67,7 @@ import functools
 import hashlib
 import importlib.util
 import os
+import pwd
 import subprocess
 import sys
 import tempfile
@@ -180,9 +184,27 @@ def kin_urls(destination: str) -> list[str]:
     return [] if place is None else sorted({address for address in url.values() if declared_place(address) == place})
 
 
-# What a command can set to make git read another repository or other settings than the folder it
-# stands in: left out of the question to a remote, so that the repository's own words do not answer it.
-REPOSITORY_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT")
+# What the question to a remote keeps of the environment. A push line can carry any variable, and it
+# passes from git to the hook to this question: the ones that move the program that talks to the remote
+# (GIT_SSH_COMMAND, GIT_SSH, GIT_PROXY_COMMAND, GIT_EXEC_PATH's helpers, *_PROXY with GIT_SSL_*) answer
+# the question as a remote that is not the one the push goes to, while the push itself goes the real way.
+# So nothing is taken out by name: only what is listed stays. A fake `ssh` or `git` first in PATH would
+# subvert the hook's own git and the push too, which is for the guard of the command line, not this.
+KEPT_VARIABLES = (
+    "PATH", "LANG",
+    "SSH_AUTH_SOCK",               # ssh's keys
+    "GH_TOKEN", "GITHUB_TOKEN",    # the credential helper `gh auth git-credential` reads them
+)
+
+
+def question_environment() -> dict[str, str]:
+    """The environment of the question to a remote: the listed variables and the locale, the operator's own
+    home (not the variable, which a push line moves: the settings git reads there hold the credentials) and
+    no prompt."""
+    env = {k: v for k, v in os.environ.items() if k in KEPT_VARIABLES or k.startswith("LC_")}
+    env["HOME"] = pwd.getpwuid(os.getuid()).pw_dir
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    return env
 
 
 def reported_tips(url: str) -> list[str]:
@@ -191,15 +213,13 @@ def reported_tips(url: str) -> list[str]:
     wrote there, and a tip it names is a commit of the remote only when the remote reports it too.
 
     The question is put from an empty folder outside any repository, so what this repository's settings say of
-    the address (`remote.*.url`, `url.*.insteadOf`) does not move it; the operator's own settings (credentials)
-    are the ones git reads there."""
-    env = {k: v for k, v in os.environ.items()
-           if k not in REPOSITORY_VARIABLES and not k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))}
-    env["GIT_TERMINAL_PROMPT"] = "0"
+    the address (`remote.*.url`, `url.*.insteadOf`) does not move it, and with the environment of
+    question_environment, so what the push line says of the program that talks to the remote does not either;
+    the operator's own settings (credentials) are the ones git reads there."""
     try:
         with tempfile.TemporaryDirectory() as outside:
             r = subprocess.run(["git", "ls-remote", url, "refs/heads/*", "refs/tags/*"], capture_output=True,
-                               text=True, timeout=LS_REMOTE_TIMEOUT_S, env=env, cwd=outside)
+                               text=True, timeout=LS_REMOTE_TIMEOUT_S, env=question_environment(), cwd=outside)
     except (subprocess.TimeoutExpired, OSError):
         return []
     # the peeled line of an annotated tag (`<sha> refs/tags/x^{}`) is its commit
