@@ -25,7 +25,9 @@ them.
 - Destination: a commit lands in its repository. A push or `gh` call lands in the GitHub
            repository it names, judged by the private-document scan (`corpus-scan.py --where`):
            a public repository is outside every area wherever it is cloned, a private one sits
-           where its local clone is, and an unknown one is outside
+           where its local clone is, and an unknown one is outside; a private repository being
+           created (`gh repo create <owner>/<name> --private`) has no clone and sits in the boundary a
+           `repo:<owner>/* <boundary>` line declares for its owner (created_in)
 - Several marks allow writing only inside all of them (company > client means inside the client)
 - `_exempt` is never refused (the operator's own notes; their commits are scanned by the hooks)
 - A handoff folder (`$GUARD_CONFIG_DIR/handoff.txt`) is where a session leaves notes for the next
@@ -274,6 +276,17 @@ def corpus_module():
 @functools.cache
 def outgoing_module():
     spec = importlib.util.spec_from_file_location("outgoing", Path(__file__).with_name("outgoing.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@functools.cache
+def created_repository_module():
+    """The reader of a repository being created (gh-shim/_internal/created_repository.py), which gh-guard reads
+    a creation with too."""
+    spec = importlib.util.spec_from_file_location(
+        "created_repository", Path(__file__).resolve().parents[2] / "gh-shim" / "_internal" / "created_repository.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -5831,6 +5844,48 @@ def push_urls(repo: Path, named: str | None, settings: Sequence[str] = ()) -> li
     return [name if any((top / f"{name}{end}").exists() for end in ("", ".git")) else ""]
 
 
+#: The variables that change which host `gh` sends to, or which settings it reads its default host from (the
+#: folder of its configuration, and the folders that stand for it): a line that sets one, or whose assignments
+#: the reading cannot follow, may send somewhere the owner's `repo:` line says nothing about.
+GH_HOST_VARIABLES = frozenset({"GH_HOST", "GH_CONFIG_DIR", "XDG_CONFIG_HOME", "HOME"})
+#: The words after which a line may write a variable in a way the reading of assignments does not follow: a builtin
+#: loaded from a shared object (`enable`), an alias, which a shell expands once `shopt` turns it on, and the
+#: integer attribute, under which a later plain assignment is an arithmetic that may assign another variable.
+UNFOLLOWED_WRITERS = frozenset({"enable", "alias", "shopt"})
+DECLARING_WORDS = frozenset({"declare", "typeset", "local", "readonly", "export"})
+INTEGER_ATTRIBUTE = re.compile(r"[-+][A-Za-z]*i[A-Za-z]*")
+#: A substring expansion, whose offset and length are arithmetic (`${x:HOME=1}`), and the `:=` form beside it.
+SUBSTRING_ARITHMETIC = re.compile(r"\$\{[^}]*:[^}]*=")
+
+
+def created_in(command: str, dest_args: list[str], areas) -> Path | None:
+    """The root of the boundary a gh call creates a private repository in, or None when the call is no creation
+    that created_repository reads, or the `repo:` line that fits its owner declares no boundary of these areas
+    (`outside` and a name that is no area included): what a repository that does not exist yet has no clone to
+    tell, the owner declares. A line that sets what decides the host (GH_HOST_VARIABLES), or that may write a
+    variable in a way the reading does not follow (_writes_unfollowed), is not read."""
+    if dest_args[:1] != ["--gh-argv-inline"] or given_variables.sets_any(command, GH_HOST_VARIABLES) \
+            or _writes_unfollowed(shell_words(command)):
+        return None
+    created = created_repository_module()
+    slug = created.created_repository(dest_args[1:])
+    boundary = created.declared_boundary(slug, corpus_module().repo_rules()) if slug else None
+    return next((root for name, root in areas if name == boundary and name != NO_AREA), None)
+
+
+def _writes_unfollowed(words: list[str]) -> bool:
+    """Whether a command's words, unquoted, hold a way of writing a variable the reading of assignments does not
+    follow (UNFOLLOWED_WRITERS, an integer attribute given by a declaring builtin, a substring expansion)."""
+    for at, word in enumerate(words):
+        if word in UNFOLLOWED_WRITERS or SUBSTRING_ARITHMETIC.search(word):
+            return True
+        if word in DECLARING_WORDS and any(INTEGER_ATTRIBUTE.fullmatch(option) for option in
+                                           itertools.takewhile(lambda following: following[:1] in ("-", "+"),
+                                                               words[at + 1:])):
+            return True
+    return False
+
+
 def destination(target: Path, dest_args: list[str]) -> tuple[Path | None, str | None]:
     """(where a send lands, why that is only a guess). None = outside every area (a public
     repository, say). When the private-document scan cannot answer -- including a time-out, not
@@ -8272,7 +8327,9 @@ def main() -> int:
                              f"{repo_root(target)} passes only as a handoff, and it is not one: {why}")
                         return 0
             else:
-                place, guess_why = destination(target, dest_args)
+                place, guess_why = created_in(command, dest_args, areas), None
+                if place is None:
+                    place, guess_why = destination(target, dest_args)
                 refused = place is None or not allowed(place, marks, areas)
             if refused:
                 where = "a public repository or another place outside every area" if place is None \

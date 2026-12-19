@@ -153,6 +153,151 @@ hub_repo() {
     bash_in "${CASE_REPO}" "gh pr create --fill"; passed
 }
 
+# --- a private repository created under an owner the session's own boundary declares ---
+
+# A repository that does not exist yet has no clone to say where it sits, so a creation is read by its owner:
+# the `repo:` line that fits `<owner>/<name>` names the boundary it is created in.
+declare_owners() {
+    printf 'repo:acme-co/* client\nrepo:corp/* company\nrepo:ext/* outside\n' > "${GUARD_CONFIG_DIR}/destinations.txt"
+}
+
+@test "area-guard: a client reader creates a private repository under an owner the client declares" {
+    declare_owners
+    read_case
+    bash_in "${H}" "env -u GH_TOKEN gh repo create acme-co/x --private"; passed
+    bash_in "${H}" "gh api -X POST orgs/acme-co/repos -f name=x -F private=true"; passed
+    bash_in "${CASE_REPO}" "gh repo create acme-co/x --private"; passed
+}
+
+@test "area-guard: a company reader creates a private repository under an owner the company declares" {
+    declare_owners
+    agent Read file_path "${COMPANY_REPO}/notes.md"; passed
+    bash_in "${H}" "env -u GH_TOKEN gh repo create corp/x --private"; passed
+}
+
+@test "area-guard: a creation that is not private, or that cannot be read as private, stays a send outside" {
+    declare_owners
+    read_case
+    local command
+    for command in "gh repo create acme-co/x --public" \
+                   "gh repo create acme-co/x" \
+                   "gh repo create acme-co/x --private --private=false --public" \
+                   "gh repo create acme-co/x --private --public" \
+                   "gh api -X POST orgs/acme-co/repos -f name=x -f 'visibility[]=public'" \
+                   "gh api -X POST orgs/acme-co/repos -f name=x -F private=true -F private=false" \
+                   "gh api -X POST orgs/acme-co/repos -f name=x" \
+                   "gh api -X POST orgs/acme-co/repos --input body.json" \
+                   "gh api -X POST orgs/acme-co/repos -f name=x -F private=true --hostname ghe.example.com" \
+                   "GH_HOST=ghe.example.com gh repo create acme-co/x --private"; do
+        bash_in "${H}" "${command}"
+        denied || { echo "passed: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a creation after a line that sets what decides the gh host, or that cannot be followed, stays a send outside" {
+    declare_owners
+    read_case
+    local command
+    for command in 'export "GH_HO"ST=ghe.example.com && gh repo create acme-co/x --private' \
+                   "GH_CONFIG_DIR=${H}/gh gh repo create acme-co/x --private" \
+                   "HOME=${H}/other gh repo create acme-co/x --private" \
+                   "XDG_CONFIG_HOME=${H}/other gh repo create acme-co/x --private" \
+                   "env GH_HOST=ghe.example.com gh repo create acme-co/x --private" \
+                   'eval "${setup}" && gh repo create acme-co/x --private' \
+                   "source ./env.sh && gh repo create acme-co/x --private"; do
+        bash_in "${H}" "${command}"
+        denied || { echo "passed: ${command}: ${output}"; return 1; }
+    done
+    bash_in "${H}" "env -u GH_TOKEN gh repo create acme-co/x --private"; passed
+}
+
+# The ways the shell's own commands assign a variable, with VAR for it: a creation after one stays a send outside.
+builtin_assignments() {
+    printf '%s\n' 'printf -v VAR /tmp/h' 'read VAR <<< /tmp/h' 'read -r -p x VAR <<< /tmp/h' 'read -a VAR <<< /tmp/h' \
+        'mapfile -t VAR < /dev/null' 'readarray VAR < /dev/null' 'getopts a VAR -a' 'for VAR in /tmp/h; do :; done' \
+        'select VAR in /tmp/h; do break; done <<< 1' 'let VAR=1' '(( VAR = 1 ))' '(( VAR++ ))' 'echo $(( VAR = 1 ))' \
+        ': ${VAR:=/tmp/h}' 'unset VAR' 'exec {VAR}>/dev/null' 'wait -p VAR' 'coproc VAR { :; }' 'declare -n ref=VAR'
+}
+
+# stays_outside <variable> [form...] — a creation after each way of assigning the variable (all of them, or those named)
+# is refused.
+stays_outside() {
+    local variable="$1" template command
+    shift
+    while IFS= read -r template; do
+        [ "$#" -eq 0 ] || [[ " $* " == *" ${template%% *} "* ]] || continue
+        command="${template//VAR/${variable}}; gh repo create acme-co/x --private"
+        bash_in "${H}" "${command}"
+        denied || { echo "passed: ${command}: ${output}"; return 1; }
+    done < <(builtin_assignments)
+}
+
+@test "area-guard: a creation after a shell builtin that assigns HOME stays a send outside" {
+    declare_owners
+    read_case
+    stays_outside HOME
+}
+
+@test "area-guard: a creation after a shell builtin that assigns GH_HOST stays a send outside" {
+    declare_owners
+    read_case
+    stays_outside GH_HOST
+}
+
+@test "area-guard: a creation after a shell builtin that assigns the folder of gh's settings stays a send outside" {
+    declare_owners
+    read_case
+    stays_outside GH_CONFIG_DIR printf read for mapfile getopts
+    stays_outside XDG_CONFIG_HOME printf read for mapfile getopts
+}
+
+@test "area-guard: a creation after a line that may write a variable unseen stays a send outside" {
+    declare_owners
+    read_case
+    local command
+    for command in "shopt -s expand_aliases; alias r='read HOME'; gh repo create acme-co/x --private" \
+                   'enable -f /tmp/h.so r; gh repo create acme-co/x --private' \
+                   'declare -i n; n=HOME=3; gh repo create acme-co/x --private' \
+                   '"de"clare -ri n; n=HOME=3; gh repo create acme-co/x --private' \
+                   'x=abc; : "${x:HOME=1}"; gh repo create acme-co/x --private'; do
+        bash_in "${H}" "${command}"
+        denied || { echo "passed: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a creation after a builtin that assigns a variable deciding nothing passes as before" {
+    declare_owners
+    read_case
+    local command
+    for command in 'printf -v other /tmp/h; gh repo create acme-co/x --private' 'read other <<< x; gh repo create acme-co/x --private' \
+                   'for i in a; do :; done; gh repo create acme-co/x --private' '(( n == 1 )); gh repo create acme-co/x --private'; do
+        bash_in "${H}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a creation under an owner another boundary, no boundary or nothing declares stays a send outside" {
+    declare_owners
+    read_case
+    local command
+    for command in "gh repo create corp/x --private" \
+                   "gh repo create ext/x --private" \
+                   "gh repo create nowhere/x --private" \
+                   "gh repo create x --private" \
+                   "gh api -X POST orgs/corp/repos -f name=x -F private=true" \
+                   "gh api -X POST orgs/nowhere/repos -f name=x -F private=true"; do
+        bash_in "${H}" "${command}"
+        denied || { echo "passed: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a company reader does not create a repository under an owner the client declares" {
+    declare_owners
+    agent Read file_path "${COMPANY_REPO}/notes.md"; passed
+    bash_in "${H}" "gh repo create acme-co/x --private"; denied
+    bash_in "${H}" "gh api -X POST orgs/acme-co/repos -f name=x -F private=true"; denied
+}
+
 # --- each git runs where the command stands at that point -------------------
 
 @test "area-guard: a push after a cd elsewhere is judged by the repository it runs in" {
