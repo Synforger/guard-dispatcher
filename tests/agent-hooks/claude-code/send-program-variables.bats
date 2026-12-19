@@ -356,3 +356,17 @@ repository_forms() {
         passed || { echo "refused: ${command}: ${output}"; return 1; }
     done
 }
+
+@test "variables that name a folder: what is read or moved through a variable a line sets first is judged as the folder it names" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    local from="${H}/org/repos/internal" to="${H}/org/renamed" command
+    for command in "D=${to}; mv ${from} \$D" "D=${to} && mv ${from} \$D" $'D='"${to}"$'\nmv '"${from}"$' $D' \
+                   "export D=${to}; mv ${from} \$D" "D=\"${COMPANY_REPO}\" ; cat \"\$D/notes.md\"" \
+                   "D=${COMPANY_REPO}; cat \$D/notes.md" "D=${COMPANY_REPO} && cat \$D/notes.md" \
+                   $'D='"${COMPANY_REPO}"$'\ncat $D/notes.md' "export D=${COMPANY_REPO}; cat \$D/notes.md" \
+                   "declare -x D=${COMPANY_REPO}; cat \$D/notes.md" "D=${COMPANY_REPO}; echo x > \$D/a.txt" \
+                   "D=${COMPANY_REPO}; ls \$D" "D=${COMPANY_REPO}; git -C \$D push origin main"; do
+        bash_in "${H}" "${command}"
+        denied || { echo "passed: ${command}: ${output}"; return 1; }
+    done
+}
