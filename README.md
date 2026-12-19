@@ -419,7 +419,7 @@ to write (*A change an agent does not make*):
 | an Edit or a Write of an outermost one that takes in more from outside its tier than it held: a path that leaves the tier, a root on another machine, or one whose end the file does not tell (`$VAR`, `<path>/*`) | `areas.txt`: the folder may be another boundary's |
 | an Edit or a Write that makes one outside every boundary | `areas.txt` |
 | a command that writes, makes, removes or moves one: a redirection, `rm`, `mv` of a tier, a copy that brings one in, `git rm` / `mv` / `checkout` / `restore` of it; Python code that moves or removes a tier's folder or one above it (`os.rename`, `os.replace`, `os.renames`, `shutil.move`, `shutil.rmtree`, a path's `rename` / `replace`, under the names code binds them to), judged as `mv` and `rm` are, and, in code the command holds itself (`-c`, a heredoc), a path the code does not hold (`os.environ`) judged as the agents' folder | `areas.txt`: what the file holds afterwards is not known before the command runs |
-| a call of `scripts/tier-archive.sh` that sets a tier aside in its `_archive/` or brings it back, in a session where the operator has typed a message (`tabs tier-close` and `tabs tier-reopen` need that too) | none: the folder is renamed with its `boundary.txt` unchanged, and the line count the script prints says what the settings still name by the old path |
+| a call of `scripts/tier-archive.sh` that sets a tier aside in its `_archive/` or brings it back (`tabs tier-close` and `tabs tier-reopen` likewise) | none: the folder is renamed with its `boundary.txt` unchanged, and the line count the script prints says what the settings still name by the old path |
 
 A session working in the tier, or below it (`GUARD_WORK_FOLDER`), does not write it at all, as it
 does not write the `guard-reads.txt` of its folder.
@@ -868,13 +868,15 @@ how long they took and which kinds of file took most of it. The time each kind o
 file (its extension) took per document is kept beside the tables
 (`read-rates.json`, the last few hundred of each kind weighing most); with none
 kept yet, only the count is said. A scan that finds a full walk due starts it as a
-process of its own and waits for it up to a minute, then goes on with the tables it
-has just brought up to date while the walk finishes — so a send is judged within its
-time limit however long a walk takes. When no tables on disk fit the areas (a fresh
+process of its own and does not wait for it: it goes on with the tables it has just
+brought up to date while the walk finishes, so a send is judged within its time limit
+however long a walk takes. When no tables on disk fit the areas (a fresh
 cache, a moved cache, or `areas.txt` naming other areas) the build is started the same
 way: the scan waits up to a minute and, when the tables are not ready by then, refuses
 to judge rather than judge without them; the build goes on and a scan a few minutes
-later finds it done. Only one process at a
+later finds it done. A scan that finds the tables built against other settings or
+another table of public text waits up to a minute for the walk in the same way, and
+goes on with the tables on disk when it is not done. Only one process at a
 time walks or writes the fingerprints; the rest use what is already on disk
 rather than wait or walk beside it, and every file is written whole (a
 temporary file, then renamed into place) so a reader never opens a half-written
@@ -1666,30 +1668,9 @@ step earlier, before each tool call, from the same `areas.txt`:
     `guard.hookOwners`), and a service's sign-in. A refusal tells the session to ask that tab by a
     ticket: open it with `tabs ticket new` and hand it over with `tabs ticket pass <id> 番人`.
   - *A tier set aside or closed* (`tier-archive.sh`, `tabs tier-close`, `tabs tier-reopen`) is no such
-    change but the operator's own call: it runs only in a session where the operator has typed a message (the last
-    typed message, read as in *A send the operator orders*; a relayed message, a hook's text and a tool's result are
-    not the operator's), and it takes no grant for the tier's `boundary.txt` it moves. Two locks hold it. The
-    guard reads the call by what runs, not by how the line spells it, to stop a plain call early with a reason: the
-    file a shell or Python runs (a variable the line sets written out), Python code that imports the script's
-    modules, loads them by name (`import_module`, `__import__`, `run_module`, `run_path`) or runs its file, a
-    `-m` run of one, and a copy or link made of the script count; a file only named (`cat`, `grep`), and a name
-    that stands in a string or a path of Python code only to be opened, edited, searched for or printed, do not.
-    The script itself is the lock for the rest (a name hidden in a way no reading of the line finds, a file `find
-    -exec` finds when it runs, a copy of the guard in another checkout): run in a session of Claude Code
-    (`CLAUDE_CODE_SESSION_ID` is set), it reads the conversation the client's table of tabs confirms for the tab in
-    `PWA_SID` (`order.tab_transcript`: the script spells no way to the records) with `order.last_typed_at`, and refuses,
-    as `refused: "no_operator_message"` (a dry run too), when the table gives none, the file is not the session's own
-    (named by `CLAUDE_CODE_SESSION_ID`), or the operator typed nothing there. Run without the variable it goes on only
-    when no process named `claude` is above it (read with `ps` up to the machine's first process): that is the
-    client's backend, which its launcher starts, on the operator's click; a claude above, or processes above that
-    cannot be read, is a session that cleared its id, and it is refused the same way (so `unset`, `env -u` and `env -i`
-    lead past nothing, and the guard does not read them). The guard reads a call that gives `CLAUDE_CODE_SESSION_ID`
-    or `PWA_SID` a value (`NAME=x cmd`, `export NAME=x`, `env NAME=x cmd`) as the door, whatever it runs: the script
-    would read the conversation those names point at. A move is recorded in `archive-moves.jsonl` with
-    `operator_said_at`, the time of that last message (null from the backend; the message itself is not kept). What
-    stays open: a call that clears the names in a way no reading of the line finds (code that edits its own
-    environment) and then runs detached from its claude, so that the machine's first process is its parent, with the
-    script's name hidden, passes both locks.
+    change: a session runs it whether or not the operator has typed there, and it takes no grant for the
+    tier's `boundary.txt` it moves. The guard still judges a move made by hand (`mv` of a tier) by the key of
+    `areas.txt`. Each move the script makes is recorded in `archive-moves.jsonl` with its evidence.
 
   **The guard's tab** is a session whose work folder (`GUARD_WORK_FOLDER`) is a line of
   `guard-owners.txt` (one folder per line, `~` and `#` comments allowed) and that is no child tab
@@ -3134,7 +3115,8 @@ What the guard is for is in *What it watches*; these lie outside it.
   in a folder of its own, so before shipping a version that changes a value run
   `corpus-scan.py --refresh` from a copy of that version), `GUARD_CORPUS_CODE_LINES` (how many consecutive whole
   lines of an area's code a sent file must hold to be a hit),
-  `GUARD_CORPUS_WALK_WAIT` (seconds a scan waits for a full walk or a build it started, default 60),
+  `GUARD_CORPUS_WALK_WAIT` (seconds a scan waits for the walk or the build it needs when no tables on disk can judge, default 60),
+  `GUARD_CORPUS_DUE_WALK_WAIT` (seconds a scan waits for a full walk that is due while tables that fit are on disk, default 0),
   `GUARD_VISIBILITY_TTL` (seconds a repository's visibility is remembered).
 - An AI agent is held to none of these: the agent entry guard refuses any
   command that carries them: it is the operator's own to do by hand.
@@ -3161,8 +3143,7 @@ agent-hooks/        entry points an AI agent calls before each tool:
                     someone, order.py, the operator's order for a send, push_options.py,
                     how a `git push` is read for a force, substitution_words.py, a substitution
                     kept in its command's words, new_repositories.py, whether a
-                    command's git stays in the repositories it makes, tier_door_code.py, whether
-                    code handed to an interpreter loads what sets a tier aside, config_home.py,
+                    command's git stays in the repositories it makes, config_home.py,
                     whether a command moves where git reads the operator's settings,
                     nested_claude.py, whether a command starts a Claude Code session of its own
                     and which files are Claude Code's settings, peers.py,

@@ -33,7 +33,7 @@ test-select: kind=<none|part|all> areas=<area names, separated by commas, or -> 
 - `none`: no test needs to run (only documents changed). `part`: the tests of the areas named. `all`: every test.
 - An area is a line of `.tooling/repo/test-areas.txt`, named by the path of its table. A change to a test file or under an area's folder runs that area. A change to a path that no area holds and no line of `.tooling/repo/test-select.txt` names runs every test, and the selection names the path: add a line for it.
 - What decides a selection beyond the areas is declared in `.tooling/repo/test-select.txt` (its header explains each line): the paths whose change runs every test, the documents that run none, the test files that run by themselves or are never split, and the folders an area uses beyond its own. The tables, `test-areas.txt` and that file always run every test.
-- Every test runs when the base branch cannot be fetched, and when `TEST_SELECT=all` is set. The shipped `ci.yml` sets it after a push to the base branch, so every merge is followed by a run of everything, unless the repository chooses `ci_push_select: diff` (below), and on a run started by hand or on a schedule, which has no change to select by.
+- Every test runs when the base branch cannot be fetched, and when `TEST_SELECT=all` is set. The shipped `ci.yml` sets it on a run started by hand or on a schedule, which has no change to select by, and after a push to the base branch only when the repository chooses `ci_push_select: all` (below).
 - With `TEST_BASE=<commit>` the change is what differs from that commit, with no fetch, and every test runs when the commit is all zeros or is not in the clone. `select_tests.py` describes the rest.
 - `task test:select` prints the selection without running a test. `.tooling/repo/test-select-command` is the one command that prints the line alone, without fetching, for a tool that wants the kind before a run.
 
@@ -43,7 +43,7 @@ test-select: kind=<none|part|all> areas=<area names, separated by commas, or -> 
 
 ### Selecting the tests of a push
 
-With `ci_push_select: diff` in `.tooling/repo/repo-choices.yaml` (`all` without the line, which is today's behaviour), the shipped `ci.yml` sets no `TEST_SELECT` after a push to the base branch and sets `TEST_BASE` to the push's `before` commit, so the push runs the tests its own changes need and every job of a split run reads the same change. A new branch and a `before` this clone does not hold run every test. Pull requests select as before. Any other value stops the job that reads the choices. A repository that chooses `diff` keeps a run of everything after a merge in its own merge tool, for example `TEST_SELECT=all task ci`.
+Without a `ci_push_select` line in `.tooling/repo/repo-choices.yaml`, or with `ci_push_select: diff`, the shipped `ci.yml` sets no `TEST_SELECT` after a push to the base branch and sets `TEST_BASE` to the push's `before` commit, so the push runs the tests its own changes need and every job of a split run reads the same change. A new branch and a `before` this clone does not hold run every test. Pull requests select as before. Any other value stops the job that reads the choices. A repository that wants every test after each merge writes `ci_push_select: all`, or runs it in its own merge tool, for example `TEST_SELECT=all task ci`.
 
 ### Splitting the tests over several CI jobs
 

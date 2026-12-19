@@ -17,6 +17,10 @@ unset GUARD_WORK_FOLDER GUARD_DEST_KNOWN AGENT_PLATFORM_ROOT
 # destination does, and a test that wants a destination gives a local one.
 export GIT_ALLOW_PROTOCOL=file
 
+# A test that sets GUARD_CORPUS_MAX_AGE=0 means "every scan walks, and judges by the walk": it waits for the
+# walk a due scan starts, which a scan does not do by default. A test of the default unsets this.
+export GUARD_CORPUS_DUE_WALK_WAIT=60
+
 # A test that hangs fails on its own instead of holding the whole suite: bats stops any test that
 # runs longer than this. The value is three times the slowest test of an ordinary run (5.4 s,
 # rounded up); a run may set its own in the environment.
