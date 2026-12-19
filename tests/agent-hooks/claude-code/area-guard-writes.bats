@@ -691,10 +691,10 @@ client_modules() {
     done
 }
 
-@test "area-guard: Python that imports more local files than the guard judges in time is held" {
+@test "area-guard: Python that imports more local files than any call of the guard judges in time is held" {
     local i names="m0"
     : > "${H}/m0.py"
-    for i in $(seq 300); do : > "${H}/m${i}.py"; names+=", m${i}"; done
+    for i in $(seq 1400); do : > "${H}/m${i}.py"; names+=", m${i}"; done
     bash_in "${H}" "python3 -c 'import m0, m1, m2'"; passed
     bash_in "${H}" "python3 -c 'import ${names}'"; denied
     [[ "${output}" == *"import the narrower module"* ]]

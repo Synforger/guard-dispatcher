@@ -20,16 +20,14 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
+import text_reads
 from calls import texts
 from calls.languages import language_of
+from calls.reading_budget import MAX_KEPT_FILES, ReadingBudget, Verdict
 from calls.shell_assignments import steps
 from shell_commands import program_of
 from syntax_trees import parsed, walked_of
 
-#: How many imported files a call of the hook judges within five seconds, as measured on real command lines.
-FILES_JUDGED_IN_FIVE_SECONDS = 175
-#: The most local files one call's imports are followed to: a margin of a fifth under that measure.
-MAX_FILES = FILES_JUDGED_IN_FIVE_SECONDS * 4 // 5
 #: A variable of Python's as an assignment of the command line sets it (`PYTHONPATH=src python3`, `export …`, `env …`).
 STARTUP_ASSIGNMENT = re.compile(r"(PYTHON(?:PATH|STARTUP|HOME|USERBASE|WARNINGS|BREAKPOINT))=(.*)", re.S)
 #: The programs that never run their arguments: a Python's name among them starts nothing. The list is closed, so
@@ -142,6 +140,8 @@ def filled_where_called(word: str, command: str) -> bool:
     return not moves or not (any(read[at].handed for at in set_at) or any(step.kind == "function" for step in read))
 
 
+@text_reads.kept("imported_names", encode=lambda found: [[list(name) for name in found[0]], found[1]],
+                 decode=lambda kept: ([(dots, name) for dots, name in kept[0]], list(kept[1])))
 def imported_names(code: str) -> tuple[list[tuple[int, str]], list[str]]:
     """(each module the code may import, as (the dots before it, its name); each literal it adds to `sys.path`)."""
     try:
@@ -229,6 +229,7 @@ def of(words: tuple[str, ...], here: str, script: Path | None, codes: tuple[str,
                 reading.follow(name, search)
             elif folder is not None and dots <= len(folder.parents):
                 reading.follow(name, [folder if dots == 1 else folder.parents[dots - 2]])
+    reading.finish()
     return Imported(tuple(reading.files.items()), tuple(reading.candidates), tuple(dict.fromkeys(reading.unreadable)))
 
 
@@ -248,10 +249,16 @@ class _Reading:
         self.candidates: dict[Path, None] = {}
         self.unreadable: list[str] = []
         self.queue: list[tuple[str, Path | None]] = []
+        self.budget = ReadingBudget()
+        self.left_unread: set[Path] = set()
+        self.followed: set[tuple[str, Path]] = set()
 
     def follow(self, name: str, folders: Sequence[Path]) -> None:
         """Take the files importing `name` from any of `folders` runs."""
         for folder in folders:
+            if (name, folder) in self.followed:
+                continue
+            self.followed.add((name, folder))
             for path in candidates_of(name, folder):
                 self.candidates[path] = None
                 if path not in self.files and path.is_file():
@@ -261,17 +268,33 @@ class _Reading:
                 self.unreadable.append(f"{compiled} is compiled code with no source")
 
     def take(self, path: Path) -> None:
-        """Read one file the call runs, and queue its own imports."""
-        if len(self.files) >= MAX_FILES:
-            self.unreadable.append(f"its imports lead to more than {MAX_FILES} local files: import the narrower "
-                                   f"module the work needs")
-            return
+        """Read one file the call runs, and queue its own imports. A file whose text the guard has not read before is
+        read through (text_reads.fill) and kept, so that the next call takes it as it is; where the call has used its
+        time, the file is left to the next call."""
         text = texts.disk_text(path)
         if text is None:
             self.unreadable.append(f"{path} is not text of at most {texts.MAX_BYTES} bytes")
             return
+        if path in self.left_unread:
+            return
+        is_kept = text_reads.remember(text)
+        if self.budget.judge(is_kept=is_kept) is not Verdict.READ:
+            self.left_unread.add(path)
+            return
+        if not is_kept:
+            text_reads.fill(text)
         self.files[path] = text
         self.queue.append((text, path.parent))
+
+    def finish(self) -> None:
+        """Say why the reading stopped, where it did: what is left is not run unread, the call is refused."""
+        if self.budget.is_over:
+            self.unreadable.append(f"its imports lead to more than {MAX_KEPT_FILES} local files: import the narrower "
+                                   f"module the work needs")
+        elif self.budget.unread_count:
+            self.unreadable.append(f"its imports lead to more local files than one call reads in time ("
+                                   f"{self.budget.read_count} of the {self.budget.found_count} found so far were "
+                                   f"read): run the command again and the reading goes on")
 
     def startup_folders(self, given: dict[str, list[str]], command: str) -> _Startup:
         """Where the startup variables send Python, and the code it runs from there."""
