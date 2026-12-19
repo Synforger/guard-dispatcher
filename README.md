@@ -1324,9 +1324,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   `Edit`, a redirect, `git config --global`, `--system` or `--file`) with a key of `url.*`, `remote.*`, `include*`,
   `credential.*`, `core.sshCommand`, `core.gitProxy`, `http.*proxy*`, `http.sslVerify`, `http.sslCAInfo` or `http.sslCAPath`
   that the file did not hold (a repository's own settings, `git config` with no scope, `--local`, or its `.git/config`
-  written by `Write`, `Edit`, a redirect or a file put there: the keys `url.*.insteadOf`, `url.*.pushInsteadOf`,
-  `remote.*.url`, `remote.*.pushurl`, `core.sshCommand`, `core.gitProxy` and `http.*proxy*`; `git remote add` and
-  `git remote set-url` pass) (any other key, a read and taking a key away pass), a file put in the place of one of them
+  written by `Write`, `Edit`, a redirect or a file put there: only the keys the guard does not read back when it judges
+  the send, `core.gitProxy` and `http.*proxy*`; a remote's address, `url.*.insteadOf` and `core.sshCommand` are read back
+  from the repository, and pass) (any other key, a read and taking a key away pass), a file put in the place of one of them
   by `cp`, `mv`, `ln`, `install`, `rsync`, `ditto`, `dd of=` or `tee`, whatever it holds (a copy taken from one passes), and
   any write of ssh's own config file in the operator's `.ssh` folder. Not read: a variable's name the command does not
   spell (`eval`, `export "$n"=…`), code of a language other than Python, a shell and `make` that is given a swapping variable

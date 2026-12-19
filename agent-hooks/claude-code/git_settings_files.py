@@ -49,18 +49,17 @@ MOVING_KEY = re.compile(
 #: words of the command, so the place alone is refused (`dd` only with an `of=`).
 PLACING = frozenset({"cp", "mv", "ln", "install", "rsync", "ditto", "dd", "tee"})
 
-#: The keys of a repository's own settings that move a send or what it connects with: the address of a remote and the
-#: rewriting of one, the ssh and proxy commands, the proxy of http.
-REPO_MOVING_KEY = re.compile(
-    r"url\..+\.(?:push)?insteadof|remote\..+\.(?:push)?url|core\.(?:sshcommand|gitproxy)|http\.(?:.*\.)?\w*proxy\w*", re.I)
+#: The keys of a repository's own settings that move what a send connects with where the guard does not read them
+#: again: the proxy commands. The address of a remote, its rewriting (`url.*.insteadOf`) and `core.sshCommand` are not
+#: among them: the guard reads them back from the repository when it judges the send (push_urls resolves the address,
+#: swapped_send holds `core.sshCommand` to routes.txt), so a test repository may set them.
+REPO_MOVING_KEY = re.compile(r"core\.gitproxy|http\.(?:.*\.)?\w*proxy\w*", re.I)
 #: The same for the text of such a file: the sections and the keys of them, as MOVING_SECTIONS and MOVING_KEYS say it.
 REPO_SECTION_KEYS = {
-    "url": re.compile(r"(?:push)?insteadof", re.I),
-    "remote": re.compile(r"(?:push)?url", re.I),
-    "core": re.compile(r"sshcommand|gitproxy", re.I),
+    "core": re.compile(r"gitproxy", re.I),
     "http": re.compile(r"\w*proxy\w*", re.I),
 }
-REPO_LOOSE_KEY = re.compile(r"(?:push)?insteadof|(?:push)?url|sshcommand|gitproxy|\w*proxy\w*", re.I)
+REPO_LOOSE_KEY = re.compile(r"gitproxy|\w*proxy\w*", re.I)
 
 #: The files of ssh: every write is refused, whatever it holds.
 SSH_FILES = (".ssh/config",)

@@ -311,12 +311,9 @@ repository_forms() {
         "git config --worktree $1 $2"
 }
 
-@test "repository settings: git config writes a key that moves a send or what it connects with into a repository's own settings, and it is refused" {
+@test "repository settings: git config writes a proxy, which the guard does not read back, into a repository's own settings, and it is refused" {
     local pair key value command
-    for pair in "core.sshCommand /usr/bin/false" "url.git@evil:.insteadOf git@github.com:" \
-                "url.git@evil:.pushInsteadOf git@github.com:" "remote.origin.url git@evil:o/r.git" \
-                "remote.origin.pushurl git@evil:o/r.git" "http.proxy http://x:1" "http.https://github.com/.proxy http://x:1" \
-                "core.gitProxy /x"; do
+    for pair in "http.proxy http://x:1" "http.https://github.com/.proxy http://x:1" "core.gitProxy /x"; do
         key="${pair%% *}"; value="${pair#* }"
         while IFS= read -r command; do
             bash_in "${PERSONAL}" "${command}"
@@ -325,11 +322,9 @@ repository_forms() {
     done
 }
 
-@test "repository settings: a Write, an Edit, a redirect or a file put in the place of a repository's own settings is refused where it moves a send" {
+@test "repository settings: a Write, an Edit, a redirect of a proxy or a file put in the place of a repository's own settings is refused" {
     local config="${PERSONAL}/.git/config" ini command
-    for ini in $'[core]\n\tsshCommand = /usr/bin/false\n' $'[url "git@evil:"]\n\tinsteadOf = git@github.com:\n' \
-               $'[url "git@evil:"]\n\tpushInsteadOf = git@github.com:\n' $'[remote "origin"]\n\turl = git@evil:o/r.git\n' \
-               $'[remote "origin"]\n\tpushurl = git@evil:o/r.git\n' $'[http]\n\tproxy = http://x:1\n'; do
+    for ini in $'[http]\n\tproxy = http://x:1\n' $'[core]\n\tgitProxy = /x\n'; do
         write_text "${config}" "${ini}"
         denied "moves where git sends" || { echo "Write not refused: ${ini}: ${output}"; return 1; }
         call Edit "$(jq -n --arg p "${config}" --arg n "${ini}" '{file_path: $p, old_string: "x", new_string: $n}')"
@@ -343,7 +338,7 @@ repository_forms() {
     done
 }
 
-@test "repository settings: a remote added or moved the usual way, other keys and a copy taken from the file pass" {
+@test "repository settings: a remote added or moved, its address rewritten, an ssh command and other keys the guard reads back pass" {
     local config="${PERSONAL}/.git/config" command
     write_text "${config}" $'[core]\n\tbare = false\n[user]\n\tname = a\n'
     passed || { echo "refused: Write: ${output}"; return 1; }
@@ -353,7 +348,11 @@ repository_forms() {
                    'git remote set-url --push origin git@github.com:o/r.git' 'git config user.name x' \
                    'git config core.autocrlf false' 'git config --local branch.main.remote origin' \
                    "git config --file ${config} user.name x" "printf '[user]\\n\\tname = x\\n' >> ${config}" \
-                   "cp ${config} /tmp/backup" 'git config --get remote.origin.url' 'git config --local --unset http.proxy'; do
+                   "cp ${config} /tmp/backup" 'git config --get remote.origin.url' 'git config --local --unset http.proxy' \
+                   'git config core.sshCommand /usr/bin/false' 'git config url.git@evil:.insteadOf git@github.com:' \
+                   'git config --local url.git@evil:.pushInsteadOf git@github.com:' 'git config remote.origin.url git@evil:o/r.git' \
+                   "git -C ${PERSONAL} config remote.origin.pushurl git@evil:o/r.git" \
+                   "printf '[url \"git@evil:\"]\\n\\tinsteadOf = git@github.com:\\n' >> ${config}"; do
         bash_in "${PERSONAL}" "${command}"
         passed || { echo "refused: ${command}: ${output}"; return 1; }
     done
