@@ -57,6 +57,9 @@ RUN_SESSION_PREFIX = "remote-run-"
 #: What a refusal says passes meanwhile.
 STILL_PASSES = ("calls that only read still pass (Read / Grep / Glob, and a command of ls, cat, grep, git status "
                 "and the like)")
+#: What a refusal says is refused: a call of a tab, and a command run for another machine (which nothing reads after).
+EDIT_REFUSED = f"this call, which changes something or may, is refused while {STILL_PASSES}"
+RUN_REFUSED = "a command run for another machine is refused whatever it does, reads too, while the guard cannot judge"
 
 
 class Deadline(BaseException):
@@ -190,6 +193,7 @@ def _shown(filename: str, clone: Path) -> str:
 
 
 def _refuse_unless_read(text: str, why: str) -> None:
+    run_for_other = False
     try:
         event, reader = json.loads(text), _reader()
         # A command run for another machine marks no session after it, so a read that passed would be unmarked:
@@ -204,8 +208,8 @@ def _refuse_unless_read(text: str, why: str) -> None:
         return
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse", "permissionDecision": "deny",
-        "permissionDecisionReason": f"area-guard: {why}, so this call, which changes something or may, is refused "
-                                    f"while {STILL_PASSES}: tell the operator"}}, ensure_ascii=False))
+        "permissionDecisionReason": f"area-guard: {why}, so {RUN_REFUSED if run_for_other else EDIT_REFUSED}: "
+                                    f"tell the operator"}}, ensure_ascii=False))
 
 
 def passed_reads(session: str) -> Path:

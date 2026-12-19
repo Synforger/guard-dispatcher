@@ -3141,6 +3141,12 @@ What the guard is for is in *What it watches*; these lie outside it.
 
 ### Not covered — gaps inside the purpose
 
+- The calling side of `tabs remote-run` (*A command run for another machine*)
+  is read from the command line a tab types. A program that calls it with a
+  name it puts together (the repository template's `heavy_run.py --where`) is
+  not read, so a session that has read inside a boundary can still hand the
+  words of a command to another machine that way. What the command reads
+  there is judged by the receiving machine as for any other call.
 - A tier's `boundary.txt` is changed unseen by a git that names no file
   (`pull`, `rebase`, `reset`, `stash`, a `checkout` of a branch), by a program
   that edits in place a file it is handed and the guard does not know to write
