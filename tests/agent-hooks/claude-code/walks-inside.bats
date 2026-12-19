@@ -128,3 +128,17 @@ from() {
         "basename \$(find ${data} -name x)" "grep -l y <(find ${data} -name x)" "grep -l y ${plain}/base" \
         "find ${data} -name x"
 }
+
+@test "walks inside: the names a find by a name puts in a variable are read where a later program opens them" {
+    beside_an_area
+    local data="${H}/data" plain="${H}/data/plain" pick="\$(find ${H}/data -name a)"
+    from "${H}/out" denied "x=${pick}; grep y \$x" "x=${pick}; cat \"\$x\"" "x=\"${pick}\"; cat \${x}" \
+        "files=( ${pick} ); grep y \"\${files[@]}\"" "export x=${pick}; bash -c 'cat \$x'" \
+        "x=\`find ${data} -name a\`; head -n 1 \$x" "x=${pick}; y=\"\$x\"; cat \$y" "x=${pick}; for f in \$x; do cat \"\$f\"; done" \
+        "x=${pick}
+cat \$x" "local x=${pick}; python3 run.py \$x" "x=${pick}; true && cat \$x" "declare -a x=( ${pick} ); cat \"\${x[@]}\""
+    from "${H}/out" passed "x=${pick}" "x=${pick}; echo \$x" "x=${pick}; echo \"\$x\" | wc -w" "x=${pick}; ls \$x" \
+        "x=${pick}; printf '%s\\n' \$x" "x=${pick}; [ -n \"\$x\" ] && echo here" "x=${pick}; cat other.md" \
+        "x=\$(find ${plain} -name a); cat \$x" "x=\$(date); cat \$x" "files=( ${pick} ); echo \"\${files[@]}\"" \
+        "x=${pick}; x=other; echo \$x" "x=1; cat \$x"
+}
