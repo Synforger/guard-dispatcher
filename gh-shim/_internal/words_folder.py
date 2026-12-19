@@ -17,7 +17,8 @@ prints one line, or nothing:
   a push to a clone of such a repository is. A repository that does not exist yet has no clone to
   read the list from, and a folder the call is typed in says nothing about where it goes. A call is
   read as private only when everything in it says so: a visibility flag or field that cannot be read
-  (a value gh does not parse, a field or body read from a file, a key given twice, `private` and
+  (a value gh does not parse, a field or body read from a file, a key given twice or as an array or
+  an object (`visibility[]=…`, `private[x]=…`), `private` and
   `visibility` that disagree, grouped short flags) or a host other than github.com leaves it
   unread. Every other creation (no owner, an account's own `user/repos`, an owner nothing declares,
   a repository that is not private, a boundary with no list, a call that is not read) is read as below;
@@ -194,8 +195,10 @@ def _api_created_repository(arguments: list[str]) -> str | None:
     fields = [value.partition("=")[::2] for option, value in options if option in API_FIELD_OPTIONS]
     if any(value.startswith("@") for _, value in fields):
         return None
-    keys = [key for key, _ in fields]
-    if any(keys.count(key) > 1 for key in SINGLE_FIELDS):
+    # `gh api` sends `key[]=…` as an array and `key[sub]=…` as an object under `key`: such a key of a
+    # field that takes one value is not read, and counts as giving that field once more.
+    bases = [key.partition("[")[0] for key, _ in fields]
+    if any(bases.count(base) > 1 or key != base for (key, _), base in zip(fields, bases) if base in SINGLE_FIELDS):
         return None
     values = dict(fields)
     is_private = values.get("private") == "true" if "private" in values else None
