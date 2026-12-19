@@ -153,6 +153,69 @@ hub_repo() {
     bash_in "${CASE_REPO}" "gh pr create --fill"; passed
 }
 
+# --- a private repository created under an owner the session's own boundary declares ---
+
+# A repository that does not exist yet has no clone to say where it sits, so a creation is read by its owner:
+# the `repo:` line that fits `<owner>/<name>` names the boundary it is created in.
+declare_owners() {
+    printf 'repo:acme-co/* client\nrepo:corp/* company\nrepo:ext/* outside\n' > "${GUARD_CONFIG_DIR}/destinations.txt"
+}
+
+@test "area-guard: a client reader creates a private repository under an owner the client declares" {
+    declare_owners
+    read_case
+    bash_in "${H}" "env -u GH_TOKEN gh repo create acme-co/x --private"; passed
+    bash_in "${H}" "gh api -X POST orgs/acme-co/repos -f name=x -F private=true"; passed
+    bash_in "${CASE_REPO}" "gh repo create acme-co/x --private"; passed
+}
+
+@test "area-guard: a company reader creates a private repository under an owner the company declares" {
+    declare_owners
+    agent Read file_path "${COMPANY_REPO}/notes.md"; passed
+    bash_in "${H}" "env -u GH_TOKEN gh repo create corp/x --private"; passed
+}
+
+@test "area-guard: a creation that is not private, or that cannot be read as private, stays a send outside" {
+    declare_owners
+    read_case
+    local command
+    for command in "gh repo create acme-co/x --public" \
+                   "gh repo create acme-co/x" \
+                   "gh repo create acme-co/x --private --private=false --public" \
+                   "gh repo create acme-co/x --private --public" \
+                   "gh api -X POST orgs/acme-co/repos -f name=x -f 'visibility[]=public'" \
+                   "gh api -X POST orgs/acme-co/repos -f name=x -F private=true -F private=false" \
+                   "gh api -X POST orgs/acme-co/repos -f name=x" \
+                   "gh api -X POST orgs/acme-co/repos --input body.json" \
+                   "gh api -X POST orgs/acme-co/repos -f name=x -F private=true --hostname ghe.example.com" \
+                   "GH_HOST=ghe.example.com gh repo create acme-co/x --private"; do
+        bash_in "${H}" "${command}"
+        denied || { echo "passed: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a creation under an owner another boundary, no boundary or nothing declares stays a send outside" {
+    declare_owners
+    read_case
+    local command
+    for command in "gh repo create corp/x --private" \
+                   "gh repo create ext/x --private" \
+                   "gh repo create nowhere/x --private" \
+                   "gh repo create x --private" \
+                   "gh api -X POST orgs/corp/repos -f name=x -F private=true" \
+                   "gh api -X POST orgs/nowhere/repos -f name=x -F private=true"; do
+        bash_in "${H}" "${command}"
+        denied || { echo "passed: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a company reader does not create a repository under an owner the client declares" {
+    declare_owners
+    agent Read file_path "${COMPANY_REPO}/notes.md"; passed
+    bash_in "${H}" "gh repo create acme-co/x --private"; denied
+    bash_in "${H}" "gh api -X POST orgs/acme-co/repos -f name=x -F private=true"; denied
+}
+
 # --- each git runs where the command stands at that point -------------------
 
 @test "area-guard: a push after a cd elsewhere is judged by the repository it runs in" {

@@ -899,6 +899,12 @@ the current folder's remote — never the folder the command was typed in:
 | private with no local clone, visibility unknown, or not determinable (a gist, `gh repo create`) | outside every area (fail-closed) |
 | not on GitHub (a local path, another host) | where the sending repository lives |
 
+One creation is read by its owner instead: `area-guard.py` reads a private repository being created
+(`gh repo create <owner>/<name> --private`, or `gh api -X POST orgs/<owner>/repos`, read as `gh-shim/_internal/created_repository.py`
+reads it for the word list) as a send into the boundary a `repo:<owner>/* <boundary>` line declares for it, so a session that
+read inside that boundary may create it there. A creation that is public or cannot be read as private, an owner no line declares,
+one declared in another boundary or `outside`, and a command that sets `GH_HOST` stay a send outside every area.
+
 Visibility is asked without credentials first (only a public repository
 answers), then as each account `gh` holds, and remembered for ten minutes.
 

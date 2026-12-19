@@ -25,7 +25,9 @@ them.
 - Destination: a commit lands in its repository. A push or `gh` call lands in the GitHub
            repository it names, judged by the private-document scan (`corpus-scan.py --where`):
            a public repository is outside every area wherever it is cloned, a private one sits
-           where its local clone is, and an unknown one is outside
+           where its local clone is, and an unknown one is outside; a private repository being
+           created (`gh repo create <owner>/<name> --private`) has no clone and sits in the boundary a
+           `repo:<owner>/* <boundary>` line declares for its owner (created_in)
 - Several marks allow writing only inside all of them (company > client means inside the client)
 - `_exempt` is never refused (the operator's own notes; their commits are scanned by the hooks)
 - A handoff folder (`$GUARD_CONFIG_DIR/handoff.txt`) is where a session leaves notes for the next
@@ -274,6 +276,17 @@ def corpus_module():
 @functools.cache
 def outgoing_module():
     spec = importlib.util.spec_from_file_location("outgoing", Path(__file__).with_name("outgoing.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@functools.cache
+def created_repository_module():
+    """The reader of a repository being created (gh-shim/_internal/created_repository.py), which gh-guard reads
+    a creation with too."""
+    spec = importlib.util.spec_from_file_location(
+        "created_repository", Path(__file__).resolve().parents[2] / "gh-shim" / "_internal" / "created_repository.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -5831,6 +5844,21 @@ def push_urls(repo: Path, named: str | None, settings: Sequence[str] = ()) -> li
     return [name if any((top / f"{name}{end}").exists() for end in ("", ".git")) else ""]
 
 
+def created_in(command: str, dest_args: list[str], areas) -> Path | None:
+    """The root of the boundary a gh call creates a private repository in, or None when the call is no creation
+    that created_repository reads, or the `repo:` line that fits its owner declares no boundary of these areas
+    (`outside` and a name that is no area included): what a repository that does not exist yet has no clone to
+    tell, the owner declares. `GH_HOST` set in the command is a host the line says nothing about: not read."""
+    if dest_args[:1] != ["--gh-argv-inline"] or "GH_HOST" in command:
+        return None
+    slug = created_repository_module().created_repository(dest_args[1:])
+    if not slug:
+        return None
+    boundary = next((target for pattern, target, _ in corpus_module().repo_rules()
+                     if fnmatch.fnmatchcase(slug, pattern)), None)
+    return next((root for name, root in areas if name == boundary and name != NO_AREA), None)
+
+
 def destination(target: Path, dest_args: list[str]) -> tuple[Path | None, str | None]:
     """(where a send lands, why that is only a guess). None = outside every area (a public
     repository, say). When the private-document scan cannot answer -- including a time-out, not
@@ -8272,7 +8300,9 @@ def main() -> int:
                              f"{repo_root(target)} passes only as a handoff, and it is not one: {why}")
                         return 0
             else:
-                place, guess_why = destination(target, dest_args)
+                place, guess_why = created_in(command, dest_args, areas), None
+                if place is None:
+                    place, guess_why = destination(target, dest_args)
                 refused = place is None or not allowed(place, marks, areas)
             if refused:
                 where = "a public repository or another place outside every area" if place is None \
