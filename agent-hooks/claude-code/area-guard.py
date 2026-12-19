@@ -7376,9 +7376,10 @@ def call_repository(words: list[str], cwd: str) -> str:
 
 def destination_hosts(words: list[str], cwd: str) -> list[str] | None:
     """The hosts a git call that sends or fetches goes to, read as the guard reads where a push goes (push_urls: the
-    address of the remote, its `pushurl`, `url.*.insteadOf` resolved) and with the name of an ssh alias resolved
-    (ssh_hostname), or None when a destination is no host (a folder of this machine, a submodule's address, a remote
-    that does not exist)."""
+    address of the remote, its `pushurl`, `url.*.insteadOf` resolved), each as the address writes it: an ssh alias
+    stays the name it is, as areas.txt's `host:<host>:<path>` and destinations.txt's `host:` lines name a host (the
+    one reading of a host the guard keeps), or None when a destination is no host (a folder of this machine, a
+    submodule's address, a remote that does not exist)."""
     repo = call_repository(words, cwd)
     sub, after = send_program_variables.subcommand(words)
     named = [word for word in after if not word.startswith("-")]
@@ -7393,7 +7394,7 @@ def destination_hosts(words: list[str], cwd: str) -> list[str] | None:
     else:
         return None
     hosts = [ssh_routes.host_of(url) for url in urls]
-    return [ssh_hostname(host) for host in hosts] if urls and all(hosts) else None
+    return hosts if urls and all(hosts) else None
 
 
 def declared_route(host: str, command: str) -> tuple[ssh_routes.Route | None, list[str]]:

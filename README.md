@@ -1314,7 +1314,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   `git -c` or of the repository pass where a line of `routes.txt` (`<glob of hosts> <the whole ssh command>`, the
   machine's, or an area's own for the hosts its `destinations.txt` places inside it) spells that very command, as the shell
   cut it into words, for each host the call goes to, read as a push is read: the address of the remote, its `pushurl`,
-  `url.*.insteadOf` resolved, an ssh alias resolved; the refusal names the file, and the area's owner tab writes the
+  `url.*.insteadOf` resolved, and each host as the address writes it (an ssh alias stays its name, as
+  areas.txt and destinations.txt name a host); the refusal names the file, and the area's owner tab writes the
   line), and the same call with `git -c` giving
   `core.gitProxy`, a `http.*proxy*`, `http.sslVerify`, `http.sslCAInfo`, `http.sslCAPath` or a `url.*`,
   writing the files git and ssh read their settings from (the operator's global git config files, the one in the home

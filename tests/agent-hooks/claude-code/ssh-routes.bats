@@ -102,3 +102,14 @@ passes() { bash_in "${PERSONAL}" "$1"; passed || { echo "refused: $1: ${output}"
         passes "${line}"
     done
 }
+
+@test "ssh routes: a host is read as the address writes it: an ssh alias is the name routes.txt has to spell" {
+    git -C "${PERSONAL}" remote add va vpnbox:o/r.git
+    seed_visibility o/r private
+    mkdir -p "${H}/.ssh"
+    printf 'Host vpnbox\n  HostName 10.0.0.9\n' > "${H}/.ssh/config"
+    route '10.0.0.9' "${VPN}"
+    refused "GIT_SSH_COMMAND='${VPN}' git push va main" "no line of routes.txt declares it for vpnbox"
+    route 'vpnbox' "${VPN}"
+    passes "GIT_SSH_COMMAND='${VPN}' git push va main"
+}
