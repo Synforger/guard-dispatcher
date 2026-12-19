@@ -149,10 +149,11 @@ refused_protected() {
 }
 
 # outgoing_ids — the addresses of the outgoing commits (${revs[@]}) no remote holds, less the
-# destination's, the allowed identities and GitHub's bot accounts.
+# destination's, those of a commit a remote of the destination's boundary holds under another hash,
+# the allowed identities and GitHub's bot accounts.
 outgoing_ids() {
     local ids
-    ids="$(python3 "${dest_tool}" addresses "${dest_known}" "${revs[@]}")" || return 1
+    ids="$(python3 "${dest_tool}" addresses "${dest_known}" "${push_url:-${remote_name}}" "${revs[@]}")" || return 1
     printf '%s\n' "${ids}" | grep -v '^$' \
         | grep -Fxvf <(printf '%s\n' "${allowed_emails}") \
         | grep -Ev "$(dispatcher::history_identity_exempt_re)" || true
