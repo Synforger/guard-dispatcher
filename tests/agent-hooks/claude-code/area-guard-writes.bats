@@ -754,7 +754,7 @@ module_code() {
         'subprocess.run([shutil.which("cp"), "-R", "build/.", "scripts"])' \
         'subprocess.run([os.environ.get("CPX", "cp"), "-R", "build/.", "scripts"])' \
         'subprocess.run(["x", "-R", "build/.", "scripts"], executable="/bin/cp")' \
-        $'for x in (["cp", "-R", "build/.", "scripts"],):\nsubprocess.run(x)' \
+        $'for x in (["cp", "-R", "build/.", "scripts"],):\n    subprocess.run(x)' \
         'subprocess.run(["sh", "-c", "cp -R build/. $1", "x", "scripts"])'; do
         module_code "${body}"
         for c in "python3 w.py && python3 -m scripts.ci.ok" "python3 -m scripts.ci.lint && python3 -m scripts.ci.ok"; do
