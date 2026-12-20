@@ -156,6 +156,8 @@ word_original() {
 @test "dest-known: the deep audit counts every word of a commit only a remote declared outside or nowhere holds" {
     word_original
     for declared in $'repo:acme/app client\nrepo:acme/lib outside' $'repo:acme/app client'; do
+        # each pass builds the destination's clone and the remote anew
+        cd "${BATS_TEST_TMPDIR}" && rm -rf "${BATS_TEST_TMPDIR}/outside" "${BATS_TEST_TMPDIR}/lib.git"
         kin_remote acme/lib "${declared}"
         cut="$(word_cut "${HELD_TEXT}")"
         audit_sent "${cut}"
@@ -181,7 +183,9 @@ word_original() {
 @test "dest-known: a rewrite asks the remotes once for every check, and the identity check asks for itself only without the file" {
     kin_remote acme/lib $'repo:acme/* client'
     log="${BATS_TEST_TMPDIR}/asked"
-    printf '#!/bin/sh\necho asked >> "%s"\nexec "%s/git-upload-pack" "%s"\n' "${log}" "$(git --exec-path)" "${bare}" > "${BATS_TEST_TMPDIR}/bin/ssh"
+    # only the question to acme/lib is answered and counted: the destination itself is asked too, and has nothing
+    printf '#!/bin/sh\ncase "$*" in *acme/lib*) echo asked >> "%s"; exec "%s/git-upload-pack" "%s" ;; *) exit 1 ;; esac\n' \
+        "${log}" "$(git --exec-path)" "${bare}" > "${BATS_TEST_TMPDIR}/bin/ssh"
     cut="$(cut_commit "$(tree_of notes/shared.txt "${COMPANY_TEXT}")" "${seed}")"
     # a rewrite: one question, and the identity check reads the answer's file and asks no more
     ask_kin "${cut}"
