@@ -116,7 +116,8 @@ any_leak=0
 # texts it already has. What the rewrite made new is checked as before.
 dest_known=""
 dest_loaded=0
-trap '[ -z "${dest_known}" ] || rm -rf "${dest_known}"' EXIT
+kin_file=""
+trap '[ -z "${dest_known}" ] || rm -rf "${dest_known}"; [ -z "${kin_file}" ] || rm -f "${kin_file}"' EXIT
 load_dest() {
     [ "${dest_loaded}" = 1 ] && return 0
     dest_loaded=1
@@ -134,6 +135,17 @@ load_dest() {
         fi
     fi
     git for-each-ref --format='%(refname)' "${ns}" | while read -r ref; do git update-ref -d "${ref}"; done
+}
+# load_kin <revspec> — the commits of the range a remote of the destination's boundary holds under another
+# hash (a history cut out of it), written once into a file that every check of this ref reads
+# (GUARD_DEST_KIN): the question to the remote is put here and nowhere else. Only a rewrite asks. Sets
+# kin_file; fails when the question cannot be put, and the push is refused.
+load_kin() {
+    local revs_of_range
+    [ -z "${kin_file}" ] || rm -f "${kin_file}"
+    kin_file=""
+    read -ra revs_of_range <<< "$1"
+    kin_file="$(python3 "${dest_tool}" kin "${push_url:-${remote_name}}" "${revs_of_range[@]}")" || { kin_file=""; return 1; }
 }
 # refused_protected <remote ref> <remote sha> — whether the push-flow rule refuses this ref: PR
 # merges happen server-side, so a direct local push to main/develop is a process violation. The
@@ -153,7 +165,7 @@ refused_protected() {
 # the allowed identities and GitHub's bot accounts.
 outgoing_ids() {
     local ids
-    ids="$(python3 "${dest_tool}" addresses "${dest_known}" "${push_url:-${remote_name}}" "${revs[@]}")" || return 1
+    ids="$(GUARD_DEST_KIN="${kin_env}" python3 "${dest_tool}" addresses "${dest_known}" "${push_url:-${remote_name}}" "${revs[@]}")" || return 1
     printf '%s\n' "${ids}" | grep -v '^$' \
         | grep -Fxvf <(printf '%s\n' "${allowed_emails}") \
         | grep -Ev "$(dispatcher::history_identity_exempt_re)" || true
@@ -165,7 +177,7 @@ outgoing_ids() {
 # stops at the first red without saying why; the ref-by-ref pass below then names the ref, the
 # reason and the repair.
 at_once() {
-    local local_ref local_sha remote_ref remote_sha names ref_scanner corpus plan change revspec dest_env bad_ids
+    local local_ref local_sha remote_ref remote_sha names ref_scanner corpus plan change revspec dest_env kin_env bad_ids
     names="$(mktemp)"
     while read -r local_ref local_sha remote_ref remote_sha; do
         { [ -z "${local_ref}" ] || [ "${local_sha}" = "${zero}" ]; } && continue
@@ -185,9 +197,12 @@ at_once() {
     [ -z "${plan}" ] && return 0
     { read -r change; read -r revspec; } <<< "${plan}"
     dest_env=""
+    kin_env=""
     if [ "${change}" = rewritten ]; then
         load_dest
         dest_env="${dest_known}"
+        load_kin "${revspec}" || return 1
+        kin_env="${kin_file}"
     fi
 
     if [ "${enforce_identity}" = "1" ]; then
@@ -203,12 +218,12 @@ at_once() {
     if [ "${GUARD_CORPUS_SKIP:-0}" != "1" ]; then
         corpus="$(dispatcher::locate_scanner "corpus-scan.py" || true)"
         [ -n "${corpus}" ] || return 1
-        GUARD_DEST_KNOWN="${dest_env}" python3 "${corpus}" --range "${revspec}" --dest "${push_url}" || return 1
+        GUARD_DEST_KNOWN="${dest_env}" GUARD_DEST_KIN="${kin_env}" python3 "${corpus}" --range "${revspec}" --dest "${push_url}" || return 1
     fi
     [ "${corpus_only}" = "1" ] && return 0
 
     printf '[pre-push] anon-audit-deep --range %s (%s refs at once)\n' "${revspec}" "$(grep -c . <<< "${ref_lines}")" >&2
-    GUARD_DEST_KNOWN="${dest_env}" bash "${scanner}" --range "${revspec}" --dest "${push_url}" || return 1
+    GUARD_DEST_KNOWN="${dest_env}" GUARD_DEST_KIN="${kin_env}" bash "${scanner}" --range "${revspec}" --dest "${push_url}" || return 1
 }
 
 if [ "$(grep -c . <<< "${ref_lines}")" -gt 1 ]; then
@@ -272,9 +287,15 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     [ -z "${plan}" ] && continue
     { read -r change; read -r revspec; } <<< "${plan}"
     dest_env=""
+    kin_env=""
     if [ "${change}" = rewritten ]; then
         load_dest
         dest_env="${dest_known}"
+        if ! load_kin "${revspec}"; then
+            printf '[pre-push] dest-known.py could not tell what a remote of the boundary already holds of %s — refusing the push\n' "${local_ref}" >&2
+            exit 1
+        fi
+        kin_env="${kin_file}"
     fi
 
     # Identity check over the outgoing commits: every author and committer
@@ -324,7 +345,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
             printf '[pre-push] corpus-scan.py could not be resolved — re-run install.sh from a healthy checkout\n' >&2
             exit 1
         fi
-        if ! GUARD_DEST_KNOWN="${dest_env}" python3 "${corpus}" --range "${revspec}" --dest "${push_url}"; then
+        if ! GUARD_DEST_KNOWN="${dest_env}" GUARD_DEST_KIN="${kin_env}" python3 "${corpus}" --range "${revspec}" --dest "${push_url}"; then
             any_leak=1
             continue
         fi
@@ -336,7 +357,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     fi
 
     printf '[pre-push] anon-audit-deep --range %s (ref %s)\n' "${revspec}" "${local_ref}" >&2
-    if ! GUARD_DEST_KNOWN="${dest_env}" bash "${scanner}" --range "${revspec}" --dest "${push_url}"; then
+    if ! GUARD_DEST_KNOWN="${dest_env}" GUARD_DEST_KIN="${kin_env}" bash "${scanner}" --range "${revspec}" --dest "${push_url}"; then
         # Try to self-heal only when the operator opted in — a silent
         # filter-repo pass on every push would be too surprising, and it
         # can't undo a mis-scoped rewrite.

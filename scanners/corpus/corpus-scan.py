@@ -2866,14 +2866,15 @@ def dest_known():
     return module
 
 
-def outgoing(span: str, destination: str | None = None) -> tuple[list[tuple[str, str]], int]:
+def outgoing(span: str) -> tuple[list[tuple[str, str]], int]:
     """((where, line) for every added line and message line in a push range
     (`<from>..<to>`, or `<to> ^<from> [^<from>...]` when it has several bases), the count of lines left out
     because a remote of the destination's boundary already holds them), as dest-known.py says it is sent:
-    of a rewrite, pre-push names in GUARD_DEST_KNOWN what the destination holds."""
+    of a rewrite, pre-push names in GUARD_DEST_KNOWN what the destination holds and in GUARD_DEST_KIN the
+    commits a remote of its boundary holds under another hash."""
     folder = os.environ.get("GUARD_DEST_KNOWN")
     lines = []
-    rows, skipped = dest_known().history(Path(folder) if folder else None, span.split(), destination)
+    rows, skipped = dest_known().history(Path(folder) if folder else None, span.split())
     for sha, text, added, _ in rows:
         if text is not None:
             for line in (text + "\n").splitlines():
@@ -3171,7 +3172,7 @@ def main(argv: list[str] | None = None) -> int:
         if not lines:
             return 0
     else:
-        sent, by_kin = outgoing(args.span, args.dest)
+        sent, by_kin = outgoing(args.span)
         lines = [(where, where, line) for where, line in sent]
 
     try:

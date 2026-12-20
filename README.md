@@ -3004,12 +3004,19 @@ contract:
   question but not the push, which goes the real way. A proxy the operator
   needs is read from git's own settings in the home, not the environment.
   A remote that does not answer holds nothing for this.
-  The document scan leaves out the same commits' lines: a line a commit adds
-  that the commit a remote of the destination's boundary holds under another
-  hash adds too (path not compared; only the lines the original added, read in
-  one `git log --no-walk` call) is not compared with the areas' documents
-  again, and the `clean (...)` line says how many it left out. A line the cut
-  made new is still compared.
+  The question is put once per ref of a rewrite, and only for a rewrite (a
+  whole history sent again counts as one): `dest-known.py kin` writes, for each
+  commit of the range a remote of the boundary holds under another hash, the
+  lines the original adds into a file, and every check of that ref reads the
+  file named in `GUARD_DEST_KIN` and asks nothing more. A push that is no
+  rewrite does not put the question through it. The document scan leaves out
+  of such a commit a line the original adds too (path not compared; only the
+  lines the original added, read in one `git log --no-walk` call), and the
+  `clean (...)` line says how many it left out. The deep word audit leaves out
+  the same: those lines, the commit's text and its author and committer, which
+  are the original's whatever the cut did to the tree. A line the cut made new
+  is still compared and scanned. A `GUARD_DEST_KIN` that cannot be read leaves
+  out nothing and says so; a question that fails refuses the push.
   Pinned in `tests/git-hooks/hooks.bats` (a check added without what the destination
   holds fails it) and `tests/scanners/corpus/corpus-scan.bats`.
   The scan runs while git holds the connection to the remote open, so a
