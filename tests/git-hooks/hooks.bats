@@ -616,6 +616,22 @@ print(json.dumps(module.question_environment(), sort_keys=True))"
     [ "$status" -eq 1 ]
 }
 
+@test "pre-push: the remotes of the boundary are asked once per ref of a rewrite, and by no push that is none" {
+    hook="${GUARD_ROOT}/git-hooks/pre-push"
+    # `kin` (the question) is put in two places, the at-once pass and the ref-by-ref pass, each only inside the
+    # branch that starts with the rewrite test
+    [ "$(grep -cF 'load_kin "${revspec}"' "${hook}")" -eq 2 ]
+    [ "$(grep -B4 -F 'load_kin "${revspec}"' "${hook}" | grep -cF '"${change}" = rewritten')" -eq 2 ]
+    run grep -nF 'dest_tool}" kin ' "${hook}"
+    [ "$status" -eq 0 ]
+    [ "$(printf '%s\n' "${output}" | wc -l)" -eq 1 ]
+    # every check of a range is handed the answer, beside what the destination holds
+    [ "$(grep -F -- '--range "${revspec}"' "${hook}" | grep -v 'fixer' | grep -cF 'GUARD_DEST_KIN="${kin_env}"')" -ge 2 ]
+    # and the identity check reads it, so it asks no more
+    run grep -F 'GUARD_DEST_KIN="${kin_env}" python3 "${dest_tool}" addresses' "${hook}"
+    [ "$status" -eq 0 ]
+}
+
 # rewrite_under_colleague — a colleague's commit that carries a word of the list in a file, in its
 # text and in its author's name, already on the destination; then the history under it rewritten
 # (the seed reworded), so the colleague's commit comes back with a new hash and nothing else new.

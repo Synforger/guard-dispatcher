@@ -36,6 +36,11 @@ rewrite they stopped it one after another, for the same reason.
                   (GIT_SSH_COMMAND, GIT_SSH, GIT_EXEC_PATH, GIT_PROXY_COMMAND, *_PROXY, HOME) can
                   send a question for a name somewhere else. A remote that does not answer holds
                   nothing for this.
+                  The question is put once per ref of a rewrite, by `kin`, which writes what it
+                  found into a file (GUARD_DEST_KIN); every check of the push reads that file and
+                  none asks again: the document scan leaves out the lines the original commit adds
+                  too, the word scans (patch, messages, authors) and the identity check leave out
+                  the matched commits. A push that is no rewrite does not ask for this.
 
 pre-push fetches the destination once, for a rewrite only, and hands every check the folder
 `build` wrote. An empty folder argument means the destination is known to hold nothing more than
@@ -58,7 +63,13 @@ its remote-tracking refs say.
                                             the author and committer addresses of the commits no
                                             remote holds, less those <dir> holds and those of
                                             a commit a remote of <destination>'s boundary holds
-                                            (<destination>: a remote's name or a URL)
+                                            (<destination>: a remote's name or a URL; the file
+                                            GUARD_DEST_KIN names answers that when it is set)
+    dest-known.py kin <destination> <rev>...
+                                            write, into a new file, a JSON object of every commit
+                                            of the revs a remote of <destination>'s boundary holds
+                                            under another hash: its sha -> the lines that remote's
+                                            commit adds; print the file's path
 """
 from __future__ import annotations
 
@@ -66,6 +77,7 @@ import fnmatch
 import functools
 import hashlib
 import importlib.util
+import json
 import os
 import pwd
 import subprocess
@@ -83,6 +95,7 @@ OBJECTS = "objects.txt"
 MESSAGES = "messages.txt"
 ADDRESSES = "addresses.txt"
 IDENTITIES = "identities.txt"
+KIN_VARIABLE = "GUARD_DEST_KIN"
 
 
 def git(*args: str) -> str:
@@ -343,16 +356,30 @@ def kin_lines(destination: str, revs: list[str]) -> dict[str, set[str]]:
     return {sha: set().union(*(read.get(o, set()) for o in found)) for sha, found in matched.items()}
 
 
-def history(folder: Path | None, revs: list[str], destination: str | None = None
+def read_kin() -> dict[str, set[str]] | None:
+    """What `kin` wrote, as sha -> lines the original commit adds, from the file GUARD_DEST_KIN names; None
+    when the variable is not set. A file that cannot be read says nothing is matched (every line, text and
+    author is judged), and says so: an unreadable answer is never taken for a clean one."""
+    path = os.environ.get(KIN_VARIABLE)
+    if not path:
+        return None
+    try:
+        return {sha: set(lines) for sha, lines in json.loads(Path(path).read_text()).items()}
+    except (OSError, ValueError, AttributeError, TypeError):
+        sys.stderr.write(f"dest-known.py: {KIN_VARIABLE} ({path}) cannot be read: nothing is left out for it\n")
+        return {}
+
+
+def history(folder: Path | None, revs: list[str]
             ) -> tuple[list[tuple[str, str | None, list[tuple[str, str]], list[str]]], int]:
     """(rows, skipped): rows are (sha, text, added lines as (path, line), paths) of each commit of revs, as
-    it is sent: a text <folder> holds comes as None, and a file whose blob it holds adds no line. With a
-    <destination>, a line a commit adds that the commit a remote of its boundary holds under another hash adds
-    too (kin_lines) is left out as well, and `skipped` counts those lines.
+    it is sent: a text <folder> holds comes as None, and a file whose blob it holds adds no line. A line a
+    commit adds that the commit a remote of its boundary holds under another hash adds too (what `kin`
+    wrote) is left out as well, and `skipped` counts those lines.
 
     One git call for the whole range."""
     objects, texts = held(folder, OBJECTS), held(folder, MESSAGES)
-    kin = kin_lines(destination, revs) if destination else {}
+    kin = read_kin() or {}
     rows, skipped = [], 0
     for sha, text, added, paths in added_by(patch_log(*revs), objects):
         if sha in kin:
@@ -384,17 +411,19 @@ def patch(folder: Path | None, revs: list[str]) -> None:
 
 
 def messages(folder: Path | None, revs: list[str]) -> None:
-    known = held(folder, MESSAGES)
+    known, kin = held(folder, MESSAGES), read_kin() or {}
     for sha, text, *_ in commits(*revs):
-        if text_id(text) not in known:
+        # a matched commit has the text of the original: the text is part of what matched
+        if text_id(text) not in known and sha not in kin:
             subject, _, body = text.partition("\n")
             sys.stdout.write(f"{sha} {subject}\n{body.strip(chr(10))}\n")
 
 
 def authors(folder: Path | None, revs: list[str]) -> None:
-    known = held(folder, IDENTITIES)
-    for _, _, an, ae, cn, ce in commits(*revs):
-        if f"{an} <{ae}>" not in known or f"{cn} <{ce}>" not in known:
+    known, kin = held(folder, IDENTITIES), read_kin() or {}
+    for sha, _, an, ae, cn, ce in commits(*revs):
+        # a matched commit has the author and committer of the original: they are part of what matched
+        if sha not in kin and (f"{an} <{ae}>" not in known or f"{cn} <{ce}>" not in known):
             sys.stdout.write(f"{an} <{ae}> / {cn} <{ce}>\n")
 
 
@@ -405,22 +434,38 @@ def addresses(folder: Path | None, rest: list[str]) -> None:
     destination, revs = rest[0], rest[1:]
     known = held(folder, ADDRESSES)
     sent = stamps(*revs, "--not", "--remotes")
-    kin: set[tuple[str, ...]] = set()
-    if sent and (urls := kin_urls(destination)):
-        if tips := [tip for url in urls for tip in reported_tips(url)]:
-            kin = {row[3] for row in stamps(*tips)}
-    found = {a for _, ae, ce, who in sent if who not in kin for a in (ae, ce)}
+    kin_file = read_kin()
+    if kin_file is not None:
+        found = {a for sha, ae, ce, _ in sent if sha not in kin_file for a in (ae, ce)}
+    else:
+        kin: set[tuple[str, ...]] = set()
+        if sent and (urls := kin_urls(destination)):
+            if tips := [tip for url in urls for tip in reported_tips(url)]:
+                kin = {row[3] for row in stamps(*tips)}
+        found = {a for _, ae, ce, who in sent if who not in kin for a in (ae, ce)}
     for address in sorted(found - known):
         sys.stdout.write(f"{address}\n")
 
 
+def write_kin(destination: str, revs: list[str]) -> None:
+    """Write kin_lines(destination, revs) into a new file and print its path (the caller removes it)."""
+    found = kin_lines(destination, revs)
+    handle, path = tempfile.mkstemp(prefix="guard-dest-kin-", suffix=".json")
+    with os.fdopen(handle, "w") as out:
+        json.dump({sha: sorted(lines) for sha, lines in found.items()}, out)
+    sys.stdout.write(f"{path}\n")
+
+
 def main(argv: list[str]) -> int:
-    commands = {"range", "ranges", "build", "patch", "messages", "authors", "addresses"}
-    needs = {"range": 4, "addresses": 3}
+    commands = {"range", "ranges", "build", "patch", "messages", "authors", "addresses", "kin"}
+    needs = {"range": 4, "addresses": 3, "kin": 3}
     if not argv or argv[0] not in commands or len(argv) < needs.get(argv[0], 2):
         sys.stderr.write(__doc__ or "")
         return 2
     command = argv[0]
+    if command == "kin":
+        write_kin(argv[1], argv[2:])
+        return 0
     if command in ("range", "ranges"):
         if command == "range":
             decided = push_range(argv[1], argv[2], argv[3], argv[4:])
