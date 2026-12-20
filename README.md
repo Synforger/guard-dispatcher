@@ -3004,6 +3004,12 @@ contract:
   question but not the push, which goes the real way. A proxy the operator
   needs is read from git's own settings in the home, not the environment.
   A remote that does not answer holds nothing for this.
+  The document scan leaves out the same commits' lines: a line a commit adds
+  that the commit a remote of the destination's boundary holds under another
+  hash adds too (path not compared; only the lines the original added, read in
+  one `git log --no-walk` call) is not compared with the areas' documents
+  again, and the `clean (...)` line says how many it left out. A line the cut
+  made new is still compared.
   Pinned in `tests/git-hooks/hooks.bats` (a check added without what the destination
   holds fails it) and `tests/scanners/corpus/corpus-scan.bats`.
   The scan runs while git holds the connection to the remote open, so a
