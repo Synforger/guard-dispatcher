@@ -427,12 +427,21 @@ SH
     done
 }
 
+@test "area-guard: a variable other than the platform's root is not read from the environment" {
+    area_words
+    mkdir -p "${H}/tmp"
+    printf 'label="handlename"\ntouch "${ROOT}/x"\n' > "${H}/tmp/touch-other.sh"
+    export ROOT="${H}/platform"
+    bash_in "${COMPANY_REPO}" "bash ${H}/tmp/touch-other.sh"
+    denied || { echo "passed: ${output}"; return 1; }
+}
+
 @test "area-guard: a root that a file the command sources or a string it evals may set is not read as the environment's" {
     area_words
     mkdir -p "${H}/tmp"
-    printf 'label="handlename"\ntouch "${ROOT}/x"\n' > "${H}/tmp/touch-root.sh"
-    printf 'ROOT="%s/inner"\n' "${COMPANY_REPO}" > "${COMPANY_REPO}/env.sh"
-    export ROOT="${H}/platform"
+    printf 'label="handlename"\ntouch "${AGENT_PLATFORM_ROOT}/x"\n' > "${H}/tmp/touch-root.sh"
+    printf 'AGENT_PLATFORM_ROOT="%s/inner"\n' "${COMPANY_REPO}" > "${COMPANY_REPO}/env.sh"
+    export AGENT_PLATFORM_ROOT="${H}/platform"
     bash_in "${COMPANY_REPO}" "bash ${H}/tmp/touch-root.sh"
     passed || { echo "refused: ${output}"; return 1; }
     local command

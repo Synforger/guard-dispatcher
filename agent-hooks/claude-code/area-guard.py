@@ -2150,11 +2150,10 @@ TMPDIR_READ = re.compile(r"\$\{TMPDIR(?::-([^}$`]*))?\}|\$TMPDIR\b")
 # `$`, so a nested one (`${A:-${B:-x}}`) is read from the inside out. Not `${NAME:+x}`, `${NAME#x}` and the like.
 ENVIRONMENT_READ = re.compile(r"\$\{([A-Za-z_]\w*)(?:(:?-)([^}$`]*))?\}|\$([A-Za-z_]\w*)")
 NESTED_DEFAULTS = 3
-# What the shell keeps itself, or what the hook reads another way (HOME: spell_home, TMPDIR: TMPDIR_READ): never
-# read from the hook's environment.
-SHELL_VARIABLES = {"HOME", "TMPDIR", "PATH", "PWD", "OLDPWD", "SHLVL", "_", "RANDOM", "SECONDS", "LINENO", "BASHPID",
-                   "PPID", "UID", "EUID", "IFS", "REPLY", "OPTIND", "OPTARG", "PIPESTATUS", "FUNCNAME", "HOSTNAME",
-                   "SHELL"}
+# The only variables read from the hook's environment: the platform's root, which the platform's own scripts build
+# the paths they write from. Any other name a file or a string may set without spelling it (`export $(cat f)`,
+# `BASH_ENV=f`), so it stays unknown.
+ENVIRONMENT_NAMES = frozenset({"AGENT_PLATFORM_ROOT"})
 # `env -i` and `env -` run what follows with no environment at all.
 ENVIRONMENT_CLEARED = re.compile(r"\benv\b[^;|&\n]*\s(?:-i|--ignore-environment|-)(?=\s)")
 # `source f`, `. f` and `eval s` run text the command line does not spell: it may set any variable.
@@ -2753,8 +2752,8 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     `fresh_temporary`, a variable set to `$(mktemp ...)` names a new file or folder where mktemp makes it, unless the code read names TMPDIR
     (which may move that place); otherwise its value is not known. `printed_paths` is handed to
     code_paths for the code read. A heredoc's body fed to anything else is not
-    read (it is text, not commands). A variable the command and the commands above it (`outer`: the texts of the
-    command lines and scripts this one is read from) only read is the environment's, or its default's:
+    read (it is text, not commands). A variable of ENVIRONMENT_NAMES the command and the commands above it (`outer`:
+    the texts of the command lines and scripts this one is read from) only read is the environment's, or its default's:
     `${NAME:-x}`, `${NAME-x}`, `${NAME}` and `$NAME` are written out (only_reads_variable).
 
     A relative name is a file of the folder the command stands in when it reaches that word: `cd`,
@@ -2815,7 +2814,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         A word the environment cannot answer (no default, not set) stays as it is."""
         name = match.group(1) or match.group(4)
         if name not in environment_reads:
-            environment_reads[name] = name not in SHELL_VARIABLES and not name.startswith("BASH") \
+            environment_reads[name] = name in ENVIRONMENT_NAMES \
                 and all(only_reads_variable(name, text) for text in (command, *outer))
         if not environment_reads[name]:
             return match.group(0)
