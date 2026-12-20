@@ -1978,6 +1978,8 @@ SHELL_CODE = re.compile(SHELLS)
 # Words of the shell that stand before a command and run it (`do rm x`, `then rm x`, `! rm x`, `{ rm x; }`).
 KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "}", "time"}
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*")
+# A name a declaring builtin takes without a value (`local mark="$D/x" said`): it sets nothing the line could read.
+DECLARED_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # Builtins that set the variables written after them, a variable as a word spells it (`$D`, `${D}`),
 # and what makes a value one this command line cannot know.
 DECLARES = {"export", "local", "declare", "typeset", "readonly"}
@@ -2144,6 +2146,18 @@ def set_before_use(name: str, line: str) -> bool:
 
 #: A read of TMPDIR: `$TMPDIR`, `${TMPDIR}`, `${TMPDIR:-<default>}` (group 1: the default).
 TMPDIR_READ = re.compile(r"\$\{TMPDIR(?::-([^}$`]*))?\}|\$TMPDIR\b")
+# A variable read as the environment holds it: `${NAME:-x}`, `${NAME-x}`, `${NAME}`, `$NAME`. A default may hold no
+# `$`, so a nested one (`${A:-${B:-x}}`) is read from the inside out. Not `${NAME:+x}`, `${NAME#x}` and the like.
+ENVIRONMENT_READ = re.compile(r"\$\{([A-Za-z_]\w*)(?:(:?-)([^}$`]*))?\}|\$([A-Za-z_]\w*)")
+NESTED_DEFAULTS = 3
+# The only variables read from the hook's environment: the platform's root, which the platform's own scripts build
+# the paths they write from. Any other name a file or a string may set without spelling it (`export $(cat f)`,
+# `BASH_ENV=f`), so it stays unknown.
+ENVIRONMENT_NAMES = frozenset({"AGENT_PLATFORM_ROOT"})
+# `env -i` and `env -` run what follows with no environment at all.
+ENVIRONMENT_CLEARED = re.compile(r"\benv\b[^;|&\n]*\s(?:-i|--ignore-environment|-)(?=\s)")
+# `source f`, `. f` and `eval s` run text the command line does not spell: it may set any variable.
+SETS_UNSEEN = re.compile(r"(?<![\w.-])(?:source|eval)(?![\w-])|(?:^|[;&|({\n!]|\b(?:then|do|else|elif|if|while|until)\b)\s*\.\s")
 # A string of inline code that may be a relative path: one word, with no quote inside.
 CODE_WORD = re.compile(r"""[^'"`\s]+""")
 # A media type (`application/json`, the value of a header): one of the registered top-level types
@@ -2686,6 +2700,18 @@ def only_reads_tmpdir(command: str) -> bool:
     return all(command[m.start() - 1:m.start()] in ("$", "{") for m in re.finditer(r"\bTMPDIR\b", command))
 
 
+@functools.lru_cache(maxsize=None)
+def only_reads_variable(name: str, text: str) -> bool:
+    """Whether every place a command's text names the variable is a read of it (`$NAME`, `${NAME}`, `${NAME:-x}`):
+    then the environment holds it. A bare word that is the name (`NAME=…`, `export NAME`, `for NAME in`, `read NAME`,
+    `unset NAME`), `${NAME:=x}`, an `env -i` that clears the environment, or a `source`, `.` or `eval` that runs text
+    the command does not spell, may move it, and a line of comment is no command."""
+    code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    return not ENVIRONMENT_CLEARED.search(code) and not SETS_UNSEEN.search(code) \
+        and not re.search(rf"\$\{{{name}:?=", code) \
+        and all(code[m.start() - 1:m.start()] in ("$", "{") for m in re.finditer(rf"\b{name}\b", code))
+
+
 class Reached(NamedTuple):
     """What a command line reaches that the paths it writes or removes do not say (named_with_links)."""
 
@@ -2705,7 +2731,7 @@ def below_unspelled(name: str) -> bool:
 @functools.lru_cache(maxsize=None)
 def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code: bool = True,
                        distribution_code: bool = True, fresh_temporary: bool = False, printed_paths: bool = True,
-                       ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
+                       outer: tuple[str, ...] = ()) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """(paths a Bash command names as a place it writes, paths it names as removed, the orders that
     replace, empty or fill a folder: see FolderOrder).
 
@@ -2726,7 +2752,9 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     `fresh_temporary`, a variable set to `$(mktemp ...)` names a new file or folder where mktemp makes it, unless the code read names TMPDIR
     (which may move that place); otherwise its value is not known. `printed_paths` is handed to
     code_paths for the code read. A heredoc's body fed to anything else is not
-    read (it is text, not commands).
+    read (it is text, not commands). A variable of ENVIRONMENT_NAMES the command and the commands above it (`outer`:
+    the texts of the command lines and scripts this one is read from) only read is the environment's, or its default's:
+    `${NAME:-x}`, `${NAME-x}`, `${NAME}` and `$NAME` are written out (only_reads_variable).
 
     A relative name is a file of the folder the command stands in when it reaches that word: `cd`,
     `pushd` / `popd` move it and a subshell gives the place back. A variable the command line set to
@@ -2735,7 +2763,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
 
     A call of the hook reads each command line from each folder once, and names each path once."""
     return _names_read(command, cwd, depth, deployed_code=deployed_code, distribution_code=distribution_code,
-                       fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=None)
+                       fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=None, outer=outer)
 
 
 @functools.lru_cache(maxsize=None)
@@ -2756,7 +2784,7 @@ def named_with_links(command: str, cwd: str, depth: int = 0, *, deployed_code: b
 
 def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, distribution_code: bool,
                 fresh_temporary: bool, printed_paths: bool, reached: Reached | None,
-                ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
+                outer: tuple[str, ...] = ()) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """What named_with_folders gives, and with `reached` also what the command reaches that those paths do not say,
     put into it (named_with_links). Not cached: the two callers are."""
     written_line = spell_home(in_run_order(command))
@@ -2779,11 +2807,31 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     handed: set[tuple[str, str, str, bool]] = set()
 
     reads_tmpdir = only_reads_tmpdir(command)
+    environment_reads: dict[str, bool] = {}     # a variable name: whether the command and what it is read from only read it
+
+    def environment_read(match: re.Match) -> str:
+        """The value of a variable the command only reads: the environment's, else the default the word spells.
+        A word the environment cannot answer (no default, not set) stays as it is."""
+        name = match.group(1) or match.group(4)
+        if name not in environment_reads:
+            environment_reads[name] = name in ENVIRONMENT_NAMES \
+                and all(only_reads_variable(name, text) for text in (command, *outer))
+        if not environment_reads[name]:
+            return match.group(0)
+        operator, default = match.group(2), match.group(3)
+        value = os.environ.get(name)
+        if operator is None:
+            return value if value else match.group(0)
+        return value if value or (value is not None and operator == "-") else default
 
     def filled(word: str) -> str:
         """The word with the variables this command line set to a literal written out, and TMPDIR, where the
         command only reads it (only_reads_tmpdir), as the environment holds it (as fresh_folder reads it)."""
         word = VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), word)
+        for _ in range(NESTED_DEFAULTS):
+            if (read := ENVIRONMENT_READ.sub(environment_read, word)) == word:
+                break
+            word = read
         if not reads_tmpdir:
             return word
         return TMPDIR_READ.sub(lambda m: os.environ.get("TMPDIR") or m.group(1) or m.group(0), word)
@@ -2793,9 +2841,10 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         if reached is None:
             return named_with_folders(code, base, depth + 1, deployed_code=deployed_code,
                                       distribution_code=distribution_code, fresh_temporary=fresh_temporary,
-                                      printed_paths=printed_paths)
+                                      printed_paths=printed_paths, outer=(*outer, command))
         return _names_read(code, base, depth + 1, deployed_code=deployed_code, distribution_code=distribution_code,
-                           fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached)
+                           fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached,
+                           outer=(*outer, command))
 
     def run(tool: str, code: str, base: str, *, from_file: bool = False) -> None:
         """Code handed to a program that runs it. Code read from a file (`python3 fix.py`) is a
@@ -2837,10 +2886,14 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 found[2].extend(inner[2])
 
     def one(words: list[str], stdin: str | None, fed: list[str], piped: list[str] | None = None) -> None:
-        if words and all(ASSIGNMENT.fullmatch(w) for w in words[words[0] in DECLARES:]):
+        declares = bool(words) and words[0] in DECLARES
+        if words and all(ASSIGNMENT.fullmatch(w) or (declares and DECLARED_NAME.fullmatch(w))
+                         for w in words[declares:]):
             # `D=/a/b` alone on its command (or after export / local): later words may spell it $D.
             # A value this line cannot know (a substitution, a variable set elsewhere) is forgotten.
-            for word in words[words[0] in DECLARES:]:
+            for word in words[declares:]:
+                if "=" not in word:
+                    continue
                 name, _, value = word.partition("=")
                 value = filled(value)
                 if fresh_temporary and (fresh := fresh_folder(value, files_too=True)) is not None:

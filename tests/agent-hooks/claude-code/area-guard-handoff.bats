@@ -339,6 +339,120 @@ SH
     denied
 }
 
+# a script that names a word of the area and, in a function, sets the file it touches beside a second name on one
+# `local` line (`local mark=… said`); $1 is the script's lines before the function, $2 the value of the mark
+marking_script() {
+    mkdir -p "${H}/tmp"
+    cat > "${H}/tmp/land.sh" <<SH
+label="handlename"
+$1
+place() {
+    local mark="$2" said
+    touch "\${mark}"
+}
+place
+SH
+}
+
+@test "area-guard: a script that sets a variable from the home beside a second name on one local line writes where the variable says" {
+    area_words
+    local root='ROOT="${HOME}/platform"'
+    marking_script ':' '${HOME}/platform/state/x'
+    bash_in "${COMPANY_REPO}" "bash ${H}/tmp/land.sh"
+    passed || { echo "refused: ${output}"; return 1; }
+    marking_script "${root}" '${ROOT}/state/x'
+    bash_in "${COMPANY_REPO}" "bash ${H}/tmp/land.sh"
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
+@test "area-guard: a script that sets a variable to a relative name beside a second name on one local line is held to the area's words" {
+    area_words
+    marking_script ':' 'sub/x'
+    bash_in "${COMPANY_REPO}" "bash ${H}/tmp/land.sh"
+    denied || { echo "passed"; return 1; }
+    [[ "${output}" == *"${COMPANY_REPO}/sub/x"* ]]
+}
+
+# the script of a tool that lands a pull request, as it places its mark: the platform's root from the environment or
+# a default, a function that stops with a message holding an apostrophe, the mark's name from the root, and the file
+# touched in a function beside a second name on a `local` line
+landing_script() {
+    mkdir -p "${H}/tmp"
+    cat > "${H}/tmp/land.sh" <<'SH'
+# AGENT_PLATFORM_ROOT: the platform's root (a word of this comment is no setting of it)
+label="handlename"
+PLATFORM_ROOT="${AGENT_PLATFORM_ROOT:-${HOME}/platform}"
+RERUN_MARK_FILE="state/x"
+stop() { echo "stopped — $1" >&2; exit 1; }
+[ -n "${PLATFORM_ROOT}" ] || stop "no root ($(id -u)) for #${pr}: name the platform's folder
+  or set its root"
+place_rerun_mark() {
+    local mark="${PLATFORM_ROOT}/${RERUN_MARK_FILE}" said
+    if ! said="$(mkdir -p "$(dirname "${mark}")" 2>&1 && touch "${mark}" 2>&1)"; then
+        echo "not placed: ${said}"
+    fi
+}
+place_rerun_mark
+SH
+}
+
+@test "area-guard: a script that places a mark under a root from the environment or its default writes outside the area" {
+    area_words
+    landing_script
+    unset AGENT_PLATFORM_ROOT
+    bash_in "${COMPANY_REPO}" "bash ${H}/tmp/land.sh"
+    passed || { echo "refused: ${output}"; return 1; }
+    AGENT_PLATFORM_ROOT="${H}/platform" bash_in "${COMPANY_REPO}" "bash ${H}/tmp/land.sh"
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
+@test "area-guard: a script that places a mark under a root the environment puts in the area is held to the area's words" {
+    area_words
+    landing_script
+    AGENT_PLATFORM_ROOT="${COMPANY_REPO}/platform" bash_in "${COMPANY_REPO}" "bash ${H}/tmp/land.sh"
+    denied || { echo "passed"; return 1; }
+    [[ "${output}" == *"${COMPANY_REPO}/platform/state/x"* ]]
+}
+
+@test "area-guard: a root the command line sets in front of the script, or before it, is not read as the environment's" {
+    area_words
+    landing_script
+    unset AGENT_PLATFORM_ROOT
+    local command
+    for command in "AGENT_PLATFORM_ROOT=${COMPANY_REPO}/platform bash ${H}/tmp/land.sh" \
+                   "export AGENT_PLATFORM_ROOT=${COMPANY_REPO}/platform; bash ${H}/tmp/land.sh" \
+                   "env AGENT_PLATFORM_ROOT=${COMPANY_REPO}/platform bash ${H}/tmp/land.sh"; do
+        bash_in "${COMPANY_REPO}" "${command}"
+        denied || { echo "passed: ${command}"; return 1; }
+    done
+}
+
+@test "area-guard: a variable other than the platform's root is not read from the environment" {
+    area_words
+    mkdir -p "${H}/tmp"
+    printf 'label="handlename"\ntouch "${ROOT}/x"\n' > "${H}/tmp/touch-other.sh"
+    export ROOT="${H}/platform"
+    bash_in "${COMPANY_REPO}" "bash ${H}/tmp/touch-other.sh"
+    denied || { echo "passed: ${output}"; return 1; }
+}
+
+@test "area-guard: a root that a file the command sources or a string it evals may set is not read as the environment's" {
+    area_words
+    mkdir -p "${H}/tmp"
+    printf 'label="handlename"\ntouch "${AGENT_PLATFORM_ROOT}/x"\n' > "${H}/tmp/touch-root.sh"
+    printf 'AGENT_PLATFORM_ROOT="%s/inner"\n' "${COMPANY_REPO}" > "${COMPANY_REPO}/env.sh"
+    export AGENT_PLATFORM_ROOT="${H}/platform"
+    bash_in "${COMPANY_REPO}" "bash ${H}/tmp/touch-root.sh"
+    passed || { echo "refused: ${output}"; return 1; }
+    local command
+    for command in "source ./env.sh; bash ${H}/tmp/touch-root.sh" ". ./env.sh && bash ${H}/tmp/touch-root.sh" \
+                   "eval \"\$(cat env.sh)\"; bash ${H}/tmp/touch-root.sh" \
+                   "if [ -f env.sh ]; then . env.sh; fi; bash ${H}/tmp/touch-root.sh"; do
+        bash_in "${COMPANY_REPO}" "${command}"
+        denied || { echo "passed: ${command}"; return 1; }
+    done
+}
+
 @test "area-guard: the file a program reads is read for the area's words where its name can reach the area" {
     area_words
     mkdir -p "${H}/tmp/agents-handlename"
