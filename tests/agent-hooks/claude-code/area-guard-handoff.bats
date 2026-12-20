@@ -373,6 +373,60 @@ SH
     [[ "${output}" == *"${COMPANY_REPO}/sub/x"* ]]
 }
 
+# the script of a tool that lands a pull request, as it places its mark: the platform's root from the environment or
+# a default, a function that stops with a message holding an apostrophe, the mark's name from the root, and the file
+# touched in a function beside a second name on a `local` line
+landing_script() {
+    mkdir -p "${H}/tmp"
+    cat > "${H}/tmp/land.sh" <<'SH'
+# AGENT_PLATFORM_ROOT: the platform's root (a word of this comment is no setting of it)
+label="handlename"
+PLATFORM_ROOT="${AGENT_PLATFORM_ROOT:-${HOME}/platform}"
+RERUN_MARK_FILE="state/x"
+stop() { echo "stopped — $1" >&2; exit 1; }
+[ -n "${PLATFORM_ROOT}" ] || stop "no root ($(id -u)) for #${pr}: name the platform's folder
+  or set its root"
+place_rerun_mark() {
+    local mark="${PLATFORM_ROOT}/${RERUN_MARK_FILE}" said
+    if ! said="$(mkdir -p "$(dirname "${mark}")" 2>&1 && touch "${mark}" 2>&1)"; then
+        echo "not placed: ${said}"
+    fi
+}
+place_rerun_mark
+SH
+}
+
+@test "area-guard: a script that places a mark under a root from the environment or its default writes outside the area" {
+    area_words
+    landing_script
+    unset AGENT_PLATFORM_ROOT
+    bash_in "${COMPANY_REPO}" "bash ${H}/tmp/land.sh"
+    passed || { echo "refused: ${output}"; return 1; }
+    AGENT_PLATFORM_ROOT="${H}/platform" bash_in "${COMPANY_REPO}" "bash ${H}/tmp/land.sh"
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
+@test "area-guard: a script that places a mark under a root the environment puts in the area is held to the area's words" {
+    area_words
+    landing_script
+    AGENT_PLATFORM_ROOT="${COMPANY_REPO}/platform" bash_in "${COMPANY_REPO}" "bash ${H}/tmp/land.sh"
+    denied || { echo "passed"; return 1; }
+    [[ "${output}" == *"${COMPANY_REPO}/platform/state/x"* ]]
+}
+
+@test "area-guard: a root the command line sets in front of the script, or before it, is not read as the environment's" {
+    area_words
+    landing_script
+    unset AGENT_PLATFORM_ROOT
+    local command
+    for command in "AGENT_PLATFORM_ROOT=${COMPANY_REPO}/platform bash ${H}/tmp/land.sh" \
+                   "export AGENT_PLATFORM_ROOT=${COMPANY_REPO}/platform; bash ${H}/tmp/land.sh" \
+                   "env AGENT_PLATFORM_ROOT=${COMPANY_REPO}/platform bash ${H}/tmp/land.sh"; do
+        bash_in "${COMPANY_REPO}" "${command}"
+        denied || { echo "passed: ${command}"; return 1; }
+    done
+}
+
 @test "area-guard: the file a program reads is read for the area's words where its name can reach the area" {
     area_words
     mkdir -p "${H}/tmp/agents-handlename"

@@ -2146,6 +2146,17 @@ def set_before_use(name: str, line: str) -> bool:
 
 #: A read of TMPDIR: `$TMPDIR`, `${TMPDIR}`, `${TMPDIR:-<default>}` (group 1: the default).
 TMPDIR_READ = re.compile(r"\$\{TMPDIR(?::-([^}$`]*))?\}|\$TMPDIR\b")
+# A variable read as the environment holds it: `${NAME:-x}`, `${NAME-x}`, `${NAME}`, `$NAME`. A default may hold no
+# `$`, so a nested one (`${A:-${B:-x}}`) is read from the inside out. Not `${NAME:+x}`, `${NAME#x}` and the like.
+ENVIRONMENT_READ = re.compile(r"\$\{([A-Za-z_]\w*)(?:(:?-)([^}$`]*))?\}|\$([A-Za-z_]\w*)")
+NESTED_DEFAULTS = 3
+# What the shell keeps itself, or what the hook reads another way (HOME: spell_home, TMPDIR: TMPDIR_READ): never
+# read from the hook's environment.
+SHELL_VARIABLES = {"HOME", "TMPDIR", "PATH", "PWD", "OLDPWD", "SHLVL", "_", "RANDOM", "SECONDS", "LINENO", "BASHPID",
+                   "PPID", "UID", "EUID", "IFS", "REPLY", "OPTIND", "OPTARG", "PIPESTATUS", "FUNCNAME", "HOSTNAME",
+                   "SHELL"}
+# `env -i` and `env -` run what follows with no environment at all.
+ENVIRONMENT_CLEARED = re.compile(r"\benv\b[^;|&\n]*\s(?:-i|--ignore-environment|-)(?=\s)")
 # A string of inline code that may be a relative path: one word, with no quote inside.
 CODE_WORD = re.compile(r"""[^'"`\s]+""")
 # A media type (`application/json`, the value of a header): one of the registered top-level types
@@ -2688,6 +2699,17 @@ def only_reads_tmpdir(command: str) -> bool:
     return all(command[m.start() - 1:m.start()] in ("$", "{") for m in re.finditer(r"\bTMPDIR\b", command))
 
 
+@functools.lru_cache(maxsize=None)
+def only_reads_variable(name: str, text: str) -> bool:
+    """Whether every place a command's text names the variable is a read of it (`$NAME`, `${NAME}`, `${NAME:-x}`):
+    then the environment holds it. A bare word that is the name (`NAME=…`, `export NAME`, `for NAME in`, `read NAME`,
+    `unset NAME`), `${NAME:=x}`, or an `env -i` that clears the environment, may move it, and a line of comment is no
+    command."""
+    code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    return not ENVIRONMENT_CLEARED.search(code) and not re.search(rf"\$\{{{name}:?=", code) \
+        and all(code[m.start() - 1:m.start()] in ("$", "{") for m in re.finditer(rf"\b{name}\b", code))
+
+
 class Reached(NamedTuple):
     """What a command line reaches that the paths it writes or removes do not say (named_with_links)."""
 
@@ -2707,7 +2729,7 @@ def below_unspelled(name: str) -> bool:
 @functools.lru_cache(maxsize=None)
 def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code: bool = True,
                        distribution_code: bool = True, fresh_temporary: bool = False, printed_paths: bool = True,
-                       ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
+                       outer: tuple[str, ...] = ()) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """(paths a Bash command names as a place it writes, paths it names as removed, the orders that
     replace, empty or fill a folder: see FolderOrder).
 
@@ -2728,7 +2750,9 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     `fresh_temporary`, a variable set to `$(mktemp ...)` names a new file or folder where mktemp makes it, unless the code read names TMPDIR
     (which may move that place); otherwise its value is not known. `printed_paths` is handed to
     code_paths for the code read. A heredoc's body fed to anything else is not
-    read (it is text, not commands).
+    read (it is text, not commands). A variable the command and the commands above it (`outer`: the texts of the
+    command lines and scripts this one is read from) only read is the environment's, or its default's:
+    `${NAME:-x}`, `${NAME-x}`, `${NAME}` and `$NAME` are written out (only_reads_variable).
 
     A relative name is a file of the folder the command stands in when it reaches that word: `cd`,
     `pushd` / `popd` move it and a subshell gives the place back. A variable the command line set to
@@ -2737,7 +2761,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
 
     A call of the hook reads each command line from each folder once, and names each path once."""
     return _names_read(command, cwd, depth, deployed_code=deployed_code, distribution_code=distribution_code,
-                       fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=None)
+                       fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=None, outer=outer)
 
 
 @functools.lru_cache(maxsize=None)
@@ -2758,7 +2782,7 @@ def named_with_links(command: str, cwd: str, depth: int = 0, *, deployed_code: b
 
 def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, distribution_code: bool,
                 fresh_temporary: bool, printed_paths: bool, reached: Reached | None,
-                ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
+                outer: tuple[str, ...] = ()) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """What named_with_folders gives, and with `reached` also what the command reaches that those paths do not say,
     put into it (named_with_links). Not cached: the two callers are."""
     written_line = spell_home(in_run_order(command))
@@ -2781,11 +2805,31 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     handed: set[tuple[str, str, str, bool]] = set()
 
     reads_tmpdir = only_reads_tmpdir(command)
+    environment_reads: dict[str, bool] = {}     # a variable name: whether the command and what it is read from only read it
+
+    def environment_read(match: re.Match) -> str:
+        """The value of a variable the command only reads: the environment's, else the default the word spells.
+        A word the environment cannot answer (no default, not set) stays as it is."""
+        name = match.group(1) or match.group(4)
+        if name not in environment_reads:
+            environment_reads[name] = name not in SHELL_VARIABLES and not name.startswith("BASH") \
+                and all(only_reads_variable(name, text) for text in (command, *outer))
+        if not environment_reads[name]:
+            return match.group(0)
+        operator, default = match.group(2), match.group(3)
+        value = os.environ.get(name)
+        if operator is None:
+            return value if value else match.group(0)
+        return value if value or (value is not None and operator == "-") else default
 
     def filled(word: str) -> str:
         """The word with the variables this command line set to a literal written out, and TMPDIR, where the
         command only reads it (only_reads_tmpdir), as the environment holds it (as fresh_folder reads it)."""
         word = VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), word)
+        for _ in range(NESTED_DEFAULTS):
+            if (read := ENVIRONMENT_READ.sub(environment_read, word)) == word:
+                break
+            word = read
         if not reads_tmpdir:
             return word
         return TMPDIR_READ.sub(lambda m: os.environ.get("TMPDIR") or m.group(1) or m.group(0), word)
@@ -2795,9 +2839,10 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         if reached is None:
             return named_with_folders(code, base, depth + 1, deployed_code=deployed_code,
                                       distribution_code=distribution_code, fresh_temporary=fresh_temporary,
-                                      printed_paths=printed_paths)
+                                      printed_paths=printed_paths, outer=(*outer, command))
         return _names_read(code, base, depth + 1, deployed_code=deployed_code, distribution_code=distribution_code,
-                           fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached)
+                           fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached,
+                           outer=(*outer, command))
 
     def run(tool: str, code: str, base: str, *, from_file: bool = False) -> None:
         """Code handed to a program that runs it. Code read from a file (`python3 fix.py`) is a
