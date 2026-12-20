@@ -691,6 +691,47 @@ client_modules() {
     done
 }
 
+# module_run <body> — a package `scripts` of two folders with a module `lint` that holds <body>, run by `python3 -m`.
+module_run() {
+    mkdir -p "${H}/scripts/ci"
+    : > "${H}/scripts/__init__.py"
+    : > "${H}/scripts/ci/__init__.py"
+    printf 'import subprocess\n\n\ndef main():\n    %s\n\n\nmain()\n' "$1" > "${H}/scripts/ci/lint.py"
+}
+
+@test "area-guard: a module run by its name that hands its own package's folder to a command is not held for writing it" {
+    module_run 'subprocess.run(["flake8", "scripts"], check=False)'
+    bash_in "${H}" "python3 -m scripts.ci.lint"
+    passed || { echo "held: ${output}"; return 1; }
+    module_run 'subprocess.run(["echo", "scripts"], check=False)'
+    bash_in "${H}" "python3 -m scripts.ci.lint"
+    passed || { echo "held: ${output}"; return 1; }
+}
+
+@test "area-guard: a file the same command writes is held when python then runs it by the name of its module" {
+    module_run 'subprocess.run(["flake8", "scripts"], check=False)'
+    local c
+    for c in "printf 'import os' > scripts/__init__.py; python3 -m scripts.ci.lint" \
+        "printf 'import os' > scripts/ci/lint.py && python3 -m scripts.ci.lint"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+        [[ "${output}" == *"write the file in one command and run it in the next"* ]] || { echo "${c}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a module run by its name that writes a package's folder with a command the table knows is held" {
+    local body
+    for body in 'subprocess.run(["cp", "-r", "build", "scripts"], check=False)' \
+        'subprocess.run(["flake8", "scripts/__init__.py"], check=False)' \
+        'subprocess.run("cp -r build scripts", shell=True, check=False)' \
+        'open("scripts/__init__.py", "w").write("x")'; do
+        module_run "${body}"
+        bash_in "${H}" "python3 -m scripts.ci.lint"
+        denied || { echo "passed: ${body}"; return 1; }
+        [[ "${output}" == *"write the file in one command and run it in the next"* ]] || { echo "${body}: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: Python that imports more local files than any call of the guard judges in time is held" {
     local i names="m0"
     : > "${H}/m0.py"

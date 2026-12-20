@@ -383,9 +383,12 @@ def _writes_reader(code: str) -> _Reader:
 
 @functools.lru_cache(maxsize=None)
 @text_reads.kept("written_code", variants=({}, {"known_writes_only": True}))
-def written_code(code: str, *, known_writes_only: bool = False) -> str:
+def written_code(code: str, *, known_writes_only: bool = False, operands: bool = True) -> str:
     """The source of every part of `code` that can name a file it writes, one part a line, or the
-    whole code when it does not parse. With `known_writes_only`, only the names a call known to
+    whole code when it does not parse. Without `operands`, the words a call that runs a command this module
+    does not know as one that only reads is handed (`subprocess.run(["flake8", "scripts"])`) are not parts: they
+    are where the command may write, not where the code does, and the command line it runs is read as a line of its
+    own (commands_run), where a program the table knows as a writer names what it writes. With `known_writes_only`, only the names a call known to
     write the file it is given (an `open` in a writing mode, a path's method that writes, one of
     a local write of the program table, a call that runs a command, a move to another folder: `os.chdir`) is handed, each as a string literal on a line of its own:
     every string its target is made of, through the values its names were given and the calls known
@@ -399,7 +402,7 @@ def written_code(code: str, *, known_writes_only: bool = False) -> str:
         reader = _writes_reader(code)
     except (SyntaxError, ValueError):
         return code
-    return reader.written(known_writes_only=known_writes_only)
+    return reader.written(known_writes_only=known_writes_only, operands=operands)
 
 
 @functools.lru_cache(maxsize=None)
@@ -576,20 +579,21 @@ class _Reader:
         self._read_bindings()
         self._called = {id(node.func) for node in self._calls}
 
-    def written(self, *, known_writes_only: bool = False) -> str:
+    def written(self, *, known_writes_only: bool = False, operands: bool = True) -> str:
         if not known_writes_only and self._hands_on_unknown() is not None:
             return self._code
         if known_writes_only:
             names: list[str] = []
-            for target in (t for node in self._calls for t in self._targets(node, known_writes_only=True)):
+            for target in (t for node in self._calls
+                           for t in self._targets(node, known_writes_only=True, operands=operands)):
                 self._as_written(target, set(), names)
                 self._known_strings(target, set(), names)
             return "\n".join(repr(name) for name in dict.fromkeys(names))
-        return self.written_targets()
+        return self.written_targets(operands=operands)
 
-    def written_targets(self) -> str:
+    def written_targets(self, *, operands: bool = True) -> str:
         """The source of the targets of the calls that write, and of the values their names were given."""
-        targets = [t for node in self._calls for t in self._targets(node)]
+        targets = [t for node in self._calls for t in self._targets(node, operands=operands)]
         seen: set[int] = set()
         parts: list[str] = []
         for target in targets:
@@ -1205,12 +1209,12 @@ class _Reader:
             and (keyword.arg != "file" or self._dotted(keyword.value) in ("sys.stdout", "sys.stderr"))
             for keyword in call.keywords)
 
-    def _targets(self, call: ast.Call, *, known_writes_only: bool = False) -> list[ast.AST]:
+    def _targets(self, call: ast.Call, *, known_writes_only: bool = False, operands: bool = True) -> list[ast.AST]:
         """What `call` writes (see the module's docstring): what it writes itself, and what a function handed
         to it may write when the call runs it."""
-        return [*self._own_targets(call, known_writes_only=known_writes_only), *self._run_on(call)]
+        return [*self._own_targets(call, known_writes_only=known_writes_only, operands=operands), *self._run_on(call)]
 
-    def _own_targets(self, call: ast.Call, *, known_writes_only: bool) -> list[ast.AST]:
+    def _own_targets(self, call: ast.Call, *, known_writes_only: bool, operands: bool = True) -> list[ast.AST]:
         """What `call` writes itself; with `known_writes_only`, nothing for a call this module does not know
         as one that writes."""
         args = [*call.args, *(k.value for k in call.keywords)]
@@ -1242,7 +1246,7 @@ class _Reader:
             first = call.args[0] if call.args else None
             words = first.elts[1:] if isinstance(first, (ast.List, ast.Tuple)) and first.elts \
                 else [first] if first is not None else []
-            if self._runs_reading_list(call, known_writes_only=known_writes_only):
+            if not operands or self._runs_reading_list(call, known_writes_only=known_writes_only):
                 return []
             return [*words, *call.args[1:], *(k.value for k in call.keywords if k.arg != "env")]
         # `Path.copy(source, target)`, called off the class, writes as the path's own method does
