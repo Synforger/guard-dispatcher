@@ -1,7 +1,12 @@
+#!/usr/bin/env python3
 """Run a heavy command (a test run, a build, a browser run) when the machine has the memory for it, and wait when not.
 
   python3 .tooling/runners/heavy_run.py --label <name> [--where auto|local|<machine>] [--poll-seconds N] \
       [--report-seconds N] [--settle-seconds N] -- <command...>
+  heavy-run --label <name> ... -- <command...>
+
+The platform links `~/.local/bin/heavy-run` to this file (the manifest's layout), so a folder that does not carry these
+runners, such as an agent's, runs the same intake. That is why this one runner has a `#!` line and execute permission.
 
 Under `$AGENT_PLATFORM_ROOT` on a Mac it lets the command in when the free and inactive memory is at least 3 GB and the
 memory-pressure level is 1, one run at a time (heavy_admission.py has the rules, including the machine's load line and
