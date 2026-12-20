@@ -339,6 +339,40 @@ SH
     denied
 }
 
+# a script that names a word of the area and, in a function, sets the file it touches beside a second name on one
+# `local` line (`local mark=… said`); $1 is the script's lines before the function, $2 the value of the mark
+marking_script() {
+    mkdir -p "${H}/tmp"
+    cat > "${H}/tmp/land.sh" <<SH
+label="handlename"
+$1
+place() {
+    local mark="$2" said
+    touch "\${mark}"
+}
+place
+SH
+}
+
+@test "area-guard: a script that sets a variable from the home beside a second name on one local line writes where the variable says" {
+    area_words
+    local root='ROOT="${HOME}/platform"'
+    marking_script ':' '${HOME}/platform/state/x'
+    bash_in "${COMPANY_REPO}" "bash ${H}/tmp/land.sh"
+    passed || { echo "refused: ${output}"; return 1; }
+    marking_script "${root}" '${ROOT}/state/x'
+    bash_in "${COMPANY_REPO}" "bash ${H}/tmp/land.sh"
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
+@test "area-guard: a script that sets a variable to a relative name beside a second name on one local line is held to the area's words" {
+    area_words
+    marking_script ':' 'sub/x'
+    bash_in "${COMPANY_REPO}" "bash ${H}/tmp/land.sh"
+    denied || { echo "passed"; return 1; }
+    [[ "${output}" == *"${COMPANY_REPO}/sub/x"* ]]
+}
+
 @test "area-guard: the file a program reads is read for the area's words where its name can reach the area" {
     area_words
     mkdir -p "${H}/tmp/agents-handlename"

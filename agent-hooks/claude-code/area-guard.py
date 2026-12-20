@@ -1978,6 +1978,8 @@ SHELL_CODE = re.compile(SHELLS)
 # Words of the shell that stand before a command and run it (`do rm x`, `then rm x`, `! rm x`, `{ rm x; }`).
 KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "}", "time"}
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*")
+# A name a declaring builtin takes without a value (`local mark="$D/x" said`): it sets nothing the line could read.
+DECLARED_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # Builtins that set the variables written after them, a variable as a word spells it (`$D`, `${D}`),
 # and what makes a value one this command line cannot know.
 DECLARES = {"export", "local", "declare", "typeset", "readonly"}
@@ -2837,10 +2839,14 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 found[2].extend(inner[2])
 
     def one(words: list[str], stdin: str | None, fed: list[str], piped: list[str] | None = None) -> None:
-        if words and all(ASSIGNMENT.fullmatch(w) for w in words[words[0] in DECLARES:]):
+        declares = bool(words) and words[0] in DECLARES
+        if words and all(ASSIGNMENT.fullmatch(w) or (declares and DECLARED_NAME.fullmatch(w))
+                         for w in words[declares:]):
             # `D=/a/b` alone on its command (or after export / local): later words may spell it $D.
             # A value this line cannot know (a substitution, a variable set elsewhere) is forgotten.
-            for word in words[words[0] in DECLARES:]:
+            for word in words[declares:]:
+                if "=" not in word:
+                    continue
                 name, _, value = word.partition("=")
                 value = filled(value)
                 if fresh_temporary and (fresh := fresh_folder(value, files_too=True)) is not None:
