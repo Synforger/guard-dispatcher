@@ -180,8 +180,14 @@ def kin_urls(destination: str) -> list[str]:
     (`destination` is a remote's name, or the URL itself): the address a boundary is drawn from is the one
     to ask."""
     url = {name: git("remote", "get-url", "--push", name).strip() for name in git("remote").split()}
-    place = declared_place(url.get(destination, destination))
-    return [] if place is None else sorted({address for address in url.values() if declared_place(address) == place})
+    target = url.get(destination, destination)
+    place = declared_place(target)
+    # A `repo:` line names a boundary, but a public repository is outside every boundary whatever a line says
+    # (corpus-scan's destination): only a destination GitHub answers is private has remotes of its boundary.
+    slug = corpus_scan().github_repo(target)
+    if place is None or slug is None or corpus_scan().visibility(slug) != "private":
+        return []
+    return sorted({address for address in url.values() if declared_place(address) == place})
 
 
 # What the question to a remote keeps of the environment. A push line can carry any variable, and it
