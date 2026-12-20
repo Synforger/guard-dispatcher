@@ -3003,7 +3003,10 @@ contract:
   helper of its own, or a proxy with `GIT_SSL_NO_VERIFY`, and they reach the
   question but not the push, which goes the real way. A proxy the operator
   needs is read from git's own settings in the home, not the environment.
-  A remote that does not answer holds nothing for this.
+  A remote that does not answer holds nothing for this, and `dest-known.py`
+  names it on stderr with git's first line of the reason, so the one who
+  pushes can tell a remote that was not asked (a token in the environment it
+  refuses, for one) from a remote that holds none of what goes.
   The question is put once per ref of a rewrite, and only for a rewrite (a
   whole history sent again counts as one): `dest-known.py kin` writes, for each
   commit of the range a remote of the boundary holds under another hash, the
