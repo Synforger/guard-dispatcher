@@ -3010,10 +3010,10 @@ contract:
   one `git log --no-walk` call) is not compared with the areas' documents
   again, and the `clean (...)` line says how many it left out. A line the cut
   made new is still compared.
-  A remote counts only when a push to it is checked against every area a push
-  to the destination is: a public destination is outside every boundary
-  whatever a `repo:` line says, so no private remote's commits are left out
-  of a push to it, for the identity check either.
+  Only a destination GitHub answers is private has remotes of its boundary: a
+  public one is outside every boundary whatever a `repo:` line says, and one
+  whose visibility is unknown is taken the same way, so nothing a private
+  remote holds is left out of a push to it, for the identity check either.
   Pinned in `tests/git-hooks/hooks.bats` (a check added without what the destination
   holds fails it) and `tests/scanners/corpus/corpus-scan.bats`.
   The scan runs while git holds the connection to the remote open, so a

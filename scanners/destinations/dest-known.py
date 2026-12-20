@@ -129,7 +129,6 @@ def held(folder: Path | None, name: str) -> set[str]:
         return set()
 
 
-@functools.lru_cache(maxsize=None)
 def checked_by(url: str) -> str | None:
     """The areas a push to `url` is checked against, as corpus-scan --checked prints them, or None
     when that cannot be told (no areas, a time-out, an error)."""
@@ -181,15 +180,14 @@ def kin_urls(destination: str) -> list[str]:
     (`destination` is a remote's name, or the URL itself): the address a boundary is drawn from is the one
     to ask."""
     url = {name: git("remote", "get-url", "--push", name).strip() for name in git("remote").split()}
-    place = declared_place(url.get(destination, destination))
-    if place is None or (here := checked_by(url.get(destination, destination))) is None:
+    target = url.get(destination, destination)
+    place = declared_place(target)
+    # A `repo:` line names a boundary, but a public repository is outside every boundary whatever a line says
+    # (corpus-scan's destination): only a destination GitHub answers is private has remotes of its boundary.
+    slug = corpus_scan().github_repo(target)
+    if place is None or slug is None or corpus_scan().visibility(slug) != "private":
         return []
-    # A `repo:` line names a boundary, but a push is checked by where the repository is: a public one is outside
-    # every boundary whatever a line says. A remote counts only when a push to it is checked against every area
-    # a push to the destination is, so what it holds has crossed every boundary this push crosses.
-    wanted = set(here.split(",")) - {""}
-    return [address for address in sorted({a for a in url.values() if declared_place(a) == place})
-            if (there := checked_by(address)) is not None and wanted <= set(there.split(","))]
+    return sorted({address for address in url.values() if declared_place(address) == place})
 
 
 # What the question to a remote keeps of the environment. A push line can carry any variable, and it
