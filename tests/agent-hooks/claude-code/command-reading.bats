@@ -390,6 +390,20 @@ print(first is reader._tree.body[0], reader._function_at(node) is first)'
         "f() { cd \"\$1\"; }; f ${marks}; rm -f notes.txt"
 }
 
+@test "command reading: a word with an apostrophe handed to a function is put in a string of its body without a double quote" {
+    folders_read 'code = "stop() { echo \"stopped: $1\" >&2; }\nstop \"it\x27s\"\n"
+filled = guard.with_calls_filled(code).splitlines()[1]
+print("\x27\"\x27\"" in filled, "\x27it\x27\\\x27\x27s\x27" in filled)'
+    [ "${output}" = "False True" ]
+}
+
+@test "command reading: a word the call spells in double quotes is put in a string of the function's body without its own quotes" {
+    folders_read 'code = "stop() { echo \"stopped: $1\" >&2; }\nstop \"it\x27s $(echo x) $y\"\n"
+filled = guard.with_calls_filled(code).splitlines()[1]
+print(filled.endswith("; (  echo \"stopped: it\x27s $(echo x) $y\" >&2;  )"))'
+    [ "${output}" = "True" ]
+}
+
 # ran <list of words as Python> [<more arguments of the call>] — Python code that runs the list.
 ran() { printf 'python3 -c %s' "'import subprocess, os; K = \"${KEPT}\"; D = \"${GUARD_CONFIG_DIR}\"; subprocess.run($1)'"; }
 

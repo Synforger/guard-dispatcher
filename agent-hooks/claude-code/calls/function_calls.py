@@ -169,13 +169,45 @@ class _Filling:
         source = Source("bash", QUOTED_ONE.sub(r"$\1", body), tuple(given), None, False)
         texts = []
         for text in dict.fromkeys(shell_variants(source)[0]):
-            for mark, spelled in as_written.items():
-                text = text.replace(mark, spelled)
+            text = _written_in(text, as_written)
             self.written += 1
             # the reader of the words joins the lines again: a heredoc's end and a comment need their line break back
             ended = "\n" if body.endswith("\n") else ""
             texts.append(f" ; ( {self.fill(text, functions, depth + 1)}{ended} )")
         return "".join(texts)
+
+
+def _inside_double_quotes(text: str) -> bool:
+    """Whether the end of `text` stands inside a string the shell reads between double quotes."""
+    state, at = "", 0
+    while at < len(text):
+        char = text[at]
+        if char == "\\" and state != "'":
+            at += 1
+        elif state == "'":
+            state = "" if char == "'" else state
+        elif char in "\"'":
+            state = "" if char == state else (state or char)
+        at += 1
+    return state == '"'
+
+
+def _written_in(text: str, as_written: dict[str, str]) -> str:
+    """`text` with each mark of `as_written` replaced by the word as the call spells it. A word the call spells
+    between double quotes, put in a string of the body that is between double quotes too, goes without its own: they
+    would end that string, and what follows it would be read as another one."""
+    if not as_written:
+        return text
+
+    def spelled(match: re.Match[str]) -> str:
+        word = as_written[match.group(0)]
+        inner = word[1:-1]
+        if len(word) > 1 and word[0] == word[-1] == '"' and not re.search(r'(?<!\\)"', inner) \
+                and _inside_double_quotes(match.string[:match.start()]):
+            return inner
+        return word
+
+    return re.sub("|".join(map(re.escape, as_written)), spelled, text)
 
 
 def defined_names(command: str) -> frozenset[str]:
