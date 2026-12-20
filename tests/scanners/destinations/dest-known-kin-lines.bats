@@ -101,3 +101,24 @@ scan_sent() {
     [ "$status" -eq 1 ]
     [[ "$output" == *"company text"* ]]
 }
+
+@test "dest-known: a public destination compares every line, whatever repo: line puts it in the boundary" {
+    kin_remote acme/lib $'repo:acme/* client'
+    seed_visibility acme/app public
+    cut="$(cut_commit "$(tree_of notes/shared.txt "${COMPANY_TEXT}")" "${seed}")"
+    scan_sent "${cut}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"company text"* ]]
+}
+
+@test "dest-known: the identity check takes no author of a remote of the boundary for a public destination" {
+    kin_remote acme/lib $'repo:acme/* client'
+    cut="$(cut_commit "$(tree_of notes/shared.txt "${COMPANY_TEXT}")" "${seed}")"
+    run python3 "${GUARD_ROOT}/scanners/destinations/dest-known.py" addresses "" git@github.com:acme/app.git "${seed}..${cut}"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"colleague@example.com"* ]]
+    seed_visibility acme/app public
+    run python3 "${GUARD_ROOT}/scanners/destinations/dest-known.py" addresses "" git@github.com:acme/app.git "${seed}..${cut}"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"colleague@example.com"* ]]
+}
