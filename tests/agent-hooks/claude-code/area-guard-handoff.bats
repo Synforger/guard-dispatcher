@@ -427,6 +427,23 @@ SH
     done
 }
 
+@test "area-guard: a root that a file the command sources or a string it evals may set is not read as the environment's" {
+    area_words
+    mkdir -p "${H}/tmp"
+    printf 'label="handlename"\ntouch "${ROOT}/x"\n' > "${H}/tmp/touch-root.sh"
+    printf 'ROOT="%s/inner"\n' "${COMPANY_REPO}" > "${COMPANY_REPO}/env.sh"
+    export ROOT="${H}/platform"
+    bash_in "${COMPANY_REPO}" "bash ${H}/tmp/touch-root.sh"
+    passed || { echo "refused: ${output}"; return 1; }
+    local command
+    for command in "source ./env.sh; bash ${H}/tmp/touch-root.sh" ". ./env.sh && bash ${H}/tmp/touch-root.sh" \
+                   "eval \"\$(cat env.sh)\"; bash ${H}/tmp/touch-root.sh" \
+                   "if [ -f env.sh ]; then . env.sh; fi; bash ${H}/tmp/touch-root.sh"; do
+        bash_in "${COMPANY_REPO}" "${command}"
+        denied || { echo "passed: ${command}"; return 1; }
+    done
+}
+
 @test "area-guard: the file a program reads is read for the area's words where its name can reach the area" {
     area_words
     mkdir -p "${H}/tmp/agents-handlename"

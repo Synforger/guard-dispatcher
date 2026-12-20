@@ -2157,6 +2157,8 @@ SHELL_VARIABLES = {"HOME", "TMPDIR", "PATH", "PWD", "OLDPWD", "SHLVL", "_", "RAN
                    "SHELL"}
 # `env -i` and `env -` run what follows with no environment at all.
 ENVIRONMENT_CLEARED = re.compile(r"\benv\b[^;|&\n]*\s(?:-i|--ignore-environment|-)(?=\s)")
+# `source f`, `. f` and `eval s` run text the command line does not spell: it may set any variable.
+SETS_UNSEEN = re.compile(r"(?<![\w.-])(?:source|eval)(?![\w-])|(?:^|[;&|({\n!]|\b(?:then|do|else|elif|if|while|until)\b)\s*\.\s")
 # A string of inline code that may be a relative path: one word, with no quote inside.
 CODE_WORD = re.compile(r"""[^'"`\s]+""")
 # A media type (`application/json`, the value of a header): one of the registered top-level types
@@ -2703,10 +2705,11 @@ def only_reads_tmpdir(command: str) -> bool:
 def only_reads_variable(name: str, text: str) -> bool:
     """Whether every place a command's text names the variable is a read of it (`$NAME`, `${NAME}`, `${NAME:-x}`):
     then the environment holds it. A bare word that is the name (`NAME=…`, `export NAME`, `for NAME in`, `read NAME`,
-    `unset NAME`), `${NAME:=x}`, or an `env -i` that clears the environment, may move it, and a line of comment is no
-    command."""
+    `unset NAME`), `${NAME:=x}`, an `env -i` that clears the environment, or a `source`, `.` or `eval` that runs text
+    the command does not spell, may move it, and a line of comment is no command."""
     code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
-    return not ENVIRONMENT_CLEARED.search(code) and not re.search(rf"\$\{{{name}:?=", code) \
+    return not ENVIRONMENT_CLEARED.search(code) and not SETS_UNSEEN.search(code) \
+        and not re.search(rf"\$\{{{name}:?=", code) \
         and all(code[m.start() - 1:m.start()] in ("$", "{") for m in re.finditer(rf"\b{name}\b", code))
 
 
