@@ -249,6 +249,11 @@ def _local_writes() -> frozenset[str]:
     return registry.calls_with(["writes", "removes", "moves"], language="python", local=True)
 
 
+def _command_writers() -> frozenset[str]:
+    """The programs the table knows as ones that put files in place: copy, move, link, unpack or pack one."""
+    return registry.names_with_any(["writes", "moves", "archive"])
+
+
 def _receiver_takes_away() -> frozenset[str]:
     return registry.methods_with(["removes", "moves"], language="python", receiver=True)
 
@@ -388,7 +393,9 @@ def written_code(code: str, *, known_writes_only: bool = False, operands: bool =
     whole code when it does not parse. Without `operands`, the words a call that runs a command this module
     does not know as one that only reads is handed (`subprocess.run(["flake8", "scripts"])`) are not parts: they
     are where the command may write, not where the code does, and the command line it runs is read as a line of its
-    own (commands_run), where a program the table knows as a writer names what it writes. With `known_writes_only`, only the names a call known to
+    own (commands_run), where a program the table knows as a writer names what it writes. A code that spells the name
+    of such a program (`cp`) anywhere keeps them: it may hand the words to it by a list it builds. With
+    `known_writes_only`, only the names a call known to
     write the file it is given (an `open` in a writing mode, a path's method that writes, one of
     a local write of the program table, a call that runs a command, a move to another folder: `os.chdir`) is handed, each as a string literal on a line of its own:
     every string its target is made of, through the values its names were given and the calls known
@@ -1246,7 +1253,8 @@ class _Reader:
             first = call.args[0] if call.args else None
             words = first.elts[1:] if isinstance(first, (ast.List, ast.Tuple)) and first.elts \
                 else [first] if first is not None else []
-            if not operands or self._runs_reading_list(call, known_writes_only=known_writes_only):
+            if (not operands and not self._names_a_writer) \
+                    or self._runs_reading_list(call, known_writes_only=known_writes_only):
                 return []
             return [*words, *call.args[1:], *(k.value for k in call.keywords if k.arg != "env")]
         # `Path.copy(source, target)`, called off the class, writes as the path's own method does
@@ -1255,6 +1263,16 @@ class _Reader:
                 and not (owner in PATH_CLASSES and method in PATH_TRANSFERS):
             return []
         return args
+
+    @functools.cached_property
+    def _names_a_writer(self) -> bool:
+        """Whether a string of the code has a word that is the name of a program that puts files in place
+        (_command_writers), with or without its folder (`cp`, `/bin/cp`): however the code builds the list it runs,
+        the program is spelled somewhere in it, and what that program is handed is then a write of the code
+        (`cp -R build/. scripts`)."""
+        writers = _command_writers()
+        return any(word.rpartition("/")[2] in writers for node in self._nodes
+                   if isinstance(node, ast.Constant) and isinstance(node.value, str) for word in node.value.split())
 
     def _runs_reading_list(self, call: ast.Call, *, known_writes_only: bool) -> bool:
         """Whether `call` runs a command handed as a list that only reads (only_reads). Where only the calls known
