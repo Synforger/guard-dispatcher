@@ -691,6 +691,110 @@ client_modules() {
     done
 }
 
+# module_run <body> — a package `scripts` of two folders with a module `lint` that holds <body>, run by `python3 -m`.
+module_run() {
+    mkdir -p "${H}/scripts/ci"
+    : > "${H}/scripts/__init__.py"
+    : > "${H}/scripts/ci/__init__.py"
+    printf 'import subprocess\n\n\ndef main():\n    %s\n\n\nmain()\n' "$1" > "${H}/scripts/ci/lint.py"
+}
+
+@test "area-guard: a module run by its name that hands its own package's folder to a command is not held for writing it" {
+    module_run 'subprocess.run(["flake8", "scripts"], check=False)'
+    bash_in "${H}" "python3 -m scripts.ci.lint"
+    passed || { echo "held: ${output}"; return 1; }
+    module_run 'subprocess.run(["echo", "scripts"], check=False)'
+    bash_in "${H}" "python3 -m scripts.ci.lint"
+    passed || { echo "held: ${output}"; return 1; }
+}
+
+@test "area-guard: a file the same command writes is held when python then runs it by the name of its module" {
+    module_run 'subprocess.run(["flake8", "scripts"], check=False)'
+    local c
+    for c in "printf 'import os' > scripts/__init__.py; python3 -m scripts.ci.lint" \
+        "printf 'import os' > scripts/ci/lint.py && python3 -m scripts.ci.lint"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+        [[ "${output}" == *"write the file in one command and run it in the next"* ]] || { echo "${c}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a module run by its name that writes a package's folder with a command the table knows is held" {
+    local body
+    for body in 'subprocess.run(["cp", "-r", "build", "scripts"], check=False)' \
+        'subprocess.run(["flake8", "scripts/__init__.py"], check=False)' \
+        'subprocess.run("cp -r build scripts", shell=True, check=False)' \
+        'open("scripts/__init__.py", "w").write("x")'; do
+        module_run "${body}"
+        bash_in "${H}" "python3 -m scripts.ci.lint"
+        denied || { echo "passed: ${body}"; return 1; }
+        [[ "${output}" == *"write the file in one command and run it in the next"* ]] || { echo "${body}: ${output}"; return 1; }
+    done
+}
+
+# module_code <body> — the same package with the code in <body> (lines apart, each on a line of its own) in `lint.py`'s main()
+# and a module `ok` to run next; `w.py` holds the body as it stands, for a file run before the module.
+module_code() {
+    local body
+    body="$(printf '%s\n' "$1" | sed 's/^/    /')"
+    mkdir -p "${H}/scripts/ci"
+    : > "${H}/scripts/__init__.py"
+    : > "${H}/scripts/ci/__init__.py"
+    : > "${H}/scripts/ci/ok.py"
+    printf 'import os\nimport shutil\nimport subprocess\nimport sys\n\n\ndef main():\n%s\n\n\nmain()\n' "${body}" > "${H}/scripts/ci/lint.py"
+    printf 'import os\nimport shutil\nimport subprocess\nimport sys\n\n%s\n' "$1" > "${H}/w.py"
+}
+
+@test "area-guard: a module whose code builds a copy into the package's folder by its own words is held when python runs the package next" {
+    local body c
+    for body in 'subprocess.run(["cp", "-R", "build/."] + ["scripts"])' \
+        $'A = ["cp", "-R", "build/."]\nsubprocess.run([*A, "scripts"])' \
+        $'c = ["cp", "-R", "build/."]\nc.append("scripts")\nsubprocess.run(c)' \
+        $'D = "scripts"\nsubprocess.run(["cp", "-R", "build/.", f"{D}"])' \
+        'subprocess.run([shutil.which("cp"), "-R", "build/.", "scripts"])' \
+        'subprocess.run([os.environ.get("CPX", "cp"), "-R", "build/.", "scripts"])' \
+        'subprocess.run(["x", "-R", "build/.", "scripts"], executable="/bin/cp")' \
+        $'for x in (["cp", "-R", "build/.", "scripts"],):\n    subprocess.run(x)' \
+        'subprocess.run(["sh", "-c", "cp -R build/. $1", "x", "scripts"])'; do
+        module_code "${body}"
+        for c in "python3 w.py && python3 -m scripts.ci.ok" "python3 -m scripts.ci.lint && python3 -m scripts.ci.ok"; do
+            bash_in "${H}" "${c}"
+            denied || { echo "passed: ${c} with ${body}"; return 1; }
+            [[ "${output}" == *"write the file in one command and run it in the next"* ]] || { echo "${c}: ${output}"; return 1; }
+        done
+    done
+}
+
+@test "area-guard: a module that hands a list of names to the lint it runs by a function is not held for writing the folders it names" {
+    mkdir -p "${H}/scripts/ci"
+    : > "${H}/scripts/__init__.py"
+    : > "${H}/scripts/ci/__init__.py"
+    cat > "${H}/scripts/ci/lint.py" <<'PY'
+import subprocess
+import sys
+from pathlib import Path
+
+FLAKE8_ARGUMENTS = ("--jobs", "auto", "--count", "--show-source", "--statistics")
+
+
+def run(command: list[str], folder: Path) -> int:
+    """Run a command in a folder with its output going on; its exit code."""
+    print(f"$ {' '.join(command)}", flush=True)
+    return subprocess.run(command, cwd=folder, check=False).returncode
+
+
+def main() -> int:
+    names = ["backend", "scripts"]
+    command = [sys.executable, "-m", "flake8", *names, *FLAKE8_ARGUMENTS]
+    return run(command, Path.cwd())
+
+
+main()
+PY
+    bash_in "${H}" "python3 -m scripts.ci.lint"
+    passed || { echo "held: ${output}"; return 1; }
+}
+
 @test "area-guard: Python that imports more local files than any call of the guard judges in time is held" {
     local i names="m0"
     : > "${H}/m0.py"

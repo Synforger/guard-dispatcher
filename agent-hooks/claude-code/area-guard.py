@@ -2731,7 +2731,7 @@ def below_unspelled(name: str) -> bool:
 @functools.lru_cache(maxsize=None)
 def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code: bool = True,
                        distribution_code: bool = True, fresh_temporary: bool = False, printed_paths: bool = True,
-                       outer: tuple[str, ...] = ()) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
+                       outer: tuple[str, ...] = (), operands: bool = True) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """(paths a Bash command names as a place it writes, paths it names as removed, the orders that
     replace, empty or fill a folder: see FolderOrder).
 
@@ -2761,9 +2761,15 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     a literal before (`D=/a/b; echo x > $D/out`) is written out. Where neither can be read (`cd $X`,
     a value from a substitution), the name is judged as it was written, from where the command stood.
 
+    Without `operands`, the words that Python code hands to a command it runs that the table does not know as
+    one that only reads (`subprocess.run(["flake8", "scripts"])`) are not named: they are where that command may
+    write, which the code does not say. The command line it runs is still read as a line (a `cp` in it names what it
+    writes).
+
     A call of the hook reads each command line from each folder once, and names each path once."""
     return _names_read(command, cwd, depth, deployed_code=deployed_code, distribution_code=distribution_code,
-                       fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=None, outer=outer)
+                       fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=None, outer=outer,
+                       operands=operands)
 
 
 @functools.lru_cache(maxsize=None)
@@ -2784,7 +2790,7 @@ def named_with_links(command: str, cwd: str, depth: int = 0, *, deployed_code: b
 
 def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, distribution_code: bool,
                 fresh_temporary: bool, printed_paths: bool, reached: Reached | None,
-                outer: tuple[str, ...] = ()) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
+                outer: tuple[str, ...] = (), operands: bool = True) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """What named_with_folders gives, and with `reached` also what the command reaches that those paths do not say,
     put into it (named_with_links). Not cached: the two callers are."""
     written_line = spell_home(in_run_order(command))
@@ -2841,10 +2847,10 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         if reached is None:
             return named_with_folders(code, base, depth + 1, deployed_code=deployed_code,
                                       distribution_code=distribution_code, fresh_temporary=fresh_temporary,
-                                      printed_paths=printed_paths, outer=(*outer, command))
+                                      printed_paths=printed_paths, outer=(*outer, command), operands=operands)
         return _names_read(code, base, depth + 1, deployed_code=deployed_code, distribution_code=distribution_code,
                            fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached,
-                           outer=(*outer, command))
+                           outer=(*outer, command), operands=operands)
 
     def run(tool: str, code: str, base: str, *, from_file: bool = False) -> None:
         """Code handed to a program that runs it. Code read from a file (`python3 fix.py`) is a
@@ -2865,8 +2871,10 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             found[2].extend(inner[2])
         elif code_options.hands_code(tool):
             is_python = tool.startswith("python")
-            parts = code_writes.python.written_code(code) if is_python else code
-            known = code_writes.python.written_code(code, known_writes_only=True) if from_file and is_python else ""
+            without = {} if operands else {"operands": False}
+            parts = code_writes.python.written_code(code, **without) if is_python else code
+            known = code_writes.python.written_code(code, known_writes_only=True, **without) \
+                if from_file and is_python else ""
             for path in code_paths(parts, base, relative=not from_file, known_writes=known,
                                    printed_paths=printed_paths or not is_python):
                 written.append((path, base))
@@ -5247,12 +5255,20 @@ def unread_python_refusal(command: str, cwd: str) -> str | None:
     if not candidates:
         return None
     written, _, orders = named_with_folders(command, cwd)
+    certain: set[Path] | None = None
     for path in map(real, written):
-        # A package's folder put in place brings its `__init__.py`; `*.pth` stands for every such file of the folder.
-        if path in candidates or path / "__init__.py" in candidates \
-                or (path.suffix == ".pth" and path.parent / "*.pth" in candidates):
+        if path in candidates:
             return (f"python would run a file the same command writes ({path}): write the file in one command "
                     f"and run it in the next, so what runs can be read")
+        # A package's folder put in place brings its `__init__.py`; `*.pth` stands for every such file of the folder.
+        # A folder that code only hands to a command it runs (`subprocess.run(["flake8", "scripts"])`) is not put in
+        # place by it as far as the table says: the command may write there, which is not a write of the line.
+        if path / "__init__.py" in candidates or (path.suffix == ".pth" and path.parent / "*.pth" in candidates):
+            if certain is None:
+                certain = set(map(real, named_with_folders(command, cwd, operands=False)[0]))
+            if path in certain:
+                return (f"python would run a file the same command writes ({path}): write the file in one command "
+                        f"and run it in the next, so what runs can be read")
     for arrival in (each for order in orders for each in order.arrivals):
         if any(arrives_on(candidate, arrival) for candidate in candidates):
             return (f"python would run a file the same command may put in place ({arrival.place}): put the files in "
