@@ -379,6 +379,7 @@ stand_in_ssh() {
 # holds, fetched), tree (a tree that is not held's) and up.
 kin_fixture() {
     mk_repo synforger
+    seed_visibility synforger/fixture-repo private
     seed="$(git rev-parse HEAD)"
     up="${BATS_TEST_TMPDIR}/upstream-${RANDOM}.git"
     git init -q --bare "${up}"

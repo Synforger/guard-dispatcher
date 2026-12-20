@@ -3017,6 +3017,10 @@ contract:
   are the original's whatever the cut did to the tree. A line the cut made new
   is still compared and scanned. A `GUARD_DEST_KIN` that cannot be read leaves
   out nothing and says so; a question that fails refuses the push.
+  Only a destination GitHub answers is private has remotes of its boundary: a
+  public one is outside every boundary whatever a `repo:` line says, and one
+  whose visibility is unknown is taken the same way, so nothing a private
+  remote holds is left out of a push to it, for the identity check either.
   Pinned in `tests/git-hooks/hooks.bats` (a check added without what the destination
   holds fails it) and `tests/scanners/corpus/corpus-scan.bats`.
   The scan runs while git holds the connection to the remote open, so a
