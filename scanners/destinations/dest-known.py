@@ -289,15 +289,9 @@ def push_ranges(remote: str, ref_lines: list[str]) -> tuple[bool, str] | None:
     return rewritten, " ".join(dict.fromkeys(tips + bounds))
 
 
-def history(folder: Path | None, revs: list[str]) -> list[tuple[str, str | None, list[tuple[str, str]], list[str]]]:
-    """(sha, text, added lines as (path, line), paths) of each commit of revs, as it is sent: a text
-    <folder> holds comes as None, and a file whose blob it holds adds no line.
-
-    One git call for the whole range: each commit comes as \\0<sha>\\0<text>\\0<patch>. --cc gives a
-    merge the same patch `git show` would; --full-index names each blob in full."""
-    objects, texts = held(folder, OBJECTS), held(folder, MESSAGES)
-    log = git("log", "--format=%x00%H%x00%B%x00", "-p", "--cc", "--full-index", "--no-color", "--no-ext-diff",
-              *revs)
+def added_by(log: str, objects: set[str]) -> list[tuple[str, str, list[tuple[str, str]], list[str]]]:
+    """(sha, text, added lines as (path, line), paths) of each commit in `git log --format=%x00%H%x00%B%x00 -p`
+    output: a file whose blob `objects` holds adds no line."""
     parts = log.split("\0")
     rows = []
     for sha, text, patch in zip(parts[1::3], parts[2::3], parts[3::3]):
@@ -312,8 +306,55 @@ def history(folder: Path | None, revs: list[str]) -> list[tuple[str, str | None,
                 paths.append(current)
             elif line.startswith("+") and kept:
                 added.append((current, line[1:]))
-        rows.append((sha, None if text_id(text) in texts else text, added, paths))
+        rows.append((sha, text, added, paths))
     return rows
+
+
+def patch_log(*revs: str) -> str:
+    """The commits of revs with their patches, each as \\0<sha>\\0<text>\\0<patch>. --cc gives a merge the
+    same patch `git show` would; --full-index names each blob in full."""
+    return git("log", "--format=%x00%H%x00%B%x00", "-p", "--cc", "--full-index", "--no-color", "--no-ext-diff", *revs)
+
+
+def kin_lines(destination: str, revs: list[str]) -> dict[str, set[str]]:
+    """For each commit of revs a remote of the destination's boundary holds under another hash (the same who,
+    when and what, as `addresses` compares), the lines that remote's commit adds: sha -> lines. Nothing when
+    the boundary has no other remote, none answers, or the commit it holds is not here.
+
+    Only the commits that match are read, in one git call; a line a cut-out commit adds that the original
+    did not (a `--replace-text` made it) is not among them."""
+    urls = kin_urls(destination)
+    if not urls or not (tips := [tip for url in urls for tip in reported_tips(url)]):
+        return {}
+    origins: dict[tuple[str, ...], list[str]] = {}
+    for sha, _, _, who in stamps(*tips):
+        origins.setdefault(who, []).append(sha)
+    matched = {sha: origins[who] for sha, _, _, who in stamps(*revs) if who in origins}
+    if not matched:
+        return {}
+    read = {sha: {line for _, line in added}
+            for sha, _, added, _ in added_by(patch_log("--no-walk", *{o for found in matched.values() for o in found}), set())}
+    return {sha: set().union(*(read.get(o, set()) for o in found)) for sha, found in matched.items()}
+
+
+def history(folder: Path | None, revs: list[str], destination: str | None = None
+            ) -> tuple[list[tuple[str, str | None, list[tuple[str, str]], list[str]]], int]:
+    """(rows, skipped): rows are (sha, text, added lines as (path, line), paths) of each commit of revs, as
+    it is sent: a text <folder> holds comes as None, and a file whose blob it holds adds no line. With a
+    <destination>, a line a commit adds that the commit a remote of its boundary holds under another hash adds
+    too (kin_lines) is left out as well, and `skipped` counts those lines.
+
+    One git call for the whole range."""
+    objects, texts = held(folder, OBJECTS), held(folder, MESSAGES)
+    kin = kin_lines(destination, revs) if destination else {}
+    rows, skipped = [], 0
+    for sha, text, added, paths in added_by(patch_log(*revs), objects):
+        if sha in kin:
+            kept = [(path, line) for path, line in added if line not in kin[sha]]
+            skipped += len(added) - len(kept)
+            added = kept
+        rows.append((sha, None if text_id(text) in texts else text, added, paths))
+    return rows, skipped
 
 
 def build(folder: Path, refs: list[str]) -> None:
@@ -328,7 +369,7 @@ def build(folder: Path, refs: list[str]) -> None:
 
 
 def patch(folder: Path | None, revs: list[str]) -> None:
-    for _, _, added, paths in history(folder, revs):
+    for _, _, added, paths in history(folder, revs)[0]:
         # the path is sent with the push whatever the blob holds
         for path in paths:
             sys.stdout.write(f"+++ b/{path}\n")

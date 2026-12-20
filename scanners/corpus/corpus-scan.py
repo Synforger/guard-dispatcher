@@ -2866,18 +2866,20 @@ def dest_known():
     return module
 
 
-def outgoing(span: str) -> list[tuple[str, str]]:
-    """(where, line) for every added line and message line in a push range
-    (`<from>..<to>`, or `<to> ^<from> [^<from>...]` when it has several bases), as dest-known.py
-    says it is sent: of a rewrite, pre-push names in GUARD_DEST_KNOWN what the destination holds."""
+def outgoing(span: str, destination: str | None = None) -> tuple[list[tuple[str, str]], int]:
+    """((where, line) for every added line and message line in a push range
+    (`<from>..<to>`, or `<to> ^<from> [^<from>...]` when it has several bases), the count of lines left out
+    because a remote of the destination's boundary already holds them), as dest-known.py says it is sent:
+    of a rewrite, pre-push names in GUARD_DEST_KNOWN what the destination holds."""
     folder = os.environ.get("GUARD_DEST_KNOWN")
     lines = []
-    for sha, text, added, _ in dest_known().history(Path(folder) if folder else None, span.split()):
+    rows, skipped = dest_known().history(Path(folder) if folder else None, span.split(), destination)
+    for sha, text, added, _ in rows:
         if text is not None:
             for line in (text + "\n").splitlines():
                 lines.append((f"{sha[:7]} message", line))
         lines.extend((f"{sha[:7]} {path}", line) for path, line in added)
-    return lines
+    return lines, skipped
 
 
 def hit(line: str, tables: list[array], allowed: list[str] = (), public: array = array("Q"),
@@ -3160,6 +3162,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # (group, where, line): a group is one file of one commit, or one payload -- a block of copied
     # code is consecutive lines of one group.
+    by_kin = 0
     if args.text:
         lines = [(args.text.name, f"{args.text.name}:{n}", line) for n, line in enumerate(
             args.text.read_text(encoding="utf-8", errors="replace").splitlines(), start=1)]
@@ -3168,7 +3171,8 @@ def main(argv: list[str] | None = None) -> int:
         if not lines:
             return 0
     else:
-        lines = [(where, where, line) for where, line in outgoing(args.span)]
+        sent, by_kin = outgoing(args.span, args.dest)
+        lines = [(where, where, line) for where, line in sent]
 
     try:
         prints = load(areas, refresh=False, deadline=started + args.budget if args.budget else None)
@@ -3217,6 +3221,8 @@ def main(argv: list[str] | None = None) -> int:
             f" (scanned in {time.time() - started:.1f}s)")
         return 1
     also_held = f"; it may hold the text of {areas_count(holds)} more" if holds else ""
+    if by_kin:
+        also_held += f"; {by_kin} lines a remote of the destination's boundary already holds"
     say(f"clean ({len(lines)} lines against {areas_count(checked)}{also_held}) in {time.time() - started:.1f}s")
     return 0
 
