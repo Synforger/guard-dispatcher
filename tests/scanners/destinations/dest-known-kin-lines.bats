@@ -133,6 +133,21 @@ word_original() {
     [[ "$output" == *"company text"* ]]
 }
 
+@test "dest-known: a remote of the boundary that does not answer is named, and one that answers is not" {
+    kin_remote acme/lib $'repo:acme/* client'
+    cut="$(cut_commit "$(tree_of notes/shared.txt "${COMPANY_TEXT}")" "${seed}")"
+    run python3 "${GUARD_ROOT}/scanners/destinations/dest-known.py" kin git@github.com:acme/app.git "${seed}..${cut}"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"acme/lib.git, a remote of the destination's boundary, did not answer"* ]]
+    printf '#!/bin/sh\necho "ERROR: Repository not found." >&2\necho "and the rest of the message" >&2\nexit 1\n' \
+        > "${BATS_TEST_TMPDIR}/bin/ssh"
+    run python3 "${GUARD_ROOT}/scanners/destinations/dest-known.py" kin git@github.com:acme/app.git "${seed}..${cut}"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"git@github.com:acme/lib.git, a remote of the destination's boundary, did not answer git ls-remote"* ]]
+    [[ "$output" == *"ERROR: Repository not found."* ]]
+    [[ "$output" == *"every line, text and author is judged"* ]]
+}
+
 @test "dest-known: the deep audit counts no word of a commit a remote of the boundary holds, in its lines, text or author" {
     word_original
     kin_remote acme/lib $'repo:acme/* client'

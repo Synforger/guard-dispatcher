@@ -80,6 +80,7 @@ import importlib.util
 import json
 import os
 import pwd
+import re
 import subprocess
 import sys
 import tempfile
@@ -226,6 +227,18 @@ def question_environment() -> dict[str, str]:
     return env
 
 
+def without_userinfo(text: str) -> str:
+    """`text` with the user and password of every URL in it taken out (`https://user:secret@host/` -> `https://host/`)."""
+    return re.sub(r"(\w+://)[^/@\s]+@", r"\1", text)
+
+
+def say_no_answer(url: str, why: str) -> None:
+    sys.stderr.write(
+        f"dest-known.py: {without_userinfo(url)}, a remote of the destination's boundary, did not answer git ls-remote "
+        f"({without_userinfo(why)}): nothing it holds is left out, so every line, text and author is judged. "
+        "A token in the environment the remote refuses (GH_TOKEN, GITHUB_TOKEN) is one cause\n")
+
+
 def reported_tips(url: str) -> list[str]:
     """The commits at the tips of the branches and tags the remote at `url` itself reports (`git ls-remote`)
     that this repository holds; none when it does not answer. A ref under refs/remotes says what a command
@@ -234,15 +247,27 @@ def reported_tips(url: str) -> list[str]:
     The question is put from an empty folder outside any repository, so what this repository's settings say of
     the address (`remote.*.url`, `url.*.insteadOf`) does not move it, and with the environment of
     question_environment, so what the push line says of the program that talks to the remote does not either;
-    the operator's own settings (credentials) are the ones git reads there."""
+    the operator's own settings (credentials) are the ones git reads there.
+
+    A remote that does not answer is told on stderr: nothing it holds is left out then, and the one who pushes
+    can tell "the remote was not asked" from "the remote holds none of it"."""
     try:
         with tempfile.TemporaryDirectory() as outside:
             r = subprocess.run(["git", "ls-remote", url, "refs/heads/*", "refs/tags/*"], capture_output=True,
                                text=True, timeout=LS_REMOTE_TIMEOUT_S, env=question_environment(), cwd=outside)
-    except (subprocess.TimeoutExpired, OSError):
+    except subprocess.TimeoutExpired:
+        say_no_answer(url, f"no answer in {LS_REMOTE_TIMEOUT_S}s")
+        return []
+    except OSError as error:
+        say_no_answer(url, str(error))
+        return []
+    if r.returncode != 0:
+        # the first line names the cause (`remote: Repository not found.`); git's last is the tail of its advice
+        first = next((line.strip() for line in r.stderr.splitlines() if line.strip()), "")
+        say_no_answer(url, f"exit {r.returncode}" + (f": {first}" if first else ""))
         return []
     # the peeled line of an annotated tag (`<sha> refs/tags/x^{}`) is its commit
-    shas = sorted({line.split("\t")[0] for line in r.stdout.splitlines() if "\t" in line}) if r.returncode == 0 else []
+    shas = sorted({line.split("\t")[0] for line in r.stdout.splitlines() if "\t" in line})
     if not shas:
         return []
     kinds = subprocess.run(["git", "cat-file", "--batch-check=%(objecttype) %(objectname)"], input="\n".join(shas) + "\n",
