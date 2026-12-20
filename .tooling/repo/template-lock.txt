@@ -1,4 +1,4 @@
-# template: df32d7ba96a180233b41cba2a831ee988eb246e8
+# template: a6d2a14ccca9b51cf83c9f03e93b3ab7f7be6319
 100755 81d32c48701eb982a36a3a1971455454ef4fca49 .githooks/pre-commit
 100644 bc149dadeaa600cf463079fd2a4b882fa7c92f76 .github/workflows/README.md
 100644 66970f76ad81bdb1aeb1d90d3eca6ebb3af14911 .github/workflows/ci.yml
@@ -8,7 +8,7 @@
 100755 381b4677f475b64ad07dee5761bc5d7b1e3d010f .tooling/github/setup-branch-protection.sh
 100755 6cb9e90939f53397ba53e7d9f9ccb0a7b74b46fe .tooling/local-ci/audit.sh
 100644 156e8e79a6b56cbe1664accc639deec8c9bebac0 .tooling/local-ci/audit_targets.py
-100644 6088bfef2105b8a06c1f539026031567926ec85e .tooling/local-ci/check_test_contracts.py
+100644 31eb99d389041d9c77cb28d86dd56ba857824e3f .tooling/local-ci/check_test_contracts.py
 100755 25868c96e4b03e80cc1e9b382ffaf1721a7e4faa .tooling/local-ci/clean.sh
 100644 fca5a65922782a45a836d249662610631167a1cd .tooling/local-ci/commit_gate_checks.py
 100644 23834ab2459ff28d425f4bc1422e46a4c62188f5 .tooling/local-ci/docs-check-ignore.base.txt
