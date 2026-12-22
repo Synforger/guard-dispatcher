@@ -206,3 +206,257 @@ words_by_destination() {
     ANON_WORDS_FILE="${BATS_TEST_TMPDIR}/company-words.txt" run gh pr comment 1 -R me/notes --body "AcmeCorpX"
     [ "$status" -eq 0 ]
 }
+
+# --- a repository being created is scanned with the list of the boundary its owner is declared in ----
+
+# words_by_destination, plus: the company's account declared in the destinations (`repo:<owner>/* company`)
+# and the company's list kept where the lists of the boundaries are (`<boundary>.txt` beside master.txt).
+# The company's own name is a right word in that list and flagged in the operator's whole list.
+words_by_declared_owner() {
+    words_by_destination
+    cp "${BATS_TEST_TMPDIR}/company-words.txt" "${BATS_TEST_TMPDIR}/company.txt"
+    printf 'repo:acmecorpx/* company\n' > "${GUARD_CONFIG_DIR}/destinations.txt"
+    cd "${PERSONAL}"
+}
+
+@test "gh-guard: the same company account is flagged for a repo create and let through for a pr create in its clone (the reading)" {
+    words_by_destination
+    cd "${COMPANY_CLONE}"
+    run gh pr create --title t --body "AcmeCorpX tool"
+    [ "$status" -eq 0 ]
+    ran
+    rm -f "${RAN_MARKER}"
+    # typed in a folder whose git settings name no list, the call has nothing to be told apart by
+    cd "${PERSONAL}"
+    run gh repo create acmecorpx/new --private
+    [ "$status" -ne 0 ]
+    ! ran
+}
+
+@test "gh-guard: repo create under a declared owner is scanned with the list of that owner's boundary" {
+    words_by_declared_owner
+    run gh repo create acmecorpx/new --private
+    [ "$status" -eq 0 ]
+    ran
+    rm -f "${RAN_MARKER}"
+    run gh repo create acmecorpx/new --internal --description "AcmeCorpX tool"
+    [ "$status" -eq 0 ]
+    ran
+}
+
+@test "gh-guard: repo create under a declared owner still refuses what the boundary's own list flags" {
+    words_by_declared_owner
+    run gh repo create acmecorpx/new --private --description "deferred to ${SENTINEL}"
+    [ "$status" -ne 0 ]
+    ! ran
+}
+
+@test "gh-guard: repo create under an owner nothing declares is scanned with the whole list" {
+    words_by_declared_owner
+    run gh repo create other-org/new --private --description "AcmeCorpX tool"
+    [ "$status" -ne 0 ]
+    ! ran
+    run gh repo create acmecorpx-two/new --private
+    [ "$status" -ne 0 ]
+    ! ran
+}
+
+@test "gh-guard: repo create with no owner, or that is not private, is scanned with the whole list" {
+    words_by_declared_owner
+    run gh repo create new --private --description "AcmeCorpX tool"
+    [ "$status" -ne 0 ]
+    ! ran
+    run gh repo create acmecorpx/new --public --description "AcmeCorpX tool"
+    [ "$status" -ne 0 ]
+    ! ran
+    run gh repo create acmecorpx/new --description "AcmeCorpX tool"
+    [ "$status" -ne 0 ]
+    ! ran
+}
+
+@test "gh-guard: repo create under a declared owner whose boundary has no list is scanned with the whole list" {
+    words_by_declared_owner
+    rm "${BATS_TEST_TMPDIR}/company.txt"
+    run gh repo create acmecorpx/new --private --description "AcmeCorpX tool"
+    [ "$status" -ne 0 ]
+    ! ran
+}
+
+@test "gh-guard: an api call that creates a repository is scanned with the list of its owner's boundary" {
+    words_by_declared_owner
+    run gh api -X POST orgs/acmecorpx/repos -f name=new -F private=true -f description="AcmeCorpX tool"
+    [ "$status" -eq 0 ]
+    ran
+    rm -f "${RAN_MARKER}"
+    run gh api --method POST /orgs/acmecorpx/repos -f name=new -f visibility=private
+    [ "$status" -eq 0 ]
+    ran
+    rm -f "${RAN_MARKER}"
+    run gh api -X POST orgs/acmecorpx/repos -f name=new -F private=true -f description="deferred to ${SENTINEL}"
+    [ "$status" -ne 0 ]
+    ! ran
+}
+
+@test "gh-guard: an api call that creates a repository for an undeclared owner, an account or a public one is scanned with the whole list" {
+    words_by_declared_owner
+    run gh api -X POST orgs/other-org/repos -f name=new -F private=true -f description="AcmeCorpX tool"
+    [ "$status" -ne 0 ]
+    ! ran
+    run gh api -X POST user/repos -f name=new -F private=true -f description="AcmeCorpX tool"
+    [ "$status" -ne 0 ]
+    ! ran
+    run gh api -X POST orgs/acmecorpx/repos -f name=new -f description="AcmeCorpX tool"
+    [ "$status" -ne 0 ]
+    ! ran
+}
+
+@test "gh-guard: the owner of a created repository is read whichever way the options are spelled" {
+    words_by_declared_owner
+    run gh repo create -d "AcmeCorpX tool" --private acmecorpx/new
+    [ "$status" -eq 0 ]
+    ran
+    rm -f "${RAN_MARKER}"
+    run gh repo create ACMECORPX/New --private --description="AcmeCorpX tool" --license mit
+    [ "$status" -eq 0 ]
+    ran
+    rm -f "${RAN_MARKER}"
+    run gh api -XPOST orgs/acmecorpx/repos --field=name=new --raw-field=visibility=internal -fdescription="AcmeCorpX tool"
+    [ "$status" -eq 0 ]
+    ran
+    rm -f "${RAN_MARKER}"
+    # two names, or a field the call reads from a file: nothing says where it goes
+    run gh repo create acmecorpx/new other-org/new --private -d "AcmeCorpX tool"
+    [ "$status" -ne 0 ]
+    ! ran
+    run gh api -X POST orgs/acmecorpx/repos --input "${BATS_TEST_TMPDIR}/body.json" -d "AcmeCorpX tool"
+    [ "$status" -ne 0 ]
+    ! ran
+}
+
+# --- a creation is read as private only when every flag and field says so; else the whole list ------
+
+@test "gh-guard: repo create whose last --private is turned off by a later flag is scanned with the whole list" {
+    words_by_declared_owner
+    run gh repo create acmecorpx/x --private --private=false --public
+    [ "$status" -ne 0 ]
+    ! ran
+}
+
+@test "gh-guard: an api creation that reads its body from a file is scanned with the whole list" {
+    words_by_declared_owner
+    printf '{}' > "${BATS_TEST_TMPDIR}/body.json"
+    run gh api -X POST orgs/acmecorpx/repos --input "${BATS_TEST_TMPDIR}/body.json" -f name=x -F private=true
+    [ "$status" -ne 0 ]
+    ! ran
+    run gh api -X POST orgs/acmecorpx/repos --input="${BATS_TEST_TMPDIR}/body.json" -f name=x -F private=true
+    [ "$status" -ne 0 ]
+    ! ran
+}
+
+@test "gh-guard: an api creation whose visibility field says public is scanned with the whole list" {
+    words_by_declared_owner
+    run gh api -X POST orgs/acmecorpx/repos -f name=x -F private=true -f visibility=public
+    [ "$status" -ne 0 ]
+    ! ran
+}
+
+@test "gh-guard: an api creation with a field read from a file is scanned with the whole list" {
+    words_by_declared_owner
+    printf 'public' > "${BATS_TEST_TMPDIR}/vis.txt"
+    run gh api -X POST orgs/acmecorpx/repos -f name=x -F private=true -F visibility=@"${BATS_TEST_TMPDIR}/vis.txt"
+    [ "$status" -ne 0 ]
+    ! ran
+}
+
+@test "gh-guard: an api creation on a host other than github.com is scanned with the whole list" {
+    words_by_declared_owner
+    run gh api --hostname ghe.example.com -X POST orgs/acmecorpx/repos -f name=x -F private=true
+    [ "$status" -ne 0 ]
+    ! ran
+    run gh api --hostname=ghe.example.com -X POST orgs/acmecorpx/repos -f name=x -F private=true
+    [ "$status" -ne 0 ]
+    ! ran
+    GH_HOST=ghe.example.com run gh api -X POST orgs/acmecorpx/repos -f name=x -F private=true
+    [ "$status" -ne 0 ]
+    ! ran
+}
+
+@test "gh-guard: repo create on a host other than github.com is scanned with the whole list" {
+    words_by_declared_owner
+    GH_HOST=ghe.example.com run gh repo create acmecorpx/x --private
+    [ "$status" -ne 0 ]
+    ! ran
+}
+
+@test "gh-guard: an api creation with private or visibility or name given twice is scanned with the whole list" {
+    words_by_declared_owner
+    run gh api -X POST orgs/acmecorpx/repos -f name=x -F private=true -F private=true
+    [ "$status" -ne 0 ]
+    ! ran
+    run gh api -X POST orgs/acmecorpx/repos -f name=x -f visibility=private -f visibility=private
+    [ "$status" -ne 0 ]
+    ! ran
+    run gh api -X POST orgs/acmecorpx/repos -f name=x -f name=y -F private=true
+    [ "$status" -ne 0 ]
+    ! ran
+}
+
+@test "gh-guard: an api creation with private, visibility or name as an array or an object is scanned with the whole list" {
+    words_by_declared_owner
+    run gh api -X POST orgs/acmecorpx/repos -f name=x -F private=true -f 'visibility[]=public'
+    [ "$status" -ne 0 ]
+    ! ran
+    run gh api -X POST orgs/acmecorpx/repos -f name=x -F 'private[x]=true'
+    [ "$status" -ne 0 ]
+    ! ran
+    run gh api -X POST orgs/acmecorpx/repos -f 'name[]=x' -F private=true
+    [ "$status" -ne 0 ]
+    ! ran
+}
+
+@test "gh-guard: an api creation whose private and visibility fields disagree is scanned with the whole list" {
+    words_by_declared_owner
+    run gh api -X POST orgs/acmecorpx/repos -f name=x -F private=false -f visibility=private
+    [ "$status" -ne 0 ]
+    ! ran
+    run gh api -X POST orgs/acmecorpx/repos -f name=x -F private=true -f visibility=internal -f description="AcmeCorpX tool"
+    [ "$status" -eq 0 ]
+    ran
+}
+
+@test "gh-guard: grouped short flags that may hide a value are scanned with the whole list" {
+    words_by_declared_owner
+    # -r takes the next argument, so here `--private` is the name of a remote and nothing says it is private
+    run gh repo create acmecorpx/x -cr --private
+    [ "$status" -ne 0 ]
+    ! ran
+    run gh api -X POST orgs/acmecorpx/repos -f name=x -F private=true -iF visibility=public
+    [ "$status" -ne 0 ]
+    ! ran
+}
+
+@test "gh-guard: a private creation that the last value of each flag says is private still takes its owner's list" {
+    words_by_declared_owner
+    run gh repo create acmecorpx/x --public=false --private
+    [ "$status" -eq 0 ]
+    ran
+    rm -f "${RAN_MARKER}"
+    run gh repo create acmecorpx/x --private=TRUE --internal=false --public=0
+    [ "$status" -eq 0 ]
+    ran
+    rm -f "${RAN_MARKER}"
+    run gh repo create acmecorpx/x --private=maybe
+    [ "$status" -ne 0 ]
+    ! ran
+}
+
+@test "gh-guard: github.com in any spelling is the host a creation is read on" {
+    words_by_declared_owner
+    GH_HOST=GitHub.COM run gh repo create acmecorpx/x --private
+    [ "$status" -eq 0 ]
+    ran
+    rm -f "${RAN_MARKER}"
+    run gh api --hostname=GITHUB.com -X POST orgs/acmecorpx/repos -f name=x -F private=true
+    [ "$status" -eq 0 ]
+    ran
+}

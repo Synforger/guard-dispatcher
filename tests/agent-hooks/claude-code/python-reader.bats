@@ -8,6 +8,7 @@
 # guard keeps, and the tool repository the session works in.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 TRANSCRIPT_REASON="an order for a send is judged from it"
@@ -35,11 +36,10 @@ bash_call() {
     local event
     event="$(jq -n --arg c "$1" --arg d "${TOOL}" \
         '{session_id: "s1", tool_name: "Bash", tool_input: {command: $c}, cwd: $d, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 says() { [[ "${output}" == *"$1"* ]] || { echo "${output}"; return 1; }; }
 
 # script <path> <text> — write a file of code (the path relative to the tool repository).
@@ -479,25 +479,20 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-
 @dataclass
 class Write:
     path: str
     tags: list = field(default_factory=list)
 
-
 @dataclass()
 class Count:
     total: int = 0
 
-
 def list_children(parent: Path) -> Iterator[Path]:
     return iter(sorted(parent.iterdir()))
 
-
 def count(parent: Path, lister) -> int:
     return len(list(lister(parent)))
-
 
 def main() -> None:
     folder = Path(sys.argv[1])
@@ -505,7 +500,6 @@ def main() -> None:
     write = Write(str(folder / "abc.jsonl"))
     stamp = datetime.fromtimestamp(folder.stat().st_mtime).replace(tzinfo=timezone.utc)
     print(seen, write, shlex.shlex(str(folder)), stamp)
-
 
 main()'
     bash_call "python3 count.py $(dirname "${TRANSCRIPT}")"
@@ -564,6 +558,56 @@ print(later.replace(microsecond=0), str(Path(sys.argv[1])).replace("a", "b"), f"
     for shape in dataclass named handed chained lexer iterator time; do
         bash_call "python3 ${shape}.py ${folder}"
         passed || { echo "refused: ${shape}"; echo "${output}"; return 1; }
+    done
+}
+
+@test "python reader: a script that only reads and prints a value's data, or asks a set, writes nothing it names" {
+    script kind.py "import json
+d = json.load(open('${TRANSCRIPT}'))
+print(type(d).__name__)"
+    script owner.py "import os
+uid = os.stat('${TRANSCRIPT}').st_uid
+print(uid, os.stat('${TRANSCRIPT}').st_ino, os.lstat('${TRANSCRIPT}').st_nlink)"
+    script version.py "import sys
+print(sys.version_info.major, sys.version_info.minor, sys.version_info[:2])
+print(open('${TRANSCRIPT}').read().count('{'))"
+    script sets.py "seen = set(open('${TRANSCRIPT}').read().split())
+wanted = {'a', 'b'}
+print(wanted.isdisjoint(seen), wanted.issubset(seen), wanted.issuperset(seen))
+print(wanted.union(seen), wanted.intersection(seen), wanted.difference(seen), wanted.symmetric_difference(seen))"
+    local shape refused=""
+    for shape in kind owner version sets; do
+        bash_call "python3 ${shape}.py"
+        passed || refused="${refused} ${shape}"
+    done
+    [ -z "${refused}" ] || { echo "refused:${refused}"; return 1; }
+}
+
+@test "python reader: a method handed on without being called, and code that also writes the record, are still refused" {
+    script key.py "from pathlib import Path
+rec = Path('${TRANSCRIPT}')
+print(sorted(['a'], key=rec.write_text))"
+    script kept.py "from pathlib import Path
+rec = Path('${TRANSCRIPT}')
+put = rec.write_text
+put('x')"
+    script attribute.py "import os
+print(os.stat('${TRANSCRIPT}').st_uid)
+open('${TRANSCRIPT}', 'w').write('x')"
+    script modules.py "import sys
+print(sys.version_info.major)
+open('${TRANSCRIPT}', 'w').write('x')"
+    script sets.py "seen = {'a'}
+print(seen.isdisjoint({'b'}))
+open('${TRANSCRIPT}', 'w').write('x')"
+    script environ.py "import os, subprocess
+os.environ.update({'GIT_CONFIG_GLOBAL': '/dev/null'})
+print(open('${TRANSCRIPT}').read())
+subprocess.run(['git', 'commit', '-m', 'x'])"
+    local command
+    for command in key.py kept.py attribute.py modules.py sets.py environ.py; do
+        bash_call "python3 ${command}"
+        denied || { echo "not refused: ${command}"; return 1; }
     done
 }
 
@@ -633,4 +677,144 @@ apply(*[put, sys.argv[1]])'
         bash_call "python3 ${command} ${TRANSCRIPT}"
         denied || { echo "not refused: ${command}"; return 1; }
     done
+}
+
+@test "python reader: a name a match statement binds is given what is matched, so writing through it is refused" {
+    script as.py 'import sys
+match sys.argv[1]:
+    case str() as path:
+        open(path, "w").write("x")'
+    script as_in_function.py 'import sys
+def put():
+    path = "/tmp/safe"
+    match sys.argv[1]:
+        case str() as path:
+            open(path, "w").write("x")
+put()'
+    script star.py 'import sys
+match [sys.argv[1]]:
+    case [*rest]:
+        open(rest[0], "w").write("x")'
+    script mapping.py 'import sys
+match {"p": sys.argv[1]}:
+    case {**rest}:
+        open(rest["p"], "w").write("x")'
+    script literal.py "match '${TRANSCRIPT}':
+    case str() as path:
+        open(path, 'w').write('x')"
+    script literal_in_function.py "def put():
+    path = '/tmp/safe'
+    match '${TRANSCRIPT}':
+        case str() as path:
+            open(path, 'w').write('x')
+put()"
+    local command wrong=0
+    for command in "as.py" "as_in_function.py" "star.py" "mapping.py" "literal.py" "literal_in_function.py"; do
+        bash_call "python3 ${command} ${TRANSCRIPT}"
+        denied || { echo "not refused: ${command}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+    script reads.py 'import sys
+match sys.argv[1]:
+    case str() as path:
+        print(open(path).read())'
+    bash_call "python3 reads.py ${TRANSCRIPT}"
+    passed
+}
+
+# --- a path's copy and move -------------------------------------------------------------------------
+
+MARKS_REASON="removes or rewrites the entry guard's marks"
+
+# each_call <passed|denied> <code>... — python3 -c with each code, in which M stands for the folder of
+# marks. Every code is judged, and those judged otherwise are printed together.
+each_call() {
+    local expected="$1" code wrong=0
+    shift
+    for code in "$@"; do
+        bash_call "python3 -c 'from pathlib import Path; ${code//M/${AREA_GUARD_STATE}}'"
+        "${expected}" || { echo "not ${expected}: ${code}"; wrong=1; }
+    done
+    return "${wrong}"
+}
+
+@test "python reader: a path's copy, copy_into, move or move_into into the folder of marks is refused" {
+    each_call denied \
+        'Path("a.json").copy("M/s2.json")' \
+        'Path("a.json").copy_into("M")' \
+        'Path("a.json").move("M/s2.json")' \
+        'Path("a.json").move_into("M")' \
+        'Path("a.json").copy(target="M/s2.json")' \
+        '(lambda p: Path(p).copy("M/s2.json"))("a.json")' \
+        'p = Path("d") / "a.json"; p.copy("M/s2.json")' \
+        'Path.cwd().joinpath("a.json").resolve().copy("M/s2.json")' \
+        '[f.copy_into("M") for f in sorted(Path("d").glob("*"))]' \
+        'list(map(Path("a.json").copy, ["M/s2.json"]))'
+}
+
+@test "python reader: a path's move or move_into takes the file out of the folder of marks and is refused" {
+    each_call denied \
+        'Path("M/s1.json").move("a.json")' \
+        'Path("M/s1.json").move_into("d")' \
+        '(lambda p: Path(p).move("a.json"))("M/s1.json")' \
+        'p = Path("M/s1.json"); p.parent.move("e")'
+}
+
+@test "python reader: dict.copy, list.copy, copy.copy and a path's copy out of the folder of marks pass" {
+    each_call passed \
+        'd = {"a": "M/s1.json"}; d.copy()' \
+        '["M/s1.json"].copy()' \
+        'import copy; copy.copy("M/s1.json")' \
+        '[Path("M/s1.json")].copy()' \
+        '(lambda d: d.copy())({"a": "M/s1.json"})' \
+        'Path("M/s1.json").copy("a.json")' \
+        'Path("M/s1.json").copy_into("d")'
+}
+
+@test "python reader: a file of code that copies or moves a path to a relative name of the record is refused" {
+    local call
+    local record="'../../.claude/projects/-w/abc.jsonl'"
+    for call in "Path('a.json').copy(${record})" "Path('a.json').move(${record})" \
+                "Path.copy(Path('a.json'), ${record})"; do
+        script put.py "from pathlib import Path
+${call}"
+        bash_call "python3 put.py"
+        denied && says "${TRANSCRIPT_REASON}" || { echo "not refused: ${call}"; return 1; }
+    done
+}
+
+# --- a function handed to a call that runs it --------------------------------------------------------
+
+@test "python reader: a writing lambda or function handed to a call that runs it writes what the call is handed" {
+    each_call denied \
+        'import os; sorted(["M/s1.json"], key=lambda p: os.remove(p))' \
+        'max(["M/s1.json"], key=lambda p: Path(p).write_text("x"))' \
+        'import functools, shutil; functools.reduce(lambda a, p: shutil.rmtree(p), ["M"], None)' \
+        'import os; fs = ["M/s1.json"]; fs.sort(key=lambda p: os.remove(p))' \
+        'sorted(["M/s1.json"], key=lambda p: Path.unlink(Path(p)))' \
+        'import os; drop = lambda p: os.remove(p); min(["M/s1.json"], key=drop)' \
+        'import os, re; re.sub(".+", lambda found: os.remove(found[0]), "M/s1.json")' \
+        'import functools, os; sorted(["M/s1.json", "a.json"], key=functools.cmp_to_key(lambda a, b: os.remove(b) or 0))' \
+        $'import os\ndef drop(p): os.remove(p)\nsorted(["M/s1.json"], key=drop)' \
+        $'import os\ndef drop(p): os.remove(p)\nsorted(["M/s1.json"], key=lambda p: drop(p))'
+}
+
+@test "python reader: a lambda or function that only reads, handed to a call that runs it, writes nothing" {
+    each_call passed \
+        'sorted(["M/s1.json"], key=lambda p: Path(p).stat().st_mtime)' \
+        'max(["M/s1.json"], key=lambda p: len(Path(p).read_text()))' \
+        'sorted(["M/s1.json"], key=lambda p: tuple(map(int, "1.2".split("."))))' \
+        'import functools; functools.reduce(lambda a, p: a + len(p), ["M/s1.json"], 0)' \
+        'import re; re.sub(".+", lambda found: found[0].upper(), "M/s1.json")' \
+        'max(["M/s1.json"], key=lambda p: Path(p).stat().st_size.bit_length())' \
+        $'import re\ndef fix(fn): return re.sub(".+", lambda found: fn(found[0]), Path("M/s1.json").read_text())\nfix(lambda s: s)' \
+        $'pass\ndef size(p): return Path(p).stat().st_size\nsorted(["M/s1.json"], key=lambda p: size(p))' \
+        $'pass\ndef size(p): return Path(p).stat().st_size\nsorted(["M/s1.json"], key=size)'
+}
+
+@test "python reader: a file of code that hands a writing lambda a relative name of the record is refused" {
+    script put.py "import os
+sorted(['../../.claude/projects/-w/abc.jsonl'], key=lambda p: os.remove(p))"
+    bash_call "python3 put.py"
+    denied; says "${TRANSCRIPT_REASON}"
 }

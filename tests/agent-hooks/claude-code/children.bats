@@ -23,6 +23,7 @@
 # repository per kind of place, and the files Claude Code keeps for its running sessions.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 PEERS="${GUARD_ROOT}/agent-hooks/claude-code/peers.py"
@@ -89,7 +90,6 @@ write_as() { call_as "$1" "$2" Write "$(jq -n --arg p "$3" '{file_path: $p, cont
 bash_as() { call_as "$1" "$2" Bash "$(jq -n --arg c "$4" '{command: $c}')" "$3"; }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 
 # places <name> <folder>... — a file listing the places a child may write, as the client hands it over.
 places() {
@@ -364,18 +364,40 @@ to_session() {
     denied
 }
 
-@test "children: a child sends to no other tab through any program that runs the words after it" {
+# A child sends to a stranger's tab through the program it is given, and is refused: the forms of the
+# three tests below are the programs that run the words after them, one third of them in each.
+child_send_refused() {
     register "${CHILD}" "${PARENT}"
     [ "${status}" -eq 0 ]
     printf 'hello\n' > "${BATS_TEST_TMPDIR}/body.txt"
-    local c send="tabs send ${STRANGER} ${BATS_TEST_TMPDIR}/body.txt"
-    for c in "timeout 5 ${send}" "timeout -k 2 5 ${send}" "gtimeout 5 ${send}" "ionice -c3 ${send}" "ionice -n 4 ${send}" \
-             "stdbuf -oL ${send}" "chronic ${send}" "unbuffer ${send}" "doas -u me ${send}" "sudo -u me ${send}" \
-             "caffeinate -t 5 ${send}" "nice -n 5 ${send}" "xargs -n 1 ${send}" "builtin ${send}" "env -C ${H} ${send}" \
-             "nohup ${send}" "command ${send}" "time ${send}" "exec ${send}" "FOO=1 timeout 5 ionice ${send}"; do
+    local c send="tabs send ${STRANGER} ${BATS_TEST_TMPDIR}/body.txt" form
+    for form in "$@"; do
+        c="${form//SEND/${send}}"
         bash_as "${CHILD}" "${ID_CHILD}" "${H}" "${c}"
         denied || { echo "not refused: ${c}"; return 1; }
     done
+}
+
+@test "children: a child sends to no other tab through any program that runs the words after it (the timing, priority and buffering ones)" {
+    child_send_refused "timeout 5 SEND" "timeout -k 2 5 SEND" "gtimeout 5 SEND" "ionice -c3 SEND" "ionice -n 4 SEND" \
+        "stdbuf -oL SEND" "chronic SEND" "unbuffer SEND" "caffeinate -t 5 SEND"
+}
+
+@test "children: a child sends to no other tab through any program that runs the words after it (the privilege, shell and environment ones)" {
+    child_send_refused "doas -u me SEND" "sudo -u me SEND" "nice -n 5 SEND" "xargs -n 1 SEND" "builtin SEND" \
+        "env -C ${H} SEND" "nohup SEND" "command SEND" "time SEND"
+}
+
+@test "children: a child sends to no other tab through any program that runs the words after it (the exec, runner and launcher ones)" {
+    child_send_refused "exec SEND" "FOO=1 timeout 5 ionice SEND" "direnv exec ${H} SEND" "arch -arm64 SEND" \
+        "launchctl asuser 501 SEND" "sudo -Eu me SEND" "uv run SEND" "npx -y SEND" "mise exec -- SEND"
+}
+
+@test "children: a child sends to its parent through a program that runs the words after it" {
+    register "${CHILD}" "${PARENT}"
+    [ "${status}" -eq 0 ]
+    printf 'hello\n' > "${BATS_TEST_TMPDIR}/body.txt"
+    local c
     for c in "timeout 5 tabs send ${PARENT} ${BATS_TEST_TMPDIR}/body.txt" "sudo -u me tabs report done ${BATS_TEST_TMPDIR}/body.txt"; do
         bash_as "${CHILD}" "${ID_CHILD}" "${H}" "${c}"
         passed || { echo "refused: ${c}"; return 1; }
@@ -493,4 +515,36 @@ to_session() {
     [ "${status}" -eq 0 ]
     write_as "${CHILD}" "${ID_CHILD}" "${TOOL_FIX}/a.py"
     passed
+}
+
+# --- the register read once a run ----------------------------------------------
+
+# asked <line> ... — run the lines as Python beside the register (`registry`), its folder that of the test.
+asked() {
+    printf '%s\n' 'import sys' "sys.path.insert(0, '${GUARD_ROOT}/agent-hooks/claude-code')" \
+        'from children import registry' "$@" > "${BATS_TEST_TMPDIR}/asked.py"
+    run python3 "${BATS_TEST_TMPDIR}/asked.py"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}
+
+@test "children: among many registered tabs a session's tab is the first by name that runs it now" {
+    asked "registry.save_session('ses_b', 'one')" \
+          "registry.save_session('ses_c', 'two')" \
+          "registry.save_session('ses_a', 'one')" \
+          "print(registry.tab_of('one'), registry.tab_of('two'), registry.tab_of('three'))" \
+          "registry.save_session('ses_c', 'three')" \
+          "print(registry.tab_of('two'), registry.tab_of('three'))"
+    [ "${output}" = $'ses_a ses_c None\nNone ses_c' ] || { echo "${output}"; return 1; }
+}
+
+@test "children: a register with no folder, or with a file that does not read, finds no tab by it" {
+    asked "print(registry.tab_of('one'))"
+    [ "${output}" = "None" ] || { echo "${output}"; return 1; }
+    mkdir -p "${AREA_GUARD_STATE}/tabs"
+    printf 'not json' > "${AREA_GUARD_STATE}/tabs/ses_a.json"
+    printf '["one"]' > "${AREA_GUARD_STATE}/tabs/ses_b.json"
+    printf '{"session": ["one"]}' > "${AREA_GUARD_STATE}/tabs/ses_c.json"
+    printf '{"session": "one"}' > "${AREA_GUARD_STATE}/tabs/ses_d.json"
+    asked "print(registry.tab_of('one'), registry.marks_of('one', {'client'}), registry.marks_of('two', set()))"
+    [ "${output}" = "ses_d {'client'} set()" ] || { echo "${output}"; return 1; }
 }

@@ -6,3 +6,4 @@ descends = true
 argument = 0
 keyword = "top"
 default = "."
+follow_keyword = "follow_symlinks"

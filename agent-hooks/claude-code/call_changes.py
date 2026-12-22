@@ -5,13 +5,24 @@ wrote into an area's folders), both run by Claude Code after each tool call. Rea
 what to do with a changed file is theirs to decide.
 
 During the call means since the call began (its duration, given by Claude Code, back from now), or
-since this session's last call ended if that is earlier: a command left running in the
-background writes after its own call has ended.
+since the last call of this session that the same check looked after ended, if that is earlier: a
+command left running in the background writes after its own call has ended. Each check keeps its own
+stamp (`<session>.<check>`), so a check that looks after every call does not move the start of one
+that looks after some calls only, past what the background wrote in between.
 
 A file changed when its content changed (`content_ns`, its modification time): the operator who opens
 a file, renames it or gives it another mode has not written it. A check that must also see a file
 renamed in, copied with its old modification time kept, or set back to an old one after it was
 written asks for `change_ns` (its change time, which a program cannot set).
+
+A check that looks back past its own call, to see what a command left running wrote after an earlier
+call, asks for `arrived_since` too. What an unpacked archive leaves is a file whose modification time
+is the archive's (old, or ahead of now) and whose change time is that of the call that unpacked it:
+a call that left no mark and that no check looked after. Such a file is not changed in this call. The
+change time tells it from what a command left running put there between two calls (a copy that keeps
+the old modification time, an archive unpacked in the background): that time is in no call, and the
+file is told by the next call that looks. The calls are those of call_records.py, given as
+`earlier_calls`.
 """
 
 from __future__ import annotations
@@ -39,6 +50,14 @@ REPOSITORY_STORE = ".git"
 
 #: When a file changed, in ns, from its stat.
 Stamp = Callable[[os.stat_result], int]
+#: Whether a time falls in a call that left no mark (call_records.py).
+Within = Callable[[float], bool]
+
+
+class Tally:
+    """How many files a walk has looked at."""
+
+    files = 0
 
 
 def content_ns(stat: os.stat_result) -> int:
@@ -62,43 +81,57 @@ def changed_files(folders: list[Path], since: float, *, hidden: bool = False,
 
 
 def changed_files_within(places: list[tuple[Path, bool]], since: float, *, hidden: bool = False,
-                         deadline: float | None, skipping: tuple[Path, ...] = (), stamp: Stamp = content_ns
-                         ) -> tuple[list[tuple[Path, int]], bool]:
+                         deadline: float | None, skipping: tuple[Path, ...] = (), stamp: Stamp = content_ns,
+                         tally: Tally | None = None, arrived_since: float | None = None,
+                         earlier_calls: Within | None = None) -> tuple[list[tuple[Path, int]], bool]:
     """(the changed files as changed_files gives them, whether every place was looked at in full).
     A place is (folder, deep): the files under the folder, or with `deep` False only those in it.
     A place another holds is looked at once. Nothing more is looked at once `time.monotonic()`
     passes `deadline`; None looks at everything. A folder of `skipping`, and what is under it, is
-    not entered."""
+    not entered. The files looked at are counted into `tally`.
+
+    With `arrived_since` (when the call itself began, later than `since`), a file is changed when its
+    change time is from `arrived_since`; else, unless its change time is in a call of `earlier_calls`,
+    when its modification time is from `since` until now (not ahead of it) or its change time is from
+    `since`. The time a changed file is given back with is still the one `stamp` gives."""
     found = []
+    ahead = time.time() + SLACK_S
     barred = {str(folder) for folder in skipping}
     for folder, deep in _outermost(places):
         if _barred(folder, barred):
             continue
-        for here, dirs, files in os.walk(folder):
-            dirs[:] = [d for d in dirs if deep and d != REPOSITORY_STORE and (hidden or not d.startswith("."))
-                       and os.path.join(here, d) not in barred]
-            for name in files:
+        # the folders still to look into, the next one last: a folder's own files come before what is under it
+        waiting = [str(folder)]
+        while waiting:
+            files, folders = _listed(waiting.pop(), hidden=hidden)
+            for entry in files:
                 if deadline is not None and time.monotonic() > deadline:
                     return found, False
-                if name.startswith(".") and not hidden:
-                    continue
-                path = Path(here) / name
+                if tally is not None:
+                    tally.files += 1
                 try:
-                    stat = path.stat()
+                    stat = entry.stat()
                 except OSError:
                     continue
-                if stamp(stat) / 1e9 >= since:
-                    found.append((path, stamp(stat)))
+                if _changed(stat, since, arrived_since, ahead, stamp, earlier_calls):
+                    found.append((Path(entry.path), stamp(stat)))
+            if deep:
+                waiting += [path for path in reversed(folders) if path not in barred]
     return found, True
 
 
-def call_began(event: dict, session: str) -> float:
-    """When this call began, or this session's last call ended if that is earlier; the session's
-    last call is then taken to end now."""
-    now = time.time()
+def call_started(event: dict) -> float:
+    """When this call itself began: its duration, given by Claude Code, back from now, and the slack."""
     duration_ms = event.get("duration_ms")
-    began = now - (duration_ms / 1000 if isinstance(duration_ms, (int, float)) else UNTIMED_CALL_S) - SLACK_S
-    stamp = STATE / f"{session}.handed"
+    return time.time() - (duration_ms / 1000 if isinstance(duration_ms, (int, float)) else UNTIMED_CALL_S) - SLACK_S
+
+
+def call_began(event: dict, session: str, *, check: str) -> float:
+    """When this call began, or the session's last call that `check` (`handed`, `area`) looked after
+    ended if that is earlier; that check's last call is then taken to end now."""
+    now = time.time()
+    began = call_started(event)
+    stamp = STATE / f"{session}.{check}"
     try:
         began = min(began, float(stamp.read_text()) - SLACK_S)
     except (OSError, ValueError):
@@ -109,6 +142,45 @@ def call_began(event: dict, session: str) -> float:
     except OSError:
         pass
     return began
+
+
+def _changed(stat: os.stat_result, since: float, arrived_since: float | None, ahead: float, stamp: Stamp,
+             earlier_calls: Within | None) -> bool:
+    """Whether a file with this stat is changed in the window; see changed_files_within."""
+    if arrived_since is None:
+        return stamp(stat) / 1e9 >= since
+    if stat.st_ctime >= arrived_since:
+        return True
+    if earlier_calls is not None and earlier_calls(stat.st_ctime):
+        return False
+    return since <= stat.st_mtime <= ahead or stat.st_ctime >= since
+
+
+def _listed(folder: str, *, hidden: bool) -> tuple[list[os.DirEntry[str]], list[str]]:
+    """(the files in the folder, the folders in it to look into); hidden ones are left out unless
+    `hidden`, and a repository's own store always. A link to a folder is in neither: it is not
+    followed. A folder that cannot be listed holds nothing.
+
+    The entries of `os.scandir` are used as they are: building a path object for every file of a large
+    folder takes as long as looking at it."""
+    files: list[os.DirEntry[str]] = []
+    folders: list[str] = []
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if entry.name.startswith(".") and not hidden:
+                    continue
+                try:
+                    is_folder = entry.is_dir()
+                except OSError:
+                    is_folder = False
+                if not is_folder:
+                    files.append(entry)
+                elif entry.name != REPOSITORY_STORE and not entry.is_symlink():
+                    folders.append(entry.path)
+    except OSError:
+        pass
+    return files, folders
 
 
 def _barred(folder: Path, barred: set[str]) -> bool:

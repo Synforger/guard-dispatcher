@@ -1,7 +1,12 @@
-# script: runs a command
+# script: runs the words after its file as a command (BSD), or the line `-c` hands it (GNU)
 names = ["script"]
 
 [[runs_rest]]
-form = "leading"
-words_taken = 1
-options_with_value = ["-F", "-t"]
+options_with_value = [
+  "-B", "-E", "-F", "-I", "-O", "-T", "-c", "-m", "-o", "-t", "--command", "--echo", "--log-in",
+  "--log-io", "--log-out", "--log-timing", "--logging-format", "--output-limit",
+]
+words_before = 1
+
+[[code]]
+option = ["-c", "--command"]

@@ -52,7 +52,7 @@ bash_in() {
     event="$(jq -n --arg command "$1" --arg cwd "${2:-${AGENT}}" \
         '{session_id: "s1", tool_name: "Bash", tool_input: {command: $command}, cwd: $cwd,
           hook_event_name: "PreToolUse", transcript_path: null}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ] || { echo "not passed: ${output}"; return 1; }; }
@@ -133,8 +133,44 @@ looks_script() {
 @test "agent tooling: a committed shell script of an agent's tools names files from where it is run" {
     looks_script
     local command
-    for command in 'bash .tooling/x.sh' "bash ${AGENT}/.tooling/x.sh" 'source .tooling/x.sh' \
+    for command in 'bash .tooling/x.sh' "bash ${AGENT}/.tooling/x.sh" \
                    'bash < .tooling/x.sh' "cd ${AGENT} && bash .tooling/x.sh"; do
+        bash_in "${command}"; passed || { echo "counted: ${command}"; return 1; }
+    done
+}
+
+# stopped — the call is denied, for reading inside the client or for code it cannot read (a startup file not there).
+stopped() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
+
+# What a run is given that puts other code under the file: the script is as committed, the run is not.
+GIVEN=('BASH_ENV=_scratch/e.sh' 'env BASH_ENV=_scratch/e.sh' 'ENV=_scratch/e.sh' 'PATH=_scratch/bin:${PATH}'
+       'env PATH=_scratch/bin:${PATH}' 'LD_PRELOAD=_scratch/x.so' 'DYLD_INSERT_LIBRARIES=_scratch/x.dylib'
+       'PYTHONPATH=_scratch' 'PYTHONSTARTUP=_scratch/e.py' 'PYTHONHOME=_scratch' 'NODE_OPTIONS=--require=_scratch/e.js'
+       'SHELLOPTS=xtrace' 'BASHOPTS=extdebug' 'PS4=x' 'PROMPT_COMMAND=true' "env 'BASH_FUNC_mkdir%%=() { :; }'"
+       'env ${NAME}=/x' 'sudo PATH=_scratch/bin:${PATH}')
+
+@test "agent tooling: a committed script run with a variable that changes what it does is counted" {
+    looks_script
+    local given
+    for given in "${GIVEN[@]}"; do
+        bash_in "${given} bash .tooling/x.sh"; stopped || { echo "passed: ${given} bash"; return 1; }
+        bash_in "${given} python3 .tooling/x.py"; stopped || { echo "passed: ${given} python3"; return 1; }
+    done
+    local command
+    for command in 'export BASH_ENV=_scratch/e.sh; bash .tooling/x.sh' 'declare -x PATH=_scratch/bin:$PATH; bash .tooling/x.sh' \
+                   'BASH_ENV=_scratch/e.sh; export BASH_ENV; bash .tooling/x.sh' \
+                   'f() { :; }; export -f f; bash .tooling/x.sh' "bash -c 'BASH_ENV=_scratch/e.sh bash .tooling/x.sh'" \
+                   'source _scratch/e.sh; bash .tooling/x.sh' 'eval "${SETUP}"; bash .tooling/x.sh' \
+                   'source .tooling/x.sh'; do
+        bash_in "${command}"; stopped || { echo "passed: ${command}"; return 1; }
+    done
+}
+
+@test "agent tooling: a run given variables that change nothing in it leaves a committed script as it was" {
+    looks_script
+    local command
+    for command in 'LC_ALL=C bash .tooling/x.sh' 'NODE_ENV=test python3 .tooling/x.py' 'env FOO=1 bash .tooling/x.sh' \
+                   'export FOO=1; bash .tooling/x.sh' 'echo PATH=1; bash .tooling/x.sh' 'cd . && FOO=$(pwd) bash .tooling/x.sh'; do
         bash_in "${command}"; passed || { echo "counted: ${command}"; return 1; }
     done
 }

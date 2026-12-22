@@ -2,7 +2,7 @@
 names = ["php"]
 
 [[code]]
-option = ["-r"]
+option = ["-B", "-E", "-R", "-r"]
 interpreter = true
 shell_calls = "\\b(?:shell_exec|exec|system|passthru|popen|proc_open)\\b|`"
 

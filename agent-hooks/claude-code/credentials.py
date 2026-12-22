@@ -1,7 +1,10 @@
 """Which commands and files change how the operator signs in: a password, a PIN, a key, a token,
-a login. area-guard.py holds such a call for the operator's yes, as it holds a change of the
-guards. A command that only looks (a status, a list, printing a token or a public key) is not
-one. Judging only: nothing here reads a file or runs a command."""
+a login. area-guard.py refuses such a call to an agent. A command that only looks (a status, a
+list, printing a token or a public key) is not one. Of what changes, `is_own` and `own_file` tell
+the machine's and the operator's own sign-in (nobody changes it but the operator) from the
+sign-in of a service's tool or a token under `agent-platform/secrets` (the guard's tab changes
+those, as it changes the guard's settings). Judging only: nothing here reads a file or runs a
+command."""
 
 from __future__ import annotations
 
@@ -36,6 +39,12 @@ CHANGE_VERBS = {
     "regenerate", "renew", "reset", "revoke", "delete", "remove", "rm", "destroy", "import",
     "upload", "change", "insert", "init", "mv", "cp", "move", "forget", "unlock", "change-pass",
 }
+#: Programs that change the machine's or the operator's own sign-in, past those that every call of
+#: changes one (`always` in the program table).
+OWN_PROGRAMS = frozenset({
+    "security", "fdesetup", "sysadminctl", "diskutil", "dscl", "pwpolicy", "chpass", "bioutil", "defaults",
+    "ssh-keygen", "ssh-add", "gpg", "gpg2", "op",
+})
 #: How many subcommand words of a service tool are read: options and their values come later.
 SUBCOMMAND_WORDS = 4
 
@@ -61,7 +70,6 @@ LOGIN_WINDOW = re.compile(r"loginwindow|askforpassword", re.IGNORECASE)
 def change(words: list[str]) -> str | None:
     """What a simple command changes of how the operator signs in, or None. `words` start at the
     program, past what runs it (`sudo`, `env`, `xargs`: area-guard.py's program_words)."""
-    words = past_runners(words)
     if not words:
         return None
     program = os.path.basename(words[0]).lower()
@@ -81,6 +89,14 @@ def change(words: list[str]) -> str | None:
     return None
 
 
+def is_own(words: list[str]) -> bool:
+    """Whether a simple command that `change` names changes the machine's or the operator's own
+    sign-in: a password, a login window, a keychain, FileVault, Touch ID, a key of the operator's.
+    `words` start at the program, past what runs it."""
+    program = os.path.basename(words[0]).lower() if words else ""
+    return program in OWN_PROGRAMS or program in _flagged(always=True)
+
+
 def _told(program: str, key: str) -> frozenset[str]:
     """What the program table says under `key` of a program's `changes_credential`: its subcommands and options
     that read or change, and the words around them."""
@@ -90,53 +106,6 @@ def _told(program: str, key: str) -> frozenset[str]:
 def _flagged(**keys: bool) -> frozenset[str]:
     """The programs the program table marks under `changes_credential` with `keys` (`service=True`)."""
     return registry.names_with("changes_credential", **keys)
-
-
-def past_runners(words: list[str]) -> list[str]:
-    """The words from the program a package runner runs (`npx vercel login` -> `vercel login`)."""
-    for _ in range(4):
-        if not words:
-            return words
-        program = os.path.basename(words[0]).lower()
-        rest = words[1:]
-        if program in registry.names_with("runs_rest", form="package"):
-            words = _from_first_positional(rest)
-        elif program in registry.names_with("runs_rest", form="leading") and (after := _after_leading(program, rest)) is not None:
-            words = after
-        elif program == "op" and rest[:1] == ["run"] and "--" in rest:
-            words = rest[rest.index("--") + 1:]
-        elif rest and _positional(rest)[:1] and _positional(rest)[0] in registry.words_of(program, "runs_rest", "subcommands", runner=True):
-            words = _from_first_positional(rest[rest.index(_positional(rest)[0]) + 1:])
-        else:
-            return words
-    return words
-
-
-def _after_leading(program: str, rest: list[str]) -> list[str] | None:
-    """The command a leading runner runs, or None when it runs none (`direnv allow`, `script` alone)."""
-    leading = next(entry for entry in registry.entries(program, "runs_rest") if entry.get("form") == "leading")
-    verb, taken = leading.get("verb"), leading["words_taken"]
-    valued = registry.words_of(program, "runs_rest", "options_with_value", form="leading")
-    words, skip = [], False
-    for i, word in enumerate(rest):
-        if skip:
-            skip = False
-        elif word.startswith("-") and not words:
-            skip = word in valued
-        else:
-            words = rest[i:]
-            break
-    if verb is not None:
-        if words[:1] != [verb]:
-            return None
-        words = words[1:]
-    words = words[taken:]
-    return words or None
-
-
-def _from_first_positional(words: list[str]) -> list[str]:
-    at = next((i for i, w in enumerate(words) if not w.startswith("-")), len(words))
-    return words[at:]
 
 
 def _positional(args: list[str]) -> list[str]:
@@ -515,10 +484,11 @@ def changed_paths(words: list[str]) -> list[str]:
     return []
 
 
-def holds_credentials(path: Path, home: Path) -> bool:
+def holds_credentials(path: Path, home: Path, *, own: bool = False) -> bool:
     """Whether taking away, moving away or opening up `path` (resolved) reaches a file that keeps a
-    password, a key or a token: the file itself, or a folder that holds one (`~/.ssh`, the home)."""
-    if credential_file(path, home):
+    password, a key or a token: the file itself, or a folder that holds one (`~/.ssh`, the home).
+    With `own`, only a file that keeps the machine's or the operator's own sign-in counts."""
+    if credential_file(path, home, own=own):
         return True
     try:
         parts = path.relative_to(home).parts
@@ -526,7 +496,7 @@ def holds_credentials(path: Path, home: Path) -> bool:
         return any(Path(f) == path or path in Path(f).parents for f in MACHINE_FILES)
     if path_checks.is_file(path, untold=False):
         return False          # a file is the credential itself or none: its name is no folder of one
-    for pattern in HOME_FILES:
+    for pattern in OWN_HOME_FILES if own else HOME_FILES:
         folder = pattern.rsplit("/", 1)[0].split("/") if "/" in pattern else []
         # A part matched by a pattern (`.claude*`) names a folder of credentials only when it is one:
         # `~/.claude.json.bak` matches the name, and is no folder.
@@ -538,30 +508,35 @@ def holds_credentials(path: Path, home: Path) -> bool:
     return not parts
 
 
-#: Files that hold a password, a key or a token, from the home folder.
-HOME_FILES = (
+#: Files that keep the operator's own sign-in, from the home folder: no tab changes them.
+OWN_HOME_FILES = (
     ".ssh/id_*", ".ssh/*.pem", ".ssh/*.key", ".ssh/authorized_keys*", ".ssh/identity*",
-    ".ssh/allowed_signers", ".gnupg/**", "Library/Keychains/**", ".config/gh/hosts.yml",
-    ".netrc", ".git-credentials", ".config/git/credentials", ".docker/config.json", ".npmrc",
-    ".aws/credentials", ".config/gcloud/**", ".azure/**", ".config/op/**", ".password-store/**",
-    ".pypirc", ".cargo/credentials", ".cargo/credentials.toml", ".gem/credentials",
-    ".cache/huggingface/token", ".huggingface/token", ".claude*/.credentials.json",
-    "agent-platform/secrets/**",
+    ".ssh/allowed_signers", ".gnupg/**", "Library/Keychains/**", ".config/op/**", ".password-store/**",
 )
+#: Files that keep a service's password, key or token, from the home folder: the guard's tab changes them.
+SERVICE_HOME_FILES = (
+    ".config/gh/hosts.yml", ".netrc", ".git-credentials", ".config/git/credentials", ".docker/config.json",
+    ".npmrc", ".aws/credentials", ".config/gcloud/**", ".azure/**", ".pypirc", ".cargo/credentials",
+    ".cargo/credentials.toml", ".gem/credentials", ".cache/huggingface/token", ".huggingface/token",
+    ".claude*/.credentials.json", "agent-platform/secrets/**",
+)
+#: Every file that holds a password, a key or a token, from the home folder.
+HOME_FILES = OWN_HOME_FILES + SERVICE_HOME_FILES
 #: Files outside the home folder that hold the machine's sign-in.
 MACHINE_FILES = ("/etc/kcpassword",)
 
 
-def credential_file(path: Path, home: Path) -> bool:
+def credential_file(path: Path, home: Path, *, own: bool = False) -> bool:
     """Whether writing `path` (already resolved) changes a password, a key or a token kept in a
-    file. `home` is the resolved home folder."""
+    file. `home` is the resolved home folder. With `own`, only a file that keeps the machine's or
+    the operator's own sign-in counts (OWN_HOME_FILES, MACHINE_FILES)."""
     if path.as_posix() in MACHINE_FILES:
         return True
     try:
         relative = path.relative_to(home).as_posix()
     except ValueError:
         return False
-    return any(_matches(relative, pattern) for pattern in HOME_FILES)
+    return any(_matches(relative, pattern) for pattern in (OWN_HOME_FILES if own else HOME_FILES))
 
 
 def _matches(relative: str, pattern: str) -> bool:

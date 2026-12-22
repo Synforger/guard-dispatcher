@@ -8,6 +8,7 @@
 # folder outside every area, and the tool repository the session works in.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 
@@ -32,12 +33,11 @@ bash_in() {
     local event
     event="$(jq -n --arg c "$2" --arg d "$1" \
         '{session_id: "s1", tool_name: "Bash", tool_input: {command: $c}, cwd: $d, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 bash_call() { bash_in "${TOOL}" "$1"; }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 says() { [[ "${output}" == *"$1"* ]] || { echo "${output}"; return 1; }; }
 
 # script <path> <text> — write a file of code (the path relative to the tool repository).
@@ -739,6 +739,23 @@ unchecked_scripts() {
                    "bash -n w.sh && bash w.sh" "bash -n w.sh || bash w.sh" "bash -n land.sh; bash land.sh"; do
         bash_call "${command}"
         denied || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+@test "script files: a refusal of a call whose syntax check is read as a run says how to run the check" {
+    unchecked_scripts
+    script send.sh 'cd "${SOMEWHERE}" && git push origin main'
+    local command hint="To check a script's syntax"
+    for command in "true; bash -n land.sh" "bash -n land.sh | head -3" "cd . && true && bash -n send.sh" \
+                   $'python3 - <<\'PY\'\nprint(1)\nPY\nbash -n send.sh 2>&1 | head -3' \
+                   'for f in land.sh; do bash -n "$f"; done; git commit --no-verify -m x'; do
+        bash_call "${command}"
+        { denied && [[ "${output}" == *"${hint}"* ]]; } || { echo "no hint: ${command}: ${output}"; return 1; }
+    done
+    for command in "bash land.sh" "bash send.sh" "bash -n w.sh; bash land.sh" \
+                   $'python3 - <<\'PY\'\nprint("; bash -n w.sh")\nPY\ngit commit --no-verify -m x'; do
+        bash_call "${command}"
+        { denied && [[ "${output}" != *"${hint}"* ]]; } || { echo "hint: ${command}: ${output}"; return 1; }
     done
 }
 

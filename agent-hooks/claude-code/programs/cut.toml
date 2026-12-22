@@ -3,3 +3,5 @@ names = ["cut"]
 
 [[reads]]
 prints = "all"
+
+[[carries_text]]

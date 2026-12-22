@@ -1,0 +1,11 @@
+# eza: lists files and folders (exa is its older name)
+names = ["eza", "exa"]
+
+# With -R or -T, every name under the folders given; `-L` is how deep it goes.
+[[walks]]
+operand = "all"
+recursive_when = "names"
+recursive_options = ["R", "T", "--recurse", "--tree"]
+depth_options = ["-L", "--level"]
+follow_options = ["--follow-symlinks"]
+options_with_value = ["--ignore-glob", "--level", "--sort", "--time", "--time-style", "--width", "-I", "-L", "-s", "-t", "-w"]

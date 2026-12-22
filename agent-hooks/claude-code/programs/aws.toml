@@ -4,3 +4,17 @@ names = ["aws"]
 [[changes_credential]]
 service = true
 global_options_with_value = ["--profile", "--region"]
+
+# `s3 cp --recursive`, `s3 mv --recursive` and `s3 sync` send what the symlinks of a folder lead to.
+[[walks]]
+operand = "all_but_last"
+recursive_when = "send"
+subcommands = ["cp", "mv", "sync"]
+every_subcommands = ["sync"]
+recursive_options = ["--recursive"]
+follows = true
+keep_options = ["--no-follow-symlinks"]
+options_with_value = [
+  "--acl", "--ca-bundle", "--cache-control", "--content-type", "--endpoint-url", "--exclude", "--include",
+  "--output", "--profile", "--region", "--sse", "--storage-class",
+]

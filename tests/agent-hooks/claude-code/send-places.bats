@@ -8,6 +8,7 @@
 # core.hooksPath switches them off.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 
@@ -41,11 +42,10 @@ bash_in() {
     local event
     event="$(jq -n --arg c "$2" --arg d "$1" \
         '{session_id: "s1", tool_name: "Bash", tool_input: {command: $c}, cwd: $d, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 unread() { denied && [[ "${output}" == *"sends from a folder only known as it runs"* ]]; }
 
 @test "send places: a send from the agent's own repository is still judged as going around the hooks" {
@@ -186,6 +186,22 @@ pick_script() {
         pick_script "${change}"
         bash_in "${TOOL}" "DEST=${TOOL} bash pick.sh"
         unread || { echo "not read whole after: ${change}"; return 1; }
+    done
+}
+
+@test "send places: a file BASH_ENV or ENV names is read for the sends it makes, as a script the shell is handed is" {
+    printf 'git -C %s commit -m x\n' "${AGENT}" > "${H}/e.sh"
+    local line
+    for line in "BASH_ENV=${H}/e.sh bash -c true" "env ENV=${H}/e.sh sh -c true" "export BASH_ENV=${H}/e.sh; bash -c true" \
+                "bash -c 'ENV=${H}/e.sh sh -c true'"; do
+        bash_in "${TOOL}" "${line}"
+        denied || { echo "not refused: ${line}: ${output}"; return 1; }
+        [[ "${output}" == *"guard.scope = exempt"* ]] || { echo "not for the send: ${line}: ${output}"; return 1; }
+    done
+    printf 'git -C %s commit -m x\n' "${TOOL}" > "${H}/e.sh"
+    for line in "BASH_ENV=${H}/e.sh bash -c true" "env ENV=${H}/e.sh sh -c true"; do
+        bash_in "${TOOL}" "${line}"
+        passed || { echo "refused: ${line}: ${output}"; return 1; }
     done
 }
 

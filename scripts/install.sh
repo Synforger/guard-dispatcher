@@ -223,6 +223,11 @@ if command -v python3 >/dev/null 2>&1; then
     else
         echo "[global-hooks] warning: bytecode pre-compile failed (non-fatal)" >&2
     fi
+    # The word tables a word-list refusal points a session to, from the settings as they stand; a
+    # refusal writes them again whenever a setting is newer. Best-effort as well.
+    if ! python3 "${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py" export-words; then
+        echo "[global-hooks] warning: the word tables were not written (non-fatal; a word-list refusal writes them)" >&2
+    fi
 else
     echo "[global-hooks] warning: python3 not found on PATH — skipping bytecode pre-compile" >&2
 fi

@@ -13,6 +13,8 @@ import fnmatch
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
+from path_forms import holds_as_written, holds_below, line_holds
+
 EXEMPT = "_exempt"
 NO_AREA = "_outside"
 
@@ -20,9 +22,24 @@ Areas = list[tuple[str, Path]]
 Role = tuple[str, Path, str]
 
 
+def holds_around(name: str, inner: str, areas: Areas) -> bool:
+    """A root of `name` holds a root of `inner`, whatever `_outside` folder lies between them. For a
+    caller that asks the negation (`not holds_around(...)`): there a narrower answer would let more through."""
+    return any(n == name and m == inner and holds_below(r, i) for n, r in areas for m, i in areas)
+
+
 def outer(name: str, inner: str, areas: Areas) -> bool:
-    """A root of `name` holds a root of `inner` (the company around one of its clients)."""
-    return any(n == name and m == inner and r != i and r in i.parents for n, r in areas for m, i in areas)
+    """A root of `name` holds a root of `inner` and no `_outside` folder cuts the two apart (the company
+    around one of its clients, not around a client's folder the company has cut out of itself). The cut is
+    the one `innermost` makes: an `_outside` folder that holds the inner root and is no shallower than the
+    root of `name`."""
+    return any(n == name and m == inner and holds_below(r, i) and not _cut_between(r, i, areas)
+               for n, r in areas for m, i in areas)
+
+
+def _cut_between(root: Path, inner_root: Path, areas: Areas) -> bool:
+    """An `_outside` folder holds `inner_root` and lies no shallower than `root`, which holds it too."""
+    return any(n == NO_AREA and len(r.parts) >= len(root.parts) and line_holds(n, r, inner_root) for n, r in areas)
 
 
 def innermost(place: Path, areas: Areas) -> set[str]:
@@ -30,7 +47,7 @@ def innermost(place: Path, areas: Areas) -> set[str]:
     inside the company: the client), `_exempt` and `_outside` left out, and no area whose root an
     `_outside` folder holding the place cuts it off from. Only the roots that hold this place count,
     so two areas that each hold a root of the other elsewhere still leave the place its owner."""
-    holding = [(n, r) for n, r in areas if place == r or r in place.parents]
+    holding = [(n, r) for n, r in areas if line_holds(n, r, place)]
     cut = max((len(r.parts) for n, r in holding if n == NO_AREA), default=0)
     depth: dict[str, int] = {}
     for name, root in holding:
@@ -43,9 +60,11 @@ def innermost(place: Path, areas: Areas) -> set[str]:
 def reach_from(home: Path, areas: Areas, named: Iterable[str]) -> set[str]:
     """The areas a session working in `home` may read inside: the areas holding the folder, the
     areas around them, and the names the folder's reads file gives (`named`). A name written as a
-    glob (`client-*`) reaches every area it matches, so an area made later needs no line of its own."""
+    glob (`client-*`) reaches every area it matches, so an area made later needs no line of its own.
+    An area holds the folder only as its line spells it, as this widens what is read: a folder that
+    differs in case, on a file system that tells the two apart, reaches nothing by it."""
     names = {n for n, _ in areas if n not in (EXEMPT, NO_AREA)}
-    held = {n for n, r in areas if n in names and (home == r or r in home.parents)}
+    held = {n for n, r in areas if n in names and holds_as_written(r, home)}
     around = {n for n in names if any(outer(n, h, areas) for h in held)}
     words = set(named)
     globbed = {n for n in names if any(fnmatch.fnmatchcase(n, w) for w in words)}

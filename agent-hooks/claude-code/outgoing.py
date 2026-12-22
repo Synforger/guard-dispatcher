@@ -101,10 +101,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import apple_events  # noqa: E402
 import calls  # noqa: E402
+import code_options  # noqa: E402
 import code_writes  # noqa: E402
 import connected  # noqa: E402
 import curl_options  # noqa: E402
 import destination_words  # noqa: E402
+import jump_hosts  # noqa: E402
 import local_names  # noqa: E402
 import path_checks  # noqa: E402
 from programs import registry  # noqa: E402
@@ -113,6 +115,7 @@ from service_reads import rclone_reads  # noqa: E402
 from path_forms import resolved  # noqa: E402
 from shell_commands import NESTED, expands, globs, simple_commands  # noqa: E402
 from shell_lines import with_line_breaks  # noqa: E402
+from substitution_words import with_substitutions_held  # noqa: E402
 
 # The words of a tool's own name (`mcp__server__slack_read_channel` -> slack, read, channel), however
 # they are joined: `_`, `-` (`notion-get-users`) or case (`getUsers`). The first word that is a verb
@@ -296,7 +299,7 @@ def shell_words(command: str) -> list[str]:
     and each redirection (`> f`, `2>&1`, `< f`) left out. `shlex.split` keeps `a;` as one word, so
     a break glued to a word was read as an argument of the command before it. Raises ValueError
     on an unclosed quote, as `shlex.split` does. A line break that ends a command is a `;`."""
-    lexer = shlex.shlex(with_line_breaks(command), posix=True, punctuation_chars=True)
+    lexer = shlex.shlex(with_substitutions_held(with_line_breaks(command)), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = ""      # with_line_breaks left the comments out: a `#` inside a word (`$#`) is no comment
     words: list[str] = []
@@ -763,10 +766,12 @@ def split_options(words: list[str], short_valued: frozenset[str], long_valued: f
             options.append((w, words[j + 1] if takes and j + 1 < len(words) else None))
             j += 2 if takes else 1
         elif w.startswith("-") and len(w) > 1:
-            last = w[-1]
-            takes = last in short_valued and len(w) == 2
-            value = words[j + 1] if takes and j + 1 < len(words) else (w[2:] if w[1] in short_valued and len(w) > 2 else None)
-            options.append((w[:2], value))
+            # the first letter of a bundle that takes a value takes the rest of the word, or the next word when none is left
+            at = next((at for at, letter in enumerate(w[1:], 1) if letter in short_valued), None)
+            attached = w[at + 1:] if at is not None else ""
+            takes = at is not None and not attached and j + 1 < len(words)
+            value = words[j + 1] if takes else (attached or None)
+            options.append((f"-{w[at]}" if at is not None else w[:2], value))
             j += 2 if takes else 1
         else:
             positional.append(w)
@@ -968,7 +973,12 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
     corpus = corpus_module(send_scan) if roots else None
     places = sorted({f"host:{host}:{p}" for p in ABS_PATH.findall(payload)
                      if corpus and corpus.remote_area(host, p, roots)}) or [f"host:{host}"]
-    return [Send(place, payload, unreadable, unknown) for place in places]
+    sends = [Send(place, payload, unreadable, unknown) for place in places]
+    for jump in jump_hosts.of(options) if tool == "ssh" else []:       # the connection is made to each jump host too
+        jump = destination_words.filled(jump, values)
+        sends.append(Send(UNREAD, payload, unreadable, unknown or MACHINE_UNKNOWN) if expands(jump)
+                     else Send(f"host:{jump}", payload, unreadable, unknown))
+    return sends
 
 
 def mail_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path) -> list[Send]:
@@ -1183,7 +1193,8 @@ def tmux_command(server: list[str], words: list[str]) -> list[Send]:
     return [Send(f"tmux:{tmux_session(server, target)}", "\n".join(keys), [])]
 
 
-CODE_FLAGS = {"-c", "-e", "--eval", "-E", "-r"}
+# The options read as handing code to a program whose row of the table lists none (`deno`).
+UNLISTED_CODE_FLAGS = frozenset({"-c", "-e", "--eval", "-E", "-r"})
 URL = re.compile(r"(?i)\b(?:https?|wss?|ftp)://[A-Za-z0-9.-]+(?::\d+)?(?:/[^\s'\"`\\)<>]*)?")
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(.*?)\n\s*\2\s*(?:\n|$)", re.S)
 
@@ -1245,7 +1256,8 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
             readings = [calls.read(calls.Call(tuple(words), here, fed)) for here in folder.paths]
             forms = []
             for reading in readings:
-                forms += [form for form in ((source.program, source.text) for source in reading.sources)
+                forms += [form for form in ((source.program, source.text)
+                                            for source in (*reading.sources, *reading.imported, *reading.startup))
                           if form not in forms]
             on_disk = [reading.on_disk for reading in readings]
             # The words are read as they are typed unless the disk holds the file they run in every folder.
@@ -1298,8 +1310,12 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
         if program == "osascript":
             out += [Send(f"app:{name}", text, []) for name in apple_events.applications(text)]
             return out
-        tool, words = program, [program, "-c", text]
-    codes = [words[i + 1] for i, w in enumerate(words[:-1]) if w in CODE_FLAGS]
+        tool, codes = program, [text]
+    else:
+        if code_options.hands_code(tool):
+            codes = [handed.text for handed in code_options.code_words(tool, words[1:])]
+        else:
+            codes = [words[i + 1] for i, w in enumerate(words[:-1]) if w in UNLISTED_CODE_FLAGS]
     if tool in registry.names_with("code", shell_option="-c") and depth < NESTED:
         for code in codes:
             out += sends("Bash", {"command": code}, folder, send_scan, depth=depth + 1)

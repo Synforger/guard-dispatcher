@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # scripts/doctor.sh --machine: every repository of the machine, and which ones the guard does not
-# check, shown to a session only for the areas it reads.
+# check, shown to a session only for the areas it reads. And the plain run's line for a tier's
+# boundary.txt that is not read.
 #
 # A throwaway HOME holds a client area with three repositories and an exempt folder of notes whose
 # remote is a bare repository beside it, with no line in destinations.txt.
@@ -26,6 +27,49 @@ setup() {
     git init -q --bare "${H}/notes/backup.git"
     git -C "${H}/notes" remote add backup "${H}/notes/backup.git"
     DOCTOR="${GUARD_ROOT}/scripts/doctor.sh"
+}
+
+# A platform whose one agent holds the tiers: only a folder of tiers named `tiers` is read for boundaries.
+platform_with() {
+    export AGENT_PLATFORM_ROOT="${H}/platform"
+    AGENT="${AGENT_PLATFORM_ROOT}/agents/one"
+    mkdir -p "${AGENT}"
+    local file
+    for file in "$@"; do
+        mkdir -p "$(dirname "${AGENT}/${file}")"
+        printf 'client\n' > "${AGENT}/${file}"
+    done
+}
+
+# A tier's folder may be named after a client, so the line names the agent's folder, the old name and a count only.
+@test "doctor: counts the boundary.txt under an old name of the folders of tiers, naming no tier" {
+    platform_with projects/acme-co/boundary.txt projects/acme-two/boundary.txt tiers/acme-three/subprojects/b/boundary.txt
+    run bash "${DOCTOR}"
+    [[ "$output" == *"~/platform/agents/one: 2 boundary.txt under projects/ are not read, so their tiers stand outside every boundary: move them under tiers/"* ]]
+    [[ "$output" == *"~/platform/agents/one: 1 boundary.txt under subprojects/ is not read, so its tier stands outside every boundary: move it under tiers/"* ]]
+    [[ "$output" == *"find ~/platform/agents/one -name boundary.txt -path '*/projects/*'"* ]]
+    [[ "$output" != *"acme-"* ]]
+}
+
+@test "doctor: counts the boundary.txt under an old name inside a tier set aside in _archive/" {
+    platform_with tiers/_archive/gone/projects/a/boundary.txt tiers/x/tiers/_archive/gone/subprojects/b/boundary.txt
+    run bash "${DOCTOR}"
+    [[ "$output" == *"~/platform/agents/one: 1 boundary.txt under projects/ is not read"* ]]
+    [[ "$output" == *"~/platform/agents/one: 1 boundary.txt under subprojects/ is not read"* ]]
+}
+
+@test "doctor: says nothing of a boundary.txt under tiers/" {
+    platform_with tiers/x/boundary.txt tiers/x/tiers/y/boundary.txt
+    run bash "${DOCTOR}"
+    [[ "$output" == *"global hooks dispatcher status"* ]]
+    [[ "$output" != *"under tiers/"* ]]
+}
+
+@test "doctor: says nothing of tiers where there is no boundary.txt" {
+    platform_with
+    run bash "${DOCTOR}"
+    [[ "$output" == *"global hooks dispatcher status"* ]]
+    [[ "$output" != *"under tiers/"* ]]
 }
 
 @test "doctor --machine: names each repository the guard does not check, and why" {
@@ -139,4 +183,50 @@ SH
     printf '#!/bin/sh\nexit 1\n' > "${H}/bin/tailscale"
     run env PATH="${H}/bin:${PATH}" bash "${DOCTOR}" "${H}/notes"
     [[ "$output" != *"local-names.txt"* ]]
+}
+
+# An agent with a git repository whose tools hold one script, committed.
+agent_with_tool() {
+    platform_with
+    mkdir -p "${AGENT}/.tooling/tests"
+    printf '#!/bin/bash\necho one\n' > "${AGENT}/.tooling/tests/test-one.sh"
+    git init -q "${AGENT}"
+    git -C "${AGENT}" -c core.hooksPath=/dev/null add .tooling
+    git -C "${AGENT}" -c core.hooksPath=/dev/null -c user.email="${ALLOWED_EMAIL}" -c user.name=Fixture \
+        -c commit.gpgsign=false commit -qm tools
+    TRUSTED="${GUARD_CONFIG_DIR}/trusted-scripts.txt"
+}
+
+@test "doctor: a line of trusted-scripts.txt that no agent's HEAD holds is told, and a line it holds is not" {
+    agent_with_tool
+    local held; held="$(git -C "${AGENT}" cat-file blob HEAD:.tooling/tests/test-one.sh | shasum -a 256 | cut -d' ' -f1)"
+    printf '%s  test-one.sh  # held\n' "${held}" > "${TRUSTED}"
+    run bash "${DOCTOR}"
+    [[ "$output" != *"trusted-scripts.txt"* ]]
+
+    # the agent commits the script again: the line no longer holds
+    printf 'echo two\n' >> "${AGENT}/.tooling/tests/test-one.sh"
+    git -C "${AGENT}" -c core.hooksPath=/dev/null add .tooling
+    git -C "${AGENT}" -c core.hooksPath=/dev/null -c user.email="${ALLOWED_EMAIL}" -c user.name=Fixture \
+        -c commit.gpgsign=false commit -qm again
+    run bash "${DOCTOR}"
+    [[ "$output" == *"trusted-scripts.txt:1: test-one.sh (${held:0:12}) is held by no agent's HEAD (one/.tooling/tests/test-one.sh is "* ]]
+    [[ "$output" == *"the script is read by the guard until the line is renewed"* ]]
+    # told, and no finding of its own
+    [ -z "$(grep 'trusted-scripts.txt:1' <<< "${output}" | grep '✗')" ]
+
+    # a name no agent holds
+    printf '%s  gone.sh\n' "${held}" > "${TRUSTED}"
+    run bash "${DOCTOR}"
+    [[ "$output" == *"trusted-scripts.txt:1: gone.sh (${held:0:12}) is held by no agent's HEAD (no agent holds a file of that name)"* ]]
+}
+
+@test "doctor: a machine with no trusted-scripts.txt, or a guard on its own, is told nothing of it" {
+    agent_with_tool
+    run bash "${DOCTOR}"
+    [[ "$output" != *"trusted-scripts.txt"* ]]
+    unset AGENT_PLATFORM_ROOT
+    printf '%064d  test-one.sh\n' 0 > "${GUARD_CONFIG_DIR}/trusted-scripts.txt"
+    run bash "${DOCTOR}"
+    [[ "$output" != *"trusted-scripts.txt"* ]]
 }

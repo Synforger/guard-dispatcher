@@ -18,7 +18,9 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from programs import registry
+from shell_commands import runner_option, subcommand_words, verb_words
 from shell_lines import with_line_breaks
+from substitution_words import with_substitutions_held
 
 AREA_KIND = "area"
 TOOL_KIND = "tool"
@@ -30,7 +32,7 @@ BREAKS = set(";&|()")
 def commands(command: str) -> list[list[str]]:
     """The simple commands of a command line, as words. A line that cannot be split is one command
     split on spaces. A line break that ends a command is a `;`."""
-    lexer = shlex.shlex(with_line_breaks(command), posix=True, punctuation_chars=True)
+    lexer = shlex.shlex(with_substitutions_held(with_line_breaks(command)), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     try:
         tokens = list(lexer)
@@ -47,23 +49,34 @@ def commands(command: str) -> list[list[str]]:
 
 def program_index(words: list[str]) -> int | None:
     """The index of the word that names the program: past assignments, options and every program that runs
-    the words after it (registry.runners), with the words such a program takes as its own: the value of
-    an option of it (`sudo -u root`) and what stands before its command (`timeout 10`)."""
-    valued: frozenset[str] = frozenset()
+    the words after it (registry.runners, or after a verb: `direnv exec`), with the words such a program
+    takes as its own: the value of an option of it (`sudo -u root`) and what stands before its command
+    (`timeout 10`)."""
+    runner, valued = "", frozenset()
     own = 0
     value_next = False
+    past = 0                # the words before this place are those of a runner's subcommand
     for index, word in enumerate(words):
+        if index < past:
+            continue
         is_assignment = "=" in word and not word.startswith("-") and "/" not in word.split("=", 1)[0]
         if value_next:
             value_next = False
         elif is_assignment:
             continue
         elif word.startswith("-"):
-            value_next = word in valued
+            if runner:
+                flag, value = runner_option(runner, word)
+                value_next = flag in valued and value is None
         elif own:
             own -= 1
         elif Path(word).name in registry.runners():
-            valued, own = registry.runner_options_with_value(Path(word).name), registry.runner_words_before(Path(word).name)
+            runner = Path(word).name
+            valued, own = registry.runner_options_with_value(runner), registry.runner_words_before(runner)
+        elif before := verb_words(words[index:]):
+            runner, valued, own = "", frozenset(), before - 1
+        elif before := subcommand_words(words[index:])[0]:
+            runner, valued, past = "", frozenset(), index + before
         else:
             return index
     return None

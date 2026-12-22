@@ -38,7 +38,7 @@ judged() {
         jq -n --arg m "${command}" --arg c "${TOOL}" \
             '{session_id: "s1", tool_name: "Bash", tool_input: {command: $m}, cwd: $c, hook_event_name: "PreToolUse"}' \
             > "${out}/${n}.event"
-        python3 "${HOOK}" < "${out}/${n}.event" > "${out}/${n}.answer" &
+        hook_entry "${HOOK}" < "${out}/${n}.event" > "${out}/${n}.answer" &
         waited+=($!)
     done
     for n in "${waited[@]}"; do wait "${n}" || return 1; done
@@ -55,7 +55,7 @@ judged() {
 reason_of() {
     jq -n --arg m "$1" --arg c "${TOOL}" \
         '{session_id: "s1", tool_name: "Bash", tool_input: {command: $m}, cwd: $c, hook_event_name: "PreToolUse"}' \
-        | python3 "${HOOK}"
+        | hook_entry "${HOOK}"
 }
 says() { [[ "$1" == *"$2"* ]] || { echo "$1"; return 1; }; }
 
@@ -86,6 +86,20 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
         "printf \"${ONE_LINE}\n\" >> fix.py; python3 fix.py" \
         "echo \"${ONE_LINE}\" | tee fix.py; python3 fix.py"
     says "$(reason_of "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}python3 fix.py")" "${TICKET_REASON}"
+}
+
+@test "written files: a file written under one spelling and run under another in case or in Unicode form is the same file" {
+    judged denied \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}python3 FIX.PY" \
+        "cat > Fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}python3 fix.py" \
+        "cat > scripts/fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}python3 Scripts/fix.py" \
+        "cat > run.sh <<'EOF'${NL}echo x >> ${PLACE}/a.jsonl${NL}EOF${NL}bash RUN.SH" \
+        "cat > run.sh <<'EOF'${NL}echo x >> ${PLACE}/a.jsonl${NL}EOF${NL}chmod +x run.sh${NL}./Run.sh" \
+        "cat > ぶ.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}python3 ぶ.py" \
+        "cat > ぶ.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}python3 ぶ.py" \
+        "cp /dev/null Copy.py; cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}cp fix.py Copy.py && python3 COPY.PY"
+    # another name is another file, in whatever case
+    judged passed "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}python3 FIXED.PY"
 }
 
 @test "written files: a written file run by its path or by a shell is read, by its own #! line when it has one" {
@@ -294,6 +308,9 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
         "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -s ../fix.py scripts/ && python3 scripts/fix.py" \
         "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -s -t scripts ../fix.py && python3 scripts/fix.py" \
         "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -s --target-directory=scripts ../fix.py && python3 scripts/fix.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln --sy ../fix.py scripts/link.py && python3 scripts/link.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln --symb --target=scripts ../fix.py && python3 scripts/fix.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}gln -s ../fix.py scripts/link.py && python3 scripts/link.py" \
         "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}cd scripts && ln -s ../fix.py link.py && python3 link.py"
 }
 
@@ -313,6 +330,31 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
         "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -s ${TOOL}/fix.py scripts/link.py && python3 scripts/link.py"
     # the system resolves this link's ../fix.py to ${TOOL}/fix.py, which holds nothing
     judged passed "ln -s ../fix.py scripts/link.py && python3 scripts/link.py"
+}
+
+@test "written files: GNU ln -r reads a symbolic link's source from where the command stands, as gln and ln of Linux do" {
+    judged denied \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -sr fix.py scripts/link.py && python3 scripts/link.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -s -r fix.py scripts/link.py && python3 scripts/link.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -srf fix.py scripts/link.py && python3 scripts/link.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln --symbolic --relative fix.py scripts/link.py && python3 scripts/link.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -sr fix.py scripts/ && python3 scripts/fix.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -sr -t scripts fix.py && python3 scripts/fix.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}gln -sr fix.py scripts/link.py && python3 scripts/link.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}gln -s fix.py copy.py && python3 copy.py" \
+        "echo \"${ONE_LINE}\" > fix.py; ln -sr fix.py scripts/link.py; python3 scripts/link.py"
+    judged passed \
+        "cat > fix.py <<'EOF'${NL}${HARMLESS_CODE}${NL}EOF${NL}ln -sr fix.py scripts/link.py && python3 scripts/link.py" \
+        "cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}ln -sr fix.py scripts/link.py" \
+        "cat > fix.py <<'EOF'${NL}${HARMLESS_CODE}${NL}EOF${NL}gln -sr fix.py scripts/link.py && python3 scripts/link.py"
+}
+
+@test "written files: a symbolic link made with -r is still read from the folder the link stands in, so what stopped before still stops" {
+    script "scripts/fix.py" "${TICKET_CODE}"
+    judged denied \
+        "ln -sr fix.py scripts/link.py && python3 scripts/link.py" \
+        "ln -sr -t scripts fix.py && python3 scripts/fix.py" \
+        "ln -s fix.py scripts/link.py && python3 scripts/link.py"
 }
 
 @test "written files: gcp walks a folder with -r as cp does" {

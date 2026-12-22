@@ -35,7 +35,7 @@ SPLIT='args first-word-kv20 $(echo inner-word-mm47) last-word-pp93'
     run bash "${PARALLEL}" --since 2000-01-01T00:00:00Z
     [ "${status}" -eq 0 ]
     [ "$(rows difference | wc -l | tr -d ' ')" -eq 2 ]
-    [ "$(rows difference | jq -c '.kinds' | sort | tr '\n' ' ')" = '["heredoc_end_word"] ["substitution_read_twice","substitution_splits_holder"] ' ]
+    [ "$(rows difference | jq -c '.kinds' | sort | tr '\n' ' ')" = '["heredoc_end_word"] ["substitution_read_twice","substitution_text","substitution_splits_holder"] ' ]
     [ "$(rows difference | jq -r '.bytes' | sort -n | tr '\n' ' ')" = "$(printf '%s' "${HEREDOC}" | wc -c | tr -d ' ') $(printf '%s' "${SPLIT}" | wc -c | tr -d ' ') " ]
     [ "$(rows run | jq -c '[.commands, .differing]')" = "[3,2]" ]
     [ "$(rows run | jq -r '.until')" = "2026-01-01T00:00:02+00:00" ]
@@ -73,7 +73,7 @@ SPLIT='args first-word-kv20 $(echo inner-word-mm47) last-word-pp93'
     run bash "${PARALLEL}"
     [ "${status}" -eq 0 ]
     [ "$(rows run | jq -c '[.commands, .differing]' | tr '\n' ' ')" = "[1,1] [1,1] " ]
-    [ "$(rows difference | jq -c '.kinds' | tr '\n' ' ')" = '["substitution_read_twice","substitution_splits_holder"] ["heredoc_end_word"] ' ]
+    [ "$(rows difference | jq -c '.kinds' | tr '\n' ' ')" = '["substitution_read_twice","substitution_text","substitution_splits_holder"] ["heredoc_end_word"] ' ]
     run bash "${PARALLEL}" --if-due
     [ "${status}" -eq 0 ]
     [ "$(rows run | wc -l | tr -d ' ')" -eq 2 ]

@@ -1,7 +1,15 @@
 # find: -exec and its kin run the words up to a `;` (or `+`) for each file found
-names = ["find"]
+names = ["find", "gfind"]
 values = ["-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex"]
 
 [[runs_rest]]
 option = ["-exec", "-execdir", "-ok", "-okdir"]
 ends = [";", "+"]
+placeholder = "\\{\\}"
+in_found_folder = ["-execdir", "-okdir"]
+
+# Every name under the folders it starts at, where its expression picks by no name.
+[[walks]]
+operand = "all"
+recursive_when = "names"
+follow_options = ["L", "-follow"]

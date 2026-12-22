@@ -33,12 +33,15 @@ set -euo pipefail
 # Exit code:
 #   0 = clean
 #   1 = personal identifier found, or a file that could not be read
-#   2 = word list missing, empty or not compiling (configuration error)
+#   2 = word list missing, empty or not compiling (configuration error), or paths named in
+#       ANON_SCAN_PATHS and none of them a file that was scanned ("nothing scanned")
 #
 # Optional env:
 #   ANON_SCAN_PATHS  newline-separated subset of files to scan (how the hooks
 #                    limit the scan to what is being sent). Empty = the tracked
-#                    files of the repository here, or the whole tree outside one.
+#                    files of the repository here, or the whole tree outside one. A named path that
+#                    is not a file is said on stderr (`not a file, not scanned: <path>`) and left out;
+#                    one a glob below leaves out stays silent.
 #   ANON_SHOW_MATCH  report each hit as the word and the text around it.
 # =============================================================================
 
@@ -189,10 +192,18 @@ is_excluded_basename() {
 }
 
 scan_paths=()
+# A named path that is not a file (missing, or a folder) is said, one line each, and counted: a scan
+# that looked at none of what it was asked to must not end as "clean" (a list of two paths joined by a
+# space is one path that is not there).
+named_nonfile_count=0
 if [ -n "${ANON_SCAN_PATHS:-}" ]; then
     while IFS= read -r p; do
         [ -z "$p" ] && continue
-        [ -f "$p" ] || continue
+        if [ ! -f "$p" ]; then
+            echo "anon-scan: not a file, not scanned: ${p}" >&2
+            named_nonfile_count=$((named_nonfile_count + 1))
+            continue
+        fi
         is_excluded_basename "$p" && continue
         scan_paths+=("$p")
     done <<< "${ANON_SCAN_PATHS}"
@@ -225,16 +236,24 @@ fi
 
 found=0
 plain=()
+scanned_count=0
 for path in "${scan_paths[@]}"; do
-    # Skip binary formats quickly. Text-bearing data formats stay IN scope:
-    # .csv holds free-text columns and .ipynb embeds outputs (usernames,
-    # local paths) — both have real leak surface, so they are scanned.
+    # Skip, by the name, the formats whose text cannot be read in them: an image
+    # (.png .jpg .jpeg .gif), a compressed stream (.gz), a file a build made
+    # (.so .dylib .dll .exe) and a .pdf (its body is a compressed stream; the
+    # corpus scan reads a document with pdftotext). Text-bearing formats stay
+    # IN scope: .csv holds free-text columns and .ipynb embeds outputs
+    # (usernames, local paths), and a .zip, a .tar, a .npy of strings and a
+    # .bin keep the text put in them as it is, so scan_files.pl reads them by
+    # what is in them (a zip member by member, a binary file by its runs of
+    # text) — both have real leak surface, so they are scanned.
     case "$path" in
-        *.png|*.jpg|*.jpeg|*.gif|*.pdf|*.zip|*.gz|*.tar|*.so|*.dylib|*.dll|*.exe|*.bin|*.npy)
+        *.png|*.jpg|*.jpeg|*.gif|*.pdf|*.gz|*.so|*.dylib|*.dll|*.exe)
             continue
             ;;
         # Office documents are zips whose text is in the XML inside them.
         *.pptx|*.potx|*.pptm|*.docx|*.dotx|*.docm|*.xlsx|*.xltx|*.xlsm)
+            scanned_count=$((scanned_count + 1))
             if ! scan_office "$path"; then
                 found=1
             fi
@@ -243,6 +262,11 @@ for path in "${scan_paths[@]}"; do
     esac
     plain+=("$path")
 done
+scanned_count=$((scanned_count + ${#plain[@]}))
+if [ "${scanned_count}" -eq 0 ] && [ "${named_nonfile_count}" -gt 0 ]; then
+    echo "anon-scan: nothing scanned (${named_nonfile_count} named paths are not files)" >&2
+    exit 2
+fi
 # Every other file in one process: started once per file, perl spent most of a repository of many
 # small files starting up.
 if [ "${#plain[@]}" -gt 0 ] && ! printf '%s\0' "${plain[@]}" | perl "${SCRIPT_DIR}/_internal/scan_files.pl" --stdin0; then
@@ -252,7 +276,9 @@ fi
 if [ "${found}" -ne 0 ]; then
     echo ""
     echo "Personal identifiers detected. Remove or move to gitignored config."
-    echo "Which words may go where: python3 ~/.git-hooks/agent-hooks/claude-code/area-guard.py words"
+    # The table to read: started only once a word is found, so a clean scan starts no Python for it.
+    python3 "${SCRIPT_DIR}/../../_common/words_file.py" \
+        || echo "which words may go where: read your area's file among the guard's word tables (words_file.py could not run)"
     exit 1
 fi
 

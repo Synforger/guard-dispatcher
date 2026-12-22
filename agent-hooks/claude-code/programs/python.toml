@@ -11,6 +11,6 @@ sends_in_code = true
 [[code_file]]
 kind = "python"
 operand = 1
-options_with_value = ["--check-hash-based-pycs", "-Q", "-W", "-X"]
+options_with_value = ["--check-hash-based-pycs", "-Q", "-W", "-X", "-m"]
 code_given_options = ["-c", "-m"]
 read_as = "python3"

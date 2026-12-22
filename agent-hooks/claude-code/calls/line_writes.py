@@ -32,11 +32,14 @@ cannot read) is listed as unread, with how it writes: those files run as the dis
 
 from __future__ import annotations
 
+import collections
 import os
 import re
 from pathlib import Path
 from typing import NamedTuple
 
+import cdpath
+import relative_links
 from programs import registry
 from shell_commands import ASSIGNMENT, PIPES, RUNTIME, VARIABLE, WRITES, Word, _tokens
 from shell_lines import HEREDOC
@@ -76,7 +79,7 @@ def of(command: str, cwd: str, home: str | None = None) -> Writes:
         tokens = _tokens(command)
     except ValueError:
         return out
-    place = _Place(cwd)
+    place = _Place(cwd, command)
     values = {"HOME": home or str(Path.home())}
     saved: list[dict[str, str]] = []
     piped: list[str] | None = None          # what the command before a pipe prints
@@ -251,6 +254,7 @@ def _file_writes(program: str, args: list[Word], fed: list[str] | None, place: _
                 else:
                     out.texts.setdefault(path, []).extend(fed)
     elif program in registry.names_with("writes", copies_content=True):      # put a file under another name, with the source's content
+        args = registry.long_forms(program, "writes", args)     # `ln --sy` is `ln --symbolic`
         _copied(program, args, _operands(program, args), place, values, out)
     elif program in registry.names_with("writes", fetch=True):      # write a file whose text the line does not hold
         options = registry.words_of(program, "writes", "fetch_options")
@@ -295,13 +299,15 @@ def _copied(program: str, args: list[Word], operands: list[Word], place: _Place,
         return
     folder = named is not None or os.path.isdir(destination) or destination_name.endswith("/")
     link_folder = destination if folder else os.path.dirname(destination)
+    relative = symbolic and relative_links.is_relative(program, args)
     for name in sources:
-        source = _real(name, link_folder if symbolic else place.here, values)
-        if source is None:
-            out.unread.append((program, destination))
-            continue
-        target = os.path.join(destination, os.path.basename(source)) if folder else destination
-        out.copies.setdefault(target, []).append(source)
+        for stood in ([link_folder, place.here] if relative else [link_folder if symbolic else place.here]):
+            source = _real(name, stood, values)
+            if source is None:
+                out.unread.append((program, destination))
+                break
+            target = os.path.join(destination, os.path.basename(source)) if folder else destination
+            out.copies.setdefault(target, []).append(source)
 
 
 def _is_symbolic(program: str, args: list[Word]) -> bool:
@@ -336,8 +342,10 @@ class _Place:
     A `cd` to a word that is only known as the command runs leaves the place where it was, as the
     other readers do."""
 
-    def __init__(self, cwd: str) -> None:
+    def __init__(self, cwd: str, line: str) -> None:
         self.here = self.previous = os.path.realpath(cwd)
+        self._line = line
+        self._moves: collections.Counter[str] = collections.Counter()    # the `cd`s to each word so far
         self._dirs: list[str] = []
         self._subshells: list[tuple[str, str, list[str]]] = []
 
@@ -352,7 +360,11 @@ class _Place:
             if target == "-":
                 new = self.previous
             else:
-                new = os.path.realpath(os.path.join(self.here, os.path.expanduser(target or "~")))
+                searched = cdpath.moved(str(target or ""), self.here, self._line, self._moves[str(target)])
+                self._moves[str(target)] += 1
+                if searched == cdpath.UNREAD:
+                    searched = None
+                new = os.path.realpath(os.path.join(self.here, os.path.expanduser(searched or target or "~")))
             self.previous, self.here = self.here, new
             return True
         if program == "popd":

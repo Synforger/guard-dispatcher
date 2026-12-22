@@ -3,3 +3,4 @@ names = ["bunx"]
 
 [[runs_rest]]
 form = "package"
+options_with_value = ["--package", "-p"]

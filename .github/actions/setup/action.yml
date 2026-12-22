@@ -11,10 +11,21 @@ runs:
     # reads the PDFs of the private-document tests.
     - name: Install bats and pdftotext
       shell: bash
-      # A mirror that times out once fails the whole run; apt tries each download again instead.
+      # A mirror that times out once fails the whole run; apt tries each download again instead. A mirror can also
+      # answer `update` with exit code 0 and no index of the Ubuntu archive, which only shows when `install` cannot
+      # find the package, and `Acquire::Retries` covers no such answer. So the step asks the index for the packages
+      # and, when they are missing, starts again from `update` after a pause. The runner's image also lists sources
+      # of other vendors (packages.microsoft.com), and one that answers 403 fails `update` for every try; both
+      # packages come from the Ubuntu archive, so every list but the Ubuntu one is set aside first.
       run: |
-        sudo apt-get -o Acquire::Retries=5 update -q
-        sudo apt-get -o Acquire::Retries=5 install -y -q bats poppler-utils
+        for source in /etc/apt/sources.list.d/*; do
+          [ -e "${source}" ] || continue
+          grep -qE 'ubuntu\.com|apt-mirrors\.txt' "${source}" || sudo mv "${source}" "${RUNNER_TEMP}/"
+        done
+        python3 "${GITHUB_ACTION_PATH}/retry.py" bash -c '
+          sudo apt-get -o Acquire::Retries=5 update -q &&
+          apt-cache show --no-all-versions bats poppler-utils > /dev/null &&
+          sudo apt-get -o Acquire::Retries=5 install -y -q bats poppler-utils'
     # shfmt (mvdan/sh) reads a command line into its syntax tree for the tree reader's tests. A pinned release,
     # verified against its checksum: the JSON of `--to-json` changes between versions, and apt's is older.
     - name: Install shfmt
@@ -27,7 +38,7 @@ runs:
           Linux-X64) ;;
           *) echo "::error::no pinned shfmt for a ${RUNNER_OS} ${RUNNER_ARCH} runner"; exit 1 ;;
         esac
-        curl -fsSL --retry 5 -o /tmp/shfmt "https://github.com/mvdan/sh/releases/download/${SHFMT_VERSION}/shfmt_${SHFMT_VERSION}_linux_amd64"
+        python3 "${GITHUB_ACTION_PATH}/retry.py" curl -fsSL -o /tmp/shfmt "https://github.com/mvdan/sh/releases/download/${SHFMT_VERSION}/shfmt_${SHFMT_VERSION}_linux_amd64"
         echo "${SHFMT_SHA256}  /tmp/shfmt" | sha256sum -c -
         sudo install -m 755 /tmp/shfmt /usr/local/bin/shfmt
     # A developer's machine always has a name for git: the global config, or else the account's

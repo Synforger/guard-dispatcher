@@ -1,0 +1,22 @@
+# fd: finds files by a pattern and runs a command on what it finds
+names = ["fd", "fdfind"]
+
+# -x and -X run the words up to a `;` on what is found, the path added where no `{}` of theirs holds it.
+[[runs_rest]]
+option = ["--exec", "--exec-batch", "-X", "-x"]
+ends = [";"]
+bundled = true                      # `-Hx`: the letter may stand in a bundle
+placeholder = "\\{[/.]*\\}"
+appends_found = true
+
+# Its first word is the pattern, the rest the folders: read where it runs a command on what it finds or
+# pipes the names to a reader, listed where the pattern picks no name.
+[[walks]]
+operand = "all"
+recursive_when = "search"
+follow_options = ["L", "--follow"]
+all_patterns = ["", ".", ".*", "^"]
+options_with_value = [
+  "--changed-before", "--changed-within", "--color", "--exclude", "--extension", "--max-depth", "--max-results",
+  "--min-depth", "--size", "--threads", "--type", "-E", "-S", "-d", "-e", "-j", "-t",
+]

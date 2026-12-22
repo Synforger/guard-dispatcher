@@ -4,3 +4,5 @@ names = ["wc"]
 [[reads]]
 operand = "all"
 only = true
+
+[[carries_text]]

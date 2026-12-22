@@ -9,4 +9,4 @@
 
 ci_runner: "ubuntu-latest"
 base_branch: "develop"
-ci_shards: 5
+ci_shards: 8

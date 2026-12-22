@@ -1,0 +1,7 @@
+# docker-compose: runs a command in a container of a service (the grammar of the words before it is docker.toml's)
+names = ["docker-compose"]
+
+[[runs_rest]]
+form = "subcommand"
+subcommands = ["exec", "run"]
+container = true

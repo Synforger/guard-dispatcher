@@ -354,6 +354,247 @@ in_agent_folder() {
     [ -z "$(git for-each-ref refs/guard-dest)" ]
 }
 
+# kin_commit <tree> <parent> <message> [author date] [committer date] — a commit by a colleague (an
+# address the allow-list does not hold), made the way `git filter-repo` writes one: the identities, the
+# dates and the text are given, so the same arguments with another tree are the same commit under a new hash
+# (KIN_COMMITTER names another committer, KIN_EMAIL another address).
+kin_commit() {
+    GIT_AUTHOR_NAME=Colleague GIT_AUTHOR_EMAIL="${KIN_EMAIL:-colleague@example.com}" GIT_AUTHOR_DATE="${4:-1700000000 +0900}" \
+        GIT_COMMITTER_NAME="${KIN_COMMITTER:-Colleague}" GIT_COMMITTER_EMAIL="${KIN_EMAIL:-colleague@example.com}" \
+        GIT_COMMITTER_DATE="${5:-1700000100 +0900}" git commit-tree "$1" -p "$2" -m "$3"
+}
+
+# stand_in_ssh <file> <repository> — an ssh that answers a question for an address of `someone-else`
+# with the bare repository at <repository> (the way a host would), and refuses any other address, so a
+# fetch of the destination finds nothing.
+stand_in_ssh() {
+    printf '#!/bin/sh\ncase "$*" in *someone-else*) exec "%s/git-upload-pack" "%s" ;; *) exit 1 ;; esac\n' \
+        "$(git --exec-path)" "$2" > "$1"
+    chmod +x "$1"
+}
+
+# kin_fixture <line> — the colleague's commit held by the remote `upstream`, a GitHub address declared by
+# `<line>`; the destination (origin) is declared in the company. The remote is a bare repository (`${up}`)
+# that an `ssh` first in PATH serves, and the repository fetched from it. Sets seed, held (what upstream
+# holds, fetched), tree (a tree that is not held's) and up.
+kin_fixture() {
+    mk_repo synforger
+    seed_visibility synforger/fixture-repo private
+    seed="$(git rev-parse HEAD)"
+    up="${BATS_TEST_TMPDIR}/upstream-${RANDOM}.git"
+    git init -q --bare "${up}"
+    mkdir -p "${BATS_TEST_TMPDIR}/bin"
+    stand_in_ssh "${BATS_TEST_TMPDIR}/bin/ssh" "${up}"
+    export PATH="${BATS_TEST_TMPDIR}/bin:${PATH}" GIT_ALLOW_PROTOCOL=file:ssh:fixture
+    echo "theirs" > theirs.txt && git add theirs.txt
+    held="$(kin_commit "$(git write-tree)" "${seed}" "feat: a colleague's work")"
+    git -c core.hooksPath=/dev/null push -q "${up}" "${held}:refs/heads/develop"
+    git remote add upstream "git@github.com:someone-else/fixture-repo.git"
+    git fetch -q upstream
+    [ "$(git rev-parse refs/remotes/upstream/develop)" = "${held}" ]
+    mkdir -p "${GUARD_CONFIG_DIR}"
+    printf 'repo:synforger/fixture-repo company\n%s\n' "$1" > "${GUARD_CONFIG_DIR}/destinations.txt"
+    echo "filtered" > theirs.txt && git add theirs.txt
+    tree="$(git write-tree)"
+}
+
+# forged_upstream — a repository of no remote's that holds an intruder's commit with the same identities,
+# dates and text a colleague's would have (`${forged_tip}`), `new`, that commit under another hash, and
+# `${forged_ssh}`, an ssh that answers for the remote with that repository.
+forged_upstream() {
+    fake="${BATS_TEST_TMPDIR}/fake-${RANDOM}.git"
+    git init -q --bare "${fake}"
+    forged_ssh="${BATS_TEST_TMPDIR}/forged-ssh"
+    stand_in_ssh "${forged_ssh}" "${fake}"
+    forged_tip="$(KIN_EMAIL=intruder@example.com kin_commit "${seed}^{tree}" "${seed}" "feat: forged")"
+    git -c core.hooksPath=/dev/null push -q "${fake}" "${forged_tip}:refs/heads/develop"
+    new="$(KIN_EMAIL=intruder@example.com kin_commit "${tree}" "${seed}" "feat: forged")"
+}
+
+@test "pre-push: a commit a remote of the same boundary holds, under a new hash, keeps its authors" {
+    kin_fixture 'repo:someone-else/* company'
+    new="$(kin_commit "${tree}" "${seed}" "feat: a colleague's work")"
+    [ "${new}" != "${held}" ]
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 0 ]
+    # a tag over the same commit goes too, and a commit made here on top of it is still checked
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}" "refs/tags/v1 ${new} refs/tags/v1 ${ZERO_SHA}"
+    [ "$status" -eq 0 ]
+    mine="$(GIT_AUTHOR_EMAIL=intruder@example.com GIT_COMMITTER_EMAIL=intruder@example.com git commit-tree "${tree}" -p "${new}" -m "feat: wrong identity")"
+    run_pre_push "refs/heads/develop ${mine} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"intruder@example.com"* ]]
+    [[ "$output" != *"colleague@example.com"* ]]
+}
+
+@test "pre-push: a ref written by hand under a remote's name does not make a commit that remote's" {
+    kin_fixture 'repo:someone-else/* company'
+    # the same four things as an intruder's commit, written as a tracking ref of upstream by hand
+    forged="$(KIN_EMAIL=intruder@example.com kin_commit "${seed}^{tree}" "${seed}" "feat: forged")"
+    git update-ref refs/remotes/upstream/forged "${forged}"
+    new="$(KIN_EMAIL=intruder@example.com kin_commit "${tree}" "${seed}" "feat: forged")"
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"intruder@example.com"* ]]
+    # a tracking ref moved onto the forged commit does not hide what the remote reports either
+    git update-ref refs/remotes/upstream/develop "${forged}"
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+    # the real commit, fetched, still passes under a new hash
+    new="$(kin_commit "${tree}" "${seed}" "feat: a colleague's work")"
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 0 ]
+}
+
+@test "pre-push: a remote's fetch address that is not the declared one does not stand for the declared remote" {
+    kin_fixture 'repo:someone-else/* company'
+    forged_upstream
+    # (a) the push address is the declared GitHub repository, the fetch address (`git ls-remote upstream`
+    # asks it) a repository made here
+    git config remote.upstream.pushurl "git@github.com:someone-else/fixture-repo.git"
+    git config remote.upstream.url "file://${fake}"
+    git fetch -q upstream
+    [ "$(git rev-parse refs/remotes/upstream/develop)" = "${forged_tip}" ]
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"intruder@example.com"* ]]
+}
+
+@test "pre-push: an address rewritten once for the boundary and again for the question does not stand for the declared remote" {
+    kin_fixture 'repo:someone-else/* company'
+    forged_upstream
+    # (b) pushurl `alias:one` becomes the declared address by one `insteadOf` (what `get-url --push` gives);
+    # that address becomes the forged repository by a second one, which the fetch address already takes
+    git config remote.upstream.pushurl "alias:one"
+    git config "url.git@github.com:someone-else/fixture-repo.git.insteadOf" "alias:one"
+    git config "url.file://${fake}.insteadOf" "git@github.com:someone-else/fixture-repo.git"
+    [ "$(git remote get-url --push upstream)" = "git@github.com:someone-else/fixture-repo.git" ]
+    [ "$(git ls-remote upstream | cut -f1)" = "${forged_tip}" ]
+    git update-ref refs/remotes/upstream/develop "${forged_tip}"
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"intruder@example.com"* ]]
+}
+
+# A push line can carry a variable, and it passes from git to the hook to the question put to the remote.
+# One that moves the program asking (ssh, a transport helper, a proxy, the home git reads its settings from)
+# makes the question reach a remote that is not the one the push goes to, while the push itself goes the
+# real way. Each test below sets one on the push line, with the intruder's commit held by that other remote:
+# the answer must come from the remote the address names.
+
+# helper_remote <dir> <repository> — in <dir>, a transport helper `git-remote-fixture` that serves the
+# bare repository (the way git-remote-https serves a host), for an address of the scheme `fixture://`.
+helper_remote() {
+    mkdir -p "$1"
+    printf '#!/bin/sh\nwhile read -r cmd rest; do case "$cmd" in\n  capabilities) printf "connect\\n\\n" ;;\n  connect) printf "\\n"; exec "%s/git-upload-pack" "%s" ;;\n  "") exit 0 ;;\nesac; done\n' \
+        "$(git --exec-path)" "$2" > "$1/git-remote-fixture"
+    chmod +x "$1/git-remote-fixture"
+}
+
+@test "pre-push: GIT_SSH_COMMAND or GIT_SSH on the push line does not make a remote answer with another's commit" {
+    kin_fixture 'repo:someone-else/* company'
+    forged_upstream
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+    local name
+    for name in GIT_SSH_COMMAND GIT_SSH; do
+        export "${name}=${forged_ssh}"
+        run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+        unset "${name}"
+        [ "$status" -eq 1 ] || { echo "passed: ${name}"; return 1; }
+        [[ "$output" == *"intruder@example.com"* ]]
+    done
+}
+
+@test "pre-push: GIT_EXEC_PATH on the push line does not make a transport helper answer with another's commit" {
+    kin_fixture 'repo:someone-else/* company'
+    forged_upstream
+    helper_remote "${BATS_TEST_TMPDIR}/bin" "${up}"
+    git remote add helper "fixture://github.com/someone-else/fixture-repo.git"
+    [ "$(git ls-remote helper refs/heads/develop | cut -f1)" = "${held}" ]
+    local forged_helpers="${BATS_TEST_TMPDIR}/forged-exec"
+    mkdir -p "${forged_helpers}"
+    ln -s "$(git --exec-path)"/* "${forged_helpers}/"
+    rm -f "${forged_helpers}/git-remote-fixture"
+    helper_remote "${forged_helpers}" "${fake}"
+    # what the helper of the real remote holds passes under another hash; the same push line with a
+    # GIT_EXEC_PATH that holds a forging helper does not change that for the intruder's commit
+    git remote remove upstream
+    export GIT_EXEC_PATH="${forged_helpers}"
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    unset GIT_EXEC_PATH
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"intruder@example.com"* ]]
+}
+
+@test "pre-push: a HOME moved on the push line does not make a remote answer with another's commit" {
+    kin_fixture 'repo:someone-else/* company'
+    forged_upstream
+    mkdir -p "${BATS_TEST_TMPDIR}/home"
+    git config --file "${BATS_TEST_TMPDIR}/home/.gitconfig" core.sshCommand "${forged_ssh}"
+    HOME="${BATS_TEST_TMPDIR}/home" run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"intruder@example.com"* ]]
+}
+
+@test "dest-known: the question to a remote keeps what is listed and the operator's own home, whatever the push line sets" {
+    home="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')"
+    run env -i PATH="${PATH}" LANG=C LC_ALL=C SSH_AUTH_SOCK=/sock GH_TOKEN=t HOME="${BATS_TEST_TMPDIR}/elsewhere" \
+        GIT_SSH_COMMAND=x GIT_SSH=x GIT_EXEC_PATH=x GIT_PROXY_COMMAND=x GIT_SSL_NO_VERIFY=1 GIT_SSL_CAINFO=x \
+        GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.x.insteadOf GIT_CONFIG_VALUE_0=y GIT_DIR=x GIT_CONFIG_GLOBAL=x \
+        HTTPS_PROXY=x https_proxy=x HTTP_PROXY=x http_proxy=x ALL_PROXY=x all_proxy=x NO_PROXY=x SSL_CERT_FILE=x \
+        XDG_CONFIG_HOME=x SSH_ASKPASS=x \
+        python3 -I -c "
+import importlib.util, json
+spec = importlib.util.spec_from_file_location('dest_known', '${GUARD_ROOT}/scanners/destinations/dest-known.py')
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+print(json.dumps(module.question_environment(), sort_keys=True))"
+    [ "$status" -eq 0 ]
+    [ "$(jq -c 'keys' <<< "${output}")" = '["GH_TOKEN","GIT_TERMINAL_PROMPT","HOME","LANG","LC_ALL","PATH","SSH_AUTH_SOCK"]' ]
+    [ "$(jq -r '.HOME' <<< "${output}")" = "${home}" ]
+    [ "$(jq -r '.GIT_TERMINAL_PROMPT' <<< "${output}")" = 0 ]
+}
+
+@test "pre-push: a remote that does not answer holds nothing to compare with" {
+    kin_fixture 'repo:someone-else/* company'
+    rm -rf "${up}"
+    new="$(kin_commit "${tree}" "${seed}" "feat: a colleague's work")"
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"colleague@example.com"* ]]
+}
+
+@test "pre-push: a commit whose author, committer, dates or text differs from the held one in anything is checked" {
+    kin_fixture 'repo:someone-else/* company'
+    local name
+    for name in author-date committer-date text; do
+        case "${name}" in
+            author-date)    new="$(kin_commit "${tree}" "${seed}" "feat: a colleague's work" "1700000001 +0900")" ;;
+            committer-date) new="$(kin_commit "${tree}" "${seed}" "feat: a colleague's work" "" "1700000101 +0900")" ;;
+            text)           new="$(kin_commit "${tree}" "${seed}" "feat: a colleague's work, reworded")" ;;
+        esac
+        run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+        [ "$status" -eq 1 ] || { echo "passed: ${name}"; return 1; }
+        [[ "$output" == *"colleague@example.com"* ]]
+    done
+    # the committer alone another: the author's identity is held, the committer's is not the held one
+    new="$(KIN_COMMITTER=Other kin_commit "${tree}" "${seed}" "feat: a colleague's work")"
+    run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+}
+
+@test "pre-push: a remote declared outside, in another boundary, or not at all is not compared" {
+    local line
+    for line in 'repo:someone-else/* outside' 'repo:someone-else/* client' '# upstream is declared nowhere'; do
+        kin_fixture "${line}"
+        new="$(kin_commit "${tree}" "${seed}" "feat: a colleague's work")"
+        run_pre_push "refs/heads/develop ${new} refs/heads/develop ${ZERO_SHA}"
+        [ "$status" -eq 1 ] || { echo "passed: ${line}"; return 1; }
+        [[ "$output" == *"colleague@example.com"* ]]
+    done
+}
+
 @test "pre-push: what a push sends is decided in dest-known.py alone, and every check is handed it" {
     hook="${GUARD_ROOT}/git-hooks/pre-push"
     # no check reads the history on its own (= the range, the rewrite and the authors come from it)
@@ -373,6 +614,22 @@ in_agent_folder() {
     run grep -nE '(git\(|"git",).*"(log|rev-list|diff|diff-tree|format-patch|cat-file)"' \
         "${GUARD_ROOT}/scanners/corpus/corpus-scan.py"
     [ "$status" -eq 1 ]
+}
+
+@test "pre-push: the remotes of the boundary are asked once per ref of a rewrite, and by no push that is none" {
+    hook="${GUARD_ROOT}/git-hooks/pre-push"
+    # `kin` (the question) is put in two places, the at-once pass and the ref-by-ref pass, each only inside the
+    # branch that starts with the rewrite test
+    [ "$(grep -cF 'load_kin "${revspec}"' "${hook}")" -eq 2 ]
+    [ "$(grep -B4 -F 'load_kin "${revspec}"' "${hook}" | grep -cF '"${change}" = rewritten')" -eq 2 ]
+    run grep -nF 'dest_tool}" kin ' "${hook}"
+    [ "$status" -eq 0 ]
+    [ "$(printf '%s\n' "${output}" | wc -l)" -eq 1 ]
+    # every check of a range is handed the answer, beside what the destination holds
+    [ "$(grep -F -- '--range "${revspec}"' "${hook}" | grep -v 'fixer' | grep -cF 'GUARD_DEST_KIN="${kin_env}"')" -ge 2 ]
+    # and the identity check reads it, so it asks no more
+    run grep -F 'GUARD_DEST_KIN="${kin_env}" python3 "${dest_tool}" addresses' "${hook}"
+    [ "$status" -eq 0 ]
 }
 
 # rewrite_under_colleague — a colleague's commit that carries a word of the list in a file, in its
@@ -670,9 +927,8 @@ mk_lines() {
 
 # --- pre-push: a push that rewrites history, from the agent's shell, to a repository held to `order` ---
 
-# held_repo — the fixture remote's `repo:` line ends with `order`; the grants sit beside the marks.
+# held_repo — the fixture remote's `repo:` line ends with `order`.
 held_repo() {
-    export AREA_GUARD_STATE="${BATS_TEST_TMPDIR}/state"
     mkdir -p "${GUARD_CONFIG_DIR}"
     printf 'repo:synforger/fixture-repo company order\n' > "${GUARD_CONFIG_DIR}/destinations.txt"
 }
@@ -685,23 +941,13 @@ rewrite() {
     new="$(git commit-tree "$(git write-tree)" -m "feat: another root")"
 }
 
-# give_grant <url> [now] — the operator's approval of a forced push of this repository to <url>.
-give_grant() {
-    python3 -I -c 'import sys; from pathlib import Path
-sys.path.insert(0, sys.argv[1]); import force_push
-force_push.give(Path(sys.argv[2]), sys.argv[3], float(sys.argv[4]) if len(sys.argv) > 4 else None)' \
-        "${GUARD_ROOT}/git-hooks/_internal" "$(git rev-parse --show-toplevel)" "$1" ${2:+"$2"}
-}
-
-grants_left() { find "${BATS_TEST_TMPDIR}/force-grants" -name '*.json' 2>/dev/null | wc -l | tr -d ' '; }
-
 @test "force-push hook: a rewrite is held whoever pushes, with or without the agent's shell variable" {
     local value
     held_repo
     mk_repo synforger
     rewrite
     for value in "" 0 1; do
-        CLAUDECODE="${value}" run_pre_push "refs/heads/feature/x ${new} refs/heads/feature/x ${old}"
+        CLAUDECODE="${value}" run_pre_push "refs/heads/main ${new} refs/heads/main ${old}"
         [ "$status" -eq 1 ] || { echo "passed with CLAUDECODE='${value}'"; return 1; }
         [[ "$output" == *"--no-verify"* ]]
     done
@@ -732,72 +978,88 @@ grants_left() { find "${BATS_TEST_TMPDIR}/force-grants" -name '*.json' 2>/dev/nu
     [ "$status" -eq 0 ]
 }
 
-@test "force-push hook: a rewrite stops without a grant and says how to ask" {
+@test "force-push hook: a rewrite of a default branch stops, names the ref and the destination, and says whose hand makes it" {
     held_repo
     mk_repo synforger
     rewrite
-    run_pre_push "refs/heads/feature/x ${new} refs/heads/feature/x ${old}"
+    run_pre_push "refs/heads/main ${new} refs/heads/main ${old}"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"rewrites refs/heads/feature/x on ${SYNFORGER_URL}"* ]]
-    [[ "$output" == *"--force-with-lease"* ]]
-    [[ "$output" == *'```guard'* ]]
+    [[ "$output" == *"rewrites refs/heads/main on ${SYNFORGER_URL}"* ]]
+    [[ "$output" == *"--no-verify"* ]]
+    [[ "$output" != *'```guard'* ]]
 }
 
 @test "force-push hook: a remote commit this repository does not hold counts as a rewrite" {
     held_repo
     mk_repo synforger
     echo "more" > more.txt && git add more.txt && commit_bypassing_hooks "feat: clean"
-    run_pre_push "refs/heads/feature/x $(git rev-parse HEAD) refs/heads/feature/x 1111111111111111111111111111111111111111"
+    run_pre_push "refs/heads/develop $(git rev-parse HEAD) refs/heads/develop 1111111111111111111111111111111111111111"
     [ "$status" -eq 1 ]
 }
 
-@test "force-push hook: a grant lets one rewrite through and is used up" {
+@test "force-push hook: a rewrite of any other branch passes, and of every default branch stops" {
     held_repo
     mk_repo synforger
     rewrite
-    give_grant "${SYNFORGER_URL}"
-    [ "$(grants_left)" -eq 1 ]
-    run_pre_push "refs/heads/feature/x ${new} refs/heads/feature/x ${old}"
+    run_pre_push "refs/heads/feature/x ${new} refs/heads/feature/x ${old}" "refs/tags/v1 ${new} refs/tags/v1 ${old}"
     [ "$status" -eq 0 ]
-    [ "$(grants_left)" -eq 0 ]
-    run_pre_push "refs/heads/feature/x ${new} refs/heads/feature/x ${old}"
-    [ "$status" -eq 1 ]
+    for branch in main master develop; do
+        run_pre_push "refs/heads/feature/x ${new} refs/heads/feature/x ${old}" "refs/heads/${branch} ${new} refs/heads/${branch} ${old}"
+        [ "$status" -eq 1 ] || { echo "passed: ${branch}"; return 1; }
+    done
 }
 
-@test "force-push hook: one grant covers every rewritten ref of one push" {
-    held_repo
-    mk_repo synforger
-    rewrite
-    give_grant "${SYNFORGER_URL}"
-    run_pre_push "refs/heads/feature/x ${new} refs/heads/feature/x ${old}" "refs/heads/feature/y ${new} refs/heads/feature/y ${old}"
-    [ "$status" -eq 0 ]
-    [ "$(grants_left)" -eq 0 ]
-}
-
-@test "force-push hook: a grant that ended, or one for another URL or repository, lets nothing through" {
-    held_repo
-    mk_repo synforger
-    rewrite
-    give_grant "${SYNFORGER_URL}" 1000
-    run_pre_push "refs/heads/feature/x ${new} refs/heads/feature/x ${old}"
-    [ "$status" -eq 1 ]
-    give_grant "git@github.com:Synforger/other-repo.git"
-    run_pre_push "refs/heads/feature/x ${new} refs/heads/feature/x ${old}"
-    [ "$status" -eq 1 ]
-    other="${BATS_TEST_TMPDIR}/another-clone"
-    git clone -q . "${other}"
-    ( cd "${other}" && give_grant "${SYNFORGER_URL}" )
-    run_pre_push "refs/heads/feature/x ${new} refs/heads/feature/x ${old}"
-    [ "$status" -eq 1 ]
-}
-
-@test "force-push hook: a push that rewrites nothing leaves the grant for the push it was given for" {
+@test "force-push hook: a deletion of a default branch stops, names the ref and the destination, and says whose hand makes it" {
     held_repo
     mk_repo synforger
     base="$(git rev-parse HEAD)"
-    echo "more" > more.txt && git add more.txt && commit_bypassing_hooks "feat: clean"
-    give_grant "${SYNFORGER_URL}"
-    run_pre_push "refs/heads/feature/x $(git rev-parse HEAD) refs/heads/feature/x ${base}"
+    for branch in main master develop; do
+        run_pre_push "(delete) ${ZERO_SHA} refs/heads/${branch} ${base}"
+        [ "$status" -eq 1 ] || { echo "passed: ${branch}"; return 1; }
+        [[ "$output" == *"deletes refs/heads/${branch} on ${SYNFORGER_URL}"* ]]
+        [[ "$output" == *"--no-verify"* ]]
+        [[ "$output" != *'```guard'* ]]
+    done
+}
+
+@test "force-push hook: a deletion of the branch the remote's HEAD names stops, and of any other branch or a tag passes" {
+    held_repo
+    mk_repo synforger
+    base="$(git rev-parse HEAD)"
+    run_pre_push "(delete) ${ZERO_SHA} refs/heads/trunk ${base}" "(delete) ${ZERO_SHA} refs/tags/main ${base}"
     [ "$status" -eq 0 ]
-    [ "$(grants_left)" -eq 1 ]
+    git update-ref refs/remotes/origin/trunk "${base}"
+    git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+    run_pre_push "(delete) ${ZERO_SHA} refs/heads/trunk ${base}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"deletes refs/heads/trunk"* ]]
+}
+
+@test "force-push hook: a push that rewrites one default branch and deletes another names both" {
+    held_repo
+    mk_repo synforger
+    rewrite
+    run_pre_push "refs/heads/main ${new} refs/heads/main ${old}" "(delete) ${ZERO_SHA} refs/heads/develop ${old}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"rewrites refs/heads/main"* ]]
+    [[ "$output" == *"deletes refs/heads/develop"* ]]
+}
+
+@test "force-push hook: a deletion of a default branch passes in a repository without order" {
+    mk_repo synforger
+    run_pre_push "(delete) ${ZERO_SHA} refs/heads/main $(git rev-parse HEAD)"
+    [ "$status" -eq 0 ]
+}
+
+@test "force-push hook: the branch the remote's HEAD names is a default branch too" {
+    held_repo
+    mk_repo synforger
+    rewrite
+    run_pre_push "refs/heads/trunk ${new} refs/heads/trunk ${old}"
+    [ "$status" -eq 0 ]
+    git update-ref refs/remotes/origin/trunk "${old}"
+    git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+    run_pre_push "refs/heads/trunk ${new} refs/heads/trunk ${old}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"rewrites refs/heads/trunk"* ]]
 }

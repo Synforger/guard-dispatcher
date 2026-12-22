@@ -18,6 +18,8 @@ written and nothing is run.
 from __future__ import annotations
 
 import argparse
+import functools
+import importlib.util
 import json
 import os
 import sys
@@ -29,9 +31,6 @@ CONFIG = Path("config/claude-pwa-client/config.json")
 PEERS = Path("agent-hooks/claude-code/peers.py")
 INSTALLED_PEERS = Path("~/.git-hooks") / PEERS
 CHECKOUT_PEERS = Path(__file__).resolve().parents[2] / PEERS
-#: Every long option of peers.py.
-PEERS_OPTIONS = frozenset({"--to", "--text", "--covers", "--typed-in", "--roles", "--folder", "--session",
-                           "--place-for", "--to-place", "--covers-place", "--places"})
 #: Each judgement the client asks, with the options its command must give peers.py, and what the client
 #: does without it.
 JUDGEMENTS = {
@@ -63,9 +62,20 @@ def problems(config: dict) -> list[str]:
         options = {word.split("=", 1)[0] for word in command if word.startswith("--")}
         if missing := [option for option in required if option not in options]:
             found.append(f"client config: {key} gives peers.py no {', '.join(missing)}")
-        if unknown := sorted(options - PEERS_OPTIONS):
+        if unknown := sorted(options - peers_options()):
             found.append(f"client config: {key} gives peers.py {', '.join(unknown)}, which it does not take")
     return found
+
+
+@functools.cache
+def peers_options() -> frozenset[str]:
+    """Every long option of peers.py, read from its own parser in this checkout (the installed peers.py is a
+    link to it), so an option peers.py gains is known here the moment it is added."""
+    spec = importlib.util.spec_from_file_location("peers", CHECKOUT_PEERS)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return frozenset(option for action in module.argument_parser()._actions
+                     for option in action.option_strings if option.startswith("--") and option != "--help")
 
 
 def _is_peers(word: str) -> bool:

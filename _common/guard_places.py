@@ -6,10 +6,14 @@ The hooks and the scanners import it; a shell script asks for one place with
 With `AGENT_PLATFORM_ROOT` set, everything sits under that root, in a folder per job:
 
     <root>/config/guard/boundaries/   areas.txt, areas/, public.txt, ignore.txt, patterns/
-    <root>/config/guard/entry/        agent-writes.txt, agent-off, handoff.txt, work-folders.txt, closed.txt
-    <root>/config/guard/exit/         allow.txt, destinations.txt, orders.txt, openings.txt, words/
+    <root>/config/guard/entry/        agent-writes.txt, agent-off, guard-owners.txt, handoff.txt, work-folders.txt, closed.txt,
+                                      trusted-scripts.txt
+    <root>/config/guard/exit/         allow.txt, destinations.txt, routes.txt, orders.txt, openings.txt, words/
     <root>/config/guard/audit/        weekly-audit.conf, known/
     <root>/state/guard/marks/         what each session has read
+    <root>/state/guard/marks/relayed/ the prints of the text each area's sessions relayed (relayed_text.py)
+    <root>/state/guard/marks/text-reads/  what was read of the files a Python call imports (text_reads.py)
+    <root>/state/guard/word-tables/   which words may go where, one table per area (words_file.py)
     <root>/state/guard/audit/         the weekly audit's logs
     <root>/cache/guard/corpus/        the tables of the areas' text
 
@@ -28,6 +32,12 @@ import sys
 from pathlib import Path
 
 ROOT_VARIABLE = "AGENT_PLATFORM_ROOT"
+#: The folder of the word tables, beside the folder of the marks.
+WORD_TABLES = "word-tables"
+#: The folder of the prints of relayed text, inside the folder of the marks.
+RELAYED = "relayed"
+#: The folder of what was read of the files a Python call imports, inside the folder of the marks.
+TEXT_READS = "text-reads"
 
 #: Each setting by the name it has in the flat folder, and where it sits under `<root>/config/guard/`.
 SETTINGS = {
@@ -38,12 +48,15 @@ SETTINGS = {
     "patterns": "boundaries/patterns",
     "agent-writes.txt": "entry/agent-writes.txt",
     "agent-off": "entry/agent-off",
+    "guard-owners.txt": "entry/guard-owners.txt",
     "handoff.txt": "entry/handoff.txt",
     "work-folders.txt": "entry/work-folders.txt",
     "closed.txt": "entry/closed.txt",
+    "trusted-scripts.txt": "entry/trusted-scripts.txt",
     "allow.txt": "exit/allow.txt",
     "destinations.txt": "exit/destinations.txt",
     "local-names.txt": "exit/local-names.txt",
+    "routes.txt": "exit/routes.txt",
     "orders.txt": "exit/orders.txt",
     "openings.txt": "exit/openings.txt",
 }
@@ -127,6 +140,24 @@ def marks_folder() -> Path:
     return root / "state/guard/marks"
 
 
+def relayed_folder() -> Path:
+    """Where the prints of the text each area's sessions relayed are kept, one folder per area: inside the
+    folder of the marks, which an agent may not write into."""
+    return marks_folder() / RELAYED
+
+
+def text_reads_folder() -> Path:
+    """Where what was read of the files a Python call imports is kept, one folder per version of the reading:
+    inside the folder of the marks, which an agent may not write into."""
+    return marks_folder() / TEXT_READS
+
+
+def word_tables_folder() -> Path:
+    """Where the tables of which words may go where are written, one per area: next to the folder of
+    the session marks, which an agent may not write into either."""
+    return marks_folder().parent / WORD_TABLES
+
+
 def audit_logs_folder() -> Path:
     """Where the weekly audit writes its logs."""
     root = platform_root()
@@ -158,6 +189,8 @@ PLACES = {
     "words": words_folder,
     "master-words": master_words,
     "marks": marks_folder,
+    "text-reads": text_reads_folder,
+    "word-tables": word_tables_folder,
     "audit-logs": audit_logs_folder,
     "corpus": corpus_folder,
     "agents": agents_folder,

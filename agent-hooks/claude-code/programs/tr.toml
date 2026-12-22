@@ -1,0 +1,4 @@
+# tr: translates the characters it reads
+names = ["tr"]
+
+[[carries_text]]

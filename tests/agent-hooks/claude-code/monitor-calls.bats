@@ -6,6 +6,7 @@
 
 load ../../_internal/helpers
 load ../../_internal/transcript
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 COMPANY_TEXT="quarterly planning keeps the bench schedule"
@@ -35,13 +36,12 @@ watch() {
     event="$(jq -n --argjson i "$1" --arg c "${H}/repos/tool" --arg p "${T}" --arg q "p${PROMPT}" \
         '{session_id: "s1", tool_name: "Monitor", tool_input: ($i + {description: "watch", timeout_ms: 300000}),
           cwd: $c, hook_event_name: "PreToolUse", transcript_path: $p, prompt_id: $q, tool_use_id: "toolu_1"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 watch_command() { watch "$(jq -n --arg c "$1" '{command: $c}')"; }
 watch_socket() { watch "$(jq -n --arg u "$1" '{ws: {url: $u}}')"; }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 
 @test "monitor: a command that changes the hooks or the settings is judged as a shell's" {
     watch_command "git config core.hooksPath .husky"
@@ -75,10 +75,12 @@ denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "d
     passed
 }
 
-@test "monitor: the operator's yes to the command shown passes the watch that runs it" {
+@test "monitor: a watch that runs a command the guard keeps from an agent is refused as the command is, whatever the operator says" {
     said "the hooks should run"
-    replied "$(printf 'May I?\n\n```guard\ntool: Bash\ncommand:\ngit config core.hooksPath .husky\n```\n')"
+    watch_command "git config core.hooksPath .husky"
+    denied
+    [[ "${output}" == *"the operator's own to do by hand"* ]]
     said "はい"
     watch_command "git config core.hooksPath .husky"
-    passed
+    denied
 }
