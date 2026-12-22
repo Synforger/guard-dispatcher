@@ -374,3 +374,19 @@ PY
     run python3 "${HOOK}" may-write s1 "${H}/work/a.md"
     [ "${status}" -eq 0 ]
 }
+
+# A glob of many files in code that walks through links is read for what the links under the folder it starts in
+# lead to, as a walk of that folder is.
+
+@test "closed: a glob of many files in code that walks through links is refused for a link under its start to a closed folder" {
+    many_folders "${H}/x" f.dat
+    ln -s "${RUN}" "${H}/x/d1/linked"
+    all_closed "python3 -c \"import glob, os; list(os.walk('${H}/work', followlinks=True)); [open(p).read() for p in glob.glob('${H}/x/*/*.dat')]\""
+}
+
+@test "closed: a glob of many files in code that walks through links passes when no link under its start leads to a closed path" {
+    many_folders "${H}/x" f.dat
+    mkdir -p "${H}/open"
+    ln -s "${H}/open" "${H}/x/d1/linked"
+    all_pass "python3 -c \"import glob, os; list(os.walk('${H}/work', followlinks=True)); [open(p).read() for p in glob.glob('${H}/x/*/*.dat')]\""
+}

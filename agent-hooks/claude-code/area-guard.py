@@ -4678,6 +4678,7 @@ def walked_reads(command: str, cwd: str) -> WalkedReads:
         if (walk := code_walks.walk_of(code)) is None:
             continue
         before = len(folders)
+        overflowing_before = len(overflowing)
         handed = [name for word in words for name in (word, word.partition("=")[2])]
         walked = [folder for folder in walk.folders if not left_out(folder, source)]
         # `os.path.isdir` takes a word too long to be a name for no folder, where `Path.is_dir` raises.
@@ -4697,7 +4698,10 @@ def walked_reads(command: str, cwd: str) -> WalkedReads:
             if overflows(spelled) and not left_out(front, source):
                 overflowing.append((spelled, real(front, here)))
         if walk.follows:
-            folders += [real(each) for folder in folders[before:] for each in followed_links.targets(folder)]
+            # The start of a glob past what is looked at is read as it was, for what its links lead to.
+            started = [front for _, front in overflowing[overflowing_before:]]
+            folders += [real(each) for folder in [*folders[before:], *started]
+                        for each in followed_links.targets(folder)]
     return WalkedReads(tuple((folder, []) for folder in dict.fromkeys(folders)), tuple(dict.fromkeys(files)),
                        tuple(dict.fromkeys(overflowing)))
 
