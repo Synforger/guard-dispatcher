@@ -2196,6 +2196,15 @@ other files beside a listed one are used as before, and listing the folder's
 names passes (`ls`, `Glob`). The refusal names the table and nothing of the
 file. A line that cannot be read refuses every call but one on the table.
 
+A glob that matches 64 files or fewer is matched out, and each file it
+matches is asked about. One that matches more is compared with the lines of
+the table instead, name by name and as deep as both go. The call is refused
+when the glob can match a listed path, something under a listed folder, or a
+folder that holds a listed path: with `~/services/board/files` listed, a
+glob of everything in `~/services` can match the folder `board`. A glob that
+can match none of these passes, however many files it matches and wherever it
+starts. One with `**` is read as everything under the folder it starts in.
+
 Starting the service needs none of this: `launchctl kickstart` and
 `launchctl bootstrap <plist>` name no listed file.
 

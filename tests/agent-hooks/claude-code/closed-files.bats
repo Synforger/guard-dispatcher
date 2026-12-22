@@ -265,6 +265,89 @@ PY"
     all_closed "cat ${RUN}/config.yml"
 }
 
+# A glob that matches more files than are looked at is compared with the table's lines instead of
+# being matched out. No listed file is made where these globs look, so only the comparison can say.
+
+# many <folder> <ending>: 70 files, past the 64 a glob is matched out to.
+many() {
+    local number
+    mkdir -p "$1"
+    for number in $(seq 1 70); do : > "$1/n${number}$2"; done
+}
+
+# many_folders <folder> <name>: 70 folders under it, each holding a file of that name.
+many_folders() {
+    local number
+    for number in $(seq 1 70); do
+        mkdir -p "$1/d${number}"
+        : > "$1/d${number}/$2"
+    done
+}
+
+@test "closed: a glob of many files that can match no listed path passes, though a listed file lies under its start" {
+    many "${H}/.records/projects/p" .jsonl
+    local glob='~/.records*/projects/*/*.jsonl'
+    printf 'import glob, os\nfor path in glob.glob(os.path.expanduser("%s")):\n    print(open(path).readline())\n' \
+        "${glob}" > "${H}/work/read.py"
+    all_pass "cat ${glob}" "grep key ${glob}" "python3 ${H}/work/read.py" \
+        "python3 -c \"import glob, os; [open(p).read() for p in glob.glob(os.path.expanduser('${glob}'))]\"" \
+        "cd ${H} && cat .records*/projects/*/*.jsonl"
+}
+
+@test "closed: a glob of many files that can match a listed file is refused" {
+    rm "${RUN}/config.yml"
+    many_folders "${H}/board" config.yml
+    ln -s "${H}/board" "${H}/work/linked"
+    all_closed "cat ${H}/board/*/config.yml" "cat ${H}/b*/*/conf?g.[xy]ml" "cat ${H}/work/linked/*/config.yml" \
+        "python3 -c \"import glob; [open(p).read() for p in glob.glob('${H}/board/*/config.yml')]\""
+}
+
+@test "closed: a glob of many files that takes what lies under a listed folder is refused" {
+    printf '~/x/files\n' >> "${GUARD_CONFIG_DIR}/closed.txt"
+    many_folders "${H}/x" f
+    all_closed "cat ${H}/x/*/*" "python3 -c \"import glob; [open(p).read() for p in glob.glob('${H}/x/*/*')]\""
+}
+
+@test "closed: a glob of many files that can match a folder holding a listed path is refused" {
+    printf '~/x/zz/files\n' >> "${GUARD_CONFIG_DIR}/closed.txt"
+    many_folders "${H}/x" f
+    all_closed "cat ${H}/x/*" "grep -r key ${H}/x/*" "cp -R ${H}/x/* ${H}/work/" "tar -czf ${H}/work/a.tgz ${H}/x/*" \
+        "ln -s ${H}/x/* ${H}/work/" "for d in ${H}/x/*; do grep -r key \$d; done" \
+        "python3 -c \"import glob, os; [open(os.path.join(d, 'files', 'k')).read() for d in glob.glob('${H}/x/*')]\""
+}
+
+@test "closed: a glob of many files that starts past a link and a .. is read where the link leads" {
+    printf '~/x/zz/files\n' >> "${GUARD_CONFIG_DIR}/closed.txt"
+    many_folders "${H}/x" f
+    ln -s "${H}/x/d1" "${H}/work/lk"
+    # The shell and the kernel follow the link before going up, so these are ~/x/*, ~/x/*/* and ~/x/**/f.
+    all_closed "cat ${H}/work/lk/../*" "grep -r key ${H}/work/lk/../*" "cat ${H}/work/lk/../*/*" \
+        "python3 -c \"import glob; [open(p).read() for p in glob.glob('${H}/work/lk/../*/*')]\"" \
+        "cat ${H}/work/lk/../**/f"
+    # As ~/x/*/f passes (no name of it can be `files`), so does the same glob spelled past the link.
+    all_pass "cat ${H}/x/*/f" "cat ${H}/work/lk/../*/f"
+}
+
+@test "closed: a glob of many files is compared with a line that is a glob, name by name" {
+    printf '~/s/service.db*\n' >> "${GUARD_CONFIG_DIR}/closed.txt"
+    many "${H}/s" .db-wal
+    many "${H}/s" .log
+    all_closed "cat ${H}/s/*.db-wal" "cat ${H}/s/*-wal" "cat ${H}/s/*[kl]"
+    all_pass "cat ${H}/s/n*" "cat ${H}/s/n*.db-wal" "cat ${H}/s/*.log.old ${H}/s/n*.log"
+}
+
+@test "closed: a glob of many files with a ** is read as everything under the folder it starts in" {
+    printf '~/s/a/b/c/key\n' >> "${GUARD_CONFIG_DIR}/closed.txt"
+    many_folders "${H}/s" n.log
+    all_closed "cat ${H}/s/**/*.log"
+    all_pass "cat ${H}/s/*/*.log"
+}
+
+@test "closed: walking the home folder is refused as before" {
+    all_closed "python3 -c \"import os; [open(os.path.join(a, f)).read() for a, _, fs in os.walk('${H}') for f in fs]\"" \
+        "grep -r key ${H}"
+}
+
 @test "closed: with no table nothing is closed" {
     rm "${GUARD_CONFIG_DIR}/closed.txt"
     all_pass "cat ${RUN}/config.yml"
@@ -314,4 +397,20 @@ PY
     [[ "${output}" == *"closed to every session"* ]]
     run python3 "${HOOK}" may-write s1 "${H}/work/a.md"
     [ "${status}" -eq 0 ]
+}
+
+# A glob of many files in code that walks through links is read for what the links under the folder it starts in
+# lead to, as a walk of that folder is.
+
+@test "closed: a glob of many files in code that walks through links is refused for a link under its start to a closed folder" {
+    many_folders "${H}/x" f.dat
+    ln -s "${RUN}" "${H}/x/d1/linked"
+    all_closed "python3 -c \"import glob, os; list(os.walk('${H}/work', followlinks=True)); [open(p).read() for p in glob.glob('${H}/x/*/*.dat')]\""
+}
+
+@test "closed: a glob of many files in code that walks through links passes when no link under its start leads to a closed path" {
+    many_folders "${H}/x" f.dat
+    mkdir -p "${H}/open"
+    ln -s "${H}/open" "${H}/x/d1/linked"
+    all_pass "python3 -c \"import glob, os; list(os.walk('${H}/work', followlinks=True)); [open(p).read() for p in glob.glob('${H}/x/*/*.dat')]\""
 }
