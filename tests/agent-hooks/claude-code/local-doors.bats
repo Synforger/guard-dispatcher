@@ -8,6 +8,7 @@
 # port 3456 is everyone's with its ways of making credentials blocked.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 MINE="http://127.0.0.1:3456/api/v1"
@@ -45,14 +46,13 @@ call() {
     local event
     event="$(jq -n --arg s "${SESSION}" --arg t "$1" --argjson i "$2" --arg c "${FOLDER}" \
         '{session_id: $s, tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: "PreToolUse"}')"
-    GUARD_WORK_FOLDER="${FOLDER}" run python3 "${HOOK}" <<< "${event}"
+    GUARD_WORK_FOLDER="${FOLDER}" run hook_entry "${HOOK}" <<< "${event}"
 }
 bash_call() { call Bash "$(jq -n --arg c "$1" '{command: $c}')"; }
 fetch() { call WebFetch "$(jq -n --arg u "$1" '{url: $u, prompt: "list the tasks"}')"; }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
 # A refusal is told apart by its reason: a destinations.txt that cannot be read refuses every send too.
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* && "${output}" == *"$1"* ]]; }
 NOT_READABLE="this call reads inside company"
 NOT_WRITABLE="written only by a session that has read inside no area"
 BLOCKED="is blocked for sending and reading"
@@ -108,7 +108,7 @@ all_pass() {
     local event
     event="$(jq -n --arg c "curl ${THEIRS}/tasks/all" --arg d "${FOLDER}" \
         '{session_id: "free", tool_name: "Bash", tool_input: {command: $c}, cwd: $d, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
     passed
     [ "$(marks)" = company ]
 }

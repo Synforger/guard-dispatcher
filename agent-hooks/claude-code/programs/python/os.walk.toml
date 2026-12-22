@@ -5,3 +5,5 @@ call = "os.walk"
 descends = true
 argument = 0
 keyword = "top"
+follow_keyword = "followlinks"
+link_argument = 3

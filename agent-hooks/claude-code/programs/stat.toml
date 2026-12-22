@@ -4,4 +4,5 @@ names = ["stat"]
 [[reads]]
 operand = "all"
 only = true
+writes_nothing = true
 attributes_only = true

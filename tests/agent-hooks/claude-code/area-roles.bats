@@ -8,6 +8,7 @@
 # its work folder.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 PEERS="${GUARD_ROOT}/agent-hooks/claude-code/peers.py"
@@ -41,9 +42,8 @@ call() {
     local event
     event="$(jq -n --arg t "$1" --argjson i "$2" --arg c "${H}" --arg s "${3:-s1}" \
         '{session_id: $s, tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 
 @test "area roles: a read refused in the company names the role that reads it, and how to ask it" {
     as "${TEAM}"
@@ -144,4 +144,30 @@ LINES
     denied
     [[ "${output}" == *"this call reads inside hub (it cannot be checked: the list meetings could not be checked"* ]]
     [[ "${output}" == *"tabs send gatherer"* ]]
+}
+
+@test "area roles: outer stops at an _outside folder between two areas, holds_around does not" {
+    run python3 -c "
+import sys; sys.path[:0] = ['${GUARD_ROOT}/agent-hooks/claude-code', '${GUARD_ROOT}/_common']
+from pathlib import Path
+import area_roles
+org = Path('/org')
+areas = [('company', org), ('_outside', org / 'pub'), ('client-z', org / 'pub/z'), ('client-y', org / 'y')]
+print(area_roles.outer('company', 'client-z', areas), area_roles.holds_around('company', 'client-z', areas),
+      area_roles.outer('company', 'client-y', areas), area_roles.outer('client-z', 'company', areas))"
+    [ "${output}" = "False True True False" ]
+}
+
+@test "area roles: a session that read the company and a client cut out of it does not remove in another client" {
+    # the removal rule asks which marks no other mark lies inside; the cut must not make the company one of them
+    run python3 -c "
+import sys, importlib.util; sys.path[:0] = ['${GUARD_ROOT}/agent-hooks/claude-code']
+from pathlib import Path
+spec = importlib.util.spec_from_file_location('area_guard', '${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py')
+guard = importlib.util.module_from_spec(spec); spec.loader.exec_module(guard)
+org = Path('${H}/org')
+areas = [('company', org), ('_outside', org / 'pub'), ('client-z', org / 'pub/z'), ('client-y', org / 'y')]
+print(guard.may_remove(org / 'y/old.txt', {'company', 'client-z'}, areas),
+      guard.may_remove(org / 'y/old.txt', {'company'}, areas))"
+    [ "${output}" = "False True" ]
 }

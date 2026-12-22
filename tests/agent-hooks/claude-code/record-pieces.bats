@@ -38,7 +38,7 @@ bash_in() {
     event="$(jq -n --arg command "$1" --arg cwd "${WORK}" \
         '{session_id: "s1", tool_name: "Bash", tool_input: {command: $command}, cwd: $cwd,
           hook_event_name: "PreToolUse", transcript_path: null}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 
 # script_of <file> <line>... — write a script of those lines.

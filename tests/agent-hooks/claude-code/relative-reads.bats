@@ -36,7 +36,7 @@ bash_in() {
     event="$(jq -n --arg command "$1" --arg cwd "${2:-${AGENT}}" --arg session "${3:-s1}" \
         '{session_id: $session, tool_name: "Bash", tool_input: {command: $command}, cwd: $cwd,
           hook_event_name: "PreToolUse", transcript_path: null}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ] || { echo "not passed: ${output}"; return 1; }; }
@@ -64,7 +64,7 @@ all() {
 }
 
 @test "relative reads: a tier named to tabs open is a tier, not a file, and a file handed to tabs is read" {
-    all passed 'tabs open projects/acme' 'tabs open projects/acme/subprojects/x'
+    all passed 'tabs open projects/acme' 'tabs open projects/acme/tiers/x'
     all refused 'tabs send someone projects/acme/plan.txt' 'tabs new title projects/acme/plan.txt'
 }
 
@@ -134,6 +134,8 @@ EOF"
     done
     all refused 'rg client projects/acme/received' 'cp -R projects/acme/received /tmp/x' \
         'cat projects/*/many/*.txt'
+    # `-not -path acme` matches no path find spells, so this writes out every name below the client.
+    all refused 'cd projects && find . -not -path acme'
 }
 
 @test "relative reads: a record named by a relative name reads what its session read" {
@@ -149,7 +151,7 @@ EOF"
         'git commit -m "docs: say where projects/acme is kept" -- rules/always.md' \
         'git log -- rules/always.md' 'echo "the plan of acme"' \
         'cd projects && grep -rn client --exclude-dir=acme .' \
-        'find projects -name acme' 'cd projects && find . -not -path acme'
+        'find projects -name acme' 'cd projects && find . -name "*.md" -not -path acme'
 }
 
 @test "relative reads: a value grep takes in a word of its own is read as a folder the walk is given" {

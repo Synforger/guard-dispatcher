@@ -39,6 +39,7 @@ place() {
     place areas.txt;         [ "${output}" = "${ROOT}/config/guard/boundaries/areas.txt" ]
     place background.txt;    [ "${output}" = "${ROOT}/config/guard/boundaries/public.txt" ]
     place agent-writes.txt;  [ "${output}" = "${ROOT}/config/guard/entry/agent-writes.txt" ]
+    place guard-owners.txt;  [ "${output}" = "${ROOT}/config/guard/entry/guard-owners.txt" ]
     place destinations.txt;  [ "${output}" = "${ROOT}/config/guard/exit/destinations.txt" ]
     place master-words;      [ "${output}" = "${ROOT}/config/guard/exit/words/master.txt" ]
     place weekly-audit.conf; [ "${output}" = "${ROOT}/config/guard/audit/weekly-audit.conf" ]
@@ -67,7 +68,7 @@ place() {
 # decision <event> — what the entry guard decides on one call (= it prints nothing when the call passes).
 decision() {
     local verdict
-    verdict="$(python3 "${HOOK}" <<< "$1")"
+    verdict="$(hook_entry "${HOOK}" <<< "$1")"
     if [ -z "${verdict}" ]; then echo allow; else jq -r '.hookSpecificOutput.permissionDecision' <<< "${verdict}"; fi
 }
 

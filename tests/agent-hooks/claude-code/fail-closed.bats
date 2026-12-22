@@ -7,6 +7,7 @@
 # clone, never this checkout.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 setup() {
     H="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)/home"
@@ -49,7 +50,6 @@ reads_file() { call Read file_path "${REPO}/a.txt"; }
 runs_ls() { call Bash command "ls -la ${REPO} && git -C ${REPO} status"; }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 # refused_for <words> — denied, with these words in the reason.
 refused_for() { denied && [[ "${output}" == *"$1"* ]]; }
 
@@ -145,9 +145,9 @@ for asked in (None, "5", "100000", "-1", "x"):
 
 @test "fail-closed: a settings entry that names the hook itself refuses on a failure too" {
     raising agent-hooks/claude-code/order.py
-    run python3 "${HOOK}" <<< "$(event Write file_path "\"${REPO}/a.txt\"")"
+    run hook_entry "${HOOK}" <<< "$(event Write file_path "\"${REPO}/a.txt\"")"
     refused_for "RuntimeError at agent-hooks/claude-code/order.py:"
-    run python3 "${HOOK}" <<< "$(event Read file_path "\"${REPO}/a.txt\"")"
+    run hook_entry "${HOOK}" <<< "$(event Read file_path "\"${REPO}/a.txt\"")"
     passed
 }
 
@@ -243,7 +243,7 @@ cut_copy() {
         "${CLONE}/agent-hooks/claude-code")"
     [ "$(sed -n "s/^FAIL_CLOSED_MARK='\(.*\)'$/\1/p" "${CLONE}/scripts/install.sh")" = "${mark}" ]
     [[ "${COMMAND}" == *"[ \"\$l\" = \"${mark}\" ]"* ]]
-    grep -qF "\"${mark}\" in c" "${CLONE}/scripts/doctor.sh"
+    grep -qF "COMPLETE_MARK = \"${mark}\"" "${CLONE}/_common/guard_registration.py"
     for part in fail_closed.py read_only.py; do
         [ "$(tail -n 1 "${CLONE}/agent-hooks/claude-code/${part}")" = "${mark}" ]
         [ "$(tail -n 1 "${H}/.git-hooks/fail-closed/${part}")" = "${mark}" ]

@@ -5,15 +5,19 @@ name: CI
 # a trigger to run the same `task ci` on pull requests, so external
 # contributors get a status check without owning the guard machinery.
 # A push to the repository's base branch (`base_branch` of .tooling/repo/repo-choices.yaml) runs the same
-# `task ci` with TEST_SELECT=all, so every test runs once after each merge, whatever a pull request selected.
+# `task ci` after each merge, with the tests the push's own changes need (TEST_BASE=<the commit before the push>; see
+# select_tests.py), or, with `ci_push_select: all`, with every test (TEST_SELECT=all).
 # With `ci_shards: N` above 1 the gates run as N jobs, each with TEST_SHARD=<k>/<N>: the bats runner runs the k-th
 # of N shards of the selected test files, and the checks that are no test run in every job.
 #
 # Distributed by the template: change it in the template repository. What a
-# repository needs installed goes into .github/actions/setup/action.yml, and the
-# runner of the gates and their count of shards into .tooling/repo/repo-choices.yaml. The job that reads
-# those choices checks out nothing else, so it reads the lines with shell in place;
-# `task pr:create` reads `base_branch` the same way.
+# repository needs installed goes into .github/actions/setup/action.yml. The runner of the gates, their count
+# of shards, the base branch and what a push selects are the repository's choices in
+# .tooling/repo/repo-choices.yaml, and `task template:sync` writes them into the lines that end with
+# a mark `# choice: <key>`, whose values below are the defaults of a repository without a choice (`runs-on`, the matrix
+# and the `if` of a job are decided before a job starts, so no job could read the file). The sync keeps the mark
+# after the value, and the drift check turns red when a repository's choices and its ci.yml no longer agree: run
+# `task template:sync` after changing the choices file. `task pr:create` reads `base_branch` with shell.
 #
 # Visibility guard: public-repo runner minutes are free; on a private
 # repository this workflow refuses to run so it can never consume the
@@ -33,78 +37,29 @@ permissions:
   contents: read
 
 jobs:
-  # `runs-on` is decided before a job starts, so a job of its own reads the repository's choice.
-  choices:
-    if: ${{ !github.event.repository.private }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      ci_runner: ${{ steps.read.outputs.ci_runner }}
-      base_branch: ${{ steps.base.outputs.base_branch }}
-      ci_shards: ${{ steps.shards.outputs.ci_shards }}
-      shards: ${{ steps.shards.outputs.shards }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          sparse-checkout: .tooling/repo/repo-choices.yaml
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-      - name: Read the runner of the gates
-        id: read
-        run: |
-          file=.tooling/repo/repo-choices.yaml
-          runner=ubuntu-latest
-          if line="$(grep '^ci_runner:' "${file}" 2>/dev/null)"; then
-            runner="$(printf '%s\n' "${line}" \
-              | sed -nE "s/^ci_runner:[[:space:]]*[\"']?([A-Za-z0-9._-]+)[\"']?[[:space:]]*(#.*)?$/\1/p")"
-            case "${runner}" in
-              ''|*[[:space:]]*) echo "::error file=${file}::ci_runner is not one runner label: ${line}"; exit 1 ;;
-            esac
-          fi
-          echo "ci_runner=${runner}" >> "${GITHUB_OUTPUT}"
-      - name: Read the base branch
-        id: base
-        run: |
-          file=.tooling/repo/repo-choices.yaml
-          base=develop
-          if line="$(grep '^base_branch:' "${file}" 2>/dev/null)"; then
-            base="$(printf '%s\n' "${line}" \
-              | sed -nE "s/^base_branch:[[:space:]]*[\"']?([^\"'#[:space:]]+)[\"']?[[:space:]]*(#.*)?$/\1/p")"
-            case "${base}" in
-              ''|*[[:space:]]*) echo "::error file=${file}::base_branch is not one branch name: ${line}"; exit 1 ;;
-            esac
-          fi
-          echo "base_branch=${base}" >> "${GITHUB_OUTPUT}"
-      - name: Read the count of shards
-        id: shards
-        run: |
-          file=.tooling/repo/repo-choices.yaml
-          count=1
-          if line="$(grep '^ci_shards:' "${file}" 2>/dev/null)"; then
-            count="$(printf '%s\n' "${line}" \
-              | sed -nE "s/^ci_shards:[[:space:]]*[\"']?([0-9]+)[\"']?[[:space:]]*(#.*)?$/\1/p")"
-            case "${count}" in
-              [1-9]|1[0-9]|20) ;;
-              *) echo "::error file=${file}::ci_shards is not a whole number from 1 to 20: ${line}"; exit 1 ;;
-            esac
-          fi
-          list=1 shard=1
-          while [ "${shard}" -lt "${count}" ]; do shard=$((shard + 1)); list="${list},${shard}"; done
-          echo "ci_shards=${count}" >> "${GITHUB_OUTPUT}"
-          echo "shards=[${list}]" >> "${GITHUB_OUTPUT}"
-
   gates:
-    needs: choices
     # A push runs the gates only on the base branch.
-    if: ${{ !github.event.repository.private && (github.event_name != 'push' || github.ref_name == needs.choices.outputs.base_branch) }}
-    # One job keeps the name `gates`; N jobs are `gates (k/N)`, each a check of its own.
-    name: ${{ needs.choices.outputs.ci_shards == '1' && 'gates' || format('gates ({0}/{1})', matrix.shard, needs.choices.outputs.ci_shards) }}
-    runs-on: ${{ needs.choices.outputs.ci_runner }}
+    if: ${{ !github.event.repository.private && (github.event_name != 'push' || 'develop' == github.ref_name) }}   # choice: base_branch
+    # A literal name, to which Actions adds the value of the matrix in brackets: N jobs are `gates (k/N)`, each a
+    # check of its own, and one job, whose value is empty, keeps the name `gates`. An expression here would show as
+    # written on a skipped run, since Actions evaluates `if` before the matrix and never evaluates the name then.
+    name: gates
+    runs-on: ubuntu-latest   # choice: ci_runner
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.choices.outputs.shards) }}
+        shard: ["1/8","2/8","3/8","4/8","5/8","6/8","7/8","8/8"]   # choice: ci_shards
+    # The job's environment, not one step's, so that every step reads the same selection: the setup action of a
+    # repository may skip what no selected check needs without a copy of these expressions.
+    env:
+      # After a push to the base branch the tests the push's changes need run, from the commit before the push, or with
+      # `ci_push_select: all` every test; for a pull request the tests a change needs. A run started by hand or
+      # on a schedule has no change to select by, so it runs every test.
+      TEST_SELECT: ${{ ((github.event_name == 'push' && 'diff' == 'all') || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && 'all' || '' }}   # choice: ci_push_select
+      TEST_BASE: ${{ github.event_name == 'push' && 'diff' == 'diff' && github.event.before || '' }}   # choice: ci_push_select
+      # The k-th of N shards of the selected tests; empty with one job, which runs them all.
+      TEST_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -130,7 +85,8 @@ jobs:
               checksum=0543b0844a725814c0412d3f4bed12873ce9ed0da207b15775f63a97d734aac0 ;;
             *) echo "::error::no pinned go-task archive for a ${RUNNER_OS} ${RUNNER_ARCH} runner"; exit 1 ;;
           esac
-          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --output task.tar.gz \
+          # The release download at times answers 403 for half a minute or more: a fixed wait rides it out where doubling from 1 s gave up after 37 s.
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --retry-delay 30 --output task.tar.gz \
             "https://github.com/go-task/task/releases/download/${TASK_VERSION}/task_${platform}.tar.gz"
           echo "${checksum}  task.tar.gz" | shasum -a 256 --check -
           mkdir -p "${RUNNER_TEMP}/bin"
@@ -142,9 +98,4 @@ jobs:
       - name: Check the template's files
         run: python3 .tooling/template/check_drift.py
       - name: Run the local gate suite
-        env:
-          # After a push to the base branch every test runs; for a pull request the tests a change needs.
-          TEST_SELECT: ${{ github.event_name == 'push' && 'all' || '' }}
-          # The k-th of N shards of the selected tests; empty with one job, which runs them all.
-          TEST_SHARD: ${{ needs.choices.outputs.ci_shards != '1' && format('{0}/{1}', matrix.shard, needs.choices.outputs.ci_shards) || '' }}
         run: task ci

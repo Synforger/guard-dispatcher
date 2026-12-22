@@ -9,6 +9,7 @@
 # the Calendar API, both from files a test writes. Nothing reaches the real ones.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 TOKEN_SCRIPT="${GUARD_ROOT}/scripts/google_calendar_token.py"
@@ -108,11 +109,10 @@ call() {
     local event
     event="$(jq -n --arg t "$1" --argjson i "$2" --arg c "${H}" --arg s "${3:-s1}" \
         '{session_id: $s, tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 marks() { jq -r '.areas | join(",")' "${AREA_GUARD_STATE}/$1.json" 2>/dev/null; }
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 
 # placed <area> <file id> — the hub's tab, which may read both, reads the file and is marked with the
 # area alone.

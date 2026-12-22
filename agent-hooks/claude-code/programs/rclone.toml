@@ -22,3 +22,14 @@ subcommands = ["copy", "copyto", "move", "moveto", "sync"]
 
 [[changes_credential]]
 service = true
+
+# Copies go down into the folders they are given; `-L` sends what their symlinks lead to.
+[[walks]]
+operand = "all_but_last"
+recursive_when = "send"
+subcommands = ["bisync", "check", "copy", "copyto", "md5sum", "move", "moveto", "sha1sum", "sync"]
+follow_options = ["L", "--copy-links"]
+options_with_value = [
+  "--bwlimit", "--config", "--exclude", "--exclude-from", "--filter", "--include", "--include-from",
+  "--log-file", "--max-age", "--max-depth", "--min-age", "--transfers",
+]

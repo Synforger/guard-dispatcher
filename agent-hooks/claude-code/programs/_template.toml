@@ -9,7 +9,7 @@
 # Each kind below is a table; write one `[[kind]]` per thing the program does. The keys under a kind
 # say how the arguments are used. A key that no reader asks for is not read: a reader asks for the
 # keys it names. A new kind is not added by writing it here: registry.py refuses a table that is not
-# one of the fifteen.
+# one of the kinds below.
 
 # The names the program goes by (`names`), or for a call of a language its dotted name (`call`):
 # `".name"` for a method of an object (`".rglob"` is `path.rglob(...)`). Write one of the two.
@@ -29,35 +29,52 @@ values = ["-name"]
 options_with_value = ["-u"]       # options that take the next word as their value
 words_before = 1                  # words after the options that are the program's own (`timeout 10 cmd`)
 option = ["-exec"]                # the options that run the words after them (`find`), up to `ends`
+in_found_folder = ["-execdir"]    # those of `option` that run them in the folder of what is found
 ends = [";", "+"]                 # the words that end what an option runs
 replace_options = ["-I"]          # options that name the string replaced by what is read (`xargs`)
-chdir_options = ["-C"]            # options that run the command in another folder (`env -C`)
+placeholder = "\\{\\}"             # `option`: the pattern of a word that stands for what was found,
+appends_found = true              # which is added to the words where none does (`fd -x`),
+bundled = true                    # and the option may stand in a bundle of letters (`fd -Hx`)
+chdir_options = ["-C"]            # options that run the command in another folder (`env -C`; a row of any kind may carry it: `git -C`, `make -C`)
 form = "subcommand"               # absent: the words after the options. "subcommand": the words after a subcommand of
                                   # `subcommands` (`npm exec`); "package": the program of a package (`npx`); "leading": a
-                                  # fixed number of words (`words_taken`) after an optional `verb` (`direnv exec DIR cmd`)
+                                  # fixed number of words (`words_taken`) after a `verb` (`direnv exec DIR cmd`)
 subcommands = ["exec"]            # the subcommands of `form = "subcommand"`
-runner = true                     # the subcommand runs a program of a package or a project (credentials.py reads this)
-container = true                  # the command runs inside a container (`docker exec`)
+runs_files = [".py"]              # `form = "subcommand"`: files the program runs itself, so it stays (`uv run x.py`)
+dashes = true                     # the command follows `--` where one stands (`mise exec TOOL -- cmd`)
+container = true                  # the command runs inside a container (`docker exec`, `docker run`: container_commands.py)
+groups = ["compose"]              # `container = true`: words that stand before the subcommand (`docker compose run`)
+global_options_with_value = ["-H"]  # `container = true`: options before the subcommand that take the next word,
+global_flag_options = ["--debug"]   # and those that take none
+flag_options = ["--rm"]           # `container = true`: options between the subcommand and the image that take none (`options_with_value` takes one);
+                                  # a word of neither is an option the table does not know, and the image's place is then unknown
+entrypoint_options = ["--entrypoint"]  # `container = true`: options that name the program run in place of the image's own
 words_taken = 1                   # `form = "leading"`: the words that stand before the command
-verb = "exec"                     # `form = "leading"`: the word before them, when there is one
+verb = "exec"                     # `form = "leading"`: the word before them
 in_this_shell = true              # what it runs, it runs in this shell (`exec`, `eval`, `source`)
 reads_text = true                 # it may turn the text it is fed into commands
 hands_input = true               # what it reads is handed on to the command (`xargs`)
 
 # The program takes a string and runs it as code of a language or as shell: `code`.
 [[code]]
-option = ["-e"]                   # options that hand it its code (`python -c`)
+option = ["-e"]                   # options that hand it its code (`python -c`), as its man or `--help` lists them; outgoing.py reads
+                                  # no other option of it as code, and a program with none here is read with every one of `-c -e --eval -E -r`.
+                                  # A short one may stand in a bundle (`-Ec`, `-pe`) or joined to its code (`-c'...'`): code_options.py reads it so
 interpreter = true                # the program is the interpreter of a language, and `option` hands it code
 shell_option = ["-c"]             # a shell and the option that hands it a command line
 operand = "rest"                  # the words after its options are the code, joined (`watch`, `parallel`)
-options_with_value = ["-n"]       # options before the code that take the next word
+options_with_value = ["-n"]       # options before the code that take the next word; for a program with `option` or `shell_option`, the options
+                                  # that take a value (`python -W`, `node -r`, `bash -o`) as its man or `--help` lists them: the letters after one
+                                  # in a bundle are its value, no more options (code_options.py). A program with a `[[code_file]]` row lists them there
 direct_options = ["-x"]           # options that run the words as they are, not as a command line (`watch -x`)
 ends = [":::"]                    # the words that end the code
 replace_options = ["-I"]
+appends_input = true              # it adds what it reads after the words where none of them takes it (`parallel`)
 shell_calls = "\\bsystem\\b"      # a pattern: the calls in its code that hand a string to a shell to run
 uses_arguments = "ARGV"           # a pattern: how its code takes its arguments
 writes_calls = "\\bunlink\\b"     # a pattern: the calls in its code that write a file or run a program
 sends_in_code = true              # outgoing.py reads its code for what it sends
+anywhere = true                   # the value of `option` goes to a shell wherever it stands (`su -c`)
 reads_text = true
 in_this_shell = true
 hands_input = true
@@ -86,11 +103,18 @@ reads_text = true
 operand = "last"                  # which operands are written: "all", or "last" (the destination)
 remote = true                     # the last operand may be `host:path`
 when_option_prefix = ["-i"]       # it writes only with such an option (`sed -i`)
+when_option_letters = "wdc"       # it writes only with one of these short option letters, alone or in a bundle (`xattr -w`, `-rw`)
 copies_content = true             # a file put under another name keeps the source's content
 options_with_value = ["-m"]       # its options that take the next word (not a file)
+long_options = ["--mode", "--force"]   # all its long options: registry.long_forms writes out one given as the start of one that no other shares (GNU `ln --sy`)
 folder_options = ["-t"]           # options that name the folder it writes into, so the last operand is no destination
 symbolic_letters = "s"            # short option letters that make a symbolic link, whose source is read from the link's folder
 symbolic_long = ["--symbolic"]    # the long options of that kind
+relative_letters = "r"            # short option letters with which a symbolic link's source is named from where the command stands as well (GNU `ln -r`)
+relative_long = ["--relative"]    # the long options of that kind
+makes_links = true                # it makes links whatever its options (`ln`)
+link_letters = "ls"               # short option letters with which it makes links instead of copies (`cp -s`, `cp -l`)
+link_long = ["--link"]            # the long options of that kind
 output_options = ["-o"]           # options that name a file it writes its output to
 fetch = true                      # it writes a file whose text the command line does not hold
 fetch_options = ["-o"]            # the options of that kind that name where it goes
@@ -109,6 +133,12 @@ takes_target = true               # a move that names its target too
 operand = "all"
 paths = "all"                     # credentials.py asks for the same programs by this key (srm is listed there alone)
 
+# A program that takes away the files it is handed only with an option (`tar --remove-files`) says so in a row of its own.
+[[removes]]
+operand = "packed"                # the files it packs: the operands of an archive program in a mode that makes one
+when_option = "--remove-files"    # the long option that takes them away
+shortest_option = "--rem"         # the shortest prefix of it the program reads as it (a shorter one is shared with other options)
+
 [[moves]]
 operand = "all_but_last"
 
@@ -121,6 +151,9 @@ read_modes = ["t", "--list"]                            # tar's modes that only 
 file_options = ["-f", "--file"]                         # tar: the options that name the archive
 folder_options = ["-C", "--directory"]                  # the options that name the folder an archive is opened into (`unzip -d`)
 valued_options = ["-b"]                                 # tar: other options that take the next word, so it is no mode letter's value
+list_options = ["-T", "--files-from"]                      # tar: the options whose value is a file that lists the names to pack (archive_removals.py reads it for `--remove-files`)
+shortest_list_option = "--files"                         # tar: the shortest start of the long one of `list_options` that the program reads as it
+add_file_options = ["--add-file"]                       # tar: the options whose value is one more name to pack (`--add-file=-x`, a name that begins with a dash)
 default_mode = "write"                                  # a program with no mode word: "write" (`zip`) or "unpack" (`unzip`)
 archive_operand = "first"                               # `zip`: the archive is the first operand
 read_options = ["-T"]                                   # options of such a program that only read the archive (`zip -T`, `unzip -l`)
@@ -133,6 +166,9 @@ options_with_value = ["-b"]                             # such a program's optio
 operand = "all"
 only = true                       # it only reads what it is handed (no write)
 attributes_only = true            # it tells about the path, never what the file holds
+writes_nothing = true             # no word of it makes it write a file or run a program: code that runs it
+                                  # as a list writes none of its words (git: with `subcommands`, those alone)
+writes_nothing_when_told = true   # (git) `subcommands` that write none unless an option names a file
 prints = "all"                    # it prints what files hold: "all", or "one" (one file alone, unnamed)
 copies = true                     # it copies what files hold and prints none of their names
 searches = true                   # one search that cannot write
@@ -141,14 +177,27 @@ subcommand = "open"
 reads_file = true                 # (a call of a language) it reads what a file holds
 prefix = true                     # (a call of a language) every call whose name begins with it
 option = ["-C"]                   # options that name a place it works in (`git -C DIR`), `position = "global"` before the subcommand
+file_options = ["-f"]              # options that name the file it reads its rules from (`make -f`: makefile_recipes.py)
 every_remote = true               # (rclone) subcommands that read every remote argument; `takes_id`, `lists`: the others
 
 # `walks`: the folders under which it reads every file.
 [[walks]]
 operand = "all_but_last"          # the operands that are folders to read
-recursive_when = "option"         # "option": with a recursive option; "always"; "copy": a recursive copy
+recursive_when = "option"         # "option": with a recursive option; "always"; "copy": a recursive copy;
+                                  # "names": it writes out names alone (`depth_options`, `total_options`)
+                                  # "send": it sends every file under what follows one of `subcommands` (with
+                                  # `recursive_options`, but for `every_subcommands`);
+                                  # "subcommand": one of `subcommands` (`git grep`) is a search that goes down into every
+                                  # folder it is given, with no recursive option, then a pattern and the folders;
+                                  # "search": a pattern, then folders (`all_patterns` picks no name; its
+                                  # `runs_rest` options run a command on what is found)
 options_with_value = ["-e"]       # its options that take the next word (no folder)
 recursive_options = ["r"]         # "copy": its options that go down into folders, where `r`, `R`, `a` are not they
+follow_options = ["L"]            # its options with which it reads what the symlinks below the folders lead to
+follows = true                    # it does so whatever its options (`diff`, `zip`, `scp`),
+keep_options = ["y"]              # but with one of these
+keeps_links = true                # a link handed to it by its own path is put as a link ("recursive": only in a
+                                  # recursive copy), unless it follows links
 every_copy = true                 # "copy": it goes down into folders whatever its options (`rsync`, `ditto`)
 reads_piped_names = true          # it reads the files whose names are piped to it (`xargs`, `cpio`)
 descends = true                   # (a call of a language) goes down into everything under a folder
@@ -156,6 +205,9 @@ lists = true                      # (a call of a language) lists the names in on
 glob = true                       # (a call of a language) matches a pattern
 argument = 0                      # (a call of a language) where it takes the folder (the place among the arguments),
 keyword = "top"                   # its keyword,
+follow_keyword = "followlinks"    # (a call of a language) the argument that makes it read through symlinks,
+keep_keyword = "symlinks"         # or the one that keeps it from doing so (which it does otherwise),
+link_argument = 3                 # and that argument's place, when it may be handed by place
 default = "."                     # and what it walks when it is handed none
 
 # --- Sending and signing in ------------------------------------------------------------------------------
@@ -179,3 +231,15 @@ service = true
 [[skips_hooks]]
 subcommand = "commit"
 skip_long = "--no-verify"
+
+# --- Carrying text ----------------------------------------------------------------------------------------
+
+# `carries_text`: the program prints, searches or keeps the words it is given as text and runs none of them, so a variable
+# of the guards' own spelled in a word of it (`GUARD_X=1` in a commit message) sets nothing. carried_text.py reads it for
+# skip_variable: the words of a call of such a program are dropped from what is searched, where the line runs no program
+# the text could reach. A program with no row carries nothing: its words are read as before.
+[[carries_text]]
+subcommands = ["commit", "tag"]   # absent: whatever the program is given carries; present: only these subcommands do (`git`, `gh`)
+options_before = ["--no-pager"]   # options of the program before its subcommand that take no value and leave its words as they were
+options_with_value = ["-C"]       # those that take the next word (an option of the program not named here, `git -c`, leaves the call out)
+except_words = ["--"]             # a word that, anywhere in the call, leaves the call out (`gh ... -- <words handed to git>`)

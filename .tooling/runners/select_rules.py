@@ -2,7 +2,7 @@
 
 Nothing here touches a file, git or a process, so a test calls `choose` directly. Used by select_tests.py (which reads
 the repository and prints the report this module writes) and by run_bats.py (which reads that report and the
-declaration of the tests that run alone).
+declaration of the tests that run alone or unsplit).
 
 An area is one line of `.tooling/repo/test-areas.txt`; its name is the path of its table. The declaration of what
 else decides a selection is `.tooling/repo/test-select.txt`, one line each:
@@ -12,6 +12,7 @@ else decides a selection is `.tooling/repo/test-select.txt`, one line each:
   all             a change here runs every test: the shared fixtures, the runner, the Taskfile, the lock files
   docs            a change here needs no test
   alone           the test file cannot run beside another: it runs by itself after the others
+  whole           the tests of the file share state: run_bats.py runs the file as one, never split into groups
   input <table>   a change here also runs the area whose table is <table>
 
 The globs are written from the repository's root; `**` matches any number of folders, `*` stays inside one.
@@ -36,7 +37,11 @@ FIELD_COUNT = 2
 # A selection names this many of the paths that run everything; the rest is a count.
 NOTE_PATH_COUNT = 5
 INPUT_WORD = "input"
-DECLARATION_WORDS = ("all", "docs", "alone")
+DECLARATION_WORDS = ("all", "docs", "alone", "whole")
+OUTCOME_EVERYTHING = "everything"
+OUTCOME_AREAS = "areas"
+OUTCOME_DOCS = "docs"
+OUTCOME_UNDECLARED = "undeclared"
 SUMMARY_LINE = re.compile(
     rf"^{re.escape(SUMMARY_PREFIX)}kind=(?P<kind>none|part|all) areas=(?P<areas>\S+) files=(?P<files>\d+)$")
 
@@ -47,6 +52,7 @@ class Declaration(NamedTuple):
     everything: tuple[str, ...] = ()
     docs: tuple[str, ...] = ()
     alone: tuple[str, ...] = ()
+    whole: tuple[str, ...] = ()
     inputs: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
@@ -57,6 +63,14 @@ class AreaTests(NamedTuple):
     base: str
     globs: tuple[str, ...]
     files: tuple[str, ...]
+
+
+class PathDecision(NamedTuple):
+    """What a change of one path runs: every test, the tests of some areas, or no test (`outcome` says which)."""
+
+    path: str
+    outcome: str
+    areas: tuple[AreaTests, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -134,29 +148,47 @@ def parse_declaration(text: str, source: str) -> tuple[Declaration, list[str]]:
             findings.append(f"{source}:{number}: <what> is {', '.join(DECLARATION_WORDS)} or `{INPUT_WORD} <table>`: "
                             f"{fields[0]}")
     declaration = Declaration(tuple(words["all"]), tuple(words["docs"]), tuple(words["alone"]),
-                              tuple((table, tuple(globs)) for table, globs in inputs.items()))
+                              tuple(words["whole"]), tuple((table, tuple(globs)) for table, globs in inputs.items()))
     return declaration, findings
 
 
+ROOT_BASE = "."
+
+
 def is_under(path: str, base: str) -> bool:
-    """Whether the path is in the folder; `.` is the repository's root."""
+    """Whether the path is in the folder `base`, a folder of its own (the root `.` is not one)."""
     folder = posixpath.normpath(base)
-    return folder == "." or path == folder or path.startswith(folder + "/")
+    return folder != ROOT_BASE and (path == folder or path.startswith(folder + "/"))
 
 
 def areas_of_path(path: str, areas: tuple[AreaTests, ...], declaration: Declaration) -> list[AreaTests]:
-    """The areas a change of this path runs: those whose test globs, base folder or declared inputs it falls in."""
+    """The areas a change of this path runs: those whose test globs, base folder or declared inputs it falls in.
+    An area written from the root (`.`) has no folder of its own that the path could fall in, so the root holds
+    it by its test globs and inputs alone; otherwise one area written from the root would run on every change."""
     inputs = dict(declaration.inputs)
     return [area for area in areas
             if matches_any(path, area.globs) or is_under(path, area.base)
             or matches_any(path, inputs.get(area.name, ()))]
 
 
+def decide_path(path: str, areas: tuple[AreaTests, ...], declaration: Declaration,
+                everything: tuple[str, ...] = ()) -> PathDecision:
+    """What a change of this path runs, in the order `choose` documents."""
+    if matches_any(path, declaration.everything) or path in everything:
+        return PathDecision(path, OUTCOME_EVERYTHING)
+    found = tuple(areas_of_path(path, areas, declaration))
+    if found:
+        return PathDecision(path, OUTCOME_AREAS, found)
+    if matches_any(path, declaration.docs):
+        return PathDecision(path, OUTCOME_DOCS)
+    return PathDecision(path, OUTCOME_UNDECLARED)
+
+
 def choose(changes: tuple[str, ...], areas: tuple[AreaTests, ...], declaration: Declaration, *,
            everything: tuple[str, ...] = (), all_because: str | None = None) -> Selection:
     """The selection for the changed paths.
 
-    Each path is decided in this order: a path declared `all` (or in `everything`, the paths the machine knows
+    Each path is decided by `decide_path`: a path declared `all` (or in `everything`, the paths the machine knows
     run every test) runs everything; then the areas whose test globs, base folder or inputs it falls in; then a
     path declared `docs` needs nothing; any other path runs everything and is named. `all_because` runs everything
     for a reason found before the paths are read. When every area is chosen, the kind is `all`.
@@ -168,15 +200,14 @@ def choose(changes: tuple[str, ...], areas: tuple[AreaTests, ...], declaration: 
     chosen: dict[str, AreaTests] = {}
     declared_all: list[str] = []
     undeclared: list[str] = []
-    for path in changes:
-        if matches_any(path, declaration.everything) or path in everything:
-            declared_all.append(path)
-            continue
-        found = areas_of_path(path, areas, declaration)
-        chosen.update({area.name: area for area in found})
-        if not found and not matches_any(path, declaration.docs):
-            undeclared.append(path)
-    notes = ()
+    for decision in (decide_path(path, areas, declaration, everything) for path in changes):
+        if decision.outcome == OUTCOME_EVERYTHING:
+            declared_all.append(decision.path)
+        elif decision.outcome == OUTCOME_UNDECLARED:
+            undeclared.append(decision.path)
+        else:
+            chosen.update({area.name: area for area in decision.areas})
+    notes: tuple[str, ...] = ()
     if declared_all:
         shown = ", ".join(declared_all[:NOTE_PATH_COUNT])
         more = f" and {len(declared_all) - NOTE_PATH_COUNT} more" if len(declared_all) > NOTE_PATH_COUNT else ""
@@ -185,6 +216,31 @@ def choose(changes: tuple[str, ...], areas: tuple[AreaTests, ...], declaration: 
         return replace(everything_selection, undeclared=tuple(undeclared), notes=notes)
     files = tuple(sorted({path for area in chosen.values() for path in area.files}))
     return Selection(KIND_PART if chosen else KIND_NONE, tuple(chosen), files, len(all_files) - len(files))
+
+
+def reason_lines(changes: tuple[str, ...], areas: tuple[AreaTests, ...], declaration: Declaration, *,
+                 everything: tuple[str, ...] = (), all_because: str | None = None) -> list[str]:
+    """Why the selection is what it is: one line `<path> -> <what it runs>` for each changed path, decided as `choose`
+    decides it; with `all_because` the one line of that reason. A change of no path has no line."""
+    if all_because is not None:
+        return [f"every test: {all_because}"]
+    return [f"{decision.path} -> {_describe(decision)}"
+            for decision in (decide_path(path, areas, declaration, everything) for path in changes)]
+
+
+def _describe(decision: PathDecision) -> str:
+    """What a decision runs, in words: the test files of its areas (the first few), or why every test or none."""
+    if decision.outcome == OUTCOME_EVERYTHING:
+        return "every test (declared to run every test)"
+    if decision.outcome == OUTCOME_UNDECLARED:
+        return "every test (no area and no declaration holds this path)"
+    if decision.outcome == OUTCOME_DOCS:
+        return "no test (a document)"
+    files = sorted({path for area in decision.areas for path in area.files})
+    if not files:
+        return f"no test file (area {', '.join(area.name for area in decision.areas)} holds none)"
+    more = f" and {len(files) - NOTE_PATH_COUNT} more" if len(files) > NOTE_PATH_COUNT else ""
+    return " ".join(files[:NOTE_PATH_COUNT]) + more
 
 
 def parse_report(text: str) -> Selection | None:

@@ -2,10 +2,11 @@
 # agent-hooks/claude-code/area-guard.py + orders_edit.py — orders.txt is the operator's, but for
 # an Edit or a Write that only adds openings of relayed messages (`>` and `>>` lines), from a
 # session that has read inside no area: such a line only takes words out of what counts as the
-# operator's. Every other change of the file, and any change through the shell, still needs the
-# operator's yes.
+# operator's. Every other change of the file, and any change through the shell, is the guard's
+# tab's to make.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 
@@ -27,12 +28,11 @@ call() {
     local event
     event="$(jq -n --arg t "$1" --argjson i "$2" --arg c "${H}" --arg s "${3:-s1}" \
         '{session_id: $s, tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 edit() { call Edit "$(jq -n --arg f "${ORDERS}" --arg o "$1" --arg n "$2" '{file_path: $f, old_string: $o, new_string: $n}')" "${3:-s1}"; }
 write() { call Write "$(jq -n --arg f "${ORDERS}" --arg c "$1" '{file_path: $f, content: $c}')"; }
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 
 LAST='>Message from another session, relayed by the client'
 
@@ -51,7 +51,7 @@ LAST='>Message from another session, relayed by the client'
     passed
 }
 
-@test "orders edit: adding an order, an approving phrase or a tail, or changing a line, needs the operator's yes" {
+@test "orders edit: adding an order, a + line or a tail, or changing a line, is the guard's tab's" {
     for added in '送って' '+はい' '!も' '> # only a comment' '>'; do
         edit "${LAST}" "${LAST}
 ${added}"
@@ -67,7 +67,7 @@ ${added}"
     denied
 }
 
-@test "orders edit: through the shell, or from a session that has read inside an area, it needs the yes" {
+@test "orders edit: through the shell, or from a session that has read inside an area, it is the guard's tab's" {
     call Bash "$(jq -n --arg c "printf '>Tab opened\n' >> ${ORDERS}" '{command: $c}')"
     denied
     printf '{"areas": ["company"], "tabs": {}}' > "${AREA_GUARD_STATE}/s2.json"

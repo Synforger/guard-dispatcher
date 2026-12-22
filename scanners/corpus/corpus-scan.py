@@ -80,11 +80,12 @@ whose modification time moved are listed again (a file created, removed or
 renamed changes its folder's time): a document edited, deleted or created since
 the last look is caught at once without walking everything. A full walk still comes at least every six
 hours (MAX_AGE), and when more than MAX_DELTA documents changed since the last one. A scan that finds
-one due starts it as a process of its own and waits for it up to WALK_WAIT; past that, the scan goes
-on with the tables it has just brought up to date and the walk finishes apart (a send is judged
-within its own time limit however long the walk takes). With no tables on disk that fit the areas
-(a fresh cache, or areas.txt naming other areas) the build starts the same way; a scan it is not
-done for by WALK_WAIT refuses to judge. Only one process at a time walks or writes the fingerprints
+one due starts it as a process of its own and does not wait for it (DUE_WALK_WAIT): it goes on with
+the tables it has just brought up to date and the walk finishes apart, so a send is judged within its
+own time limit however long the walk takes. With no tables on disk that fit the areas
+(a fresh cache, or areas.txt naming other areas) the build starts the same way and the scan waits for it up to
+WALK_WAIT, and refuses to judge when it is not done by then; so does a scan that finds the tables built
+against other settings or another table of public text. Only one process at a time walks or writes the fingerprints
 (a lock file in the cache); the rest use what is already there rather than wait or walk beside it.
 
 What is checked depends on where the text is going: every area but the
@@ -155,11 +156,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_internal"))
 import guard_places  # noqa: E402
-from path_forms import composed, resolved  # noqa: E402
+import relayed_text  # noqa: E402
+from path_forms import composed, holds, holds_below, line_holds, named_by, resolved  # noqa: E402
+from own_conversations import own_conversation_ids, without_own_conversation_ids  # noqa: E402
 from own_paths import without_own_paths  # noqa: E402
+from ref_files import remote_head as head_in_files  # noqa: E402
+from sorted_prints import inserted, new_to, without  # noqa: E402
 from link_heads import link_heads  # noqa: E402
 from read_estimate import LOUD_SECONDS, estimate, updated  # noqa: E402
 from style_lines import is_style_line  # noqa: E402
+import tier_files  # noqa: E402
+import tier_lines  # noqa: E402
 
 
 class later:
@@ -224,6 +231,11 @@ MAX_AGE = int(os.environ.get("GUARD_CORPUS_MAX_AGE", str(6 * 3600)))
 BACKGROUND_MAX_AGE = int(os.environ.get("GUARD_CORPUS_PUBLIC_MAX_AGE", str(7 * 24 * 3600)))
 # How many prints of public text are held as one set while the table is put together.
 PUBLIC_RUN = 2_000_000
+# How many times one refresh of the table of public text looks again at the heads of the published
+# repositories: one that moved while it ran is caught up with by it, not by a process of its own.
+CATCH_UP_ROUNDS = 3
+# How long a refresh just started is given to take the lock of the table before another scan starts one.
+SPAWN_GRACE = 30
 BUILD_LOCK, PUBLIC_LOCK = "build.lock", "background.lock"
 CACHE = guard_places.corpus_folder()
 EXEMPT = "_exempt"
@@ -298,11 +310,16 @@ MAX_DELTA = int(os.environ.get("GUARD_CORPUS_MAX_DELTA", "200"))
 SPOTLIGHT_WAIT = float(os.environ.get("GUARD_SPOTLIGHT_WAIT", "30"))
 # The least a question already asked is given past that time: one that has finished is still read.
 SPOTLIGHT_READ = 0.05
-# How long a scan waits for a full walk it started (walk_apart). Past it the scan goes on with the
-# tables on disk and the walk finishes apart. A caller that gives the whole scan a time (--budget,
-# send-scan.py) gets less when bringing the tables up to date has already used it: reading thousands
-# of documents a checkout rewrote takes most of a minute.
+# How long a scan waits for a walk or a build it started when the tables on disk cannot judge (none fit
+# the areas, or they were merged against other settings: walk_apart, build_apart). Past it the scan goes on
+# with the tables on disk, or refuses when there are none, and the walk finishes apart. A caller that gives
+# the whole scan a time (--budget, send-scan.py) gets less when bringing the tables up to date has already
+# used it: reading thousands of documents a checkout rewrote takes most of a minute.
 WALK_WAIT = int(os.environ.get("GUARD_CORPUS_WALK_WAIT", "60"))
+# How long a scan waits for a full walk that is due while the tables on disk fit the areas (past MAX_AGE, or
+# more than MAX_DELTA documents changed): none. The tables catch_up() has just brought up to date judge, and
+# the walk finishes apart.
+DUE_WALK_WAIT = int(os.environ.get("GUARD_CORPUS_DUE_WALK_WAIT", "0"))
 # What a scan given a time keeps of it for judging the text once the tables are read: under 1s on a
 # machine of 156,000 documents, 20 times that.
 LOOKUP_ROOM = float(os.environ.get("GUARD_CORPUS_LOOKUP_ROOM", "20"))
@@ -345,15 +362,18 @@ def say(message: str) -> None:
     print(f"[corpus] {message}", file=sys.stderr)
 
 
-def atomic_write(path: Path, data: bytes | str) -> None:
+def atomic_write(path: Path, data: bytes | str, *, keep_time: float | None = None) -> None:
     """Write the whole of `path` at once: a temporary file next to it, then one rename. A reader
     never opens a half-written file, and two writers racing (one lost the lock between the check
-    and the write) leave the last one's version whole, never a mix of both."""
+    and the write) leave the last one's version whole, never a mix of both. `keep_time` is the
+    modification time the new file carries (the old one's, when a write is not a new build)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data.encode() if isinstance(data, str) else data)
+        if keep_time is not None:
+            os.utime(tmp, (keep_time, keep_time))
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
@@ -444,7 +464,7 @@ def skip(path: Path, line: str, why: str) -> None:
 
 def inside(path: Path, roots: list[Path]) -> bool:
     """Strictly inside one of the roots: a folder of the area, not the area itself."""
-    return any(root in path.parents for root in roots)
+    return any(holds_below(root, path) for root in roots)
 
 
 def within(name: str, owner: str, areas: dict[str, list[Path]]) -> bool:
@@ -506,22 +526,72 @@ def _areas_of(lines: list[str]) -> dict[str, list[Path]]:
                 child = expand(str(child))
                 if child not in named:
                     areas.setdefault(template.replace("*", child.name), []).append(child)
-    return areas
+    # A folder written twice (in the machine's file and in a tier's) is one folder of the area.
+    return {name: list(dict.fromkeys(roots)) for name, roots in areas.items()}
 
 
-def area_lines(source: Path | None = None) -> list[str]:
-    """The lines of areas.txt, then each area's own lines that stay inside it: a sub-area whose
-    folders here lie inside the area's (and its roots on other machines), or a `_carries` line
-    between areas within it. A line that sets a folder apart from every area (`_exempt`,
-    `_outside`), reaches an area defined elsewhere, or names a folder outside is skipped."""
+#: What the tiers declare, by what was read: one call of the guard puts the areas together several times.
+DECLARED: dict[tuple, tier_lines.Declared] = {}
+
+
+def tier_declared(base: list[str], instead: tuple[Path, list[str]] | None = None) -> tier_lines.Declared:
+    """What the tiers' boundary.txt files add to `base`, the lines of the machine's areas.txt.
+    `instead` (a boundary.txt, lines) reads that file as holding those lines, there or not yet.
+    ValueError for one that cannot be read: where the boundaries are is not known."""
+    files = []
+    try:
+        found = tier_files.files()
+    except OSError as error:
+        raise ValueError(f"the tiers' {tier_files.NAME} files cannot be listed ({error})") from error
+    if instead is not None:
+        tier = resolved(instead[0].parent)
+        found = [file for file in found
+                 if not (len(resolved(file.parent).parts) == len(tier.parts) and holds(tier, resolved(file.parent)))]
+        files.append(instead)
+    for file in found:
+        try:
+            if not file.is_file():
+                raise OSError("it is not a file")
+            files.append((file, read_lines(file)))
+        except (OSError, UnicodeDecodeError) as error:
+            raise ValueError(f"{file} cannot be read ({error})") from error
+    read = (tuple(base), tuple((file, tuple(lines)) for file, lines in files))
+    if read not in DECLARED:
+        DECLARED[read] = tier_lines.declared(files, base, areas_of=_areas_of, expand=expand, within=within, skip=skip)
+    return DECLARED[read]
+
+
+def tier_boundaries() -> list[tier_lines.Boundary]:
+    """The boundary each tier's boundary.txt opens, and the one its tier lies inside."""
+    return tier_declared(read_lines(guard_places.setting("areas.txt"))).boundaries
+
+
+def unread_in(file: Path, lines: list[str]) -> list[str]:
+    """Why each of `lines` would not be read, were the boundary.txt `file` to hold them: one note per
+    line that is skipped, `<file>: <line> -- <why>`."""
+    SKIPPED.clear()
+    DECLARED.clear()        # a judgement kept from before would name none of the lines it skipped
+    area_lines(instead=(file, [line.strip() for line in lines
+                               if line.strip() and not line.lstrip().startswith("#")]))
+    return [note for note in SKIPPED if note.startswith(f"{file}: ")]
+
+
+def area_lines(source: Path | None = None, instead: tuple[Path, list[str]] | None = None) -> list[str]:
+    """The lines of areas.txt, those the tiers' boundary.txt files stand for (tier_lines), then each
+    area's own lines that stay inside it: a sub-area whose folders here lie inside the area's (and
+    its roots on other machines), or a `_carries` line between areas within it. A line that sets a
+    folder apart from every area (`_exempt`, `_outside`), reaches an area defined elsewhere, or
+    names a folder outside is skipped."""
     path = source or guard_places.setting("areas.txt")
     lines = read_lines(path)
     # The machine's own file, however its path is spelled (a symlink, a relative config folder):
     # an area's own lines missed here would drop the sub-areas they draw, a boundary gone silent.
-    if path.resolve() != (guard_places.setting("areas.txt")).resolve() or not area_folders():
+    if path.resolve() != (guard_places.setting("areas.txt")).resolve():
         return lines
-    top = _areas_of(lines)
-    carries: list[tuple[str, Path, list[str], str]] = []
+    tiers = tier_declared(lines, instead)
+    lines += tiers.lines
+    carries = list(tiers.carries)
+    top = _areas_of(lines) if area_folders() else {}
     for owner, own, line in kept_lines("areas.txt", top):
         try:
             parts = shlex.split(line, comments=True)
@@ -590,8 +660,8 @@ IGNORE_WILDCARD = re.compile(r"[*?\[]")
 
 def is_ignored(path: Path, ignored: list[Path]) -> bool:
     """Whether the path is an ignored folder or lies inside one. A name of an ignore line may hold
-    a wildcard, matched against the name at that depth only (`subprojects/*/pages` reaches one
-    level of subprojects, never a folder deeper down)."""
+    a wildcard, matched against the name at that depth only (`tiers/*/pages` reaches one
+    level of tiers, never a folder deeper down)."""
     for folder in ignored:
         if not IGNORE_WILDCARD.search(str(folder)):
             if path == folder or folder in path.parents:
@@ -636,16 +706,51 @@ def kept_patterns(name: str, areas: dict[str, list[Path]]) -> list[tuple[Path, s
 DESTINATION_KINDS = ("repo:", "host:", "local:", "tmux:", "browser:", "file:")
 
 
-def kept_destinations(areas: dict[str, list[Path]]) -> list[tuple[str, str, bool]]:
-    """(pattern, where it sits, whether its sends need the operator's order) of the destination
-    lines each area keeps, in order: a destination placed in the area or an area within it, or
-    blocked. Putting one outside every area, a line catching every destination, or a line that
-    does not read as one is skipped and named."""
+#: Opens a word of a destination line naming an area inside the line's own whose text the
+#: destination takes too: `<pattern> <area> [+<area>]... [order]`.
+TAKES = "+"
+#: What a destination line may say in an area's place that takes no `+<area>` word.
+TAKES_NOTHING = ("outside", "block", "unmarked")
+
+
+def destination_takes(words: list[str], areas: dict[str, list[Path]]) -> tuple[list[str], tuple[str, ...], list[str]]:
+    """(the words of a destination line without its `+<area>` ones, the areas those name, why each
+    `+<area>` word that cannot stand is refused). One stands after the line's area, ahead of
+    `order`, and names an area within it. A `repo:` line takes none: a push is judged by the
+    place the line names alone."""
+    plain, taken, refused = words[:2], [], []
+    for at, word in enumerate(words[2:], start=2):
+        if not word.startswith(TAKES):
+            plain.append(word)
+            continue
+        pattern, target, name = words[0].lower(), words[1], word.removeprefix(TAKES)
+        if not all(w.startswith(TAKES) for w in words[2:at]):
+            why = "stands right after the area, ahead of `order`"
+        elif target in TAKES_NOTHING:
+            why = f"`{target}` takes no `{TAKES}` word"
+        elif pattern.startswith("repo:"):
+            why = f"a `repo:` line takes no `{TAKES}` word"
+        elif name not in areas or name in UNSCANNED or not within(name, target, areas):
+            why = f"{name!r} is no area within {target}"
+        else:
+            taken.append(name)
+            continue
+        refused.append(f"`{word}`: {why}")
+    return plain, tuple(taken), refused
+
+
+def kept_destinations(areas: dict[str, list[Path]]) -> list[tuple[str, str, bool, tuple[str, ...]]]:
+    """(pattern, where it sits, whether its sends need the operator's order, the areas within it
+    whose text it takes too) of the destination lines each area keeps, in order: a destination
+    placed in the area or an area within it, or blocked. Putting one outside every area, a line
+    catching every destination, or a line that does not read as one is skipped and named. A
+    `+<area>` word that cannot stand is named and left out of its line, which is read without it:
+    skipping the whole line would leave its destination undeclared, and unscanned."""
     out = []
     for owner, path, line in kept_lines("destinations.txt", areas):
-        words = line.split("#", 1)[0].split()
+        words, taken, refused = destination_takes(line.split("#", 1)[0].split(), areas)
         if len(words) not in (2, 3) or (len(words) == 3 and words[2] != ORDER):
-            skip(path, line, "is not `<pattern> <area|block> [order]`")
+            skip(path, line, "is not `<pattern> <area|block> [+<area>]... [order]`")
             continue
         pattern, target, ordered = words[0], words[1], len(words) == 3
         literal = pattern.lower()
@@ -661,7 +766,9 @@ def kept_destinations(areas: dict[str, list[Path]]) -> list[tuple[str, str, bool
         elif ordered and target == "block":
             skip(path, line, "takes `order` only for a send that can be ordered")
         else:
-            out.append((pattern, target, ordered))
+            for why in refused:
+                skip(path, line, f"{why}; that word is not read, the rest of the line is")
+            out.append((pattern, target, ordered, taken))
     return out
 
 
@@ -1036,10 +1143,6 @@ def built_summary() -> dict | None:
         return None
 
 
-def contains(roots: list[Path], path: Path) -> bool:
-    return any(path == r or r in path.parents for r in roots)
-
-
 def normalize(text: str) -> str:
     """Fold width, case and spacing so a copy is caught however it was re-typed."""
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text)).strip().casefold()
@@ -1236,7 +1339,7 @@ class Repos:
         not the area's documents: only its Office files, PDFs and databases are read."""
         if repo is False:
             repo = self.of(path.parent)
-        if repo is not None and root is not None and not (repo == root or root in repo.parents):
+        if repo is not None and root is not None and not holds(root, repo):
             return unit_reader(path, tracked=False) if path.suffix.lower() in ANYWHERE else None
         if repo is not None and path.suffix.lower() not in ANYWHERE:
             relative = str(path.relative_to(repo))
@@ -1292,10 +1395,12 @@ def content_stat(path: Path, st: os.stat_result) -> tuple[int, int]:
     return max(st.st_mtime_ns, extra.st_mtime_ns), st.st_size + extra.st_size
 
 
-def documents(roots: list[Path], inner: list[Path], ignored: list[Path], repos: Repos,
+def documents(roots: list[Path], inner: list[tuple[str, Path]], ignored: list[Path], repos: Repos,
               folders: dict | None = None):
-    """(path, stamp, read) for every document under roots, skipping nested areas and ignored folders.
-    Every folder walked goes into `folders` with its modification time (for catch_up())."""
+    """(path, stamp, read) for every document under roots, skipping nested areas (`inner`, as
+    inner_roots gives them) and ignored folders. Every folder walked goes into `folders` with its
+    modification time (for catch_up())."""
+    nested = named_by(inner)
     for root in roots:
         repo_of = {root: repos.of(root)}     # a folder's repository is its own, or its parent's
         for folder, dirs, files in os.walk(root):
@@ -1304,7 +1409,7 @@ def documents(roots: list[Path], inner: list[Path], ignored: list[Path], repos: 
                 repo_of[here] = here if (here / ".git").exists() else repo_of[here.parent]
             # A listing gives names as stored: compared in the spelling the roots are in.
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")
-                       and composed(here / d) not in inner and not is_ignored(composed(here / d), ignored)]
+                       and not nested(composed(here / d)) and not is_ignored(composed(here / d), ignored)]
             if folders is not None:
                 with contextlib.suppress(OSError):
                     folders[folder] = here.stat().st_mtime_ns
@@ -1312,6 +1417,22 @@ def documents(roots: list[Path], inner: list[Path], ignored: list[Path], repos: 
                 found = document(here / name, repos, repo_of[here], root)
                 if found:
                     yield (here / name, *found)
+
+
+def published_repos(parent: Path) -> list[str]:
+    """The repositories one or two folders under `parent`."""
+    return [str(gitdir.parent) for gitdir in sorted(parent.glob("*/.git")) + sorted(parent.glob("*/*/.git"))]
+
+
+def remote_head(repo: str) -> tuple[str, str] | None:
+    """(`origin/main`, the commit it is at) of a repository's remote default branch, None when it
+    has none. The refs are read from their files; git is asked only for a repository kept another way."""
+    found = head_in_files(repo)
+    if found:
+        return found
+    name = git_in(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD", text=True).stdout.strip()
+    commit = git_in(repo, "rev-parse", name, text=True).stdout.strip() if name else ""
+    return (name, commit) if commit else None
 
 
 def published_files(parent: Path, areas: dict[str, list[Path]]):
@@ -1324,28 +1445,52 @@ def published_files(parent: Path, areas: dict[str, list[Path]]):
     folders of its own client work (an agent's notes, pushed to a remote of its own) would otherwise
     make the client's words public, and nothing copied from them would be caught.
     """
-    for gitdir in sorted(parent.glob("*/.git")) + sorted(parent.glob("*/*/.git")):
-        repo = str(gitdir.parent)
-        head = git_in(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD", text=True).stdout.strip()
-        if not head:
+    for repo in published_repos(parent):
+        if head := remote_head(repo):
+            yield from tree_files(repo, head[1], areas)
+
+
+def tree_files(repo: str, commit: str, areas: dict[str, list[Path]]):
+    """`published_files` of one repository, every file the commit holds."""
+    # -z: a name is given as it is, whatever characters it holds (quoted, `git show` would not find it).
+    listing = git_in(repo, "ls-tree", "-r", "-z", commit)
+    for row in listing.stdout.decode("utf-8", "replace").split("\0"):
+        meta, _, name = row.partition("\t")
+        words = meta.split()
+        if not name or len(words) != 3 or words[1] != "blob":
             continue
-        # -z: a name is given as it is, whatever characters it holds (quoted, `git show` would not find it).
-        listing = git_in(repo, "ls-tree", "-r", "-z", head)
-        for row in listing.stdout.decode("utf-8", "replace").split("\0"):
-            meta, _, name = row.partition("\t")
-            words = meta.split()
-            if not name or len(words) != 3 or words[1] != "blob":
-                continue
-            if in_an_area(Path(repo) / name, areas):
-                continue
+        if not in_an_area(Path(repo) / name, areas):
+            yield f"{repo}\0{name}", words[2], name, blob_reader(repo, commit, name)
 
-            def read(repo: str = repo, head: str = head, name: str = name) -> str | None:
-                blob = git_in(repo, "show", f"{head}:{name}")
-                if blob.returncode != 0 or len(blob.stdout) > MAX_FILE or b"\0" in blob.stdout[:8192]:
-                    return None
-                return blob.stdout.decode("utf-8", "replace")
 
-            yield f"{repo}\0{name}", words[2], name, read
+def changed_files(repo: str, was: str, commit: str, areas: dict[str, list[Path]]):
+    """`tree_files` less what the commit `was` holds as it is: the files that are new or changed.
+    None when `was` is not a commit of this repository that the commit grew from (the history was
+    rewritten, or the clone dropped it): what it held may not be public any more, so it is no
+    base to add to."""
+    if git_in(repo, "merge-base", "--is-ancestor", was, commit).returncode != 0:
+        return None
+    diff = git_in(repo, "diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=d", was, commit)
+    if diff.returncode != 0:
+        return None
+    fields = diff.stdout.decode("utf-8", "replace").split("\0")
+    files = []
+    # Each change is `:<mode> <mode> <id> <id> <status>`, then its name.
+    for meta, name in zip(fields[0::2], fields[1::2]):
+        words = meta.split()
+        if len(words) == 5 and words[1] != "160000" and not in_an_area(Path(repo) / name, areas):
+            files.append((f"{repo}\0{name}", words[3], name, blob_reader(repo, commit, name)))
+    return files
+
+
+def blob_reader(repo: str, commit: str, name: str):
+    """read() for a file of a commit: its text, None when it is not text."""
+    def read() -> str | None:
+        blob = git_in(repo, "show", f"{commit}:{name}")
+        if blob.returncode != 0 or len(blob.stdout) > MAX_FILE or b"\0" in blob.stdout[:8192]:
+            return None
+        return blob.stdout.decode("utf-8", "replace")
+    return read
 
 
 def walked_files(root: Path):
@@ -1439,11 +1584,14 @@ def read_public_id() -> str:
         return ""
 
 
-def publish_public(table: array, ident: str, heads: dict[str, str] | None = None) -> None:
+def publish_public(table: array, ident: str, heads: dict[str, str] | None = None, *,
+                   keep_time: float | None = None) -> None:
     """Put a built table in place, then its name beside it, then the heads it was read at. Stopped
     between the two, the old name stays beside the new table: the areas' tables are then not merged
-    again until the next rebuild, which only leaves flagged what the new table would have cleared."""
-    atomic_write(public_table(), table.tobytes())
+    again until the next rebuild, which only leaves flagged what the new table would have cleared.
+    A table that only had text added (`extend_public`) keeps the time of its last full build
+    (`keep_time`): its week, and the edits of the settings since, are counted from that build."""
+    atomic_write(public_table(), table.tobytes(), keep_time=keep_time)
     atomic_write(public_id_path(), ident)
     if heads is not None:
         atomic_write(public_heads_path(), json.dumps(heads, sort_keys=True))
@@ -1458,15 +1606,23 @@ def published_heads(source: Path) -> dict[str, str]:
     reads), by repository. A head that moved since the table was built is text made public since."""
     heads: dict[str, str] = {}
     for entry in read_lines(source):
-        if not entry.startswith("published "):
-            continue
-        parent = expand(entry.split(None, 1)[1])
-        for gitdir in sorted(parent.glob("*/.git")) + sorted(parent.glob("*/*/.git")):
-            repo = str(gitdir.parent)
-            head = git_in(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD", text=True).stdout.strip()
-            if head:
-                heads[repo] = git_in(repo, "rev-parse", head, text=True).stdout.strip()
+        if entry.startswith("published "):
+            for repo in published_repos(expand(entry.split(None, 1)[1])):
+                if head := remote_head(repo):
+                    heads[repo] = head[1]
     return heads
+
+
+def public_roots(source: Path) -> list[Path]:
+    """The folders the table of public text is read from (= `public_files`): a folder background.txt
+    lists, and each repository under a `published` one."""
+    roots: list[Path] = []
+    for entry in read_lines(source):
+        if entry.startswith("published "):
+            roots += [Path(repo) for repo in published_repos(expand(entry.split(None, 1)[1]))]
+        else:
+            roots.append(expand(entry))
+    return roots
 
 
 def public_is_behind(source: Path) -> bool:
@@ -1486,15 +1642,20 @@ def public_is_behind(source: Path) -> bool:
 def public_is_edited(cached: Path, source: Path) -> bool:
     """background.txt, or a file of areas that decides which published files are an area's, was
     written after the table was built: what is public changed."""
-    lines = [guard_places.setting("areas.txt"), *(folder / "areas.txt" for _, folder in area_folders())]
+    lines = [guard_places.setting("areas.txt"), *(folder / "areas.txt" for _, folder in area_folders()),
+             *tier_files.files()]
     built = cached.stat().st_mtime
     return source.stat().st_mtime >= built or any(f.is_file() and f.stat().st_mtime >= built for f in lines)
 
 
+def public_is_aged(cached: Path) -> bool:
+    """Past its week since the last full build."""
+    return time.time() - cached.stat().st_mtime >= BACKGROUND_MAX_AGE
+
+
 def public_is_old(cached: Path) -> bool:
     """Past its week, or behind what the published repositories carry now (= `public_is_behind`)."""
-    return (time.time() - cached.stat().st_mtime >= BACKGROUND_MAX_AGE
-            or public_is_behind(guard_places.setting("background.txt")))
+    return public_is_aged(cached) or public_is_behind(guard_places.setting("background.txt"))
 
 
 def build_public(source: Path) -> tuple[array, str]:
@@ -1560,13 +1721,141 @@ def build_public(source: Path) -> tuple[array, str]:
     return table, hashlib.blake2b(table.tobytes(), digest_size=8).hexdigest()
 
 
+def extend_public(source: Path, areas: dict[str, list[Path]]) -> tuple[array, str, dict[str, str], array] | None:
+    """The table of public text with what the published repositories made public since it was
+    built added to it: (table, its name, the heads it is read at, the prints it gained).
+
+    Only the files that changed between the head the table was read at and the head now are read
+    (a repository the table has not seen is read whole). What was public stays public: a sentence
+    once published lies in the history of the remote, so a file that was removed or rewritten takes
+    nothing out of the table until the next full build (`build_public`), and the table is the old
+    one with the new prints put in place, however many files the table was built from. None when
+    that is not so: no table or no head kept beside it, a head the history does not lead on from."""
+    before = read_public_id()
+    try:
+        kept = json.loads(public_heads_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    table = read_table(public_table())
+    if not before or not table or not isinstance(kept, dict):
+        return None
+    heads = published_heads(source)
+    printed: set[int] = set()
+    seen: set[tuple[str, str]] = set()      # a worktree of a published repository carries the same files
+    for repo, commit in heads.items():
+        if kept.get(repo) == commit:
+            continue
+        files = tree_files(repo, commit, areas) if repo not in kept else changed_files(repo, kept[repo], commit, areas)
+        if files is None:
+            return None
+        for _key, stamp, name, read in files:
+            if (stamp, name) in seen:
+                continue
+            seen.add((stamp, name))
+            text = read()
+            if text is not None:
+                printed |= public_prints(name, text)
+    added = new_to(table, printed)
+    if not added:
+        return table, before, heads, added
+    table = inserted(table, added)
+    return table, hashlib.blake2b(table.tobytes(), digest_size=8).hexdigest(), heads, added
+
+
+def publish_extended(step: tuple[array, str, dict[str, str], array], areas: dict[str, list[Path]],
+                     built_at: float) -> None:
+    """Put the table `extend_public` gave in place, and take what it gained out of the areas' tables.
+    They were merged against the table before it, so each is that table less the new prints: the
+    areas are not walked or merged anew. An area table that is not in step with the table before
+    (a walk that did not finish) is merged anew, as when the table was built anew."""
+    table, ident, heads, added = step
+    before = read_public_id()
+    if not added:
+        atomic_write(public_heads_path(), json.dumps(heads, sort_keys=True))
+        return
+    # The build lock is taken before the new table shows: a scan never finds it beside tables
+    # nobody is merging.
+    _PUBLIC[:] = [(table, ident)]
+    with lock_file(wait=True):
+        summary = built_summary()
+        if not areas or summary is None:
+            publish_public(table, ident, heads, keep_time=built_at)
+        elif summary.get("public", "") != before:
+            publish_public(table, ident, heads, keep_time=built_at)
+            _build_locked(areas, full=True)
+        else:
+            for name, counted in summary["areas"].items():
+                for path in (PRINTS / f"{name}.bin", PRINTS / f"{name}.delta.bin"):
+                    if path.is_file():
+                        kept = read_table(path)
+                        left = without(kept, added)
+                        if left is not kept:
+                            atomic_write(path, left.tobytes())
+                        if path.name == f"{name}.bin":
+                            counted["fingerprints"] = len(left)
+            publish_public(table, ident, heads, keep_time=built_at)
+            summary["public"] = ident
+            atomic_write(SUMMARY, json.dumps(summary, indent=1))
+
+
+def rebuild_public(source: Path, areas: dict[str, list[Path]]) -> None:
+    """Build the table of public text anew (`build_public`), and merge the areas' tables anew
+    against it when what is public changed."""
+    before = read_public_id()
+    heads = published_heads(source)
+    table, ident = build_public(source)
+    if ident == before or not areas or not SUMMARY.is_file():
+        publish_public(table, ident, heads)
+        return
+    # What is public changed, and the areas' tables were merged against the old table.
+    # They are merged anew here, so that no scan has to do it. The build lock is taken
+    # before the new table shows: a scan never finds it beside tables nobody is merging.
+    _PUBLIC[:] = [(table, ident)]
+    with lock_file(wait=True):
+        publish_public(table, ident, heads)
+        _build_locked(areas, full=True)
+
+
+def refresh_public(source: Path, cached: Path) -> None:
+    """Bring the table of public text up to date, holding the lock of the table (the caller takes
+    it). A table that is only behind a published repository is extended with what that repository
+    made public since (`extend_public`); one that is past its week, older than a setting that
+    decides what is public, or that cannot be extended is built anew (`rebuild_public`). The heads
+    are looked at again after each step, so a repository that moved while it ran is caught up with
+    here, by this process, and the scan that sees the table current starts none."""
+    try:
+        areas = load_areas()
+    except ValueError:
+        areas = {}
+    rebuilt = False
+    for _ in range(CATCH_UP_ROUNDS):
+        built = cached.is_file() and not public_is_edited(cached, source)
+        if built and not public_is_old(cached):
+            return
+        started = time.time()
+        step = extend_public(source, areas) if built and not public_is_aged(cached) else None
+        if step is None:
+            if rebuilt:
+                return      # built anew a moment ago and still not current: the next scan looks into it
+            rebuild_public(source, areas)
+            rebuilt = True
+            continue
+        publish_extended(step, areas, cached.stat().st_mtime)
+        say(f"table of public text extended by {len(step[3])} prints in {time.time() - started:.1f}s")
+
+
 def rebuild_public_apart() -> None:
-    """Start the rebuild of the public table as a process of its own, unless one is at it. The
-    process outlives the scan that started it: a commit that ends, or is given up on, does not
-    stop the rebuild half way."""
+    """Start the refresh of the public table as a process of its own, unless one is at it or has
+    just been started. The process outlives the scan that started it: a commit that ends, or is
+    given up on, does not stop the refresh half way."""
+    started = PRINTS / "background.started"
+    with contextlib.suppress(OSError):
+        if time.time() - started.stat().st_mtime < SPAWN_GRACE:
+            return      # a scan started one a moment ago, and it has not taken the lock yet
     with lock_file(wait=False, name=PUBLIC_LOCK) as free:
         if not free:
             return
+    started.touch()
     subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--refresh-public"],
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      start_new_session=True)
@@ -1639,15 +1928,16 @@ def read_table(path: Path) -> array:
     return table
 
 
-def inner_roots(areas: dict[str, list[Path]], name: str) -> list[Path]:
-    return [r for other, rs in areas.items() if other != name for r in rs
-            if any(r != root and root in r.parents for root in areas[name])]
+def inner_roots(areas: dict[str, list[Path]], name: str) -> list[tuple[str, Path]]:
+    """(name, root) of every other line of the areas whose folder lies inside one of `name`'s."""
+    return [(other, r) for other, rs in areas.items() if other != name for r in rs
+            if any(holds_below(root, r) for root in areas[name])]
 
 
 def area_root(areas: dict[str, list[Path]], path: Path) -> tuple[str, Path] | None:
     """(area, root) of the innermost area holding path (= the one whose root is longest), the root
     itself included; None inside `_outside`."""
-    best = max(((len(r.parts), n, r) for n, rs in areas.items() for r in rs if path == r or r in path.parents),
+    best = max(((len(r.parts), n, r) for n, rs in areas.items() for r in rs if line_holds(n, r, path)),
                default=None)
     return (best[1], best[2]) if best and best[1] != NO_AREA else None
 
@@ -1748,6 +2038,7 @@ def _build_locked(areas: dict[str, list[Path]], full: bool) -> dict:
     here, or by catch_up() before: `stale` in the summary), or the table made under other settings
     (tables_mark)."""
     started = time.time()
+    tier_files.walk()       # the list of the tiers' boundary.txt files is made anew with the tables
     public = background_prints()
     allowed: set[int] = set()
     for phrase in read_lines(guard_places.setting("allow.txt")):
@@ -2087,11 +2378,11 @@ def catch_up(areas: dict[str, list[Path]], summary: dict) -> dict | None:
             if found is None or found[0] == EXEMPT or is_ignored(path, ignored):
                 continue
             area, root = found
-            if path == root:
+            if len(path.parts) == len(root.parts):
                 # An area's root folder: Spotlight lists folders whose content moved, and asked
                 # under an outer area it lists a nested area's root among them. It is no document.
                 continue
-            if any(p in SKIP_DIRS or p.startswith(".") for p in path.relative_to(root).parts[:-1]):
+            if any(p in SKIP_DIRS or p.startswith(".") for p in path.parts[len(root.parts):-1]):
                 continue
             # Its prints are in the area's table when the last walk read it (no delta mark).
             before = index.get(str(path))
@@ -2252,7 +2543,8 @@ def build_apart(areas: dict[str, list[Path]], wait: float = WALK_WAIT) -> dict:
 
 def load(areas: dict[str, list[Path]], refresh: bool, deadline: float | None = None) -> dict[str, list[array]]:
     """Per area, the tables a sent line is looked up in: the full build and what changed since.
-    `deadline` is when the caller gives up on the scan (none: it waits WALK_WAIT for a walk)."""
+    `deadline` is when the caller gives up on the scan (none: it waits WALK_WAIT for a walk or a build
+    that tables which cannot judge call for, and does not wait for a walk that is only due)."""
     summary = None
     # The table of public text first: an edited background.txt is read before the areas' tables
     # are held against it.
@@ -2271,7 +2563,9 @@ def load(areas: dict[str, list[Path]], refresh: bool, deadline: float | None = N
         else:
             summary = catch_up(areas, summary)
             if summary is not None and (summary.get("walk_due") or time.time() - summary["built"] >= MAX_AGE):
-                summary = walk_apart(summary, walk_wait(deadline))
+                summary = walk_apart(summary, min(DUE_WALK_WAIT, walk_wait(deadline)),
+                                     unwaited="a full walk is due" if not DUE_WALK_WAIT else
+                                     "this scan has no time left to wait for a walk")
             elif summary is not None and summary.get("walk_soon"):
                 # A large area's document was rewritten: its old prints go with a walk this scan
                 # does not wait for.
@@ -2375,7 +2669,7 @@ def clones(areas: dict[str, list[Path]]) -> dict[str, list[str]]:
 
 def outer(name: str, inner: str, areas: dict[str, list[Path]]) -> bool:
     """A root of `name` holds a root of `inner` (the company around one of its clients)."""
-    return any(r != i and r in i.parents for r in areas.get(name, []) for i in areas.get(inner, []))
+    return any(holds_below(r, i) for r in areas.get(name, []) for i in areas.get(inner, []))
 
 
 def innermost(place: Path, areas: dict[str, list[Path]]) -> set[str]:
@@ -2383,7 +2677,7 @@ def innermost(place: Path, areas: dict[str, list[Path]]) -> set[str]:
     the company is the client's. Only the roots that hold this place count, so two areas that each
     hold a root of the other elsewhere (mutually_around) still leave the place its owner."""
     held = holding(place, areas)
-    depth = {n: max(len(r.parts) for r in areas[n] if contains([r], place)) for n in held}
+    depth = {n: max(len(r.parts) for r in areas[n] if line_holds(n, r, place)) for n in held}
     deepest = max(depth.values(), default=0)
     return {n for n, d in depth.items() if d == deepest}
 
@@ -2399,9 +2693,9 @@ def mutually_around(areas: dict[str, list[Path]]) -> list[tuple[str, str]]:
 def holding(place: Path, areas: dict[str, list[Path]]) -> frozenset[str]:
     """Every area place is inside (a client inside the company is inside both), less those an
     `_outside` folder cuts it off from: an area whose root holds that folder."""
-    cut = max((len(r.parts) for r in areas.get(NO_AREA, []) if contains([r], place)), default=0)
+    cut = max((len(r.parts) for r in areas.get(NO_AREA, []) if line_holds(NO_AREA, r, place)), default=0)
     return frozenset(n for n, roots in areas.items() if n != NO_AREA
-                     and any(len(r.parts) > cut and contains([r], place) for r in roots))
+                     and any(len(r.parts) > cut and line_holds(n, r, place) for r in roots))
 
 
 def repo_rules() -> list[tuple[str, str, bool]]:
@@ -2409,16 +2703,17 @@ def repo_rules() -> list[tuple[str, str, bool]]:
     operator's approval) of the `repo:` lines of destinations.txt: where a GitHub repository sits
     whatever its visibility and wherever it is cloned (`repo:my-account/* outside`: a personal account
     is outside every area even for a private repository, which its owner may publish tomorrow). A
-    third word other than `order` keeps the place the line declares here: send-scan.py refuses the
-    line as written, and a push is not let through meanwhile."""
+    line send-scan.py refuses as written (an unknown third word, a `+<area>`) keeps the place it
+    declares here, and an `order` anywhere after that place still holds a forced push: a push is
+    not let through meanwhile."""
     path = guard_places.setting("destinations.txt")
     out = []
     for line in read_lines(path):
         words = line.split("#", 1)[0].split()
         if len(words) >= 2 and words[0].lower().startswith("repo:"):
-            out.append((words[0][5:].lower(), words[1], words[2:3] == [ORDER]))
+            out.append((words[0][5:].lower(), words[1], ORDER in words[2:]))
     if area_folders():
-        out += [(pattern[5:].lower(), target, ordered) for pattern, target, ordered in kept_destinations(load_areas())
+        out += [(pattern[5:].lower(), target, ordered) for pattern, target, ordered, _ in kept_destinations(load_areas())
                 if pattern.lower().startswith("repo:")]
     return out
 
@@ -2571,23 +2866,31 @@ def dest_known():
     return module
 
 
-def outgoing(span: str) -> list[tuple[str, str]]:
-    """(where, line) for every added line and message line in a push range
-    (`<from>..<to>`, or `<to> ^<from> [^<from>...]` when it has several bases), as dest-known.py
-    says it is sent: of a rewrite, pre-push names in GUARD_DEST_KNOWN what the destination holds."""
+def outgoing(span: str) -> tuple[list[tuple[str, str]], int]:
+    """((where, line) for every added line and message line in a push range
+    (`<from>..<to>`, or `<to> ^<from> [^<from>...]` when it has several bases), the count of lines left out
+    because a remote of the destination's boundary already holds them), as dest-known.py says it is sent:
+    of a rewrite, pre-push names in GUARD_DEST_KNOWN what the destination holds and in GUARD_DEST_KIN the
+    commits a remote of its boundary holds under another hash."""
     folder = os.environ.get("GUARD_DEST_KNOWN")
     lines = []
-    for sha, text, added, _ in dest_known().history(Path(folder) if folder else None, span.split()):
+    rows, skipped = dest_known().history(Path(folder) if folder else None, span.split())
+    for sha, text, added, _ in rows:
         if text is not None:
             for line in (text + "\n").splitlines():
                 lines.append((f"{sha[:7]} message", line))
         lines.extend((f"{sha[:7]} {path}", line) for path, line in added)
-    return lines
+    return lines, skipped
 
 
-def hit(line: str, tables: list[array], allowed: list[str] = (), public: array = array("Q")) -> tuple[str, str] | None:
+def hit(line: str, tables: list[array], allowed: list[str] = (), public: array = array("Q"),
+        relayed: array = array("Q")) -> tuple[str, str] | None:
     """("line", text) when a sent line is a whole line of an area's code or data, ("run", run) when
     it holds a run of the area's prose, else None.
+
+    A run or a line whose print is among `relayed` (what the sessions of the area the line goes to passed
+    on to other sessions, relayed_text.py) is that area's own words, whoever copied it into a document
+    since: it is no hit.
 
     Phrases that are fine to send are taken out of the line first, so a run reaching one character
     past an allowed phrase is not a hit either. A whole line all of whose runs are public text (a
@@ -2613,10 +2916,11 @@ def hit(line: str, tables: list[array], allowed: list[str] = (), public: array =
 
     for kind in ("row", "line"):
         whole = line_print(line, kind)
-        if whole is not None and any(present(t, whole) for t in tables) and not is_public():
+        if (whole is not None and any(present(t, whole) for t in tables) and not present(relayed, whole)
+                and not is_public()):
             return kind, normalize(line)
     run = next((w for w in windows(line) if len(CONTENT.findall(w)) >= RUN_CONTENT
-                and any(present(t, digest(w)) for t in tables)), None)
+                and any(present(t, digest(w)) for t in tables) and not present(relayed, digest(w))), None)
     return ("run", run) if run else None
 
 
@@ -2675,6 +2979,8 @@ def main(argv: list[str] | None = None) -> int:
                         "(a service a tool sends to, declared in destinations.txt); several areas "
                         "joined by commas are a session that has read in all: a place inside each when "
                         "they nest into one, and the text of each when they do not")
+    parser.add_argument("--takes", help="areas within --dest-area whose text the place takes too, joined by "
+                        "commas (the `+<area>` words of a destination line, send-scan.py)")
     parser.add_argument("--where", action="store_true", help=f"print where the destination lives, or {OUTSIDE}")
     parser.add_argument("--force-order", action="store_true",
                         help=f"print `{ORDER}` when a push that rewrites history to --dest needs the "
@@ -2695,29 +3001,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.refresh_public:
-        # Started by a scan that found the table past its week, or by hand. Whoever holds the lock
-        # is already at it: this one leaves.
+        # Started by a scan that found the table past its week or behind a published repository,
+        # or by hand. Whoever holds the lock is already at it: this one leaves.
         cached, source = public_table(), guard_places.setting("background.txt")
-        with lock_file(wait=False, name=PUBLIC_LOCK) as mine:
-            if mine and source.is_file() and not (cached.is_file() and not public_is_edited(cached, source)
-                                                   and not public_is_old(cached)):
-                before = read_public_id()
-                heads = published_heads(source)
-                table, ident = build_public(source)
-                try:
-                    areas = load_areas()
-                except ValueError:
-                    areas = {}
-                if ident == before or not areas or not SUMMARY.is_file():
-                    publish_public(table, ident, heads)
-                    return 0
-                # What is public changed, and the areas' tables were merged against the old table.
-                # They are merged anew here, so that no scan has to do it. The build lock is taken
-                # before the new table shows: a scan never finds it beside tables nobody is merging.
-                _PUBLIC[:] = [(table, ident)]
-                with lock_file(wait=True):
-                    publish_public(table, ident, heads)
-                    _build_locked(areas, full=True)
+        try:
+            with lock_file(wait=False, name=PUBLIC_LOCK) as mine:
+                if mine and source.is_file():
+                    refresh_public(source, cached)
+        finally:
+            (PRINTS / "background.started").unlink(missing_ok=True)
         return 0
     if args.force_order:
         # Only the `repo:` lines are read, so a machine with no area still holds its forced pushes.
@@ -2842,6 +3134,13 @@ def main(argv: list[str] | None = None) -> int:
         # each: it can write inside none of them, so no client takes what it is told, and the text
         # of every area it has read (the company's too) is its own.
         own |= set(names)
+    # Added after the above: what a destination also takes does not make the area around it
+    # any less its own, as naming both in --dest-area would.
+    taken = [n for n in (args.takes or "").split(",") if n]
+    if missing := next((n for n in taken if n not in areas), None):
+        say(f"REFUSED — no area named {missing!r} (areas.txt)")
+        return 2
+    own |= set(taken)
     checked = [n for n in areas if n not in UNSCANNED and n not in own]
     if args.checked:
         print(",".join(sorted(checked)))
@@ -2864,6 +3163,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # (group, where, line): a group is one file of one commit, or one payload -- a block of copied
     # code is consecutive lines of one group.
+    by_kin = 0
     if args.text:
         lines = [(args.text.name, f"{args.text.name}:{n}", line) for n, line in enumerate(
             args.text.read_text(encoding="utf-8", errors="replace").splitlines(), start=1)]
@@ -2872,7 +3172,8 @@ def main(argv: list[str] | None = None) -> int:
         if not lines:
             return 0
     else:
-        lines = [(where, where, line) for where, line in outgoing(args.span)]
+        sent, by_kin = outgoing(args.span)
+        lines = [(where, where, line) for where, line in sent]
 
     try:
         prints = load(areas, refresh=False, deadline=started + args.budget if args.budget else None)
@@ -2882,16 +3183,29 @@ def main(argv: list[str] | None = None) -> int:
     allowed = shared_places(areas) + [normalize(p) for p in read_lines(guard_places.setting("allow.txt"))]
     public = background_prints()
     own_roots = [root for n in own if n not in UNSCANNED for root in areas.get(n, [])]
-    compared = [without_own_paths(line, written_from(group, sender), own_roots) for group, _, line in lines]
+    # The id of a conversation of this machine's Claude Code is the machine's own record, whoever the line goes to.
+    own_ids = own_conversation_ids([line for _, _, line in lines], Path.home())
+    # The words the sessions of the areas this goes to relayed are those areas' own, wherever a receiver copied them.
+    relayed = relayed_text.load(n for n in own if n not in UNSCANNED)
+    shaped = [without_own_conversation_ids(without_own_paths(line, written_from(group, sender), own_roots), own_ids)
+              for group, _, line in lines]
+    # A place of an `_exempt` folder or of a public clone that no area holds is nobody's text, whoever the
+    # line goes to: its path is no copy of an area's documents. An identifier shape in it is still an
+    # area's identifier.
+    left_out = areas.get(EXEMPT, []) + public_roots(guard_places.setting("background.txt"))
+    area_roots = [root for n, rs in areas.items() if n not in UNSCANNED for root in rs]
+    compared = [without_own_conversation_ids(
+                    without_own_paths(line, written_from(group, sender), own_roots, left_out, area_roots), own_ids)
+                for group, _, line in lines]
     found = []
     for name in checked:
         shapes = patterns(name, areas)
         tables = [t for t in prints.get(name, []) if len(t)]
         fine = allowed + [normalize(p) for p in kept_allowed(name, areas)]
         results = []
-        for (group, where, line), text in zip(lines, compared):
-            match = next((m.group(0) for p in shapes if (m := p.search(text))), None)
-            found_here = ("shape", match) if match else (hit(text, tables, fine, public) if tables else None)
+        for (group, where, line), text, shape_text in zip(lines, compared, shaped):
+            match = next((m.group(0) for p in shapes if (m := p.search(shape_text))), None)
+            found_here = ("shape", match) if match else (hit(text, tables, fine, public, relayed) if tables else None)
             results.append((group, where, line, found_here))
         for _, where, line, what in keep_blocks(results, CODE_LINES):
             if what:
@@ -2908,6 +3222,8 @@ def main(argv: list[str] | None = None) -> int:
             f" (scanned in {time.time() - started:.1f}s)")
         return 1
     also_held = f"; it may hold the text of {areas_count(holds)} more" if holds else ""
+    if by_kin:
+        also_held += f"; {by_kin} lines a remote of the destination's boundary already holds"
     say(f"clean ({len(lines)} lines against {areas_count(checked)}{also_held}) in {time.time() - started:.1f}s")
     return 0
 

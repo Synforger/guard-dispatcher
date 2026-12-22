@@ -4,4 +4,7 @@ names = ["head"]
 [[reads]]
 operand = "all"
 only = true
+writes_nothing = true
 prints = "one"
+
+[[carries_text]]

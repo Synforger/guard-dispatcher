@@ -2,8 +2,9 @@
 names = ["bun"]
 
 [[code]]
-option = ["--eval", "-e"]
+option = ["--eval", "-e", "--print", "-p"]   # bun --help: -e/--eval and -p/--print take code
 interpreter = true
+options_with_value = ["--config", "--define", "--filter", "--loader", "--preload", "-F", "-c", "-d", "-l", "-r"]   # bun --help: the options that name a <val>
 
 [[code]]
 sends_in_code = true

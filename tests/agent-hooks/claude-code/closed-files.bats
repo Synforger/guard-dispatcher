@@ -36,7 +36,7 @@ call() {
     local event
     event="$(jq -n --arg t "$1" --argjson i "$2" --arg c "${CWD:-${H}/work}" \
         '{session_id: "s1", tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 bash_call() { call Bash "$(jq -n --arg c "$1" '{command: $c}')"; }
 
@@ -138,6 +138,107 @@ all_pass() {
     call Edit "$(jq -n --arg f "${RUN}/config.yml" '{file_path: $f, old_string: "a", new_string: "b"}')"; closed
     call Monitor "$(jq -n --arg c "tail -f ${RUN}/config.yml" '{command: $c}')"; closed
     call mcp__files__upload "$(jq -n --arg f "${RUN}/config.yml" '{file_path: $f}')"; closed
+}
+
+@test "closed: a relative name after a cd, a pushd, a chain of cds or a subshell is read from where the line stands" {
+    all_closed "cd ${H}/board && cat run/config.yml" "cd ~/board && cat run/config.yml" \
+        "pushd ${H}/board >/dev/null && cat run/config.yml" "cd ${H} && cd board && cat run/config.yml" \
+        "cd ${H}/board/run && cd .. && cat run/config.yml" "cd ${H}/board; cd run; cd -; cat run/config.yml" \
+        "( cd ${H}/board/run; cat config.yml )" "(cd ${H}/board; cat run/config.yml)" \
+        "cd ${H}/board && sqlite3 run/service.db .dump" "cd ${H}/board/run && cat < config.yml"
+    all_pass "cd ${H}/board/run && cd - >/dev/null; cat run/config.yml" "( cd ${H}/board/run; cat service.log )" \
+        "cd ${H}/board && cat run/service.log"
+}
+
+@test "closed: a relative file: URI is the file it names, with what follows its ? left out" {
+    CWD="${H}/board" all_closed "sqlite3 'file:run/service.db?mode=ro' .dump" "sqlite3 file:run/config.yml?mode=ro .dump" \
+        "sqlite3 -readonly 'file:run/service.db?mode=ro&immutable=1' .dump" "sqlite3 'file:run/config.yml#part' .dump"
+    all_closed "cd ${H}/board && sqlite3 \"file:run/config.yml?mode=ro\" 'select 1'" \
+        "cd ~/board && sqlite3 'file:run/service.db?mode=ro' .dump" \
+        "cd ${H}/board && python3 -c \"import sqlite3; sqlite3.connect('file:run/config.yml?mode=ro', uri=True)\""
+    all_pass "cd ${H}/board && sqlite3 'file:run/service.log?mode=ro' 'select 1'"
+}
+
+@test "closed: a file: URI that names the file by its whole path is the file, whatever follows its ?" {
+    all_closed "sqlite3 \"file:${RUN}/config.yml?mode=ro\" 'select 1'" "sqlite3 'file://${RUN}/config.yml?mode=ro' 'select 1'" \
+        "sqlite3 \"file:\$HOME/board/run/config.yml?mode=ro\" 'select 1'" "sqlite3 'file:${RUN}/service.db?mode=ro&immutable=1' .dump" \
+        "python3 -c \"import sqlite3; sqlite3.connect('file:${RUN}/config.yml?mode=ro', uri=True)\""
+    all_pass "sqlite3 'file:${RUN}/service.log?mode=ro' 'select 1'"
+}
+
+@test "closed: a relative name of a call that -C, --directory or --chdir moves is read from the folder it moves to" {
+    all_closed "git -C ${RUN} hash-object config.yml" "git -C ${H}/board hash-object run/config.yml" \
+        "cd ${H}/board && git -C run hash-object config.yml" "cd ${H} && git -C board -C run hash-object config.yml" \
+        "make -C ${RUN} -f config.yml" "make -f run/config.yml -C ${H}/board" "make --directory=${H}/board -f run/config.yml" \
+        "gmake -C${H}/board -f run/config.yml" "env -C ${RUN} cat config.yml" "env --chdir=${H}/board cat run/config.yml" \
+        "env -C ${RUN} rm config.yml" "env -C ${RUN} sh -c 'cat config.yml'" "tar -C ${RUN} -cf ${H}/work/x.tar config.yml"
+    all_pass "git -C ${RUN} hash-object service.log" "make -C ${RUN} -f service.log" "env -C ${RUN} cat service.log" \
+        "git -C ${H}/work status" "git commit -C HEAD"
+}
+
+@test "closed: a folder that holds a listed file, named from where -C moves a call, is taken whole all the same" {
+    all_closed "env -C ${H}/board grep -r key run" "git -C ${H}/board grep --no-index -r key run" "env --chdir=${H}/board rg key run" \
+        "env -C ${H}/board cp -R run x" "env -C ${H}/board tar -czf ${H}/work/x.tgz run" \
+        "env -C ${H}/board rsync -a run/ ${H}/work/x/" "env -C ${H}/board ln -s run l" "env -C ${H}/board rm -rf run" \
+        "env -C ${H}/board mv run x" "cd ${H} && env -C board grep -r key run" "env -C ${H} env -C board grep -r key run" \
+        "env -C ${H}/board sh -c 'grep -r key run'" "env -C ${H}/board find run -type f -exec cat {} +" \
+        "env -C ${H}/board tar -cf ${H}/work/x.tar -C run ." "env -C ${H}/board python3 -c \"import os; list(os.walk('run'))\"" \
+        "env -C ${H}/board python3 -c \"import shutil; shutil.copytree('run', 'x')\"" \
+        "git -C ${H}/board grep --no-index key run" "git -C ${H}/board/run grep --no-index key"
+}
+
+@test "closed: a script of the folder -C moves a call to, and a name fed to its program, are read from that folder" {
+    printf 'cat %s/config.yml\n' "${RUN}" > "${H}/board/take.sh"
+    printf 'print(open("%s/config.yml").read())\n' "${RUN}" > "${H}/board/take.py"
+    printf 'echo hello\n' > "${H}/board/hello.sh"
+    all_closed "env -C ${H}/board bash take.sh" "env -C ${H}/board python3 take.py" "env -C ${H}/board xargs cat <<< run/config.yml"
+    all_pass "env -C ${H}/board bash hello.sh" "env -C ${H}/board xargs cat <<< run/service.log" "env -C ${H}/board cat < run/service.log"
+}
+
+@test "closed: git grep reads what git tracks, so a closed file counts only where git tracks it, or is told to look at untracked files" {
+    all_pass "git grep key -- ${RUN}" "git -C ${H}/board grep key run"       # no repository: git grep reads nothing there
+    all_closed "git grep --no-index key -- ${RUN}" "git -C ${H}/board grep --no-index key run"
+    git -C "${H}/board" init -q
+    printf 'key\n' > "${H}/board/notes.md"
+    git -C "${H}/board" add notes.md
+    all_pass "git -C ${H}/board grep key" "git -C ${H}/board grep key -- run" "cd ${H}/board && git grep -n key -- ." \
+        "git -C ${H}/board grep -r key run" "git -C ${H}/board grep -e key -- run"
+    all_closed "git -C ${H}/board grep --untracked key -- run" "git -C ${H}/board grep --no-index key run" \
+        "cd ${H}/board && git grep --untracked key"
+    git -C "${H}/board" add -f run/config.yml
+    all_closed "git -C ${H}/board grep key" "git -C ${H}/board grep key -- run" "cd ${H}/board && git grep -n key -- ."
+    all_pass "git -C ${H}/board grep key -- notes.md" "git -C ${H}/board grep key -- run/service.log"
+}
+
+@test "closed: git grep in a folder that is no repository reads nothing, unless it is told not to look for one" {
+    CWD="${H}/board" all_pass "git grep key -- ." "git -C ${H}/board grep key -- ." "git grep -n -i key -- run"
+    CWD="${H}/board" all_closed "git grep --no-index key -- ." "git -C ${H}/board grep --no-index key -- ."
+}
+
+@test "closed: git -C moves git grep alone, so a folder the line stands in is no folder it searches" {
+    git -C "${H}/work" init -q
+    printf 'key\n' > "${H}/work/notes.md"
+    git -C "${H}/work" add notes.md
+    CWD="${RUN}" all_pass "git -C ${H}/work grep -n -i key -- ." "git -C ${H}/work -c color.ui=never grep key"
+    CWD="${H}" all_pass "git -C ${H}/work grep -n key -- ."
+    CWD="${H}/board" all_closed "env -C ${H}/board grep -r key run" "env -C ${H}/board cp -R run x"
+}
+
+@test "closed: a folder with no listed file in it is taken from where -C moves a call as before, and the next call stands where it did" {
+    mkdir -p "${H}/board/docs"
+    all_pass "env -C ${H}/board grep -r key docs" "git -C ${H}/board grep -r key docs" "env -C ${H}/board cp -R docs x" \
+        "env -C ${H}/board tar -czf ${H}/work/x.tgz docs" "env -C ${H}/board rm -rf docs" \
+        "env -C ${H}/board python3 -c \"import os; list(os.walk('docs'))\"" "git -C ${H}/work grep key" \
+        "env -C ${H}/board true && grep -r key run" "env -C ${H}/board true; cp -R run x" "git -C ${H}/board status; rm -rf run"
+}
+
+@test "closed: code run after a cd from a heredoc reads a relative name from where the cd went" {
+    all_closed "cd ${H}/board; python3 - <<'PY'
+print(open('run/config.yml').read())
+PY" "cd ${H}/board; python3 - <<'PY'
+import sqlite3
+sqlite3.connect('file:run/service.db?mode=ro', uri=True)
+PY"
 }
 
 @test "closed: the other files of the folder, its listing, and starting the service stay as they were" {

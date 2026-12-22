@@ -100,7 +100,9 @@ def candidates(words: Sequence[str]) -> list[str]:
 
 
 def _spelled(word: str) -> str:
-    return word if PLAIN_WORD.fullmatch(word) else shlex.quote(word)
+    """The word as one shell word. An apostrophe is written `'\\''`, not `'"'"'`: the double quote of that spelling
+    would end a string the word is put into (`echo "stopped: $1"`), and the line after it would be read wrongly."""
+    return word if PLAIN_WORD.fullmatch(word) else "'" + word.replace("'", "'\\''") + "'"
 
 
 def _filled(text: str, words: list[str]) -> str:

@@ -26,15 +26,17 @@ is read by the names it calls. Nothing here touches a file.
 from __future__ import annotations
 
 import ast
+import functools
 import os
 import re
-import warnings
 from collections.abc import Iterable
 from typing import NamedTuple
 
 import nested_listings
 import path_values
+import text_reads
 from programs import registry
+from syntax_trees import own_tree, parsed, walked_of
 
 PYTHON = "python"
 
@@ -100,11 +102,12 @@ HOLDS_HOME = re.compile(r"""\bexpanduser\b|\bexpandvars\b|\.home\s*\(|\bHOME\b|[
 class Walk(NamedTuple):
     """What code walks, as far as it can be composed (a relative path is read from the folder the code
     runs in): the folders it reads every file under, the patterns of the globs that go down into none,
-    and whether those are all there is."""
+    whether those are all there is, and whether a call of it reads through the symlinks below them."""
 
     folders: tuple[str, ...]
     patterns: tuple[str, ...]
     complete: bool
+    follows: bool = False
 
 
 class Pointed(NamedTuple):
@@ -115,6 +118,10 @@ class Pointed(NamedTuple):
     complete: bool = True
 
 
+@text_reads.kept("walk_of",
+                 encode=lambda walk: None if walk is None else [list(walk.folders), list(walk.patterns), walk.complete,
+                                                                walk.follows],
+                 decode=lambda kept: None if kept is None else Walk(tuple(kept[0]), tuple(kept[1]), kept[2], kept[3]))
 def walk_of(code: str) -> Walk | None:
     """What the code walks (see the module's docstring), or None when it walks nothing."""
     tree = _parsed(code)
@@ -126,11 +133,11 @@ def walk_of(code: str) -> Walk | None:
         return Walk((), (), False) if walks else None
     imported = _imports(tree)
     values = path_values.PathValues(tree, imported)
-    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
+    calls = walked_of(tree, ast.Call)
     functions: set[str] = set()
     methods: set[str] = set()
     named: list[tuple[ast.AST, str | None, str | None]] = []      # (the node, a function's name, a method's)
-    for node in ast.walk(tree):
+    for node in walked_of(tree, ast.Name, ast.Attribute):
         function = method = None
         if isinstance(node, ast.Name):
             function = imported.get(node.id, node.id)
@@ -158,6 +165,7 @@ def walk_of(code: str) -> Walk | None:
     patterns: list[str] = []
     complete = True
     pointed = 0
+    follows = False
     widely: path_values.PathValues | None = None
     for node, function, method in named:
         if not (function in walking or method in walking_methods):
@@ -175,20 +183,47 @@ def walk_of(code: str) -> Walk | None:
             more = _pointed_at(call, function, method, widely)
             found = Pointed(found.folders | more.folders, found.patterns | more.patterns, complete=False)
         pointed += 1
+        follows = follows or _goes_through_links(call, function, method, values)
         folders += sorted(found.folders)
         patterns += sorted(found.patterns)
         complete = complete and found.complete
     if functions & MOVING:
         complete = complete and all(os.path.isabs(path) for path in [*folders, *patterns])
-    return Walk(tuple(dict.fromkeys(folders)), tuple(dict.fromkeys(patterns)), complete and pointed > 0)
+    return Walk(tuple(dict.fromkeys(folders)), tuple(dict.fromkeys(patterns)), complete and pointed > 0, follows)
 
 
+def _goes_through_links(call: ast.Call, function: str | None, method: str | None,
+                        values: path_values.PathValues) -> bool:
+    """Whether a walking call reads what the symlinks below its folder lead to: one that does when told
+    (`follow_keyword`), or one that does unless told to keep them (`keep_keyword`). A value the code
+    does not spell, or a `**` that may hold one, is taken as told to follow."""
+    name = function if function is not None else f".{method}"
+    # A path's method called through its class takes the path first.
+    shift = 1 if function is None and values.dotted(call.func) is not None else 0
+    for entry in registry.entries(name, "walks", language=PYTHON):
+        keyword = entry.get("follow_keyword") or entry.get("keep_keyword")
+        if not keyword:
+            continue
+        keeps = "keep_keyword" in entry
+        at = entry.get("link_argument")
+        if at is not None and len(call.args) > at + shift:
+            given = call.args[at + shift]
+        else:
+            given = next((k.value for k in call.keywords if k.arg == keyword), None)
+        if given is None:
+            return keeps or any(k.arg is None for k in call.keywords)
+        return bool(given.value) != keeps if isinstance(given, ast.Constant) else True
+    return False
+
+
+@functools.lru_cache(maxsize=None)
 def running_code(code: str) -> str:
     """The code without what never runs and names nothing it works with: its comments, and the
-    strings that stand alone as statements (docstrings). Code that does not parse is given whole."""
-    tree = _parsed(code)
-    if tree is None:
+    strings that stand alone as statements (docstrings). Code that does not parse is given whole.
+    The code alone decides it, so each code is written out once however many readers ask."""
+    if _parsed(code) is None:
         return code
+    tree = own_tree(code)       # statements are taken out of it
     for node in ast.walk(tree):
         for field in ("body", "orelse", "finalbody"):
             statements = getattr(node, field, None)
@@ -211,7 +246,7 @@ def home_pieces(code: str) -> frozenset[str]:
     if tree is None:
         return frozenset()
     pieces: set[str] = set()
-    for node in ast.walk(tree):
+    for node in walked_of(tree, ast.Constant):
         if not (isinstance(node, ast.Constant) and isinstance(node.value, str)) or "\\" in node.value:
             continue
         if "/" not in node.value:
@@ -321,9 +356,7 @@ def _globbed(patterns: Iterable[str], *, recursive: bool) -> Pointed:
 
 def _parsed(code: str) -> ast.Module | None:
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            return ast.parse(code)
+        return parsed(code)
     except (SyntaxError, ValueError, RecursionError):
         return None
 
@@ -331,7 +364,7 @@ def _parsed(code: str) -> ast.Module | None:
 def _imports(tree: ast.Module) -> dict[str, str]:
     """The dotted name each name an import binds stands for."""
     imported: dict[str, str] = {}
-    for node in ast.walk(tree):
+    for node in walked_of(tree, ast.Import, ast.ImportFrom):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 top = alias.name.split(".")[0]

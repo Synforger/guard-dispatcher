@@ -5,12 +5,21 @@ A service or a host has no folder to tell which area it sits in, so where each d
 is declared per machine in `$GUARD_CONFIG_DIR/destinations.txt`, one line per destination, the
 first match winning:
 
-    <pattern>   <area> | outside | block | unmarked   [order]
+    <pattern>   <area> [+<area>]... | outside | block | unmarked   [order]
 
 The pattern is a glob over the destination's name: a tool name (`mcp__*drive*`, `Artifact`) or
 `host:<host name>` for a network send (`host:*.example.com`). `block` refuses every send to it,
 whatever it carries; a call that only reads through it still passes, except at an endpoint of this
 machine (`local:`), where a block refuses reads too. A line naming an unknown area stops every send until it is fixed.
+
+A `+<area>` word after the line's area lets the destination take that area's text too: an area
+within the line's own, whose text is then judged there as it would be at a destination inside it
+(its documents and its identifier shapes pass; those of every other area within still do not). It
+widens what may be sent there and nothing else: who reads inside by reaching the destination, and
+which word list it gets, stay the line's area's. One naming anything but an area within the line's
+own, standing after `order`, or on an `outside`, `block`, `unmarked` or `repo:` line stops every
+send until it is fixed. In an area's own destinations.txt such a word is left out and named
+(`corpus-scan.py --settings`), and the rest of its line is read.
 
 An endpoint of this machine may be given to someone instead. `local:<port><path> <area>` is the area's:
 besides the scan of what a call sends there, the entry guard counts every call that reaches it, a read
@@ -79,6 +88,7 @@ the areas it has read inside, which the entry point that knows the sessions pass
 word list, since only the operator's agents read it:
 
     send-scan.py --dest NAME --text FILE --session-areas AREAS   AREAS joined by commas, empty for none
+                 [--session-takes AREAS]   of them, the areas whose text it takes though they lie around the one it sits in
 """
 
 from __future__ import annotations
@@ -94,6 +104,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "_common"))
 import guard_places  # noqa: E402
 import host_numbers  # noqa: E402
+import words_file  # noqa: E402
 
 DESTINATIONS = guard_places.setting("destinations.txt")
 CORPUS = HERE.parent / "corpus/corpus-scan.py"
@@ -106,8 +117,6 @@ BLOCK = "block"
 UNMARKED = "unmarked"
 UNDECLARED = "undeclared"
 ORDER = "order"
-#: The line a word-list refusal shows under its hits: the command that prints which words may go where.
-WORDS_HINT = "which words may go where: python3 ~/.git-hooks/agent-hooks/claude-code/area-guard.py words"
 # How many word-list hits a refusal shows; the rest are counted.
 SHOWN_HITS = 5
 # The seconds the private-document scan is given: corpus-scan.py waits for a walk only in what is
@@ -117,9 +126,9 @@ DOCUMENT_SCAN_SECONDS = 120
 # (a search, a fetched URL) or to the operator's personal account on claude.ai. The Artifact tools
 # reach a session either built in or through an MCP server of their own, under either spelling.
 # word_table.py names the same patterns.
-DEFAULTS = [("Artifact*", OUTSIDE, False), ("mcp__claude[-_]artifacts__*", OUTSIDE, False),
-            ("WebFetch", OUTSIDE, False), ("WebSearch", OUTSIDE, False), ("mcp__claude_ai_*", OUTSIDE, False),
-            ("RemoteTrigger", OUTSIDE, False), ("DesignSync", OUTSIDE, False), ("SendToProject", OUTSIDE, False)]
+DEFAULTS = [(pattern, OUTSIDE, False, ()) for pattern in (
+    "Artifact*", "mcp__claude[-_]artifacts__*", "WebFetch", "WebSearch", "mcp__claude_ai_*",
+    "RemoteTrigger", "DesignSync", "SendToProject")]
 
 
 # Names for what stays on this machine: a service on the loopback host (`local:<port><path>`), a
@@ -188,26 +197,46 @@ def corpus_module():
     return _CORPUS
 
 
-def area_names() -> set[str]:
-    module = corpus_module()
+def area_roots() -> dict[str, list[Path]]:
+    """The folders of each area, by name; none when the machine has no areas.txt."""
     areas = guard_places.setting("areas.txt")
     try:
-        return set(module.load_areas(areas)) - module.UNSCANNED if areas.is_file() else set()
+        return corpus_module().load_areas(areas) if areas.is_file() else {}
     except ValueError as error:
         raise Broken(str(error)) from error
 
 
-def rules() -> list[tuple[str, str, bool]]:
-    """(pattern, where it sits, whether its sends need the operator's order), in the file's order."""
-    known = area_names()
+def area_names() -> set[str]:
+    return set(area_roots()) - corpus_module().UNSCANNED
+
+
+def words_hint() -> str:
+    """The line a word-list refusal shows under its hits: the word table to read (words_file.hint)."""
+    try:
+        named = corpus_module().load_areas(guard_places.setting("areas.txt"))
+    except Exception:  # noqa: BLE001 — areas that cannot be read place no session; the line names the folder
+        named = None
+    return words_file.hint(named)
+
+
+def rules() -> list[tuple[str, str, bool, tuple[str, ...]]]:
+    """(pattern, where it sits, whether its sends need the operator's order, the areas within it
+    whose text it takes too), in the file's order."""
+    areas = area_roots()
+    module = corpus_module()
+    known = set(areas) - module.UNSCANNED
     out = []
     machine = DESTINATIONS.read_text(encoding="utf-8").splitlines() if DESTINATIONS.is_file() else []
     for n, line in enumerate(machine, start=1):
         words = line.split("#", 1)[0].split()
         if not words:
             continue
+        words, taken, refused = module.destination_takes(words, areas)
         if len(words) not in (2, 3) or (words[1] not in (OUTSIDE, BLOCK, UNMARKED) and words[1] not in known):
-            raise Broken(f"{DESTINATIONS}:{n} is not `<pattern> <area|outside|block|unmarked> [order]` with a known area")
+            raise Broken(f"{DESTINATIONS}:{n} is not `<pattern> <area|outside|block|unmarked> [+<area>]... [order]` "
+                         f"with a known area")
+        if refused:
+            raise Broken(f"{DESTINATIONS}:{n}: {refused[0]}")
         ordered = len(words) == 3
         if words[1] == UNMARKED and (ordered or not words[0].lower().startswith(LOCAL)):
             raise Broken(f"{DESTINATIONS}:{n}: `unmarked` stands only on a `local:` line, with no third word")
@@ -215,10 +244,9 @@ def rules() -> list[tuple[str, str, bool]]:
             raise Broken(f"{DESTINATIONS}:{n} ends with `{words[2]}`: the only third word is `order`")
         if ordered and words[1] == BLOCK:
             raise Broken(f"{DESTINATIONS}:{n} is `block order`: a blocked destination takes no send to order")
-        out.append((words[0], words[1], ordered))
+        out.append((words[0], words[1], ordered, taken))
     # Then the lines each area keeps for itself (areas/<area>/destinations.txt): a destination it
     # places inside itself or blocks, ahead of the defaults. A line reaching outside is not read.
-    module = corpus_module()
     if module.area_folders():
         try:
             out += module.kept_destinations(module.load_areas(guard_places.setting("areas.txt")))
@@ -245,32 +273,39 @@ def remote_place(name: str) -> tuple[str, str | None]:
 
 
 def find(name: str) -> tuple[str, bool]:
-    """(where name sits, whether its sends need the operator's order): the first line that matches.
+    """(where name sits, whether its sends need the operator's order), as placed() decides them."""
+    return placed(name)[:2]
+
+
+def placed(name: str) -> tuple[str, bool, tuple[str, ...]]:
+    """(where name sits, whether its sends need the operator's order, the areas within that place
+    whose text it takes too): the first line that matches.
     A path on another machine sits in the area of the root holding it; its order, and where a path
     in no root sits, come from the machine's own line (`host:<host>`). What that leaves open is
     blocked when the address the name is a spelling of is (blocked_by_number)."""
     machine, area = remote_place(name)
     lines = rules() + DEFAULTS
-    target, ordered = first_line(machine, lines)
+    target, ordered, taken = first_line(machine, lines)
     if area is not None:
-        return area, ordered
+        # The line's `+` words are about the line's own area: a root in another one takes none.
+        return area, ordered, taken if area == target else ()
     if target != BLOCK and blocked_by_number(name, lines):
-        return BLOCK, False
-    return target, ordered
+        return BLOCK, False, ()
+    return target, ordered, taken
 
 
-def first_line(name: str, lines: list[tuple[str, str, bool]]) -> tuple[str, bool]:
+def first_line(name: str, lines: list[tuple[str, str, bool, tuple[str, ...]]]) -> tuple[str, bool, tuple[str, ...]]:
     """What the first line matching name as it is written says."""
     kind = next((k for k in ON_THIS_MACHINE if name.lower().startswith(k)), None)
-    for pattern, target, ordered in lines:
+    for pattern, target, ordered, taken in lines:
         if kind and not pattern.lower().startswith(kind):
             continue
         if fnmatch.fnmatchcase(name.lower(), pattern.lower()):
-            return target, ordered
-    return UNDECLARED, False
+            return target, ordered, taken
+    return UNDECLARED, False, ()
 
 
-def blocked_by_number(name: str, lines: list[tuple[str, str, bool]]) -> bool:
+def blocked_by_number(name: str, lines: list[tuple[str, str, bool, tuple[str, ...]]]) -> bool:
     """Whether a name is a spelling of an address whose first line is a block (host_numbers)."""
     if not name.lower().startswith(HOST):
         return False
@@ -280,7 +315,7 @@ def blocked_by_number(name: str, lines: list[tuple[str, str, bool]]) -> bool:
             return host_numbers.matches(pattern[len(HOST):], number)
         return fnmatch.fnmatchcase(f"{HOST}{number}", pattern.lower())
 
-    return any(next((target for pattern, target, _ in lines if names_it(pattern, number)), None) == BLOCK
+    return any(next((target for pattern, target, *_ in lines if names_it(pattern, number)), None) == BLOCK
                for number in host_numbers.of_destination(name[len(HOST):]))
 
 
@@ -288,7 +323,7 @@ def host_named(name: str) -> bool:
     """Whether a `host:` line names this host (`host:<host>`). A fetch is named by the host it
     reads only then: a line for every destination (`*`) or for the tool itself does not move it."""
     lines = rules()
-    return any(p.lower().startswith(HOST) and fnmatch.fnmatchcase(name.lower(), p.lower()) for p, _, _ in lines) \
+    return any(p.lower().startswith(HOST) and fnmatch.fnmatchcase(name.lower(), p.lower()) for p, *_ in lines) \
         or blocked_by_number(name, lines)
 
 
@@ -306,7 +341,7 @@ def judge(name: str, payload: Path, reading: bool = False, handles: Path | None 
     an endpoint of this machine (`local:`), which a block closes to reads as well. `handles`
     holds the ids the call names the service's objects by: read against the word list only."""
     try:
-        destination, held = find(name)
+        destination, held, taken = placed(name)
     except Broken as broken:
         return 2, f"{broken}; nothing is sent until it is fixed"
     if destination in (UNDECLARED, UNMARKED):
@@ -348,7 +383,7 @@ def judge(name: str, payload: Path, reading: bool = False, handles: Path | None 
             # agent that wrote it rewrites that word, not a guess at it.
             for line in word_hits(r.stdout, payload, handles):
                 print(f"    {line}", file=sys.stderr)
-            print(f"    {WORDS_HINT}", file=sys.stderr)
+            print(f"    {words_hint()}", file=sys.stderr)
             return 1, f"not sent to {name} ({place}): it carries a flagged identifier (word list)"
     if (held and not reading) or name.lower().startswith(FILE):
         # 人に届く前に operator が中身を見る (= 指示の枠に出した呼び、 operator が送る下書き、 operator が
@@ -356,7 +391,7 @@ def judge(name: str, payload: Path, reading: bool = False, handles: Path | None 
         # 読む呼びは指示を経ずに通り operator の目に触れないので、 指示の要る送り先でも照合する
         return 0, ""
     return documents(name, place, "OUTSIDE" if destination == OUTSIDE else destination, payload, env,
-                     f"Replace the text, or declare where it sits in {DESTINATIONS}")
+                     f"Replace the text, or declare where it sits in {DESTINATIONS}", taken)
 
 
 def word_hits(printed: str, payload: Path, handles: Path | None) -> list[str]:
@@ -374,13 +409,16 @@ def word_hits(printed: str, payload: Path, handles: Path | None) -> list[str]:
     return shown + ([f"... and {len(found) - SHOWN_HITS} more"] if len(found) > SHOWN_HITS else [])
 
 
-def documents(name: str, place: str, dest_area: str, payload: Path, env: dict, remedy: str) -> tuple[int, str]:
+def documents(name: str, place: str, dest_area: str, payload: Path, env: dict, remedy: str,
+              taken: tuple[str, ...] = ()) -> tuple[int, str]:
     """The private-document scan of a payload bound for a place in `dest_area` (corpus-scan's
-    `--dest-area`: an area, several joined by commas, or OUTSIDE)."""
+    `--dest-area`: an area, several joined by commas, or OUTSIDE), which takes the text of the
+    areas `taken` too (`--takes`)."""
     import subprocess
+    takes = ["--takes", ",".join(taken)] if taken else []
     try:
         r = subprocess.run(["python3", str(CORPUS), "--text", str(payload), "--dest-area", dest_area,
-                            "--budget", str(DOCUMENT_SCAN_SECONDS)],
+                            *takes, "--budget", str(DOCUMENT_SCAN_SECONDS)],
                            capture_output=True, text=True, timeout=DOCUMENT_SCAN_SECONDS, env=env)
     except subprocess.TimeoutExpired:
         return 2, (f"not sent to {name}: the private-document scan did not finish within {DOCUMENT_SCAN_SECONDS}s -- "
@@ -402,9 +440,12 @@ def documents(name: str, place: str, dest_area: str, payload: Path, env: dict, r
     return 0, ""
 
 
-def judge_session(name: str, payload: Path, read_inside: list[str]) -> tuple[int, str]:
+def judge_session(name: str, payload: Path, read_inside: list[str], taken: tuple[str, ...] = ()) -> tuple[int, str]:
     """(exit status, the line why) for a payload bound for another session of the operator's
-    agents, which has read inside `read_inside` (none: it sits outside every area).
+    agents, which has read inside `read_inside` (none: it sits outside every area). `taken` names
+    areas among them whose text the destination takes although they lie around the one it sits in
+    (a place that an area's `_carries` line lets hold them: peers.py), as a destination line's
+    `+<area>` word does.
 
     The session sits where it has read: text of those areas, and of an area around them, tells
     it nothing new, and it can write only inside them. Text of any other area would be carried
@@ -423,7 +464,7 @@ def judge_session(name: str, payload: Path, read_inside: list[str]) -> tuple[int
         else "a session that has read inside no area"
     status, why = documents(name, place, ",".join(sorted(read_inside)) or "OUTSIDE", payload,
                             dict(os.environ),
-                            "Replace the text with words of your own")
+                            "Replace the text with words of your own", taken)
     if status:
         return status, why
     # The names of the areas it does not know are not told it either: a client's name in a message
@@ -456,6 +497,9 @@ def main() -> int:
     parser.add_argument("--reading", action="store_true", help="the payload is a reading call's own strings")
     parser.add_argument("--session-areas", metavar="AREAS", help="the destination is another agent session that "
                         "has read inside these areas (joined by commas; empty for none)")
+    parser.add_argument("--session-takes", metavar="AREAS", default="", help="with --session-areas: the areas "
+                        "among them whose text the destination takes although they lie around the one it sits in "
+                        "(joined by commas)")
     parser.add_argument("--file-patterns", action="store_true", help="print the `file:` patterns of the "
                         "destination lines, one per line")
     args = parser.parse_args()
@@ -466,7 +510,8 @@ def main() -> int:
     if args.session_areas is not None:
         if not (args.dest and args.text):
             parser.error("give --dest and --text with --session-areas")
-        status, why = judge_session(args.dest, args.text, [n for n in args.session_areas.split(",") if n])
+        status, why = judge_session(args.dest, args.text, [n for n in args.session_areas.split(",") if n],
+                                    tuple(n for n in args.session_takes.split(",") if n))
         if why:
             print(f"send-scan: {why}", file=sys.stderr)
         return status

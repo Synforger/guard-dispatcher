@@ -25,7 +25,7 @@ ask() {
     [ "${status}" -eq 0 ]
 }
 
-@test "programs: a table that is not one of the fifteen kinds is refused" {
+@test "programs: a table that is not one of the kinds is refused" {
     printf 'names = ["teleport"]\n\n[[teleports]]\noperand = "all"\n' > "${COPY}/programs/teleport.toml"
     ask "R.load()"
     [ "${status}" -ne 0 ]
@@ -71,11 +71,53 @@ print('ok')"
     [ "${output}" = "ok" ]
 }
 
+@test "programs: a long option written as the start of one is written out as getopt_long reads it, and an ambiguous or unknown one stays" {
+    ask "
+forms = lambda *words: R.long_forms('ln', 'writes', words)
+assert forms('--sy', 'a', 'b') == ['--symbolic', 'a', 'b']
+assert R.long_forms('gln', 'writes', ['--symb', '--rel']) == ['--symbolic', '--relative']
+assert forms('--target=dir', '--no-d', '--no-t') == ['--target-directory=dir', '--no-dereference', '--no-target-directory']
+assert forms('--symbolic', '--s', '--no', '--ver', '--zz') == ['--symbolic', '--s', '--no', '--ver', '--zz']
+assert forms('--suf', '--sy', '--symbolic') == ['--suffix', '--sy', '--symbolic']
+assert forms('-S', '--sy', '-t', '--rel', '-sS', '--rel') == ['-S', '--sy', '-t', '--rel', '-sS', '--rel']
+assert forms('-sr', '--', '--sy') == ['-sr', '--', '--sy']
+assert R.long_forms('rm', 'writes', ['--sy']) == ['--sy']
+print('ok')"
+    [ "${status}" -eq 0 ]
+    [ "${output}" = "ok" ]
+}
+
 @test "programs: the template is a file of the same kinds, and no file begins a kind it does not have" {
     ask "
 import tomllib, pathlib
 template = tomllib.loads((pathlib.Path(R.FOLDER) / '_template.toml').read_text())
 assert set(template) <= set(R.KINDS) | set(R.FIELDS), set(template) - set(R.KINDS) - set(R.FIELDS)
+print('ok')"
+    [ "${status}" -eq 0 ]
+    [ "${output}" = "ok" ]
+}
+
+@test "programs: a program that is handed code by an option lists the short options that take a value, for code_options.py to read a bundle" {
+    ask "
+for name in sorted(R.names_with('code', interpreter=True) | R.names_with('code', shell_option='-c')):
+    valued = R.words_of(name, 'code_file', 'options_with_value') | R.words_of(name, 'code', 'options_with_value')
+    assert any(len(word) == 2 for word in valued), name
+assert {'-W', '-X', '-m'} <= R.words_of('python', 'code_file', 'options_with_value')
+assert {'-o', '-O'} <= R.words_of('bash', 'code_file', 'options_with_value')
+print('ok')"
+    [ "${status}" -eq 0 ]
+    [ "${output}" = "ok" ]
+}
+
+@test "programs: the programs that only carry text are rows of the table, and git and gh carry it in some subcommands only" {
+    ask "
+assert R.names_with('carries_text') >= {'echo', 'printf', 'cat', 'grep', 'head', 'tail', 'tr', 'cut', 'wc', 'date', 'basename', 'dirname', 'tabs', 'git', 'gh'}
+git = R.words_of('git', 'carries_text', 'subcommands')
+assert {'commit', 'tag', 'notes', 'log', 'show'} <= git and not {'grep', 'ls-remote', 'config', 'push', 'fetch', 'clone'} & git
+assert R.words_of('git', 'carries_text', 'options_with_value') == {'-C'} and '-c' not in R.words_of('git', 'carries_text', 'options_before')
+gh = R.words_of('gh', 'carries_text', 'subcommands')
+assert {'pr', 'issue', 'release', 'api'} <= gh and not {'alias', 'extension', 'config', 'codespace', 'repo'} & gh
+assert R.words_of('gh', 'carries_text', 'except_words') == {'--'}
 print('ok')"
     [ "${status}" -eq 0 ]
     [ "${output}" = "ok" ]

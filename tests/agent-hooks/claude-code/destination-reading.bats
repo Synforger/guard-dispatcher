@@ -8,6 +8,7 @@
 # blocked, everything else is declared outside every area.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 
@@ -27,11 +28,10 @@ bash_call() {
     local event
     event="$(jq -n --arg c "$1" --arg d "${H}/repos/tool" \
         '{session_id: "s1", tool_name: "Bash", tool_input: {command: $c}, cwd: $d, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 blocked() { denied && [[ "${output}" == *"is blocked for sending"* ]]; }
 not_known() { denied && [[ "${output}" == *"host:?"* ]]; }
 
@@ -45,7 +45,7 @@ judged() {
         jq -n --arg c "${command}" --arg d "${H}/repos/tool" \
             '{session_id: "s1", tool_name: "Bash", tool_input: {command: $c}, cwd: $d, hook_event_name: "PreToolUse"}' \
             > "${out}/${n}.event"
-        python3 "${HOOK}" < "${out}/${n}.event" > "${out}/${n}.answer" &
+        hook_entry "${HOOK}" < "${out}/${n}.event" > "${out}/${n}.answer" &
         waited+=($!)
     done
     for n in "${waited[@]}"; do wait "${n}" || return 1; done
@@ -251,6 +251,50 @@ PY
     [ "${lines[3]}" = "host:blocked.example" ]
     bash_call 'H=blocked.example; scp f.txt "u@$H:/tmp/x"'
     blocked
+}
+
+@test "destination reading: the value of ssh -B is no destination, alone or at the end of a bundle of letters" {
+    places 'ssh -B en0 blocked.example ls' \
+        'ssh -vB en0 blocked.example ls' \
+        'ssh -4vB en0 u@blocked.example ls' \
+        'ssh -NTB en0 -p 22 blocked.example ls' \
+        'ssh -vB en0 fine.example ls'
+    [ "${lines[0]}" = "host:blocked.example" ]
+    [ "${lines[1]}" = "host:blocked.example" ]
+    [ "${lines[2]}" = "host:blocked.example" ]
+    [ "${lines[3]}" = "host:blocked.example" ]
+    [ "${lines[4]}" = "host:fine.example" ]
+    bash_call 'ssh -vB en0 blocked.example ls'
+    blocked
+    bash_call 'ssh -vB en0 fine.example ls'
+    passed
+}
+
+@test "destination reading: the jump hosts of ssh (-J, -o ProxyJump) are destinations beside the machine it names" {
+    places 'ssh -J blocked.example fine.example ls' \
+        'ssh -vJ u@blocked.example:2222 fine.example ls' \
+        'ssh -o ProxyJump=blocked.example fine.example ls' \
+        'ssh -oProxyJump=blocked.example fine.example ls' \
+        'ssh -J fine.example,u@blocked.example:2222 other.example ls' \
+        'ssh -J none fine.example ls' \
+        'ssh -o ProxyJump=none fine.example ls' \
+        'ssh -o ProxyCommand=true fine.example ls'
+    [ "${lines[0]}" = "host:blocked.example host:fine.example" ]
+    [ "${lines[1]}" = "host:blocked.example host:fine.example" ]
+    [ "${lines[2]}" = "host:blocked.example host:fine.example" ]
+    [ "${lines[3]}" = "host:blocked.example host:fine.example" ]
+    [ "${lines[4]}" = "host:blocked.example host:fine.example host:other.example" ]
+    [ "${lines[5]}" = "host:fine.example" ]
+    [ "${lines[6]}" = "host:fine.example" ]
+    [ "${lines[7]}" = "host:fine.example" ]
+    bash_call 'ssh -J blocked.example fine.example ls'
+    blocked
+    bash_call 'ssh -vJ blocked.example fine.example ls'
+    blocked
+    bash_call 'ssh -o ProxyJump=blocked.example fine.example ls'
+    blocked
+    bash_call 'ssh -J fine.example other.example ls'
+    passed
 }
 
 @test "destination reading: the file an scp sends is read when a variable the command line set names it" {

@@ -2,11 +2,12 @@
 # agent-hooks/claude-code/order.py — the openings of relayed messages (`>` and `>>` lines) may sit in
 # openings.txt beside orders.txt, and in a file an `include` line there names (a client's own list
 # of what it types). Such a line only takes words out of what counts as the operator's, so an agent
-# keeps the file under the operator's grant; nothing in it orders or approves.
+# keeps the file under the operator's grant; nothing in it orders.
 
 bats_require_minimum_version 1.5.0
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 ORDER_DIR="${GUARD_ROOT}/agent-hooks/claude-code"
 HOOK="${ORDER_DIR}/area-guard.py"
@@ -44,23 +45,23 @@ relayed() { run python3 -c "import sys; sys.path.insert(0, '${ORDER_DIR}'); impo
     [[ "${output}" == *">Message from another session, relayed by the client"* ]]
 }
 
-@test "openings: an order, a tail or an approving phrase there is not read, nor an include in an included file" {
+@test "openings: an order, a tail or a + line there is not read, nor an include in an included file" {
     printf '%s\n' '送って' '+はい' '!も' 'include ~/tool/contracts/openings.txt' > "${GUARD_CONFIG_DIR}/openings.txt"
     printf '%s\n' '送って' '+どうぞ' 'include ~/tool/contracts/more.txt' > "${H}/tool/contracts/openings.txt"
     printf '%s\n' '>Deeper' > "${H}/tool/contracts/more.txt"
-    run python3 -c "import sys; sys.path.insert(0, '${ORDER_DIR}'); import order; o, t, r, f, a = order.settings(); print(o, t, r, a)"
-    [ "${output}" = "['送信して'] ['ない'] ['Message from another session, relayed by the client'] ['はい', 'お願い', 'どうぞ', 'いいよ', 'いいです', 'やって', '変えて', '外して', 'OK', 'ok', 'yes', 'Yes']" ]
+    run python3 -c "import sys; sys.path.insert(0, '${ORDER_DIR}'); import order; o, t, r, f = order.settings(); print(o, t, r)"
+    [ "${output}" = "['送信して'] ['ない'] ['Message from another session, relayed by the client']" ]
 }
 
 @test "openings: an agent keeps openings.txt under the operator's grant, and orders.txt stays the operator's" {
     printf '*\n' > "${GUARD_CONFIG_DIR}/agent-writes.txt"
     event="$(jq -n --arg f "${GUARD_CONFIG_DIR}/openings.txt" \
         '{session_id: "s1", tool_name: "Write", tool_input: {file_path: $f, content: ">Sent by the client\n"}, cwd: "/", hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
     [ "${status}" -eq 0 ] && [ -z "${output}" ]
     event="$(jq -n --arg f "${GUARD_CONFIG_DIR}/orders.txt" \
         '{session_id: "s1", tool_name: "Write", tool_input: {file_path: $f, content: "送って\n"}, cwd: "/", hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
     [[ "${output}" == *'"permissionDecision": "deny"'* ]]
 }
 
@@ -69,7 +70,7 @@ hook() {
     local event
     event="$(jq -n --arg t "$1" --argjson i "$2" --arg c "${H}" \
         '{session_id: "s1", tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 writes() { hook Write "$(jq -n --arg f "$1" --arg c "$2" '{file_path: $f, content: $c}')"; }
 shell() { hook Bash "$(jq -n --arg c "$1" '{command: $c}')"; }
@@ -83,7 +84,7 @@ shells() {
         jq -n --arg m "${command}" --arg c "${H}" \
             '{session_id: "s1", tool_name: "Bash", tool_input: {command: $m}, cwd: $c, hook_event_name: "PreToolUse"}' \
             > "${out}/${n}.event"
-        python3 "${HOOK}" < "${out}/${n}.event" > "${out}/${n}.answer" &
+        hook_entry "${HOOK}" < "${out}/${n}.event" > "${out}/${n}.answer" &
         waited+=($!)
     done
     for n in "${waited[@]}"; do wait "${n}" || return 1; done
@@ -95,7 +96,7 @@ shells() {
     done
 }
 hook_passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-hook_denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
+hook_denied() { denied "$@"; }
 
 kept_openings() {
     printf '*\n' > "${GUARD_CONFIG_DIR}/agent-writes.txt"
@@ -157,7 +158,7 @@ after_saying() {
     event="$(jq -n --arg f "$1" --arg t "${TYPED}" --arg c "${H}" \
         '{session_id: "s1", tool_name: "Write", tool_input: {file_path: $f, content: "a\n"}, transcript_path: $t,
           cwd: $c, hook_event_name: "PreToolUse"}')"
-    GUARD_HOOK_DEADLINE_S=8 run python3 "${HOOK}" <<< "${event}"
+    GUARD_HOOK_DEADLINE_S=8 run hook_entry "${HOOK}" <<< "${event}"
 }
 
 @test "openings: an include that names no file to read gives no line, and the rest stands" {
@@ -206,10 +207,10 @@ adds() {
     event="$(jq -n --arg f "$1" --rawfile before "$1" --argjson line "$2" --arg c "${H}" --arg s "${3:-s1}" \
         '{session_id: $s, tool_name: "Write", tool_input: {file_path: $f, content: ($before + $line + "\n")},
           cwd: $c, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 
-@test "openings: a line that would not be read is not added under the grant: it waits for the operator's yes" {
+@test "openings: a line that would not be read is not added under the grant: it is the guard's tab's to add" {
     kept_openings
     ORDERS_FILE="${GUARD_CONFIG_DIR}/orders.txt"
     local line wrong=""

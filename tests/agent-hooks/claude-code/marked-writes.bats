@@ -9,6 +9,7 @@
 # behind for the next form.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 
@@ -43,7 +44,7 @@ call() {
     local event
     event="$(jq -n --arg s "$1" --arg t "$2" --argjson i "$3" --arg c "${H}" \
         '{session_id: $s, tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: "PreToolUse"}')"
-    run python3 "${HOOK}" <<< "${event}"
+    run hook_entry "${HOOK}" <<< "${event}"
 }
 
 # mark <session> <file> — the session reads a file, which marks it with the area the file is in.
@@ -53,7 +54,6 @@ mark() {
 }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 
 # The forms of a write into a folder, one per way the guard reads a write.
 FORMS=(cp redirect tee sed python Edit Write)

@@ -1,5 +1,5 @@
-# ln: makes links at the last operand
-names = ["ln"]
+# ln: makes links at the last operand; gln is GNU ln under its Homebrew name
+names = ["ln", "gln"]
 
 [[writes]]
 operand = "last"
@@ -7,6 +7,12 @@ operand = "last"
 [[writes]]
 copies_content = true
 options_with_value = ["--suffix", "-S"]
+long_options = ["--backup", "--directory", "--force", "--help", "--interactive", "--logical", "--no-dereference",
+                "--no-target-directory", "--physical", "--relative", "--suffix", "--symbolic", "--target-directory",
+                "--verbose", "--version"]   # every long option of GNU ln: one may be written as the start of it that no other shares (`--sy`)
 folder_options = ["--target-directory", "-t"]
 symbolic_letters = "s"
 symbolic_long = ["--symbolic"]
+relative_letters = "r"              # GNU ln: with these options a symbolic link's source is named from where the command stands
+relative_long = ["--relative"]
+makes_links = true                  # whatever its options: a hard link or a symbolic one

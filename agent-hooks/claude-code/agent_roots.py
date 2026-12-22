@@ -63,3 +63,22 @@ def masked(command: str, spellings: re.Pattern[str] | None, read_or_run: int) ->
     if not found or found != read_or_run:
         return command
     return spellings.sub(PLACEHOLDER, command)
+
+
+#: A word that is a path and no more: what may follow the folder's spelling, to the end of the word.
+_PATH_REST = re.compile(r"[^\s'\"`$;|&<>(){}]*")
+#: What may stand before the path in such a word: the option whose value it is (`--out=`).
+_OPTION_VALUE = re.compile(r"(?:-{1,2}[A-Za-z][\w-]*=)?")
+
+
+def masked_word(word: str, spellings: re.Pattern[str] | None) -> str:
+    """`word` with the spelling of an agent's folder made PLACEHOLDER when the word is that path and no more
+    (`<folder>/x`, `--out=<folder>/x`) and goes on into a file or folder inside it; any other word, a sentence or a
+    script that holds one among other text, is as it was."""
+    if spellings is None:
+        return word
+    start = _OPTION_VALUE.match(word).end()
+    found = spellings.match(word, start)
+    if found is None or not _PATH_REST.fullmatch(word, found.end()) or not word[found.end():].strip("/."):
+        return word
+    return word[:found.start()] + PLACEHOLDER + word[found.end():]

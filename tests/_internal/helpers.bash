@@ -17,6 +17,10 @@ unset GUARD_WORK_FOLDER GUARD_DEST_KNOWN AGENT_PLATFORM_ROOT
 # destination does, and a test that wants a destination gives a local one.
 export GIT_ALLOW_PROTOCOL=file
 
+# A test that sets GUARD_CORPUS_MAX_AGE=0 means "every scan walks, and judges by the walk": it waits for the
+# walk a due scan starts, which a scan does not do by default. A test of the default unsets this.
+export GUARD_CORPUS_DUE_WALK_WAIT=60
+
 # A test that hangs fails on its own instead of holding the whole suite: bats stops any test that
 # runs longer than this. The value is three times the slowest test of an ordinary run (5.4 s,
 # rounded up); a run may set its own in the environment.
@@ -166,4 +170,54 @@ out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
 out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
 open(path, "wb").write(out)
 PY
+}
+
+# Install a fake `gh` on PATH. Every GitHub call is clean except the
+# issue-comments endpoint, which echoes $STUB_SENTINEL — this proves the
+# audit actually queries and scans repos/<r>/issues/comments.
+setup_gh_stub() {
+    local bindir="${BATS_TEST_TMPDIR}/stub-bin"
+    mkdir -p "${bindir}"
+    cat > "${bindir}/gh" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1" = "auth" ] && [ "$2" = "status" ]; then exit 0; fi
+if [ "$1" = "repo" ] && [ "$2" = "view" ]; then echo '{}'; exit 0; fi
+if [ "$1" = "api" ]; then
+    for arg in "$@"; do
+        case "$arg" in
+            */issues/comments*) printf '%s\n' "${STUB_SENTINEL}"; exit 0 ;;
+            */pulls/comments*)  exit 0 ;;
+            */issues*)          exit 0 ;;
+            */releases*)        exit 0 ;;
+            */actions/runs*)    exit 0 ;;
+        esac
+    done
+    exit 0
+fi
+exit 0
+STUB
+    chmod +x "${bindir}/gh"
+    export PATH="${bindir}:${PATH}"
+}
+
+# leak_in_history <name> — a commit that adds the sentinel and one that removes it again.
+leak_in_history() {
+    echo "text ${SENTINEL}" > "$1.txt" && git add "$1.txt" && commit_bypassing_hooks "feat: $1"
+    git rm -q "$1.txt" && commit_bypassing_hooks "chore: drop $1"
+}
+
+# hook_entry <area-guard.py> [argument...] — the entry guard for a test that feeds it a call on stdin, run as the settings
+# entry runs it: through the fail_closed.py beside it, which loads the guard as a module. A script run directly is
+# compiled again at every start (the guard's 7,600 lines take about 50 ms); a module is compiled once and kept, so a
+# call of the guard takes about 140 ms and not 190 ms. What the guard says and the status it ends with are the same: run
+# directly, it too runs its own `main` through fail_closed.run. With an argument after the file (a subcommand: `marks`,
+# `may-write`, ...) the guard is run as it is, for its subcommands are not the settings entry's. It is a function of its
+# own and not a `python3` that takes the name over: `command -v python3` and a program put in the background
+# (`python3 server.py &`, whose `$!` a test kills) would meet the function, not the program.
+hook_entry() {
+    if [ "$#" -eq 1 ] && [ -f "${1%/*}/fail_closed.py" ]; then
+        python3 "${1%/*}/fail_closed.py" "$1"
+    else
+        python3 "$@"
+    fi
 }

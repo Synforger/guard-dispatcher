@@ -7,6 +7,7 @@
 # works in the company's hub, which may read every client.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 READ_CHANNEL="mcp__claude_ai_Slack__slack_read_channel"
@@ -37,13 +38,12 @@ event() {
     jq -cn --arg t "$1" --argjson i "$2" --arg c "${H}/work" \
         '{session_id: "s1", tool_name: $t, tool_input: $i, tool_use_id: "toolu_1", cwd: $c, hook_event_name: "PreToolUse"}'
 }
-call() { run python3 "${HOOK}" <<< "$(event "$1" "$2")"; }
+call() { run hook_entry "${HOOK}" <<< "$(event "$1" "$2")"; }
 channel() { call "${READ_CHANNEL}" "{\"channel_id\": \"$1\"}"; }
 bash_call() { call Bash "$(jq -n --arg c "$1" '{command: $c}')"; }
 marks() { jq -r '.areas | join(",")' "${AREA_GUARD_STATE}/s1.json" 2>/dev/null; }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "deny"'* ]]; }
 
 @test "marks kept: calls that read different areas at the same time all keep their marks" {
     local round value pids
@@ -52,7 +52,7 @@ denied() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"permissionDecision": "d
         pids=()
         for value in C0AAA C0BBB C0CCC C0DDD; do
             # fd 3 is bats' own: a background job that keeps it open holds the test
-            python3 "${HOOK}" <<< "$(event "${READ_CHANNEL}" "{\"channel_id\": \"${value}\"}")" 3>&- &
+            hook_entry "${HOOK}" <<< "$(event "${READ_CHANNEL}" "{\"channel_id\": \"${value}\"}")" 3>&- &
             pids+=("$!")
         done
         wait "${pids[@]}"

@@ -7,7 +7,7 @@
 # Only `audit` and `gen-notices` may be excluded and rewritten there; every
 # other task here must run under its name (`lint:template` checks it).
 # `pr:create` reads its line of .tooling/repo/repo-choices.yaml with shell in
-# place, as ci.yml has to for its own, so both take the same shapes of a line.
+# place, in the shape of line that the sync accepts for ci.yml (ci_choices.py).
 # =============================================================================
 
 version: '3'
@@ -40,6 +40,11 @@ tasks:
     desc: Name the tests this change needs (kind, areas, test files), by .tooling/repo/test-areas.txt and test-select.txt; TEST_SELECT=all names every test
     cmds:
       - python3 .tooling/runners/select_tests.py
+
+  test:changed:
+    desc: Run the tests this change needs behind the heavy-run gate, saying for each changed path which tests it hit (--dry-run only says; every test is not run here)
+    cmds:
+      - python3 .tooling/runners/run_selected.py {{.CLI_ARGS}}
 
   lint:test-contracts:
     desc: Every test file is tied to a promise in a contract table (areas in .tooling/repo/test-areas.txt)

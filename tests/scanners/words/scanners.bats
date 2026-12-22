@@ -31,6 +31,60 @@ WIDE_SENTINEL='ＸＬＥＡＫＸ７ｑ３ｚ'
     [ "$status" -eq 0 ]
 }
 
+# --- named paths that are not files -------------------------------------------
+# A path named in ANON_SCAN_PATHS that is not a file was skipped without a word, so two paths joined by
+# a space (one path that is not there) ended as "clean" with nothing read.
+
+@test "anon-scan: two paths joined by a space exit 2 and say they are not files" {
+    mk_repo other
+    printf '%s\n' "${WIDE_SENTINEL}" > one.txt
+    printf 'hello\n' > two.txt
+    ANON_SCAN_PATHS="$(pwd)/one.txt $(pwd)/two.txt" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"anon-scan: not a file, not scanned: $(pwd)/one.txt $(pwd)/two.txt"* ]]
+    [[ "$output" == *"anon-scan: nothing scanned (1 named paths are not files)"* ]]
+    [[ "$output" != *"anon-scan: clean"* ]]
+}
+
+@test "anon-scan: a path that is not there is said, and the rest is still scanned and its hit found" {
+    mk_repo other
+    printf '%s\n' "${WIDE_SENTINEL}" > leak.txt
+    ANON_SCAN_PATHS="$(pwd)/gone.txt
+$(pwd)/leak.txt" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"anon-scan: not a file, not scanned: $(pwd)/gone.txt"* ]]
+    [[ "$output" == *"Personal identifiers detected"* ]]
+}
+
+@test "anon-scan: a folder named as a path is not a file, and a clean file beside it is scanned" {
+    mk_repo other
+    mkdir folder
+    printf 'hello\n' > clean.txt
+    ANON_SCAN_PATHS="$(pwd)/folder
+$(pwd)/clean.txt" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"anon-scan: not a file, not scanned: $(pwd)/folder"* ]]
+    [[ "$output" == *"anon-scan: clean"* ]]
+}
+
+@test "anon-scan: named files that all exist stay clean and say nothing about files" {
+    mk_repo other
+    printf 'hello\n' > a.txt
+    printf 'world\n' > b.txt
+    ANON_SCAN_PATHS="$(pwd)/a.txt
+$(pwd)/b.txt" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+    [ "$status" -eq 0 ]
+    [ "$output" = "anon-scan: clean" ]
+}
+
+@test "anon-scan: a file a glob leaves out stays silent and clean" {
+    mk_repo other
+    printf '%s\n' "${WIDE_SENTINEL}" > package-lock.json
+    ANON_SCAN_PATHS="$(pwd)/package-lock.json" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+    [ "$status" -eq 0 ]
+    [ "$output" = "anon-scan: clean" ]
+}
+
 # --- files that define the pattern --------------------------------------------
 # A scanner cannot flag the file whose job is to name what must not appear: the
 # word list does it, and so does the configuration of any other guard that bans
@@ -169,34 +223,6 @@ CASE_SENTINEL='XCaseX7q3z'
 }
 
 # --- anon-audit-deep.sh: comment threads --------------------------------------
-
-# Install a fake `gh` on PATH. Every GitHub call is clean except the
-# issue-comments endpoint, which echoes $STUB_SENTINEL — this proves the
-# audit actually queries and scans repos/<r>/issues/comments.
-setup_gh_stub() {
-    local bindir="${BATS_TEST_TMPDIR}/stub-bin"
-    mkdir -p "${bindir}"
-    cat > "${bindir}/gh" <<'STUB'
-#!/usr/bin/env bash
-if [ "$1" = "auth" ] && [ "$2" = "status" ]; then exit 0; fi
-if [ "$1" = "repo" ] && [ "$2" = "view" ]; then echo '{}'; exit 0; fi
-if [ "$1" = "api" ]; then
-    for arg in "$@"; do
-        case "$arg" in
-            */issues/comments*) printf '%s\n' "${STUB_SENTINEL}"; exit 0 ;;
-            */pulls/comments*)  exit 0 ;;
-            */issues*)          exit 0 ;;
-            */releases*)        exit 0 ;;
-            */actions/runs*)    exit 0 ;;
-        esac
-    done
-    exit 0
-fi
-exit 0
-STUB
-    chmod +x "${bindir}/gh"
-    export PATH="${bindir}:${PATH}"
-}
 
 @test "deep audit: a leaking PR/Issue comment is caught (issues/comments endpoint)" {
     mk_repo synforger
@@ -375,6 +401,153 @@ PY
     [[ "$output" == *"broken.aar"*"NOT scanned"* ]]
 }
 
+@test "anon-scan: a word in a run of a binary counts only where letters or digits do not go on from it, in a zip member and outside one" {
+    mk_repo other
+    printf 'qzx\n' > "${BATS_TEST_TMPDIR}/short.txt"
+    python3 - "$(pwd)" <<'PY'
+import sys, zipfile
+folder = sys.argv[1]
+squeezed = b"\0\1\2q7qzxB>:62-)&#xy\0\377"   # twelve printable bytes, the word between letters
+squeezed_digits = b"\0\1\2" + b"9qzx8" + b"-_-_-_-_-_-_" + b"\0\377"
+path = b"\0\1\2/home/build/qzx/out.o\0\377"
+spoken = b"the name is qzx here\n"
+with zipfile.ZipFile(f"{folder}/squeezed.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+    archive.writestr("weights.iff", squeezed)
+    archive.writestr("digits.iff", squeezed_digits)
+with zipfile.ZipFile(f"{folder}/mixed.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+    archive.writestr("weights.iff", squeezed)
+    archive.writestr("notes.txt", spoken)
+with zipfile.ZipFile(f"{folder}/built.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+    archive.writestr("a/Config.class", path)
+open(f"{folder}/squeezed.dat", "wb").write(squeezed)
+open(f"{folder}/built.dat", "wb").write(path)
+# the word between letters in one run, and standing free in the same run: the free one counts
+open(f"{folder}/both.dat", "wb").write(b"\0\1\2q7qzxB>:62-)&# /home/build/qzx/out.o\0\377")
+open(f"{folder}/edge.dat", "wb").write(b"\0\1\2qzx and more words here\0\377")
+PY
+    export ANON_WORDS_FILE="${BATS_TEST_TMPDIR}/short.txt"
+    # (1) between letters or digits: no hit, in a member and outside one
+    for name in squeezed.zip squeezed.dat; do
+        ANON_SCAN_PATHS="$(pwd)/${name}" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+        [ "$status" -eq 0 ] || { echo "hit in ${name}: ${output}"; return 1; }
+    done
+    # (2) the same word in a text member of the same zip is still a hit
+    ANON_SCAN_PATHS="$(pwd)/mixed.zip" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"mixed.zip!notes.txt:1:"* ]]
+    [[ "$output" != *"mixed.zip!weights.iff"* ]]
+    # (3) a path a build wrote, in a member and outside one, is still a hit
+    for name in built.zip built.dat; do
+        ANON_SCAN_PATHS="$(pwd)/${name}" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+        [ "$status" -ne 0 ] || { echo "no hit in ${name}"; return 1; }
+        [[ "$output" == *"/home/build/qzx/out.o"* ]]
+    done
+    # one free occurrence in the run is enough, and a word at the start of a run is free
+    for name in both.dat edge.dat; do
+        ANON_SCAN_PATHS="$(pwd)/${name}" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+        [ "$status" -ne 0 ] || { echo "no hit in ${name}"; return 1; }
+    done
+}
+
+@test "anon-scan: in a run of a binary a long word, and a prefix that looks ahead to a name, are found wherever they stand" {
+    mk_repo other
+    # the shape of the list's home-folder row: it ends at the slash and only looks ahead to the name,
+    # so a letter always follows what it hit; and a short word of the list beside them
+    printf '/home/(?=qzx)\nqzxlong\nqzx\n' > "${BATS_TEST_TMPDIR}/rows.txt"
+    python3 - "$(pwd)" <<'PY'
+import sys, zipfile
+folder = sys.argv[1]
+runs = {
+    "home": b"\0\1\2/home/qzx/agent-platform/x.py\0\377",
+    "url": b"\0\1\2file:///home/qzx/x.pdf\0\377",
+    "long": b"\0\1\2 q7qzxlongTools in it\0\377",
+    "short": b"\0\1\2q7qzxB>:62-)&#xy\0\377",
+}
+for name, data in runs.items():
+    open(f"{folder}/{name}.dat", "wb").write(data)
+    with zipfile.ZipFile(f"{folder}/{name}.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("weights.iff", data)
+PY
+    export ANON_WORDS_FILE="${BATS_TEST_TMPDIR}/rows.txt"
+    for name in home url long; do
+        for ext in dat zip; do
+            ANON_SCAN_PATHS="$(pwd)/${name}.${ext}" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+            [ "$status" -ne 0 ] || { echo "no hit in ${name}.${ext}"; return 1; }
+        done
+    done
+    # a short word between letters stays no hit while the long words are in the list
+    for ext in dat zip; do
+        ANON_SCAN_PATHS="$(pwd)/short.${ext}" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+        [ "$status" -eq 0 ] || { echo "hit in short.${ext}: ${output}"; return 1; }
+    done
+}
+
+@test "anon-scan: in a run of a binary a reading of a row that counts is found whatever the order of the rows, at the place another reading does not" {
+    mk_repo other
+    python3 - "$(pwd)" <<'PY'
+import sys, zipfile
+folder = sys.argv[1]
+runs = {
+    # the short row first, the long one after it: the long reading of the same place counts
+    "long": b"\0\1\2 zz1qzxlongTools-xx \0\377",
+    # the first reading touches a letter, the next one ends at a symbol
+    "symbol": b"\0\1\2 qzxy-ab and more words \0\377",
+    # neither reading counts: a letter on both sides of the short ones, and the long row not there
+    "none": b"\0\1\2 zz1qzxyab-xx and more words \0\377",
+}
+for name, data in runs.items():
+    open(f"{folder}/{name}.dat", "wb").write(data)
+    with zipfile.ZipFile(f"{folder}/{name}.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("weights.iff", data)
+PY
+    printf 'qzx\nqzxlong\nqzxy\n' > "${BATS_TEST_TMPDIR}/forward.txt"
+    printf 'qzxlong\nqzxy\nqzx\n' > "${BATS_TEST_TMPDIR}/backward.txt"
+    for rows in forward backward; do
+        export ANON_WORDS_FILE="${BATS_TEST_TMPDIR}/${rows}.txt"
+        for name in long symbol; do
+            for ext in dat zip; do
+                ANON_SCAN_PATHS="$(pwd)/${name}.${ext}" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+                [ "$status" -ne 0 ] || { echo "no hit in ${name}.${ext} with the rows ${rows}"; return 1; }
+            done
+        done
+        for ext in dat zip; do
+            ANON_SCAN_PATHS="$(pwd)/none.${ext}" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+            [ "$status" -eq 0 ] || { echo "hit in none.${ext} with the rows ${rows}: ${output}"; return 1; }
+        done
+    done
+}
+
+@test "anon-scan: a word inside a file named .zip, .tar, .npy or .bin is found, and a form that keeps no text is passed by its name" {
+    mk_repo other
+    python3 - "$(pwd)" "${SENTINEL}" <<'PY'
+import io, sys, tarfile, zipfile
+folder, word = sys.argv[1], sys.argv[2]
+text = f"config: {word}\n".encode()
+with zipfile.ZipFile(f"{folder}/notes.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+    archive.writestr("notes.txt", text)
+with tarfile.open(f"{folder}/notes.tar", "w") as archive:
+    member = tarfile.TarInfo("notes.txt")
+    member.size = len(text)
+    archive.addfile(member, io.BytesIO(text))
+for name in ("array.npy", "blob.bin"):
+    with open(f"{folder}/{name}", "wb") as out:
+        out.write(b"\x93NUMPY\x01\x00\0\0" + text + b"\0\0")
+# a form that keeps no text as it is, and a file a build made: the same letters in them are no word written
+for name in ("image.png", "photo.jpg", "photo.jpeg", "anim.gif", "stream.gz", "lib.so", "lib.dylib", "lib.dll", "tool.exe", "paper.pdf"):
+    with open(f"{folder}/{name}", "wb") as out:
+        out.write(b"\0\1\2" + text + b"\0\0")
+PY
+    for name in notes.zip notes.tar array.npy blob.bin; do
+        ANON_SCAN_PATHS="$(pwd)/${name}" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+        [ "$status" -ne 0 ] || { echo "not found in ${name}: ${output}"; return 1; }
+        [[ "$output" == *"${name}"* ]]
+    done
+    for name in image.png photo.jpg photo.jpeg anim.gif stream.gz lib.so lib.dylib lib.dll tool.exe paper.pdf; do
+        ANON_SCAN_PATHS="$(pwd)/${name}" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+        [ "$status" -eq 0 ] || { echo "not passed: ${name}: ${output}"; return 1; }
+    done
+}
+
 @test "anon-scan: every file of one run is read on its own, line by line" {
     mk_repo other
     printf 'one\ntwo\n' > a.txt
@@ -432,12 +605,6 @@ PY
 
 known_file() { echo "${BATS_TEST_TMPDIR}/known/repo.known"; }
 audit() { run bash "${GUARD_ROOT}/scanners/words/anon-audit-deep.sh" "$@"; }
-# leak_in_history <name> — a commit that adds the sentinel and one that removes it again.
-leak_in_history() {
-    echo "text ${SENTINEL}" > "$1.txt" && git add "$1.txt" && commit_bypassing_hooks "feat: $1"
-    git rm -q "$1.txt" && commit_bypassing_hooks "chore: drop $1"
-}
-
 @test "deep audit: history recorded as known is not red again; a new commit with the same word is" {
     mk_repo synforger
     export STUB_SENTINEL=""

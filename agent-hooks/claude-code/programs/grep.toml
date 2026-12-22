@@ -11,7 +11,10 @@ searches = true
 [[walks]]
 operand = "all"
 recursive_when = "option"
+follow_options = ["R", "S", "--dereference-recursive"]
 options_with_value = [
   "--after-context", "--before-context", "--context", "--devices", "--directories", "--file",
   "--max-count", "--regexp", "-A", "-B", "-C", "-D", "-d", "-e", "-f", "-m",
 ]
+
+[[carries_text]]

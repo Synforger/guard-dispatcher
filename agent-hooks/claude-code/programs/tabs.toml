@@ -4,3 +4,5 @@ names = ["tabs"]
 [[reads]]
 subcommand = "open"
 operands_are_values = true
+
+[[carries_text]]

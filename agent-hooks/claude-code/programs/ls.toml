@@ -1,6 +1,14 @@
 # ls: lists files and folders
-names = ["ls"]
+names = ["ls", "gls"]
 
 [[reads]]
 operand = "all"
 only = true
+writes_nothing = true
+
+# With -R, every name under the folders given.
+[[walks]]
+operand = "all"
+recursive_when = "names"
+recursive_options = ["R", "--recursive"]
+follow_options = ["L", "--dereference"]

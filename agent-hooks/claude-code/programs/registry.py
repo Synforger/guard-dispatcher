@@ -1,7 +1,7 @@
 """The program table: what each program does with its arguments, read from the TOML files beside this one.
 
 One file per program (`tar.toml`), one per call of a language (`python/os.walk.toml`). A file says
-which of the sixteen kinds of work the program does and how its arguments are used (see
+which of the seventeen kinds of work the program does and how its arguments are used (see
 `_template.toml`); no code is written for a program. The readers of the guard (area-guard.py,
 outgoing.py, credentials.py, ...) ask this module instead of keeping a list of names of their own.
 
@@ -25,7 +25,7 @@ FOLDER = Path(__file__).resolve().parent
 #: The kinds of work a program does, with the key every kind of entry may carry. A file that names any
 #: other table is refused, so a new kind is a decision here and in `_template.toml`, not a typo.
 KINDS = ("runs_rest", "code", "code_file", "stdin_code", "no_exec", "writes", "removes", "moves", "links",
-         "unpacks_into", "archive", "reads", "walks", "sends", "changes_credential", "skips_hooks")
+         "unpacks_into", "archive", "reads", "walks", "sends", "changes_credential", "skips_hooks", "carries_text")
 #: The fields of a file that are not a kind.
 FIELDS = ("names", "call", "values")
 
@@ -216,6 +216,12 @@ def runner_words_before(name: str, /) -> int:
     return max((entry.get("words_before", 0) for entry in entries(name, "runs_rest")), default=0)
 
 
+def chdir_options(name: str, /) -> frozenset[str]:
+    """The options that run a program, or what it runs, in another folder (`env -C`, `git -C`, `make -C`):
+    those a row of any kind lists under `chdir_options`."""
+    return frozenset().union(*(words_of(name, kind, "chdir_options") for kind in KINDS))
+
+
 def entries(name: str, kind: str, *, language: str = "") -> tuple[Mapping[str, Any], ...]:
     """The entries of `kind` a program has; empty when it has none or is unknown."""
     found = row(name, language=language)
@@ -236,6 +242,42 @@ def _words_of(name: str, kind: str, key: str, language: str, keys: tuple[tuple[s
             value = entry.get(key, ())
             out.update([value] if isinstance(value, str) else value)
     return frozenset(out)
+
+
+def long_forms(name: str, kind: str, args: Iterable[str], /) -> list[str]:
+    """`args` of a program with each long option it is given as the start of one of its long options written out in full,
+    as getopt_long reads it: a word that is one of the options (`long_options` of the entries of `kind`) stays, else the
+    one option it starts, with what follows its `=` kept. A word that starts none, or more than one (`--s` of `ln`:
+    `--suffix`, `--symbolic`), stays as written, and so do the words after a `--` and the value of an option that
+    takes one. A program with no `long_options` gets its words back."""
+    longs = words_of(name, kind, "long_options")
+    if not longs:
+        return list(args)
+    valued = words_of(name, kind, "options_with_value") | words_of(name, kind, "folder_options")
+    found: list[str] = []
+    value_next = ended = False
+    for word in args:
+        if value_next or ended or not word.startswith("-"):
+            found.append(word)
+            value_next = False
+            continue
+        if word == "--":
+            ended = True
+            found.append(word)
+            continue
+        if word.startswith("--"):
+            option, equals, value = word.partition("=")
+            starts = [each for each in sorted(longs) if each.startswith(option)]
+            option = option if option in longs or len(starts) != 1 else starts[0]
+            value_next = not equals and option in valued
+            found.append(option + equals + value)
+            continue
+        for at, letter in enumerate(word[1:], 2):
+            if f"-{letter}" in valued:
+                value_next = at == len(word)
+                break
+        found.append(word)
+    return found
 
 
 def letters_of(name: str, kind: str, key: str, /, *, language: str = "", **keys: Any) -> frozenset[str]:

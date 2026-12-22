@@ -8,6 +8,8 @@ operand = "last"
 copies_content = true
 options_with_value = ["--group", "--mode", "--owner", "--suffix", "-S", "-g", "-m", "-o"]
 folder_options = ["--target-directory", "-t"]
+link_letters = "ls"                 # with these options it makes links (a hard one, a symbolic one) instead of copies
+link_long = ["--link", "--symbolic-link"]
 
 [[reads]]
 operand = "all_but_last"
@@ -16,4 +18,6 @@ copies = true
 [[walks]]
 operand = "all_but_last"
 recursive_when = "copy"
+keeps_links = "recursive"
+follow_options = ["r", "L", "--dereference"]     # `cp -r` of macOS copies what a link leads to
 options_with_value = ["--suffix", "-S"]

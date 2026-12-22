@@ -34,11 +34,11 @@ purpose, and a gap is counted against it (see *Scan guarantee*).
 | push (refs) | `pre-push` | branch/tag names scanned; direct pushes to main/develop refused (initial branch-creating push exempt; `GUARD_ALLOW_PROTECTED_PUSH=1` overrides once) |
 | PR | `scripts/pr-create.sh` | PR title/body scanned before `gh pr create` |
 | any `gh` send | `gh-shim/gh-guard.sh` (PATH shim) | argument vector, body/notes/template files and stdin payloads scanned before the CLI runs; read-only subcommands pass through |
-| AI agent tool call | `agent-hooks/claude-code/area-guard.py` (Claude Code PreToolUse hook) | a session that names the folder it works in reads only inside the areas that hold it; a session that read inside a private area cannot write a repository outside it, nor commit, push or send through `gh` there; no session can switch the guards off or around |
+| AI agent tool call | `agent-hooks/claude-code/area-guard.py` (Claude Code PreToolUse hook) | a session that names the folder it works in reads only inside the areas that hold it; a session that read inside a private area cannot write a repository outside it, nor commit, push or send through `gh` there; no session can switch the guards off or around, start a Claude Code session of its own, or write Claude Code's settings |
 | AI agent send (tool, network) | `agent-hooks/claude-code/outgoing.py` (called by the same hook) finds the send, `scanners/destinations/send-scan.py` judges it | what a tool sends to a service (MCP tools, Artifact) or a `curl` / `wget` sends with a body is scanned like a push, against the areas its declared destination is outside of; a destination can be blocked for sending outright |
 | AI agent message to another session | `agent-hooks/claude-code/peers.py` (called by the same hook, and by a client that relays messages) | a message is judged by where the receiving session has read: text of an area it has not read inside is refused, words of the sender's own pass, in every direction |
 | repair | `scanners/words/anon-fix.sh` | rewrites unpushed history in place (`git filter-repo`) so neither the leak nor the repair scar is published |
-| health | `scripts/doctor.sh` | reports unarmed repos, hooksPath overrides, word-list drift |
+| health | `scripts/doctor.sh` | reports unarmed repos, hooksPath overrides, word-list drift, a tier's `boundary.txt` under an old folder name (`projects`, `subprojects`, `orgs`), which is not read |
 | client health | `scripts/client-checks.sh --root <platform root>` | one line per judgement missing from the configuration of a client that relays messages and tickets (`agent_message_check`, `ticket_write_check`, ...), or not running `peers.py` with the options it needs; reads only, exit 1 when a line is printed, exit 0 on a machine without the client |
 
 Content scanning is **default-on for every repository** — the only way
@@ -64,7 +64,13 @@ The guards run from the clone in place, so keep it on the branch you want to
 run and do work in progress elsewhere (a `git worktree`). An updater that moves the clone by
 itself asks a new commit first: `bash scripts/self-test.sh`, run in a checkout of it, has that
 checkout's entry guard judge a table of sample calls on the machine's own settings (running none of
-them) and exits 1, naming the forms, when the guard raises, hangs or prints what is not JSON.
+them) and exits 1, naming the forms, when the guard raises, hangs or prints what is not JSON. A form
+is given a base number of seconds, longer by the one-minute load per core when that is above 1 (up to a
+ceiling), because a loaded machine only slows the guard; the whole run has a deadline under the 600 s
+an updater gives a command, and a form left unjudged by it is named on a line of its own, as not
+judged under load, with exit 3 when no form failed. The last line says the seconds, the load, the core
+count and the longest time a form was given; `--times` adds the seconds of each form, `--limit` prints what
+a form is given now (the numbers are the constants of `scripts/_internal/self_test.py`).
 
 To hold Claude Code to the same areas, name each of its settings files
 (one per config dir):
@@ -106,7 +112,20 @@ repository's clone. A call that names its repository (`-R`, `--repo`,
 inside an area, wherever the call is typed; one that names none, or names
 only the remotes of the folder it is typed in, takes that folder's list. A
 named repository with no clone inside an area, or with clones that disagree,
-is scanned with the operator master.
+is scanned with the operator master. A private repository being created
+(`gh repo create <owner>/<name> --private|--internal`, or `gh api -X POST
+orgs/<owner>/repos` with `name` and a private `private` / `visibility` field)
+has no clone yet: it takes the list of the boundary a `repo:<owner>/* <boundary>`
+line of the destinations declares for it (`<boundary>.txt` beside the master
+list). With no such line or list, no owner (an account's own repositories, a bare name), or a
+repository that is not private, it is scanned as any call that names no clone.
+A creation is read as private only when everything in it says so, and is
+otherwise scanned the same way: a `--public` / `--private` / `--internal`
+flag whose last value is not the only one that is true (or has a value `gh`
+does not parse as a boolean), a `gh api` call that has `--input`, a field
+whose value starts with `@`, `name`, `private` or `visibility` given twice
+or as an array or an object (`visibility[]=…`), or `private` and `visibility` that disagree, grouped short flags such as
+`-cr`, and a host other than github.com (`--hostname`, `GH_HOST`).
 
 A send of a tool or a network command to a destination outside every area
 skips step 2: it takes the operator master, whatever list the folder the
@@ -135,11 +154,14 @@ for a place: `python3 _common/guard_places.py marks`).
 |---|---|
 | `~/.config/guard/areas.txt`, `areas/`, `ignore.txt`, `patterns/` | `<root>/config/guard/boundaries/` (same names) |
 | `~/.config/guard/background.txt` | `<root>/config/guard/boundaries/public.txt` |
-| `~/.config/guard/agent-writes.txt`, `agent-off`, `handoff.txt`, `work-folders.txt`, `closed.txt` | `<root>/config/guard/entry/` |
-| `~/.config/guard/allow.txt`, `destinations.txt`, `orders.txt` | `<root>/config/guard/exit/` |
+| `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt`, `trusted-scripts.txt` | `<root>/config/guard/entry/` |
+| `~/.config/guard/allow.txt`, `destinations.txt`, `routes.txt`, `orders.txt` | `<root>/config/guard/exit/` |
 | `~/.config/anon-words/` (the word lists) | `<root>/config/guard/exit/words/` |
 | `~/.config/guard-dispatcher/weekly-audit.conf`, `known/` | `<root>/config/guard/audit/` |
 | `~/.cache/area-guard/` (the marks) | `<root>/state/guard/marks/` |
+| `~/.cache/area-guard/relayed/` (the prints of text each area's sessions relayed, inside the marks) | `<root>/state/guard/marks/relayed/` |
+| `~/.cache/area-guard/text-reads/` (what was read of the files a Python call imports, inside the marks) | `<root>/state/guard/marks/text-reads/` |
+| `~/.cache/word-tables/` (which words may go where, beside the marks) | `<root>/state/guard/word-tables/` |
 | `~/.local/state/guard-dispatcher/` (the audit's logs) | `<root>/state/guard/audit/` |
 | `~/.cache/guard-corpus/` (the tables of the areas' text) | `<root>/cache/guard/corpus/` |
 
@@ -243,16 +265,13 @@ every work folder, the files every tab shares, are not judged, and with no file
 or no work folder named nothing is. The check runs in an `exempt` repository
 too: exempt skips the scans, not the tabs' folders. A commit made in another
 worktree of the repository (a child's, beside the main checkout or inside a
-tier's folder of it, such as `projects/<p>/_wt/<name>`) judges each staged path
+tier's folder of it, such as `tiers/<p>/_wt/<name>`) judges each staged path
 where it stands in the checkout the session's folder is named in.
 
 ```
 # work-folders.txt
-~/agent-platform/agents/*/projects/*
-~/agent-platform/agents/*/projects/*/**/subprojects/*
-~/agent-platform/agents/*/orgs/*
-~/agent-platform/agents/*/orgs/*/projects/*
-~/agent-platform/agents/*/orgs/*/projects/*/**/subprojects/*
+~/agent-platform/agents/*/tiers/*
+~/agent-platform/agents/*/tiers/*/**/tiers/*
 ```
 
 Scanners always come from this checkout's `scanners/` — individual
@@ -318,7 +337,13 @@ documents themselves. Everything it reads is configured on this machine only:
                                         `*` for all): the settings an agent that has read inside
                                         no area, or only inside the areas named, may keep up to
                                         date (see *Agent entry guard*)
+~/.config/guard/trusted-scripts.txt     <sha256> <file name> per line, a `#` after a blank starts a
+                                        reason: the scripts of an agent's tools the settings guard and
+                                        the guard of a session's start do not read, as the text the
+                                        sha256 names (see *Agent entry guard*)
 ~/.config/guard/areas/<area>/           the settings an area keeps for itself (see below)
+<tier>/boundary.txt                     a boundary declared in the folder of an agent's tier,
+                                        under a platform root (see below)
 ```
 
 The path of a folder that holds the roots of two or more areas (written from your home
@@ -332,9 +357,89 @@ the company's notes name the same path. A relative path is read from the folder 
 file it is written in, and from your home folder. A path naming a place outside those
 areas, or one that does not exist, is compared as any other text.
 
+A path that names an existing place that no area holds, in an `_exempt` folder or in a clone
+whose files make up the public text (a folder listed in `background.txt`, or a repository under a
+`published` one), is fine to send anywhere, whatever the destination: the notes of an area that
+copied a text naming that file hold the path too, and the file is nobody's document. It is written
+absolute, from `~`, or from the root of the folder it lies in (a clone's file, named from the
+clone's root); a place that an area holds inside such a folder (a tier declared by a
+`boundary.txt`, a folder an `areas.txt` line opens) is still compared. What follows the path in a line is still
+compared, and an identifier shape inside the path is still the area's.
+
+An id that names a conversation record of this machine's Claude Code (a `<id>.jsonl` file under `~/.claude*/projects/*/`,
+one `.claude*` folder for each account) is fine to send anywhere: a session that closes writes the id of its own
+conversation into the records its tier keeps, and the notes of an area copy them. Only the names of the files are read;
+an id with no record there (one a client's document holds) and the text around an id are still compared.
+
+#### A boundary declared in a tier
+
+Under a platform root, an agent's folder is a tree of tiers, and a tier that is a boundary can
+declare it in its own folder, in a file named `boundary.txt`, so the declaration moves with the
+tier when the tree is rearranged. These files are read beside `areas.txt` and the areas' own
+settings; a boundary named in several of them has the folders of all of them.
+
+A tier is a folder under `<root>/agents/<agent>/` reached through its `tiers/`
+folders, at any depth:
+
+```
+<root>/agents/<agent>/tiers/company/boundary.txt
+<root>/agents/<agent>/tiers/company/tiers/client-x/boundary.txt
+```
+
+A tier set aside lies in the `_archive/` folder of the folder of tiers it came from
+(`<root>/agents/<agent>/tiers/company/tiers/_archive/client-x/boundary.txt`) and is still a tier, with
+the tiers inside it: its boundary stays where it was. Nothing else is looked into (not a tier's
+records, any other folder that starts with `_`, or a hidden one), and the agent's own folder is not a
+tier. A link is not followed, whether it stands for an agent, a
+tier or a folder of tiers: what it leads to, a repository or someone else's folder, declares nothing.
+The lines are those of `areas.txt`:
+
+```
+# <root>/agents/<agent>/tiers/company/boundary.txt
+company  /srv/company/shared     # the tier's folder is inside without being written
+_carries company client-x
+```
+
+| line | what it does |
+|---|---|
+| `<name> [<path> ...]` | opens the boundary, one in a file. The tier's folder is always inside it. A path is absolute, starts with `~` or `$VAR`, or is written from the tier's folder; `<path>/*` and `host:<host>:<path>` mean what they do in `areas.txt`. A path written inside the tier that a link leads out of it is not read: a folder outside comes in only by its own path |
+| `_carries <area> <other> ...` | as in an area's own `areas.txt`: areas within the boundary, no globs. A line that lets a repository hold the text of an area outside it goes in the machine's `areas.txt` |
+| not read | `_exempt` / `_outside` / `_shows`, a second line that opens a boundary, a name with `*` |
+
+A tier that lies inside another boundary opens a boundary within it, held to what that area's own
+`areas.txt` may say: a folder outside the outer boundary is left out (the tier's folder stays
+inside), a name that is already an area outside it is not read, and a `_carries` line names areas
+within the outer one. What is not read is named by `corpus-scan.py --settings`.
+
+The tree is not walked on each call: the list of the files is kept beside the marks, with the time
+each folder of tiers was last changed, and is made again when one of those has, so a boundary
+made, moved or removed counts from the next call.
+
+An agent writes a `boundary.txt` only where the operator's grant (`agent-writes.txt`, see *Agent
+entry guard*) hands it the settings file that would hold the same lines; otherwise it is the guard's tab's
+to write (*A change an agent does not make*):
+
+| the call | the grant it takes |
+|---|---|
+| an Edit or a Write of one in a tier inside another boundary, or one that makes it | `areas/<outer area>/areas.txt` |
+| an Edit or a Write of an outermost one | `areas/<area>/areas.txt` of the boundary it opens, before the change and after it |
+| an Edit or a Write of an outermost one that takes in more from outside its tier than it held: a path that leaves the tier, a root on another machine, or one whose end the file does not tell (`$VAR`, `<path>/*`) | `areas.txt`: the folder may be another boundary's |
+| an Edit or a Write that makes one outside every boundary | `areas.txt` |
+| a command that writes, makes, removes or moves one: a redirection, `rm`, `mv` of a tier, a copy that brings one in, `git rm` / `mv` / `checkout` / `restore` of it; Python code that moves or removes a tier's folder or one above it (`os.rename`, `os.replace`, `os.renames`, `shutil.move`, `shutil.rmtree`, a path's `rename` / `replace`, under the names code binds them to), judged as `mv` and `rm` are, and, in code the command holds itself (`-c`, a heredoc), a path the code does not hold (`os.environ`) judged as the agents' folder | `areas.txt`: what the file holds afterwards is not known before the command runs |
+| a call of `scripts/tier-archive.sh` that sets a tier aside in its `_archive/` or brings it back (`tabs tier-close` and `tabs tier-reopen` likewise) | none: the folder is renamed with its `boundary.txt` unchanged, and the line count the script prints says what the settings still name by the old path |
+
+A session working in the tier, or below it (`GUARD_WORK_FOLDER`), does not write it at all, as it
+does not write the `guard-reads.txt` of its folder.
+
+The grant says who declares a boundary, not what text may be moved there. A session that has read
+inside areas, and may not write the tier otherwise because it lies outside them, writes the file with
+an Edit or a Write only as the lines of a boundary: every line is one that is read, none holds a
+comment, and the text is scanned for copies of other areas' private documents as a note in a handoff
+folder is (see *Agent entry guard*).
+
 #### Settings an area keeps for itself
 
-An area can keep its own `areas.txt`, `destinations.txt`, `allow.txt`, `ignore.txt`,
+An area can keep its own `areas.txt`, `destinations.txt`, `routes.txt`, `allow.txt`, `ignore.txt`,
 `patterns/` and `reads.txt` in `~/.config/guard/areas/<area>/`, so whoever decides the area's
 boundaries writes them without touching the machine's files. A line there works
 inside the area only:
@@ -342,7 +447,8 @@ inside the area only:
 | file | read | not read |
 |---|---|---|
 | `areas.txt` | a sub-area whose folders lie inside the area's; a `_carries` line between areas within it | `_exempt` / `_outside` / `_shows`, an area of the machine's own file outside it, a folder outside it |
-| `destinations.txt` | a destination placed in the area or an area within it, or `block`ed; `order` as in the machine's file (on a `repo:` line it holds a forced push) | `outside`, a pattern that catches every destination (`*`), an area outside it |
+| `destinations.txt` | a destination placed in the area or an area within it, or `block`ed; `+<area>` and `order` as in the machine's file (on a `repo:` line `order` holds a forced push and a deletion of a default branch) | `outside`, a pattern that catches every destination (`*`), an area outside it; a `+<area>` word that cannot stand is left out alone and the rest of its line is read |
+| `routes.txt` | `<glob of hosts> <the whole ssh command>`: the one ssh command a send or a fetch to such a host may be given (`GIT_SSH_COMMAND`, `-c core.sshCommand`, the repository's `core.sshCommand`), for the hosts the area's own `destinations.txt` places inside it | a line for a host the area's `destinations.txt` does not place inside it (skipped, and the refusal says so) |
 | `allow.txt` | a phrase fine to send of the text of the areas within it | — |
 | `patterns/<name>.txt` | a shape of the identifiers of an area within it | a shape that does not compile |
 | `ignore.txt` | a folder inside it that holds none of its documents; with a wildcard in a name, when the names before it lead to the area or a folder inside it | a folder outside it |
@@ -617,7 +723,14 @@ A path is compared in its composed spelling (Unicode NFC), whatever spelling the
 disk stores: Finder, downloads and synced drives often store a voiced kana or an
 accent decomposed (NFD), and macOS hands that spelling back from the working
 folder and a folder's listing. A line typed `client /srv/company/クライアント` holds
-the folder however its name is stored.
+the folder however its name is stored. Upper and lower case do not tell a path
+apart from an area's folder either, on any file system: `~/Org/memo.md` is inside
+the area whose line says `~/org`, as macOS opens the same file by both (where a
+file system tells them apart, a folder differing only in case counts too). What
+loosens goes by the letters as written: an `_exempt` or `_outside` line takes out
+only a path spelled as it is, a repository goes unasked whether it publishes
+outside only where its path is spelled as an area's line is, and a work folder
+(below) reaches an area only when spelled as that line.
 
 A place's own areas are the innermost ones holding it: those whose folder holding
 the place lies deepest. Two areas that each hold a folder of the other (a company
@@ -639,11 +752,16 @@ with the text of `company` and of every `client-…` area (a name, or a glob ove
 names). It holds for a commit only, and only while the repository has no
 remote: a commit stays on this machine, and a repository with no remote sends
 what it holds nowhere. An agent's session that read those areas may write the
-repository's files and commit there, for the same reason (*Agent entry guard*). Its files are still documents of `hub`, and whatever
-leaves it — a push, a `gh` call, a tool's send, a message to another session —
-is judged as before. The scan says when it is at work (`it may hold the text
-of 2 areas more`). The line is the operator's to write: the agent writes
-nothing in the settings folder.
+repository's files and commit there, for the same reason (*Agent entry guard*).
+The line also holds for what is written into the ticket folder of `hub`
+(`peers.py --to-place`), but only for the areas that folder's reader has read
+inside already — the company around `hub`, not a client: only a session that
+has read inside every boundary of that folder is let into it (`--covers-place`),
+so the text reaches no one who has not read it. Its files are still documents of `hub`, and whatever leaves it — a
+push, a `gh` call, a tool's send, a message to another session — is judged as
+before. The scan says when it is at work (`it may hold the text of 2 areas
+more`). The line is the operator's to write: the agent writes nothing in the
+settings folder.
 
 What such an area writes down of a client — the words a client's session sent
 it, a line it took from that session's record — is the client's text, but kept
@@ -701,12 +819,33 @@ The table of that public text keeps for a week, or until the remote default
 branch of a published repository moves (= words it published since are not in
 the table yet, and an area that took them up would otherwise stop the very
 repository that published them). Past that a scan uses the
-old table as it is, and a process of its own rebuilds it: a commit does not
-wait for text that almost never changes, and until the rebuild is done the
-only cost is that text made public since may still be flagged. A rebuild reads
-only what changed — a file whose size or modification time moved, a published
-file whose content did — and one process rebuilds at a time. An edit of
-`background.txt`, or of a file of areas, is read within the next scan.
+old table as it is, and a process of its own brings it up to date: a commit does not
+wait for text that almost never changes, and until the refresh is done the
+only cost is that text made public since may still be flagged. One process
+refreshes at a time, and a scan that finds the table behind starts none while
+one is starting or running (`background.started` marks the start).
+An edit of `background.txt`, or of a file of areas, is read within the next scan.
+
+A table that is only behind a published repository is extended, not built
+again: the commit each repository was read at is kept beside the table
+(`background.heads`), only the files that changed between it and the head now
+(`git diff`, a repository not seen before is read whole) are read, their prints are
+put into the sorted table, and the same prints are taken out of each area's
+table, which was merged against the table before it. Nothing is walked or
+merged anew, so a merge costs the files it changed, not the hundred thousand the
+table holds. What was published stays public: a sentence once on the remote
+lies in its history, so a file that was removed or rewritten takes nothing out
+of the table until the next full build. The full build, which reads every file
+of every published repository (the ones whose id held are copied from the kept
+prints) and merges the areas' tables anew, comes only when the table is a week
+past its last full build (an extension keeps that time), when `background.txt`
+or a file of areas was edited, and when a head cannot be led on from the one kept
+(a history rewritten, a commit the clone dropped, or no head kept): what the old
+history held may no longer be public. A refresh looks at the heads again when it
+is done, so a merge that came while it ran is caught up with by the same process.
+The heads of the published repositories are read from the refs files of each
+clone (git is asked only for a clone kept another way), so asking whether the
+table is behind costs no process.
 
 A file of a `published` repository whose place in the working tree lies inside
 an area is not public text: it is the area's, wherever the repository was
@@ -715,8 +854,9 @@ folder for each client it works for; were they public, a line of a client's
 document quoted there would leave the client's table, and a copy of that line
 would no longer be caught. An area's table is merged
 against one table of public text, and when that table changes the areas'
-tables are merged anew — by the process that rebuilt it, or within the scan
-that read an edited `background.txt` — so a folder added to the list clears
+tables follow it — less the new prints for an extension, merged anew by the
+process that built the table or within the scan that read an edited
+`background.txt` — so a folder added to the list clears
 what the areas already held of it. Every scan ends by saying how long it took.
 
 Prints are kept per document and reused while a document is unchanged.
@@ -736,13 +876,15 @@ how long they took and which kinds of file took most of it. The time each kind o
 file (its extension) took per document is kept beside the tables
 (`read-rates.json`, the last few hundred of each kind weighing most); with none
 kept yet, only the count is said. A scan that finds a full walk due starts it as a
-process of its own and waits for it up to a minute, then goes on with the tables it
-has just brought up to date while the walk finishes — so a send is judged within its
-time limit however long a walk takes. When no tables on disk fit the areas (a fresh
+process of its own and does not wait for it: it goes on with the tables it has just
+brought up to date while the walk finishes, so a send is judged within its time limit
+however long a walk takes. When no tables on disk fit the areas (a fresh
 cache, a moved cache, or `areas.txt` naming other areas) the build is started the same
 way: the scan waits up to a minute and, when the tables are not ready by then, refuses
 to judge rather than judge without them; the build goes on and a scan a few minutes
-later finds it done. Only one process at a
+later finds it done. A scan that finds the tables built against other settings or
+another table of public text waits up to a minute for the walk in the same way, and
+goes on with the tables on disk when it is not done. Only one process at a
 time walks or writes the fingerprints; the rest use what is already on disk
 rather than wait or walk beside it, and every file is written whole (a
 temporary file, then renamed into place) so a reader never opens a half-written
@@ -766,6 +908,14 @@ the current folder's remote — never the folder the command was typed in:
 | private, cloned on this machine | where that clone lives |
 | private with no local clone, visibility unknown, or not determinable (a gist, `gh repo create`) | outside every area (fail-closed) |
 | not on GitHub (a local path, another host) | where the sending repository lives |
+
+One creation is read by its owner instead: `area-guard.py` reads a private repository being created
+(`gh repo create <owner>/<name> --private`, or `gh api -X POST orgs/<owner>/repos`, read as `gh-shim/_internal/created_repository.py`
+reads it for the word list) as a send into the boundary a `repo:<owner>/* <boundary>` line declares for it, so a session that
+read inside that boundary may create it there. A creation that is public or cannot be read as private, an owner no line declares,
+one declared in another boundary or `outside`, and a command line that sets `GH_HOST`, `GH_CONFIG_DIR`, `XDG_CONFIG_HOME` or `HOME`
+(which decide the host `gh` sends to) or runs what the reading of assignments cannot follow (`eval "$x"`, `source`, `enable`,
+an `alias` or `shopt`, an integer attribute, a substring expansion) stay a send outside every area.
 
 Visibility is asked without credentials first (only a public repository
 answers), then as each account `gh` holds, and remembered for ten minutes.
@@ -812,8 +962,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   that reads inside any other area — found the same way marks are, below — is
   refused before it runs, so the session never holds that area's text, and
   nothing is marked. A folder in no area reads inside none. The session does
-  not write the `guard-reads.txt` of its own folder: what it may read is kept
-  by the operator, or by another session. The refusal names whom to ask: each
+  not write the `guard-reads.txt` of its own folder, by any way a command
+  puts one there: a redirection, a copy, move or link of a file of that name
+  into the folder (in any case), a `git mv` to that name. What it may read is
+  kept by the operator, or by another session. The refusal names whom to ask: each
   role (`roles.txt`, below) the session may see whose folder reaches every area
   the call wanted, with the command that asks it (`tabs send <role> <file>`),
   or a session that works there when no role does.
@@ -825,12 +977,18 @@ step earlier, before each tool call, from the same `areas.txt`:
     `--file=<path>`, `A=<path>`, `host:<path>`, `-d @<path>`, a glob that
     matches it), and the same inside a command substitution, a shell's `-c`
     string, a command line handed on (`eval`, `trap`, `env -S`, `watch`,
-    `find -exec`), or a heredoc fed to a shell;
+    `find -exec` or `fd -x`), or a heredoc fed to a shell;
   - a string of code written into the command (`python3 -c`, `node -e`, a
     heredoc or a here-string fed to an interpreter): `open("<path>")`,
     `["cat", "<path>"]`, a line of a string that runs over lines;
   - a line of a heredoc or here-string fed to anything else, which may list
     files (`xargs cat`, `while read f`).
+
+  The address of a URL that names a host is no path, though it opens with
+  `//` (`https://…`, `s3://bucket/…`, `git+https://…`; `"https://**/*"` is no
+  glob from the root). A `file:` URL and a URL with no host
+  (`sqlite:////a/b.db`, `unix:///run/x.sock`) name a path on this machine, as
+  does what follows a `=`, `:`, `,` or `@` further into a URL (`?path=/a/b`).
 
   A relative name counts as the absolute one does, read from the folder the
   command stands in when it reaches the word (`cd`, `pushd` / `popd` move it;
@@ -843,7 +1001,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   against (`--exclude`, `--include`, `find -name` / `-path`, a `case`
   label) is no name, and neither is a relative string of a script file in
   another language than the shell's, or a relative name in the shell code of a
-  script of an agent's own tools as committed (below).
+  script of an agent's own tools as committed and run with no variable given
+  (below).
 
   The braces of a word are expanded as the shell expands them, in an absolute
   path as in a relative one (`~/{a,b}/plan.md`, `{a,{b,c}}`, `file{1..3}`).
@@ -856,6 +1015,17 @@ step earlier, before each tool call, from the same `areas.txt`:
   `T=/tmp; tar -C "$T" -czf x.tgz .`). Where the value is only known as the
   command runs (`T=$(mktemp -d)`), or may not hold there (set in a subshell,
   in a pipe, after `&&` or `||`), the command is read where it stood.
+  Where `CDPATH` may take a `cd` or `pushd` to a bare name, the call is judged both
+  ways: as the `cd` goes under `CDPATH`, and under the folder the command stands in
+  as if `CDPATH` were not there. What either refuses is refused, and a commit, a
+  push or a gh send whose place differs between the two is held. The first way
+  reads a bare name as bash does
+  (`cdpath.py`): the value the line sets before it, or the shell's own, and the
+  first of its folders that holds the name now. Where the value is only known as
+  the command runs, the folder is read as without it and a send from there is
+  held as one from a folder not known. Code a child shell runs (`bash -c`, a
+  script) has the values such a shell gets: an exported one, and one set for it
+  (`CDPATH=… bash -c`, `env CDPATH=…`).
 
   A path inside a sentence is text, and names nothing: a commit message, a
   line of a note being written, a replacement string (`"the format is kept in
@@ -872,8 +1042,48 @@ step earlier, before each tool call, from the same `areas.txt`:
   folder is the one the command stands in when it reaches it, as for a write
   or a send: `cd`, `pushd` / `popd` move it and a `( … )` subshell gives the
   place back (`cd /b && grep -r x .` walks `/b`). A folder that
-  `grep --exclude-dir` keeps out of the walk is not read, and a listing of
-  names (`ls -R`, `tree`, a `find` that runs nothing) reads no area.
+  `grep --exclude-dir` keeps out of the walk is not read.
+  `diff <(cd A && find .) <(cd B && find .)` lists under `A` and `B`: a `cd` inside `<( … )` is followed
+  where every `<( … )` of the line is `cd <folder> && find …` (piped at most into commands that pass
+  the names on) and `diff`, `comm` or `cmp` only compares them (`compared_listings.py`). Anywhere a
+  listed name may be opened afterwards, the listing is read from the folder of the command as before. What runs
+  inside a word (`"$( … )"`, backticks) or a `<( … )` is also read as commands of its own. A `cd` after
+  `&&` or `||` may not have run once its list is over, so what follows is read from the folder before the
+  list too. A folder the line links, copies or moves and then walks is read as its source too
+  (`ln -s <folder> later; cd later && grep -r x .`, `made_walks.py`), also with the link's name left out; with
+  `-r` / `--relative` (GNU `ln`, `gln`) the source is read from where the command stands as well as from the link's folder. The
+  names a `find` picks are read where a later `read`, `mapfile`, `for` or `xargs` takes them, and where a `$( … )` or backticks
+  hand them to any other program (`grep -l y $(find <folder> -name x)`) but one that only shows them (`echo`, `printf`, `ls` without
+  `-R`, `basename`, `dirname`). The same holds for the names put in a variable (`x=$(find <folder> -name a); grep y $x`,
+  an array too) that a later program other than those uses. A `cd` inside a
+  `<( … )` that a program takes as an option's value moves nothing of the line. That, and a folder
+  `find -name` prunes, counts only where the pattern takes the name as the disk
+  holds it: a case only areas.txt writes keeps nothing out.
+  A walk that follows symlinks reads what the links below its folders lead to,
+  folders and files, and what the links below those folders lead to (`find -L` / `-follow`, `grep -R` / `-S`,
+  `rg -L`, `cp -r` / `-L`, `rsync -L` / `-k`, `tar -h`, `zip -r` without `-y`,
+  `diff -r`, `ls -LR`, `du -L`, `tree -l`, `eza -R --follow-symlinks`, `fd -L`,
+  `cpio -L`; each declares it in its program's table, under every name it goes
+  by, such as `gfind`, `gls` and `gdu`), so do `aws s3 cp --recursive` /
+  `aws s3 sync` without `--no-follow-symlinks` and `rclone copy -L`, and so does
+  Python code that asks for it (`os.walk(followlinks=True)`,
+  `Path.walk(follow_symlinks=True)`, `shutil.copytree` without `symlinks=True`).
+  A `find` that does not follow links still hands a link's own path to the
+  program it runs or pipes to, and one that opens that path reads what it leads
+  to (`find <dir> -exec cat {} +`): counted unless the expression passes no link
+  (`-type f`, a `-name` the link does not match) or the program only looks at
+  the name or keeps the link (`ls`, `rm`, `echo`, `tar`). A folder `find` is sure
+  to prune is left out, and the links handed on are looked for nearest first, up
+  to 50,000 entries; past that the rest is left, and nothing is refused.
+  A walk that writes out names without picking by one (`find` with no name or
+  path test that spells a name, `ls -R`, `tree`, `du`, `rg --files`, `rsync`
+  given one folder) reads the areas below the folder too, though not the
+  conversation records or the closed files under it; one level or totals
+  alone (`ls`, `find -maxdepth 1`, `du -s`, `tree -L 1`) reads nothing more,
+  and a folder `find -prune` leaves out of such a listing is not read, where
+  find is sure to make that prune: `-path` written letter for letter as find
+  spells the folder (no trailing `/`, the folder's own case) under a single
+  starting point, no `-d` / `-depth`, and no other branch acting before it.
   A command line written as one string inside other code
   (`os.system("cat <path>")`) is a sentence too and is not read. A file of
   code the command hands to a program is read as that code written into the
@@ -924,17 +1134,38 @@ step earlier, before each tool call, from the same `areas.txt`:
   strings a `.claude…` folder, `projects` and a `jsonl` ending reads the records under
   each such folder, or under the projects' folders it also names (a sentence and a
   regular expression name none of them). Not
-  read: what a module the code imports walks, and code of another language.
+  read: what an installed package walks, and code of another language.
 
   A glob names the first 64 files it matches; one that matches more, in a command or
   in code, also reads everything under the folder it starts in (`~/a` for
   `~/a/*/*.md`). A pattern globbed from the home folder in code
   (`Path.home().glob("*/a.md")`) is such a glob.
 
+  A session connected to an editor is handed files with no tool call: the lines the
+  operator selected, or the path of the file in front, come in with the operator's next
+  message, and so does what an `@<absolute path>` in a message names. Before it judges a
+  call, the guard reads what the conversation's record has gained since the session's
+  last call, and marks the session as a `Read` of each such file does: the
+  `selected_lines_in_ide` and `opened_file_in_ide` attachments of a terminal (`--ide`,
+  `/ide`), the `file` and `directory` attachments an `@<absolute path>` makes (the same
+  rows when another session's message carries it), and the blocks the editor's chat
+  panel puts in a message, `<ide_selection>` and `<ide_opened_file>`, where a block opens
+  with the tag and names an absolute path (a tag quoted further into a message is text,
+  and so is an `@` the record shows no attachment for). A record that cannot be read
+  marks nothing. Of the editor's own tools, `mcp__ide__getDiagnostics` is judged
+  as a `Read` of the file its `uri` names and is refused without one (the editor would
+  answer for every file it has), and `mcp__ide__executeCode` is always refused: the
+  guard cannot tell what the code reads or sends.
+
   A command that only checks the paths it names marks nothing either: `test`,
   `[ … ]`, `stat`, `realpath`, `readlink` or `ls -d` run on its own, every
   argument literal (no second command, pipe, redirect, substitution, glob or
-  variable other than `$HOME`). Anything else is taken to read what it names.
+  variable other than `$HOME`). Nor does an `mv` run on its own, of literal
+  paths and with no option but `-f`, `-n`, `-i` and `-v`, that opens nothing and
+  only moves within the same areas: every source and where it lands, and each
+  area's folder carried along, are in the very same areas and none is a link
+  (the folder it runs in still counts). Anything else is taken to read what it
+  names.
   Marks are kept per session under `~/.cache/area-guard/`, so they outlive the
   agent compacting its context; they are only ever added, also by calls that run
   at the same time, and a read that passed while the guard could not judge
@@ -979,8 +1210,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   stands before the command:
   a variable, and every program that runs the next words, read past its options
   as a send is (`sudo -u USER`, `timeout 5`, `nice -n 10`, `ionice`, `stdbuf`,
-  `xargs`, …). A command line handed on (`eval`, `trap`, `env -S`, `watch`, the
-  command after `find -exec`) is read as one standing alone, and the words an
+  `script <file>`, `xargs`, …). A command line handed on (`eval`, `trap`, `env -S`, `script -c`, `watch`, the
+  command after `find -exec` or `fd -x`) is read as one standing alone, and the words an
   `echo` or a `printf` pipes into `xargs` are words of the command it runs.
   So is a command line code of another language hands to a shell: the ones
   Python's calls that run a command run (`os.system("…")`, `shell=True`,
@@ -1002,11 +1233,24 @@ step earlier, before each tool call, from the same `areas.txt`:
   that write it, the destination of a rename) or a call the guard does not
   know (`shutil.copy`, a library's `save`), following a name
   back to the values it was given: a path handed to `os.path.relpath`, a
-  string's methods, `print` or an `open` that reads is text. A call that runs a
+  string's or a set's methods (`isdigit`, `isdisjoint`, `union`), `print` or an `open` that reads is text. A call that runs a
   command (`subprocess.run`, `os.system`) counts what it is handed, as a program
   the guard does not know may write any path it is given, but for the program
   itself (the first word of a list) and the variables it sets (`env=`); its
-  command line is also read as one typed into Bash. What the command gave back
+  command line is also read as one typed into Bash. A list that only reads names
+  no file: a `git config` that reads, and, in a plain script, what `subprocess`
+  runs from a list written out (or given to a name used nowhere else), with no
+  option but the ones that capture, check, feed or time it and its `cwd=`. A
+  plain script imports only a few standard modules, looks nothing up by a
+  string, writes to no attribute, leaves its environment as it found it and
+  runs where no file stands under a standard module's name, in a command that
+  moves to no other folder but by a `cd` to a written path at its head.
+  Such a list names no file when it runs a program no word of which writes
+  (`cat`, `head`, `tail`, `ls`,
+  `otool`, `readlink`, `realpath`, `stat`), a git subcommand that writes none
+  (`rev-parse`, `rev-list`, `cat-file`, `ls-files`, `ls-tree`, `merge-base`,
+  `for-each-ref`, `show-ref`) and `diff`, `log`, `show` or `status` with every
+  word written out and no `--output`. What the command gave back
   (`.stdout`, `.returncode`) is a value and names no file. A name the code
   rebinds (loops over, takes as a parameter, binds twice) is a call the guard
   does not know, whatever it is spelled; a name one plain assignment alone
@@ -1018,7 +1262,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   library's pure functions, not by its module: `uuid`, `typing` and `operator`
   also hold functions that run a command, evaluate a string or take an
   attribute by its name.
-  Python that does not parse, that hands on other than by calling it a
+  Data is what a value holds, not what it runs, so handing it on writes nothing: a part of a
+  path, a match or a date (`.name`, `.year`), a field of a stat result (any `st_…`,
+  `os.stat(p).st_uid`), a module's value and what it holds (`sys.version_info.major`), and the
+  name of a type or a function (`type(x).__name__`). Python that does not parse, that hands on other than by calling it a
   function the guard does not know, or a method of a value that is neither
   pure nor data (`key=shutil.copy`, `starmap(shutil.copy, …)`,
   `key=p.write_text`), and every other interpreter's code (`node -e`, `ruby -e`), counts
@@ -1049,15 +1296,87 @@ step earlier, before each tool call, from the same `areas.txt`:
   remote once `guard.scope corpus` lets the hook run. To have every commit
   compared as well, keep the repository out of `_exempt`.
 - On every machine, areas or not, a `Bash` command that switches the guards off
-  or around is refused: `--no-verify`, `git commit -n`, the skip variables,
-  `git -c core.hooksPath=…`, setting `core.hooksPath` / `guard.scope` /
+  or around is refused: `--no-verify`, `git commit -n`, the skip variables (set by a command, in front of a program,
+  in `env` or `export`, in the code of a shell, or made without writing its value: `printf -v`, `read`, `mapfile`, `for`,
+  `export NAME`, `declare -x NAME`, a name a variable completes (`"GUARD_$X=1"`), the text `xargs` hands to `env` or a
+  shell, a text that spells a send after the setting (`alias p='GUARD_X=1 git push'`, `ssh host '…'`, `eval "$(echo …)"`,
+  a pipe into a shell), code that puts it in its own environment (`os.environ[…]`, `process.env.X`, `$ENV{X}`), code
+  a command hands the variable to (`GUARD_X=1 python3 push.py`, `env GUARD_X=1 bash push.sh`: a send the code runs is read with
+  the variable in front of it, and code of another language that spells a send is refused; `make push GUARD_X=1` hands it
+  to the recipes of the makefile `make` reads, which are read the same way); not
+  spelled in a sentence a command only carries: a commit message, a pull request's text, an `echo`),
+  `git -c core.hooksPath=…`, a variable that swaps the git or the program it connects with
+  (`PATH`, `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_SSH_VARIANT`, `GIT_EXEC_PATH`, `GIT_PROXY_COMMAND`, `GIT_SSL_NO_VERIFY`,
+  `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, and every `*_PROXY` and `*_proxy`) given to a `git push`, `fetch`, `pull`, `ls-remote`,
+  `clone`, `remote update`, `submodule update` or `submodule sync` (in front of it, in `env`, or set before it by `export`,
+  `declare`, `printf -v`, `read` and the others above; one in front of another command, `PATH=x make; git push`, is that
+  command's; taking one away with `unset`, `env -u` or `env -i` passes; `GIT_SSH_COMMAND` and the `core.sshCommand` of
+  `git -c` or of the repository pass where a line of `routes.txt` (`<glob of hosts> <the whole ssh command>`, the
+  machine's, or an area's own for the hosts its `destinations.txt` places inside it) spells that very command, as the shell
+  cut it into words, for each host the call goes to, read as a push is read: the address of the remote, its `pushurl`,
+  `url.*.insteadOf` resolved, and each host as the address writes it (an ssh alias stays its name, as
+  areas.txt and destinations.txt name a host); the refusal names the file, and the area's owner tab writes the
+  line), and the same call with `git -c` giving
+  `core.gitProxy`, a `http.*proxy*`, `http.sslVerify`, `http.sslCAInfo`, `http.sslCAPath` or a `url.*`,
+  writing the files git and ssh read their settings from (the operator's global git config files, the one in the home
+  folder and the one in its config folder, whether or not `XDG_CONFIG_HOME` names it, and the machine's `/etc/gitconfig`,
+  Homebrew's and the command line tools': by `Write`,
+  `Edit`, a redirect, `git config --global`, `--system` or `--file`) with a key of `url.*`, `remote.*`, `include*`,
+  `credential.*`, `core.sshCommand`, `core.gitProxy`, `http.*proxy*`, `http.sslVerify`, `http.sslCAInfo` or `http.sslCAPath`
+  that the file did not hold (a repository's own settings, `git config` with no scope, `--local`, or its `.git/config`
+  written by `Write`, `Edit`, a redirect or a file put there: only the keys the guard does not read back when it judges
+  the send, `core.gitProxy` and `http.*proxy*`; a remote's address, `url.*.insteadOf` and `core.sshCommand` are read back
+  from the repository, and pass) (any other key, a read and taking a key away pass), a file put in the place of one of them
+  by `cp`, `mv`, `ln`, `install`, `rsync`, `ditto`, `dd of=` or `tee`, whatever it holds (a copy taken from one passes), and
+  any write of ssh's own config file in the operator's `.ssh` folder. Not read: a variable's name the command does not
+  spell (`eval`, `export "$n"=…`), code of a language other than Python, a shell and `make` that is given a swapping variable
+  from outside, and the files `Include` brings into ssh's config; a variable set inside a subshell counts for the push after it, setting `core.hooksPath` / `guard.scope` /
   `guard.exemptPrefix`, widening the trust in a repository's own hooks
   (`guard.localHooks` / `guard.hookOwners`, set or given to one call with `git -c`), clearing the marks, creating the off switch, removing
-  the installed hooks, or sending from a repository the git hooks do not reach. Each passes on
-  the operator's yes (see *A change the operator approves* below), but clearing the marks.
+  the installed hooks, or sending from a repository the git hooks do not reach (a `git commit`, `git push` or `gh` call that
+  `docker run`, `docker exec`, `docker compose run` or `podman` runs in a container is one, with or without a variable). No yes of the
+  operator's opens one (see *A change an agent does not make* below). Setting `core.hooksPath` /
+  `guard.scope` / `guard.exemptPrefix`, a skip, a git skip in code, sending from a repository the
+  hooks do not reach and clearing the marks are the operator's own to do by hand; creating the off
+  switch, removing the installed hooks and widening the trust in a repository's own hooks are the
+  guard's tab's. One of these passes: a git config of the command's own (`GIT_CONFIG_GLOBAL`,
+  `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_NOSYSTEM`; the other `GIT_CONFIG_…` variables stay refused),
+  as a test sets one to keep the machine's hooks out of its throwaway repository, where every git
+  of the command, or of the shell script it runs, stays in what it makes in a new folder
+  (`mktemp -d`):
+  - each call runs in a repository the command made there with `git init`, `git clone` or
+    `git worktree add` (a new folder it makes none in is not enough: git goes up from it), and so
+    do `-C`, `--git-dir`, `--work-tree`, `GIT_DIR` and `GIT_WORK_TREE`;
+  - every address (what a clone is taken from, where a push, fetch, pull or `ls-remote` goes, the
+    URL given to `git remote add` / `set-url`) is a path in a new folder, and a remote called by
+    its name is one the command set;
+  - the config file named is `/dev/null` or lies in a new folder, and the command neither sets
+    (`git config`, `git -c`) any key but those of `user`, `commit`, `tag`, `advice`, `gc` and
+    `protocol` and `init.defaultBranch` (not `init.templateDir`, which brings in hooks) nor writes `insteadOf`, `pushurl` or a `[url]`, `[include]` or `[remote]`
+    section;
+  - it sends nothing through `gh`, and nothing sets a name that holds a new folder or one of git's
+    variables of places: no loop or builtin (`for`, `read`, `printf -v`), no arithmetic (`(( T = … ))`,
+    `$(( T += … ))`, `let T=…`), no reference to it (`declare -n r=T`, `typeset -n`, `local -n`; one to a
+    name that is spelled, or not given, counts too), and no setter (`declare`, `export`, `local`, `readonly`,
+    `typeset`, `read`, `mapfile`, `readarray`, `getopts`, `printf -v`) whose name word a substitution or a
+    variable spells, nor an `eval` of text that is spelled so, as no text of the command says which name
+    these set. A `for each in …` in the body of a heredoc fed to Python or another language sets no name of
+    the shell (the config text of such a heredoc is still read, as above); a file's text written by `cat` or
+    `tee` does, as the command may read it in (`. file`). When the command also takes text into the shell as
+    words (`eval`, `source`, `.`), the whole command is read, and a name assigned in such a body
+    (`WORK=/elsewhere`) is refused, as that body may have made the text.
+
+  A subcommand or an option the guard does not know for this (`git submodule`, `--receive-pack`,
+  `"$@"` in a function that wraps git) counts as going outside. The refusal names the first thing
+  that did (`new_repositories.py`). Not seen: the git that a program other than a shell runs, or a
+  script the guard cannot read, what `cp` or another program puts into a new folder, and what a
+  config file the command writes itself runs (`core.fsmonitor`, `filter.*`, `diff.external`): its
+  text is read for the words above alone.
   Clearing the marks, creating the off switch and removing the hooks are read one command at a
   time, a command line handed on (`eval`, a shell's `-c` string, a heredoc fed to a shell) as
-  commands of its own; the text of a heredoc fed to anything else is none.
+  commands of its own; the text of a heredoc fed to anything else is none. A line held by the
+  spelling of the marks alone whose heredoc of Python writes a `.py` file is told to write that
+  file with the editor tool (Edit / Write) instead.
   The three are also held by where a command's paths lead, not only by how it spells them: a
   link to the folder of marks, to the switch or to the folder of the installed hooks, and a name
   relative to the folder the command stands in (its working folder, a `cd`, `env -C`), written,
@@ -1072,7 +1391,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   commands it runs: code that names git together with `--no-verify`, `core.hooksPath`, `GIT_CONFIG_…`
   or `HUSKY` is held as it stands.
   Writing `guard.scope corpus` into the own config of a repository inside an agent's own folder
-  needs no yes: it is what the hooks read there anyway (`git config guard.scope corpus` in that
+  passes: it is what the hooks read there anyway (`git config guard.scope corpus` in that
   folder, or `git -C <folder> config ...`; a command that moves with `cd` is judged as any other).
   The skips are read on the words of each git call as the shell splits them, not on the text of the
   line: quoted, followed by `;`, `&&` or `|`, inside a shell's `-c` string or `eval`. `--no-verify` is
@@ -1086,14 +1405,19 @@ step earlier, before each tool call, from the same `areas.txt`:
   is read.
   A command that runs the next one (`env`, `sudo`, `nice`, `xargs`, …) is read past its options,
   and an option that takes a value takes the next word (`env -u NAME`, `sudo -u USER`,
-  `nice -n 10`), so the send after it is still seen. `env -S '…'` is read as the words it splits,
+  `nice -n 10`, also at the end of a bundle: `sudo -Eu USER`), so the send after it is still seen.
+  `direnv exec DIR` and `launchctl asuser UID` run the words after theirs, and are read the same way.
+  So is what runs after a runner's subcommand or as the program of a package (`uv run`, `npm exec`,
+  `pnpm dlx`, `yarn exec`, `mise exec`, `poetry run`, `pipx run`, `bundle exec`, `op run`, `npx`,
+  `uvx`, `bunx`, `pnpx`), and the line `su -c` or `npm exec -c` hands on. `uv run x.py` stays `uv`
+  running that file. What runs in a container (`docker exec`) is not read this way. `env -S '…'` is read as the words it splits, `script -c '…'` as the line it runs,
   and `env -C DIR cmd` as `( cd DIR; cmd )`.
   Taking a repository's own `core.hooksPath` away (`--unset` in the repository's config) is not
   refused at all: it puts the repository back under the machine's hooks. The same unset in the
   global or system config, or in a file named with `--file`, is refused like any other change.
-- On every machine, an agent's call that changes how the operator signs in is held for the
-  operator's yes to that very call (*A change the operator approves*), as switching the guards
-  is: a password, a PIN, a key, a token or a login (`credentials.py`). That is the machine's
+- On every machine, an agent's call that changes how the operator signs in is refused, and no yes of
+  the operator's opens it (*A change an agent does not make*), as with switching the guards: a
+  password, a PIN, a key, a token or a login (`credentials.py`). That is the machine's
   password and keychain (`passwd`, `dscl -passwd`, `sysadminctl -resetPasswordFor`, `security`
   but its `find-*` and other looks, `fdesetup`, a disk's passphrase, Touch ID, the login window),
   Kerberos, ssh keys and the hosts trusted (`ssh-keygen` but `-l`/`-y`/`-F` and the other looks,
@@ -1107,7 +1431,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   store's changes, and the same words of the other tools of that kind, also run through `npx` and
   the like), and writing a file that keeps one (`~/.ssh/id_*`, `authorized_keys`, `~/.gnupg/`,
   `~/Library/Keychains/`, `gh`'s `hosts.yml`, `~/.netrc`, `~/.git-credentials`, a tool's
-  credentials file, the platform's `secrets/`). A command that only looks (`gh auth status`,
+  credentials file, the platform's `secrets/`). The machine's and the operator's own sign-in is the
+  operator's to change by hand: the machine's password, keychain, FileVault, disk passphrase, Touch ID
+  and login window, Kerberos, ssh and gpg keys (`~/.ssh/`, `~/.gnupg/`, `authorized_keys`), the
+  operator's password manager (`op`, `~/.password-store/`), `~/Library/Keychains/` and
+  `/etc/kcpassword`. A service's login, token, key or secret (the rest above, and the platform's
+  `secrets/`) is the guard's tab's. A command that only looks (`gh auth status`,
   `gh auth token`, `security find-generic-password`, `ssh-keygen -l`) passes. The command is read
   past what runs it (`sudo`, `env`, `xargs`), inside `bash -c`, `eval`, a command substitution
   and a heredoc fed to a shell, and in a shell script it runs from a file and the command lines
@@ -1115,15 +1444,45 @@ step earlier, before each tool call, from the same `areas.txt`:
   (the other machine runs it), `tmux send-keys`, `expect`'s `spawn` and osascript's `do shell script`;
   and the programs that run what follows their own words (`direnv exec`, `arch`, `script`, `op run --`,
   `launchctl asuser`). Taking away, moving away or opening up (`rm`, `trash`, `mv`, `chmod`) a file that
-  keeps one, or a folder that holds one, is held too. Not read: a shell function defined in the same
-  command and called by another name. What the operator types is not judged: the hook sees an agent's
-  calls only.
+  keeps one, or a folder that holds one, is refused too. A shell function the command defines is read
+  where it is defined, and its body once more behind each call of it with the call's words in place
+  (`$1`, `$@`, `$*`, a loop over them), whatever the function is called. Not filled: a function a script
+  file or a sourced file defines, and the calls past the 200th body of one command. What the operator types is not
+  judged: the hook sees an agent's calls only.
+- An unquoted `$( … )`, backtick or process substitution stands among its command's words: what
+  follows its `)` belongs to the same call (`git -C $(pwd) push`, `X=$(pwd)/x git push`). A line
+  where a command goes on past one is read a second time with the substitution kept in its word
+  (`substitution_words.py`), beside the reading that cuts at its brackets, so that either one may
+  refuse it.
+- A commit or a push under a `HOME` or `XDG_CONFIG_HOME` the command moves (`HOME=… git push`,
+  `export HOME=…`, `unset HOME`, `env -i`, `env -u HOME`, the same before a shell or a script that
+  commits or pushes) is refused as a switch of the guards, unless it runs in a folder the command
+  makes with `mktemp -d` (`config_home.py`). git reads the operator's settings from there: under
+  another one the guard's hooks are not armed, and the push may be rewritten by settings the command
+  writes just before it, which the guard cannot read ahead. Setting one to what it already is
+  (`HOME="$HOME"`) moves nothing.
 - On every machine, a `git` commit or push and a sending `gh` call are judged where they run:
   the command is followed through `cd`, `pushd` / `popd`, a subshell and `git -C`, with a
   variable set to a literal earlier in the command (`W=/a/b; cd $W`) or in the session's
   environment (`$HOME`) written out. A folder still only known as the command runs
   (`cd $W` with `W` set elsewhere, `git -C "$(…)"`) is refused, with the reason asking for the
   folder written out: the guard cannot tell which repository's hooks and areas the send meets.
+  So is a push whose remote or URL is still a variable or a substitution at that point
+  (`git push "$URL" main`, a loop's `$remote`): the reason asks for it written out.
+  A path found as the command runs counts as such (`find -exec git push {}`, `fd -x git push`,
+  `xargs -I{} git -C {} push`): as the address, or as the folder of a commit or a push. The folder
+  of `find -execdir` / `-okdir` and of `cd {}` is such a folder, and `xargs` without `-I` adds what it
+  reads after the words: a `git push` under it that names no remote is held, and so is one under GNU
+  `parallel`, or under an `xargs` another program runs (`direnv exec . xargs`). A `gh` call that sends
+  from a found folder is held as well.
+  A variable set to a folder `mktemp -d` makes (`T="$(mktemp -d)"`, and the same folder spelled
+  with its links followed, `T="$(cd -P "$(mktemp -d)" && pwd)"`) is known as that new folder, and a
+  commit there is judged where it lies. A push from it is refused as one from a folder not known,
+  since where it goes is not told, but for a command with a git config of its own whose every git
+  stays in what it makes (above): that push stays on this machine. One that `mktemp` makes where the
+  command stands (`mktemp -d x.XXXXXX`, a template with no `/` and no `-t`, `-p` or `--tmpdir`) is
+  new only where the command stands in a new folder: elsewhere it may lie in a repository that was
+  there, and git goes up into it.
   A literal the command gives a variable before a script it runs (`BASE=/a/b bash run.sh`) is
   known inside the script, unless the script may change it: the name stands anywhere but inside
   an expansion (`$BASE`, `${BASE:-…}`) or among the words `echo` prints, the script runs other code
@@ -1140,7 +1499,24 @@ step earlier, before each tool call, from the same `areas.txt`:
   it holds reads (`cat`, `sed`, `sort`, `head` or `tail` of one file, …) not at all. The commands after, which
   put nothing there, are not read for the list; a line with a command in that stretch that acts later
   (sent to the background, a trap, a function, an `exec` that opens a file) is read whole. A word of
-  the list is refused before it is written, with the words it met. A file in an agent's own folder
+  the list is refused before it is written, with the words it met. A file or folder a variable set to
+  `$(mktemp …)` names is a new temporary place, outside the area, so what is written there (`> "$file"`
+  after `file="$folder/${#files[@]}.yml"`, however the name is made) is not read for the list, unless
+  the command or a script it runs names `TMPDIR` or fills that variable another way (`read`, a `for`
+  loop, `+=`); where the environment's `TMPDIR` lies in the area, it is a place in it. A variable the
+  command sets to an absolute value whose tail it cannot read (`L=/scratch/x/${TICKET}.log`, `f="$D/${n}.yml"`
+  after `D=/scratch`) names a file under the folder that value spells before the unread part (`/scratch/x`),
+  by the same rule, unless a boundary or a place the guard keeps (an area's root, the guard's clone and settings,
+  the agents' folder, the transcripts) lies below that folder (`D=~/${X}`), or a link directly in it leads to one, or
+  the value goes up by a `..` after the part not read (`/a/${X}/../b`): the name may be there, so it is read where
+  the command stands, as a value with no such head (a relative or a `$X`-first one) is. A link deeper down is not
+  looked for. An Edit, a MultiEdit or a
+  NotebookEdit is held to it as the whole file it leaves as well, not the text it writes alone: the
+  file as it is and as it will be are both read, and the call is refused when a word of the list
+  stands in more places in the second than in the first (a word the file holds already, and keeps, is
+  not a reason: the call writes nothing of it), so that taking out the text between two pieces of a
+  word is refused though what the call writes holds none; a file the scan leaves out by its name
+  (`*.lock`, `config.json`) is held to it in the same way. A file in an agent's own folder
   (`<platform root>/agents/…`) is the agent's notes and is not held to it. What a program reads
   from elsewhere and writes is not seen before the call, so a command that runs code (a script from
   a file, `python3 -c`, a heredoc fed to an interpreter, a module run by its name, a file `xargs` or
@@ -1150,10 +1526,26 @@ step earlier, before each tool call, from the same `areas.txt`:
   may have written to, for the words of that area's list, and tells the agent which files hold them
   and in which list (the words themselves are not printed). The files stay where they are. The
   notice says that files changed during the call, not that its code wrote them: another hand may
-  have changed them at the same time. Here a file has changed when its modification time or its change
-  time lies in the call, so a file renamed in, copied with its old time kept, or set back to an old
-  one is told as well (a file left for the operator is judged by its modification time alone: the
-  operator who opens, renames or gives another mode to a file they were handed has not written it).
+  have changed them at the same time. Here a file has changed when its modification time lies in the
+  window (from the last call the check looked after, so that what a command left running wrote after it
+  is seen) and is not ahead of now, or its change time lies in the call itself, so a file renamed in,
+  copied with its old time kept, or set back to an old one by the call is told as well. Every call
+  of every session is recorded when it has run (when it began and ended, whether it left a mark, a line
+  in a file beside the session's marks; the last 500 of a session kept), with the folder the session works
+  in (`GUARD_WORK_FOLDER`). A file whose change time is in one of this session's calls that left no mark (a
+  library it unpacked: a wheel, a bottle, with the old or future time of its archive and the change time of
+  that call) is not told by the next call that writes another file. A file that is told, and whose change
+  time is in no call of this session but in a call of another session that works in a folder that holds the
+  file and lies in the area's folder or is it (a build another tab runs in its own folder), has `(changed
+  while another session working in this area ran a call)` added to its line: nothing is left out for it, and
+  the session and its folder are not named. A session that works above the area's folder, such as the
+  agents' root, writes anywhere in it, so its calls add nothing. One a command this session left running put
+  there between two calls (a copy that keeps the old time, an archive unpacked in the background) has its
+  change time in no call, and the next call that looks tells it, with nothing added. A file that is gone when the scan comes to read it, or the folder it was in, is
+  neither told nor counted among those that could not be read; one that cannot be read for another reason
+  is. (A file left for the operator is judged by
+  its modification time alone: the operator who opens, renames or gives another mode to a file they were
+  handed has not written it.)
   The places are the folder a path the command names as written (or a script is
   handed as its destination) is, in full; the folder of a file it names, with all that is under it
   where code runs and only the files in it for a copy; and, when the code writes where it does not
@@ -1162,12 +1554,39 @@ step earlier, before each tool call, from the same `areas.txt`:
   shell variable, a module that is not of the standard library or a write through a file
   descriptor), the session's work folder (`GUARD_WORK_FOLDER`) in full, when that lies in such a
   folder. Code that uses the standard library alone and names where it writes is looked at there
-  only. A folder of an area the session may not read, inside an area it reads, is never looked at,
+  only. In picking these places, unlike in what is judged before the call, a variable set to
+  `$(mktemp …)` is a new temporary place (`2> "$errors"` is not a file of the folder the command
+  stands in; a template with no `/` and no `-t`, `-p` or `--tmpdir`, as in `mktemp x.XXXXXX`, does
+  make it there, and where `mktemp` makes it in an area, the folder that holds it is looked at in
+  full, its real name not being known), unless the command names `TMPDIR` or fills that variable
+  another way (`read`, a `for` loop, `+=`), a path inside a sentence Python code only prints is not
+  a place it writes, and of the words handed to a script that uses them where its text does not say,
+  only one that holds a `/` or names something there now is a place, not a number or an option.
+  A folder of an area the session may not read, inside an area it reads, is never looked at,
   and none of its files is named. A call with no such code and no such path leaves no mark and costs
   nothing after it: no folder is walked. The whole look, the walk of the places and the scan of what
-  it found, takes at most four seconds (the walk two of them); a call that wrote more files than the
-  scan holds in that time is told how many of the files that changed were held to the list and that
-  the rest were not looked at, rather than that it was clean. The scan takes the files in this order:
+  it found, takes at most four seconds (the walk two of them). A call that may write into more than
+  one area's folders has the places of each walked for up to two seconds of their own, so that one
+  large folder does not leave the next unwalked, and each walk after the first adds the time it takes
+  to the four seconds (a call into three areas: eight seconds at most). The agents' own folders are
+  not walked. A binary file of 8 MiB or more whose first bytes name a form that keeps no text in it as
+  it is (a video: MP4 and the like, Matroska and WebM, AVI; a sound: WAVE, MP3 with a tag, FLAC; an
+  image: PNG, JPEG, GIF, WebP, TIFF; a compressed stream: gzip, xz, Zstandard, bzip2; also a NumPy
+  array whose dtype, read from the header at its start, is a number (`f`, `i`, `u`, `b`, `c`); the
+  table is `UNREADABLE_FORMS` in `area_after.py`) is left out before anything is counted: the scan
+  reads a binary file at some 13 MB/s, so a few hundred megabytes used the whole look and left the
+  files of text the same call wrote unlooked at. A big binary file of any other form (a tar archive, a
+  SQLite database, a zip, a PDF, a pickle, an HDF5 file, a NumPy array of strings or objects: the text
+  put in one stays in it) is held to the list, but after the files of text and the small files of the
+  call, and alone in its scan, so that those are looked at first; if time runs out before it, it is
+  counted in the notice that the look was cut off. A text file is held to the list at any size (one
+  that starts with the letters of a header is not of its form), and a binary file below 8 MiB is read
+  by the runs of text inside it, as before.
+  A call that wrote more files than the scan holds in that time is told how many files
+  were looked at, how many of the files that changed were held to the list, where the rest is, and
+  that the rest were not looked at, rather than that it was clean. Where nothing found in what was
+  looked at holds a word of the list, this is a note beside the call's result (`additionalContext`),
+  not an error; a word found is an error, cut off or not. The scan takes the files in this order:
   those the command names as written, then the rest of the files the call changed, the newest first,
   then those an earlier look of the session did not reach. A walk that was cut off is told once to a
   session for the same places; a scan that was cut off before the call's own files were all held is
@@ -1178,7 +1597,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   call's own when that call's walk finds it, and stays kept when it does not. A word found in a file is
   told each time. Each change of a file is told once. What a command leaves running
   (`python3 slow.py &`) writes after its own call has ended: it is not seen by that call, nor by a
-  call that looks at no such place, but by the next call that leaves a mark on the same place.
+  call that looks at no such place, but by the next call that leaves a mark on the same place,
+  whatever calls run in between (a file tool's, or one after which the files left for the operator
+  are judged).
 - On every machine too, the agent writes nothing in the guard's settings folder
   (`~/.config/guard/`: `areas.txt`, `allow.txt`, `background.txt`, `ignore.txt`,
   `patterns/`, `destinations.txt`, `orders.txt`, `handoff.txt`, and a file put there tomorrow),
@@ -1194,7 +1615,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   `tar -x`, `unzip -d`), or that deletes in them (`find -delete`, `find -exec rm`,
   `rsync --remove-source-files`), whether the path is written directly or reached
   through a link. A project's `memory` folder stays writable. Reading them and copying them
-  out pass; a change of the settings passes on the operator's yes, a change of a transcript never.
+  out pass; a change of the settings is the guard's tab's, a change of a transcript nobody's.
   A setting only the operator writes (`orders.txt`, `agent-writes.txt`, `agent-off`) is also
   refused where a command hands it as a word to a program that may write it: any but one that
   only reads or names the files it is handed (`cat`, `grep`, `wc`, `diff`, `stat`, `ls`, …) or a
@@ -1205,11 +1626,15 @@ step earlier, before each tool call, from the same `areas.txt`:
   table's cache or a `__pycache__` file named as a path. A program of the guard's own that a command runs from
   the clone (`cd <clone> && bash scripts/doctor.sh`, `python3 <clone>/scanners/corpus/corpus-scan.py`) is the
   guard at work: what its code writes as it runs is not counted, as long as the file holds what the clone's
-  `origin/develop` holds at the same path (git hashes the file and reads the blob; a file changed by hand there
-  is read as any other code). What the command line itself writes into the clone, a redirection of that
+  `origin/develop` holds at the same path (git hashes the file and reads the blob), or what the clone's HEAD holds
+  while HEAD is in the history of `origin/develop`: a merge the startup check has fetched and `guard-update.sh` has
+  not yet deployed leaves the clone behind, and the tools that run the hook (`may-read`) must go on meanwhile. A file
+  changed by hand there, or committed in the clone beyond `origin/develop`, is read as any other code). What the
+  command line itself writes into the clone, a redirection of that
   program's output included, is still refused. A name holding a variable set to `$(mktemp …)` is a new
   temporary file or folder, not a file of the clone (`2> "$tmp"` after `tmp=$(mktemp)`), and so is a name
-  made under such a folder that does not leave it by `..`, unless the command names `TMPDIR`; any other
+  made under such a folder that does not leave it by `..`, unless the command names `TMPDIR` (one that
+  `mktemp` makes where the command stands, from a template with no `/`, is a file of that folder); any other
   variable whose value the command does not show is read from where the command stands, as everywhere. A plain word (a
   number, an option) handed to a script whose use of its words cannot be read is not taken for a file of the
   clone.
@@ -1243,77 +1668,92 @@ step earlier, before each tool call, from the same `areas.txt`:
   refspec is read as a fetch's), `replace`, `filter-branch`, and a checkout that makes `develop` again or
   takes the branch another worktree has out. A git whose folder only the run knows (`git -C "$G" …`) is not
   judged: the deployment script finds the clone that way.
+- **The refs the table of public text is read at are moved by a fetch of origin alone.** In a repository the
+  table is read from (`background.txt`: under a `published` folder or inside a listed one, or a worktree of
+  one), a git that writes `refs/remotes/origin/*` by hand is refused: `update-ref`, a `symbolic-ref` that
+  writes, a fetch or pull from anywhere but `origin` whose refspec writes one (a path, `.`, a `file://` URL,
+  another remote), and a fetch with `--refmap` or `--upload-pack`. A commit never pushed would otherwise count
+  as published, and the words of an area in it would be cleared. A fetch or pull of origin, and every other
+  ref, pass. So does one of the URL the repository has for origin, however it is spelled (`https://`, `ssh://`,
+  `git@host:`, a host name of ssh's settings, read with `ssh -G`), with no `-c` but an empty `credential.helper`.
 - **A transcript holds what its session read.** Every session's transcript sits under the
   same folders, wherever the session worked, and holds the words of each file it read. A
   call that reads one (`Read`, `Grep`, a command that names it, or a recursive read of a
   folder that holds it) reads inside the areas that session read inside (its marks, a
   child's inherited ones too): a session that may not read there is refused before it
   reads, and one that may holds those areas from then on. A transcript of a session that
-  read inside no area, and a listing of names (`Glob`, `ls`), mark nothing.
+  read inside no area, and a listing of names (`Glob`, `ls`), mark nothing: an `ls` without `-R`, a glob or not, alone or
+  after a `cd`, and the names it writes out piped to `awk`, `sort`, `head`, `tail`, `wc` or `cut` given no file
+  (`ls -l <folder>/*.jsonl | awk '{print $5}'`). `xargs`, `while read`, `cat $(ls …)`, a redirection and a program
+  given a file open what they name, and mark.
   Config folders may share one `projects` through a link: a recursive read of any of
   them counts the records behind the link, whether or not the program would follow it.
-- **A change the operator approves**: the agent shows the very call in a
-  `guard` block and asks; the operator answers in the chat, and types no command.
+- **A change an agent does not make** (`owner_refusal`): a call the guard keeps from an agent
+  takes no yes of the operator's, in whatever words and from whichever tab. A refusal says whose it is
+  to change:
+  - *The operator's own to do by hand*, which no tab does, the guard's tab included: setting
+    `core.hooksPath`, `guard.scope` or `guard.exemptPrefix`; `--no-verify`, `git commit -n`,
+    `git -c core.hooksPath=` and the skip variables; a variable or a `git -c` setting that swaps the program a send
+    connects with, and a write of the files git and ssh read their settings from; a git skip in code; a commit or push from a
+    repository the git hooks do not reach; clearing the marks; the machine's and the operator's own
+    sign-in; and a push that forces a default branch of a repository whose `repo:` line ends with `order`.
+  - *The guard's tab's*: the guard's settings (the whole of `$GUARD_CONFIG_DIR`, the operator's own
+    files `orders.txt`, `agent-writes.txt` and the off switch among them) and a `boundary.txt` outside
+    the grant, the installed hooks, the trust in a repository's own hooks (`guard.localHooks`,
+    `guard.hookOwners`), and a service's sign-in. A refusal tells the session to ask that tab by a
+    ticket: open it with `tabs ticket new` and hand it over with `tabs ticket pass <id> 番人`.
+  - *A tier set aside or closed* (`tier-archive.sh`, `tabs tier-close`, `tabs tier-reopen`) is no such
+    change: a session runs it whether or not the operator has typed there, and it takes no grant for the
+    tier's `boundary.txt` it moves. The guard still judges a move made by hand (`mv` of a tier) by the key of
+    `areas.txt`. Each move the script makes is recorded in `archive-moves.jsonl` with its evidence.
 
-  ````
-  ```guard
-  tool: Bash
-  command:
-  git config core.hooksPath .githooks
-  ```
-  ````
+  **The guard's tab** is a session whose work folder (`GUARD_WORK_FOLDER`) is a line of
+  `guard-owners.txt` (one folder per line, `~` and `#` comments allowed) and that is no child tab
+  (`AGENT_CHILD=1`). Its calls of the second kind pass: it writes the guard's settings and lines as their
+  owner. A child of the guard's tab is no owner and asks its parent's tab by a ticket like any other
+  session. The one place that decides is `owner_refusal` in area-guard.py. The first kind is refused
+  to an owner as to anyone. Only an owner writes `guard-owners.txt`: the operator writes the first line
+  by hand, and `agent-writes.txt` never hands it over.
 
-  The call passes once when the operator's next message opens with a yes (`はい`,
-  `お願い`, `OK`, ...; the `+` lines of `orders.txt` replace that list) as a word
-  that ends there: `はい、お願いします` and `OKです` are yes, `look`, `はいらない` and
-  a yes further into the message are not. Its first sentence
-  does not ask and does not go on with one of the file's cancelling tails, and
-  when the session may read where the call acts: a repository or a folder inside
-  an area, or a setting of `areas/<area>/`, only from a session that reads inside
-  that area. It is judged as an order for a send is (one block, one call; a call
-  that differs by one letter does not pass; a turn a relayed message opened takes
-  no yes but one the operator gave in the sending tab, see *A message relayed with
-  the operator's answer*), and a block shown for a send is no block for a change. With no
-  `orders.txt`, nothing is approved.
-- **A forced push is the operator's to approve, to a repository whose `repo:`
-  line ends with `order`.** Two checks keep it, one for what the command line
-  shows and one for what it hides:
+  A refusal shows no block to answer and names no words that count as a yes.
+- **A forced push or a deletion of a default branch is the operator's own to make, to a
+  repository whose `repo:` line ends with `order`.** A default branch is `main`,
+  `master`, `develop` and the branch each remote's HEAD names
+  (`refs/remotes/<remote>/HEAD`). A forced push or a deletion of any other branch goes as before. Two
+  checks keep it, one for what the command line shows and one for what it hides:
 
   1. *Before the command runs* (area-guard.py): the pushes of a command are read
      as git reads them (`push_options.py`), wherever they stand (after `cd` or
      `git -C`, in a shell's `-c` string, in a script the command runs from a
-     file). One that forces its ref is held: `-f`, `--force`,
+     file). One that forces its ref and may write a default branch is refused: `-f`, `--force`,
      `--force-with-lease` (with or without `=<value>`), `--force-if-includes`,
      `--mirror`, a short option bundled with others (`-uf`), a refspec that
      starts with `+` (`+main`, `+HEAD:refs/heads/x`), and a shortened long option
-     (`--force-w`). The value of an option (`-o -f`, `--push-option=-f`,
-     `--repo <name>`) and what follows `--` are not read as options. It passes on the
-     operator's yes to that very call, shown in a `guard` block, as above, and
-     the one yes covers every forced push of the call. A refusal names the form
-     that forces and the destination.
+     (`--force-w`). So is one that deletes a default branch: `--delete` or `-d`
+     (`git push --delete origin main`, also shortened as `--del`) and a refspec with
+     nothing before its `:` (`:main`, `:refs/heads/develop`, `+:main`). The value of an option (`-o -f`,
+     `--push-option=-f`, `--repo <name>`) and what follows `--` are not read as options. The
+     branch it writes or deletes is the destination of each refspec (`+main`,
+     `HEAD:refs/heads/main`, `:main`) or, after `--delete`, each name; with none named a force
+     writes the branch checked out and a deletion deletes nothing; a force that
+     writes every branch (`--all`, `--branches`, `--mirror`, a refspec with `*`) or
+     whose branch cannot be told (a detached HEAD) counts as writing a default
+     branch, and a deletion with a `*` counts as deleting one. A refusal names the form that
+     forces or deletes and the destination.
   2. *As git pushes* (`git-hooks/pre-push`): every push to such a repository,
      whoever makes it, is read by what it does to each ref (a shell can drop any
      variable that would tell an agent's push from a person's).
      A ref the push overwrites with a commit that does not descend from the
      one the remote holds (or a remote commit this repository does not hold) is a
-     rewrite; a new branch, a fast-forward and a deletion are not. A force set in
-     a config, an alias or code never shows on the command line, so only this
-     check sees it. A rewrite passes only while the grant of the yes in 1 stands.
-     A person pushing by hand who means the rewrite pushes with `--no-verify`.
-
-  The yes in 1 leaves a grant for the repository, in `force-grants/` beside the
-  folder of the marks (`<state folder>/force-grants/<hash of the repository's top
-  folder>.json`): the URLs it covers and the time it ends, ten minutes after the
-  yes, written only once every other check has passed the call (a call refused later
-  leaves none). The first push that rewrites a ref to a covered URL uses it up. A push that
-  rewrites nothing leaves it. The agent writes that folder through neither Edit /
-  Write nor the shell, as it writes none of the marks. When the hook stops a push, it
-  says to write `--force-with-lease` on the command line and show it.
+     rewrite, and a ref the push removes is a deletion; a new branch and a fast-forward are
+     neither. A force set in a config, an alias or code never shows on the command line, so only this
+     check sees it. A rewrite or a deletion of a default branch stops; one of another branch or of a tag passes.
+     A person pushing by hand who means it pushes with `--no-verify`.
 - **A watch the Monitor tool starts** is judged as the Bash call of its
-  command: what it reads, writes, sends and needs the operator for. A socket it
+  command: what it reads, writes, sends and is kept from an agent for. A socket it
   listens to is judged as a client listening at that address, and subprotocols
-  as a message sent there. A block shown with `tool: Bash` and that command
-  passes the watch that runs it.
+  as a message sent there. A watch that runs a command the guard keeps from an
+  agent is refused as that command is.
 - **The operator may hand the upkeep of some settings to the agent**, when the
   settings grow with every area and every false alarm: `agent-writes.txt` names
   them, one per line (`destinations.txt`, `patterns/`, `*` for all). A session
@@ -1321,13 +1761,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   call itself (`cat <area file> >> allow.txt` is refused: the mark is kept after
   the call). Drawing an area around a send needs reading inside the area first,
   and a session that has done so writes none of them. The grant itself,
-  `orders.txt` and `agent-off` are never granted: an agent that wrote those on
+  `orders.txt`, `guard-owners.txt` and `agent-off` are never granted: an agent that wrote those on
   its own would grant itself, order its own sends, or switch the guard off. They
-  change on the operator's yes alone, with one exception: an Edit or a Write of
+  are the guard's tab's to change, with one exception: an Edit or a Write of
   `orders.txt` that only adds openings of relayed messages (`>` and `>>` lines,
   comments and blank lines), from a session that has read inside no area. Such
   a line only takes words out of what counts as the operator's; a line added
-  through the shell is not known before the command runs, and still needs the yes. `may-write` answers for the settings as an Edit of them is judged.
+  through the shell is not known before the command runs, and is still the guard's tab's. `may-write` answers for the settings as an Edit of them is judged.
   A line may name areas after the setting (`areas/company/ company hub`): then a
   session whose every mark is one of those areas, or lies within one of them,
   writes it too. The session that gathers the company keeps the company's own
@@ -1365,17 +1805,24 @@ step earlier, before each tool call, from the same `areas.txt`:
   that only reads it is judged as before. A browser call whose address cannot be
   read is refused, whatever the destinations declare.
 - **An `areas.txt` that cannot be read**, the machine's or one an area keeps
-  (`areas/<area>/areas.txt`), is such a failure: where the boundaries are is
-  not known, so only reading calls pass. An `Edit` or a `Write` of an
-  `areas.txt` is still judged, as any change of the guard's settings is (the
-  operator's grant, or the operator's yes), so it can be mended. A machine with
-  no `areas.txt` has no areas.
+  (`areas/<area>/areas.txt`), or a tier's `boundary.txt`, is such a failure:
+  where the boundaries are is not known, so only reading calls pass. An `Edit`
+  or a `Write` of one of those files is still judged, as any change of the
+  guard's settings is (the operator's grant, or the guard's tab; a
+  `boundary.txt` that does not read takes the grant for `areas.txt`), so it can
+  be mended. A machine with no `areas.txt` and no `boundary.txt` has no areas.
 - **The operator's switch** is one file: while `$GUARD_CONFIG_DIR/agent-off`
   exists, the entry guard passes every call. Installing or updating the guard
   leaves it alone, so a guard switched off stays off until the file is
   removed; `doctor.sh` reports it.
-  A commit in a repository with no remote is the one send let through there:
-  it stays in the repository and has nowhere to go. Its push is still refused.
+  A commit in a repository with no remote is let through there: it stays in the
+  repository and has nowhere to go. So is a push of one that resolves to no URL
+  and names no more than a plain remote, unless something may give it one first
+  (a setting that names a URL or a path, a call in the same command that may add
+  a remote, or a program on the command line that the guard cannot answer for);
+  a push to a URL or a path is still refused. A script file the line runs is
+  read for its git calls only: another program it runs before the push is not
+  judged.
 - **A handoff folder lets a marked session close.** A session that read in two
   areas that do not overlap may write inside neither, so it cannot even leave a
   note for the session that redoes its work. `handoff.txt` names, one per line,
@@ -1418,15 +1865,35 @@ step earlier, before each tool call, from the same `areas.txt`:
   one after another, after a `cd` to a folder written out at most. Anywhere
   else (after another command, an assignment or a function, in a pipe, with
   another option) it is read as a run, since what stands before it can make
-  that name run the file. Not read: a module run by
-  name (`python3 -m`), a program found on PATH by its bare name, what the code
-  imports or starts in turn, a file over 512 KiB and one that is not text. A
+  that name run the file, and a refusal of a
+  call that holds one says to run the check as a call of its own. Not read: a
+  program found on PATH by its bare name, what the code starts in turn, an
+  installed package, a file over 512 KiB and one that is not text. What a Python
+  call runs beside its own code is read as its file is: the modules it imports,
+  or is told to run with `-m`, from the folder of its script (the folder it
+  stands in, for code on the command line), from the folders of `PYTHONPATH` and
+  from those the code adds to `sys.path` as written strings, and what Python's
+  startup variables make it run. In such a variable `$PWD`, `$(pwd)` and
+  `` `pwd` `` stand for the folder the call stands in; where the shell may move
+  between the assignment and the call, the call is refused. It is refused too
+  where the same command writes such a file or puts files where one would be
+  looked for (a recursive copy, a move, a glob, an unpacked archive), and where
+  one cannot be read (a file that is not text, a file over 512 KiB, one that is compiled only, or more files
+  than any call can judge in time, about 1,370). A package too large to read in one call is read
+  over a few: each call reads the files it can in its time and is refused until they are all read (it
+  says how many of the files found so far were read, and to run the command again); what was read of
+  a file's text is kept under the sha256 of the text, in a folder of the marks for each version of the
+  readings, and taken from there by the next call. A file rewritten is read again; a kept reading that
+  cannot be read back is read again. What git
+  puts there (`clone`, `worktree add`, `checkout`, `pull`) and what code copies
+  or unpacks itself is not counted. A
   shell script's comment lines are not held to the lines about switching the
   guards off. A file the same command writes first is read too: one it writes
   from text the line holds (a heredoc or here-string given to `cat` or `tee`,
   the text `echo` and `printf` print, written by `>` or `>>`), or puts there
   with `cp`, `mv` or `install` from a source the line can name (a file on the
-  disk, or one the command writes). The file is read as the disk holds it and,
+  disk, or one the command writes). A file written under one spelling is the file
+  run under another, in whatever case or Unicode form (`Fix.py` and `fix.py`). The file is read as the disk holds it and,
   as a second reading, with what the command writes there added, since a write
   may fail and the old file then runs; nothing a command adds takes away what
   the disk's reading is refused for. Code the command line holds or writes is
@@ -1475,6 +1942,36 @@ step earlier, before each tool call, from the same `areas.txt`:
   The commands in the branches of a `case`, a `for` or an `if` are read as the
   commands they are, in the folder the command stands in there.
 
+- **A tool asks before it reads where the guard cannot see it walk.** A tool
+  that goes over the tiers or the folders of the areas in a way the hook does
+  not read (*Not covered*, below) asks first, and leaves out what it is
+  answered with:
+
+  ```bash
+  python3 "$HOME/.git-hooks/agent-hooks/claude-code/area-guard.py" may-read "$@"
+  ```
+
+  It exits 0 when a session of `GUARD_WORK_FOLDER` may read every path named
+  (also with the switch off, with no areas, and with no work folder named), and
+  1 with each refused path on a line of stderr, as the caller wrote it. A path
+  is judged by the area it lies in — one in no area or under `_exempt` may be
+  read — so a tool asks about each folder before it goes into it: a folder that
+  holds an area further down is not refused for that. A relative path resolves
+  from the caller's working directory. When the areas cannot be read it exits 1
+  with one line that says so and names no path, and the tool reads none of
+  them. It does not answer for the files closed to every session, nor for what
+  a conversation record holds. It only answers: it adds no mark and changes
+  nothing, so a tool that runs it, as a shell command or as a list in Python
+  (`subprocess.run([sys.executable, hook, "may-read", *folders])`), does not
+  write the hook or the folders it asks about; any other command of the hook
+  (`child add`) and a hook changed by hand still count as writing the clone. The
+  program of such a list is the interpreter in use (`sys.executable`), a name with no
+  `/` that the PATH finds (`python3`), a system interpreter by its whole path
+  (`/usr/bin/python3`, `/opt/homebrew/bin/python3.12`) or one of the platform's
+  environments (`<root>/envs/<tool>/bin/python`): any other name with a `/` is a
+  file of the folder the command stands in (as `python` written with a leading dot and
+  slash), a program it may have written, and counts.
+
 - **A session may hand work to a child of its own.** The client that opens a child's
   tab registers it with the guard (`area-guard.py child add --child TAB --parent TAB
   [--writes FILE]`; `child check --parent TAB --text FILE` judges the task text first). The
@@ -1515,6 +2012,156 @@ A refusal is one line naming the area and the destination. `doctor.sh` reports
 whether the hook is installed and, per Claude Code config dir, registered; an
 unregistered config dir is a finding on a machine that defines areas.
 
+#### Claude Code started by an agent
+
+A Claude Code session an agent starts by hand is not held to the guard's hooks: it reads the settings
+of whatever config folder it is pointed at (`CLAUDE_CONFIG_DIR`), can be told to read none of the user's
+(`--setting-sources`) or to add its own (`--settings`, `--plugin-dir`, `--mcp-config`), and takes the
+guard's own settings, marks and work folder from the environment it is given (`GUARD_CONFIG_DIR`,
+`AREA_GUARD_STATE`, `GUARD_WORK_FOLDER`, `AGENT_CHILD`). A settings file does the same from inside:
+`disableAllHooks` in a project's settings file switches the hooks off for the session that reads it. So
+with or without areas, no session does either of two things (`agent-hooks/claude-code/nested_claude.py`):
+
+- **Start a session of its own.** `claude` by name or by path, the package run by `npx`, `bunx` or
+  `pnpm dlx`, a runtime that runs the package's `cli`, the launcher file `claude-launch.py` and the command
+  that starts an agent's session (named like the agent's folder under the agents' folder),
+  wherever the call stands: behind `env`, `sudo`, `nohup`, `timeout` or `xargs`, in a `-c` string, in
+  `eval`, in the line `ssh` or `tmux send-keys` hands on, in code written into the command
+  (`subprocess.run(["claude", ...])`, `os.system`) and in a script the command runs. The refusal does
+  not look at the environment or the flags: a session started with the environment unchanged is as
+  much the agent's own. `claude` passes when its first argument only prints, updates or lists:
+  `--version`, `-v`, `--help`, `-h`, `doctor`, `update` and `mcp list` / `mcp get <name>`
+  (`mcp serve` and `mcp add` start one), with a variable set before it or not. `claude setup-token`
+  is a sign-in and no session: the check of sign-in changes judges it. A tab is opened through
+  the client (`tabs new`, `tabs ask`), which passes. The name of `claude` in a quote, a search, a
+  lookup (`which`, `command -v`) or a string handed to a judgement's own program starts nothing and
+  passes, and so do the guard's tests that set `GUARD_CONFIG_DIR` or `AREA_GUARD_STATE` for a program
+  that is no `claude`. A script of an agent's tools as the agent committed it (`agent_tooling.py`) is
+  not read when `trusted-scripts.txt` lists its text (below) and the command line gives its run no
+  variable that changes it: its tests start a stand-in for the session on purpose. The agent commits
+  to its own master, so the text HEAD holds is no mark of the owner's hand: a script with no line in
+  the setting, or with a text other than its line's, is read, and refused if it starts a session.
+- **Write, remove or move a Claude Code settings file.** Any `settings*.json` in a folder named
+  `.claude*` (a project's, or an account's `~/.claude`, `~/.claude-work`), whatever it holds: a
+  permission list is refused as `disableAllHooks` is, since the guard does not judge a settings file by
+  its content. A Write or an Edit, and a Bash command that writes it by a redirection, `tee`, `cp`,
+  `mv`, `sed -i`, `jq` into a file, code that writes, or a script it runs. Taking one away is the same:
+  `rm`, `unlink`, the source of an `mv`, the files a `tar --remove-files` is handed (the option may be shortened down to
+  `--rem`), `os.remove`, `os.rename`, `shutil.move`, and a `.claude*`
+  folder that holds one (`rm -rf ~/.claude`), since the tab opened next has no hooks. Reading one passes.
+- **A link to a settings file, or to a `.claude*` folder that holds one, is refused, wherever the link is made.**
+  `ln` (symbolic or hard), `cp -s` and `cp -l` (`--symbolic-link`, `--link`; `cp -rs` of a folder), and in Python
+  code `os.symlink`, `os.link`, `Path.symlink_to` and `hardlink_to`, from a command line, a function it defines,
+  a script it runs or a heredoc. The link's own place is not asked, a temporary place included: a write through it,
+  in the same command or a later one, reaches the settings, and the line is judged before the link is there. What
+  the link leads to decides: a link to a settings file in a temporary place, to `history.json`, or to a folder that
+  holds no settings file passes. A symbolic link's relative name is read from the folder the link is made in, as
+  the system leads it. A link made by an earlier command is followed by the write through it, as before.
+- **A settings file named below a word the command does not spell, after a `..`, is refused.** `cp x
+  "${T}/../settings.json"` with `T` set to something the line cannot read (`T=$(mktemp -d "$HOME/.claude/x.XXXXXX")`):
+  the `..` goes when the path is made even, and the folder it comes to is not told, so it may be a `.claude` folder.
+  Any other name passes.
+- **A temporary place passes.** A settings file whose real path (links followed) lies under `/tmp`,
+  `/private/var/folders` or the folder `TMPDIR` names is no write of one, unless it also lies under the
+  home folder or the folder the session works in: a Claude Code session never reads settings there (an
+  agent starts none, and the client opens a tab in the folder of its tier with the real home), and a
+  test's throwaway home is there. A link from a temporary place into the home leads there, so it does
+  not pass.
+- **The distribution script runs on truths that keep the hooks on.** The one script that writes the
+  settings for the operator, `sync-claude-settings.sh` of an agent's tools, passes as the agent's
+  repository holds it and the settings list it (`trusted-scripts.txt`, below); the same name changed
+  since the commit, with no line or another text in the setting, run with a variable given to it, or
+  kept anywhere else, is read like any other script. It copies the two settings truths of its repository (`claude-settings.json` and
+  `claude-settings.local.json`, in the `templates` folder) as they stand into every config folder, so it is refused while either one cannot be
+  read, is not JSON, sets `disableAllHooks`, or (the first) does not register the guard's entry hook for
+  every tool: the answer `scripts/doctor.sh` gives per config folder (`_common/guard_registration.py`).
+  A command that writes a truth and runs the script in one line is refused too.
+  Its test, `test-sync-claude-settings.sh`, passes the same way: as the agent's repository holds it and
+  the settings list it, the guard does not read it, since it runs the script on a throwaway home with truths of its own and writes
+  that home's settings files. The truths are not checked for it. The same name changed since the commit,
+  another name with the same content, and a copy outside the agent's tools are read like any other script.
+- **The scripts the guard does not read are the ones its settings list.** `trusted-scripts.txt` (`entry/`
+  under a platform root) holds one line per script: the sha256 of its text, its file name, and after a
+  `#` why (`shasum -a 256 <file>`). The setting is the guard's own, written by its owner alone. A
+  script is not read only when three things hold: the repository's HEAD holds the same text, a line
+  holds its hash and name, and the command line that runs it gives the run none of `BASH_ENV`, `ENV`,
+  `PATH`, `SHELLOPTS`, `BASHOPTS`, `PS4`, `PROMPT_COMMAND`, `BASH_FUNC_*` (`export -f` too), `LD_*`,
+  `DYLD_*`, `PYTHONPATH`, `PYTHONSTARTUP`, `PYTHONHOME` or `NODE_OPTIONS` (in front of the command, in
+  `env`, `export` or `declare`, or anywhere earlier in the line or in a command line it hands on; an
+  `eval` or a `source` in the line counts too, since what it sets cannot be told). A run that gives
+  one is read as the file holds it, so a test run that way is refused where its text starts a session
+  or writes a settings file. A file with no line, a line with another hash, and a machine with no
+  setting are read: the guard stops. `scripts/doctor.sh` tells each line whose hash no agent's HEAD
+  holds any more (`scripts/_internal/trusted_scripts_check.py`), without failing: the script is read
+  until the line is renewed. The same two conditions of HEAD and of no variable given also decide the
+  reads of a script of an agent's tools that walks the folder it is run in or names files by a relative
+  name (above), which need no line.
+
+- **The file a shell runs as it starts is read as a script the shell is handed.** `BASH_ENV` and `ENV` name a
+  file of code a shell reads before the script it runs, so a line that starts a shell (`bash`, `sh`, a script
+  run by its path) and sets either one anywhere (in front of the command, in `env` or `env -i`, in `export` or
+  `declare -x`, earlier in the line, inside a `-c` string it hands on) runs that file too. The file is read
+  by every reader of what a call runs (`agent-hooks/claude-code/calls/startup_files.py`, found where `given_variables.py` finds the
+  variables): what it writes, which Claude Code settings it writes, whether it starts a session, and where it
+  sends. A name written in the same line, a relative name and a name built from the home folder are read as for a
+  script. Both variables count whichever shell the line starts (`bash` reads `BASH_ENV`, `sh` reads `ENV` only
+  when it is interactive): the line does not tell, so the guard does not either. `/dev/null`, an empty file and
+  a file that is not there hold no code and pass. A name the line does not spell out (`BASH_ENV=$F`,
+  `BASH_ENV=$(mktemp)`, `BASH_ENV+=…`) and a file with no text the guard reads (a binary, one over 512 KB) are
+  refused for a call that starts a shell, since the shell runs it whatever the rest of the line does. A variable the shell's own
+  commands write counts as set to such a name: the names given to `printf -v`, `read`, `mapfile`, `readarray`, `getopts`, `wait -p`
+  and `unset`, the variable of a `for` or `select` loop, an arithmetic that assigns (`let`, `(( ))`, `$(( ))`), `${name:=…}`, and
+  `exec {name}>…`; a name the line does not spell (`read "$n"`, `declare -n`) is a call whose writes cannot be followed.
+  Not seen: a variable put in the
+  environment by Python (`os.environ`, `subprocess` with `env=`), by a name an expansion spells
+  (`env "$name=/x"`), or by the session's own environment.
+
+Pinned in `tests/agent-hooks/claude-code/nested-claude.bats`, `agent-tooling.bats` and `startup-files.bats`.
+
+#### A command run for another machine
+
+`tabs remote-run <machine> ... -- <command...>` has the backend of another machine run a command in a
+throwaway worktree of a pushed commit and hand the last lines of its log back to the tab that called. The
+other machine's guard does not see that command, so a tab that has read inside a boundary could have it read
+there what the tab may not, and the log would carry the text home. Two guards hold it, one on each side.
+
+- **The calling side refuses the call.** A Bash command that runs `tabs remote-run` is refused when the session
+  has read inside a boundary (the areas of its marks, counting what the call itself reads; `_exempt` and what is
+  in no area do not count), or when the call is made from a folder inside a boundary (its working directory).
+  The command is read as every other: behind `env`, `nice` and the like, in a shell's `-c` string, in `eval`, in
+  a command line handed to `ssh`, in a script or in code that runs it, and with `--agent-dir <folder>` before the
+  subcommand. The refusal says what stopped and that a new tab opened in a folder outside every boundary can run
+  it. A machine with no `areas.txt` has no boundary, so nothing is refused there.
+- **The receiving side is asked before the command runs.** A machine that accepts such commands has its client
+  run this guard once for each command, after the worktree is cut and before the command starts. What the client
+  and the guard agree on:
+  - The client's setting `remote_run_check` is a list of words, the command that runs this file as the guard's
+    hook (`python3`, then the path of `agent-hooks/claude-code/area-guard.py` of the deployed clone). A machine
+    with no such setting refuses every command.
+  - The call is the JSON of a `PreToolUse` hook for `Bash` on standard input:
+    `{"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": <the command, joined as
+    the shell reads it>, "description": "remote-run <label>"}, "cwd": <the root of the worktree, or the folder
+    `--cwd` names>, "session_id": "remote-run-<the 32 digits of the run id>"}`. There is no `transcript_path`
+    and no `tool_use_id`. `nice` and the heavy-run wrapper are not added to the command.
+  - The environment carries `GUARD_WORK_FOLDER=<the root of the worktree, or the folder `--cwd` names>`. What
+    the command may read is what a session of that folder may read (the first point of this section's list):
+    the areas that hold the folder, the ones around them and the ones its `guard-reads.txt` names. A folder
+    outside every boundary reads inside none.
+  - The command runs when the guard ends with 0 and prints nothing, or prints a JSON with neither a
+    `permissionDecision` nor an `updatedInput`. It is refused when the guard prints `permissionDecision` `deny`
+    or ends with 2. Any other end, a guard that takes more than 30 seconds, and an output that cannot be read
+    refuse it as well (the client fails closed). A client that is handed an `updatedInput` refuses too.
+  - The guard never hands back an `updatedInput` for such a call: a call it would have narrowed (a search that
+    reads beyond the folder) is refused instead, since the client runs only what it asked about.
+  - The guard keeps no mark of such a session: a session id that starts with `remote-run-` is one run long, so
+    nothing reads it again, and neither the marks, the pages of a browser nor the reads of a call that
+    passed unjudged are written for it.
+  - A command with no `GUARD_WORK_FOLDER` is refused (fail closed): without it every boundary would be
+    readable. A guard that breaks while it judges refuses the call, a read included: the reads that pass
+    unjudged for a tab are marked to the session afterwards, and this session is never marked.
+
+Pinned in `tests/agent-hooks/claude-code/remote-run.bats`.
+
 #### Files closed to every session
 
 Some files no session should ever hold: a service's signing key, its database,
@@ -1532,10 +2179,19 @@ them, one path or glob a line, from `/` or `~/`:
 A call that reaches a listed file is refused whatever the session has read,
 with no approval that lets it through (`agent-hooks/claude-code/closed_files.py`):
 the file tools, a command or a script that names it however it is spelled (a
-glob, braces, a variable set on the same line, a link that leads there), writes
-it, removes it or hands it to a program. So is a call that takes a whole folder
-holding one without naming it: a recursive search or copy, an archive, code
-that walks the folder, `ln`, `mv`, `rm -r`, and a `Grep` of the folder. The
+glob, braces, a variable set on the same line, a link that leads there, a `file:`
+URI with or without its `?` part, a relative name after a `cd`, or one that
+`git -C`, `make -C` or `env -C` reads from the folder it moves to), writes it,
+removes it or hands it to a program. So is a call that takes a whole folder
+holding one without naming it: a recursive search or copy, an archive, code that
+walks the folder, `ln`, `mv`, `rm -r`, and a `Grep` of the folder; the folder is
+read from where the call stands and, for that call alone, from the folder
+`git -C` or `env -C` moves it to; `git grep` under `git -C` is read from that
+folder alone, as git runs only there. `git grep` reads only what git tracks, so it
+is refused only where git tracks a listed file under what it searches (or cannot
+say what it tracks, or is told to look at untracked files: `--untracked`,
+`--no-index`); a listed file git does not track is not read by it, and in a folder
+that is no repository it reads nothing (unless `--no-index`). The
 other files beside a listed one are used as before, and listing the folder's
 names passes (`ls`, `Glob`). The refusal names the table and nothing of the
 file. A line that cannot be read refuses every call but one on the table.
@@ -1655,7 +2311,8 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   only such modules, names no `eval`, `exec`, `getattr` or dunder, hands on no
   function it does not know, and every call in it is one the file-write reader
   knows, read as above, or one that makes, copies, moves or removes the local
-  files and folders it is handed, such as `os.makedirs` or `shutil.copy`) sends nothing: a URL in it is text it holds, such as one
+  files and folders it is handed, such as `os.makedirs` or `shutil.copy`, or tells the home or the
+  working folder, `Path.home()` and `Path.cwd()`) sends nothing: a URL in it is text it holds, such as one
   it writes into a local file. When code is counted as sending, the refusal
   says why on a line of its own: the first call, import or name that may reach
   past this machine, or that the interpreter is not Python. A
@@ -1707,18 +2364,33 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   and one inside an area gets that area's own word list when the machine keeps
   one beside the master (`company.txt` next to `master.txt`: the company takes
   real names but not the operator's handles).
-- **Which words may go where**: `area-guard.py words` prints, from the word lists and
-  `destinations.txt`, each list with the destinations it is held to, and each word with the lists
-  that stop it and the places it passes. A send into an area takes that area's own list; a write
-  into its folders takes the lists of the areas around it too. A session is shown only the areas
-  it may read (`GUARD_WORK_FOLDER`): the lists, destination lines and names of the others are left
-  out. A word-list refusal (a send, a write into an area, a commit's scan) ends with the command.
+- **Which words may go where**: a table built from the word lists and `destinations.txt` gives
+  each list with the destinations it is held to, and each word with the lists that stop it and the
+  places it passes. A send into an area takes that area's own list; a write into its folders takes
+  the lists of the areas around it too. The guard writes one table per area into the folder of word
+  tables beside the marks (`<root>/state/guard/word-tables/` under a platform root, `~/.cache/word-tables/`
+  without one): `<area>.txt` shows that area and the areas around it, and `_none.txt` shows the
+  operator's list alone, for a session that works in no area. A word-list refusal (a send, a write
+  into an area, a commit's scan) ends with the file to read: the table of the innermost area that
+  holds the session's `GUARD_WORK_FOLDER`, or `_none.txt`. The scan of a commit, which does not read
+  the areas, names the folder and how the file in it is picked. A session opens a table as a file
+  inside its area, so it reads only the tables of the areas it may read, and writes or removes none
+  of them, as with the marks. A walk that only writes out names (`find`, `ls -R`) over the folder
+  reads none of them, a table's name being its area's, while nothing but the screen, or a program
+  that passes on or counts lines (`head`, `tail`, `wc`, `sort`, `uniq`, `grep` without `-r`), can
+  take those names: with a redirection, a substitution, a loop or any other program on the line,
+  the tables count as read. The install writes the tables (`area-guard.py export-words`), and a
+  refusal writes them again when a word list, an areas file, a destinations file or a tier's
+  `boundary.txt` is newer than the table it names. `area-guard.py words` prints the table for the areas the shell's
+  `GUARD_WORK_FOLDER` may read, all of them with none named: it is the operator's to run, as an
+  agent does not run the guard's own code.
 - **Where a destination sits** is declared per machine in
   `$GUARD_CONFIG_DIR/destinations.txt`, first match winning:
 
   ```
-  # pattern                 area | outside | block   [order]
+  # pattern                 area [+area]... | outside | block   [order]
   mcp__*drive*              company     # company text may go there, a client's may not
+  local:9999/*              company +lab    # the company's, and the lab's text may go there too
   host:*.corp.example.com   company
   browser:*.corp.example.com company    # a browser tool typing into a page there
   *slack*                   block       # sending refused outright; reading still works
@@ -1744,15 +2416,34 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   naming a `tabId`) whose tab this session opened at a page there; a tab it did
   not open stays named by the tool, and one opened at a page keeps that host
   after a click takes it elsewhere. A line naming an unknown area stops every
-  send until it is fixed, and so does a third word other than `order`, or
-  `block order`.
+  send until it is fixed, and so does any other word after it than `+<area>`
+  and `order`, or `block order`.
+
+  **`+<area>`** after the line's area lets the destination take the text of an
+  area within it too (a team's tracker that one group inside the company writes
+  its tasks into): that area's documents and identifier shapes pass there as
+  they would at a destination inside it, and those of every other area within
+  still do not. It widens what may be sent and nothing else: who reads inside by
+  reaching the destination, and which word list it gets, stay the line's area's.
+  So every session that reads the destination as the line's area sees that
+  text without being marked for the area it came from: write a `+<area>` only
+  when all of them may read it, say why in a comment above the line, and give a
+  client's text a destination of its own rather than a `+<client>` on one
+  that other clients read.
+  A `+<area>` that is not within the line's area, that stands after `order`, or
+  that sits on an `outside`, `block`, `unmarked` or `repo:` line stops every
+  send until it is fixed (in an area's own file it is left out and named by
+  `corpus-scan.py --settings`). Install a guard that reads `+<area>` before
+  writing one: an older one stops every send on such a line in the machine's
+  file, and skips such a line in an area's own file, which leaves its
+  destination undeclared and unscanned.
 
   On a `repo:` line the third word `order` holds a push that **rewrites that
-  repository's history** to the operator's approval (*A change the operator
-  approves*, below); every other push goes as before:
+  repository's default branch** to the operator's own hand (*A change an agent does not make*,
+  below); every other push goes as before:
 
   ```
-  repo:my-company/*         company order   # a forced push there needs the operator's yes
+  repo:my-company/*         company order   # a forced push or a deletion of main there is the operator's own to make
   ```
 
   The first `repo:` line that fits the repository decides, the machine's lines
@@ -1825,6 +2516,25 @@ inside a client can tell the session that owns the tool, in its own words.
   # exit 0 passes, 1 refuses (one line why on stderr), 2 cannot judge
   ```
 
+- A receiver that works in a tier of the platform has read the boundary of that
+  tier even before it has read a document there, and a message that names the
+  tier (a restart envelope carries its path) is no leak to it. The receiver's
+  own process starts at the platform's root, so the client passes the tier's
+  folder with `--folder`: the area holding that folder most closely and the areas
+  around it count as read, but not the names its reads file gives; a folder
+  cut out of an area by an `_outside` line is in none of them, and an area
+  does not lie around a client whose folder is inside such a cut (the company
+  is not around a client kept in a folder it has cut out). Without
+  `--folder` only the areas the session has read inside count. The same
+  `--folder` goes with `--covers`.
+  The receiver also knows where it works, so with `--folder` the path of that
+  folder is taken out of the text before it is scanned (a scanned copy; the
+  message is not changed): whole, with `~`, or cut from the left at the edge of
+  a name, from two names on (the form a restart envelope carries). That path is
+  a copy of no one's document, even when a document of an area around the
+  receiver writes it. A neighbouring tier's path, a path whose last name goes on
+  and a folder below it are not taken out.
+
 What the operator typed in a session is judged the way an agent's message is. A
 client that passes it on to another session asks with `--typed-in`:
 
@@ -1837,6 +2547,42 @@ It passes unless it names an area the receiver has not read inside, or copies
 its documents. What the session it was typed in has read does not hold it back:
 an instruction to every session that names nothing reaches each of them. The
 same goes for `--to-place`.
+
+A message that passes is also kept as words of the area its sender works for.
+A receiver in another area may copy it into its own documents (a journal, a
+note), and the sender's own commit of the same words would then look like a
+copy of the receiver's documents. A client that names the sender and the
+folder it works in has the guard keep the message:
+
+```sh
+python3 ~/.git-hooks/agent-hooks/claude-code/peers.py --to <receiver> --text <file> --from <the sending session> --from-folder <its working folder>
+# `--typed-in <session>` names the sender too, when the text is what the operator typed there
+```
+
+Only a sender that works in exactly one area and has read inside no other is
+kept: a session that read another area's documents may be copying them, and
+what it relays is no one's own. Of its text only what no other area's tables
+hold yet is kept: a sentence quoted from another area's documents is theirs,
+whoever relays it, and so is one that area's own sessions relayed (what they
+relayed is left out of the kept text the same way). A sentence an area's session
+wrote and relayed before any table held it is therefore not taken for the
+words of another area's session that quotes it back, as long as the area's
+sender was kept; when it was not (it had read inside another area), what it
+relayed is not known, and a sentence of its own that no table holds yet can
+still be quoted back and kept. The tables are the ones on disk, read when the
+message has passed; while a walk of them runs, or one is not built, nothing is
+kept. What
+is kept are the prints of the text (hashes
+of its normalized runs and lines, never the words), one file a day for each
+area under `relayed/` in the folder of the marks, which an agent may not
+write. A day holds at most 200,000 prints and a file older than 14 days is
+removed. The corpus scan leaves out a hit whose print the areas the text goes
+to relayed, whoever copied it elsewhere; a sentence of a document that none of
+them relayed stays caught. Only what is relayed from then on is covered, never
+what a receiver already copied. The judgement of the message is the same
+whether it is kept or not (what is not kept is said on stderr). Only the client
+names a sender: an agent's Bash command that runs `peers.py` with
+`--from-folder` is refused.
 
 #### Tickets: where a request between sessions is kept
 
@@ -1866,8 +2612,11 @@ comment), which must lie in that area alone and outside every git work tree.
 Areas that do not lie one inside the next (two clients of one company) take
 the place of the innermost area around them all (the company's): what is
 written there is judged for a reader of that area, so one client's text does
-not go in. With no area around them all they fit in no place (exit 1), and a
-place that cannot be named is exit 2 with the missing declaration in the line.
+not go in. With no area around them all the ticket sits outside the areas,
+like one opened by a session that has read none, and what is written there is
+judged for a reader of no area: a copy of any area's document and any area's
+name are kept out of it. A place that cannot be named is exit 2 with the
+missing declaration in the line.
 
 A folder stands for a reader who has read inside the areas it lies in most
 closely and the areas around them (none, outside every area). `--to-place`
@@ -2012,8 +2761,7 @@ exchange (`agent-hooks/claude-code/order.py`):
 A refusal tells the agent how to ask: it lists the phrases that count as an
 order (and that no other words do), and it holds the block that shows this
 very call, written so that the guard reads it back as the call. The agent can
-show that block as it is. A change the operator approves (below) is refused
-the same way, with the phrases that count as a yes.
+show that block as it is.
 
 What orders is the operator's own list, `$GUARD_CONFIG_DIR/orders.txt`: one
 phrase per line, and a line starting with `!` is a cancelling tail, the words
@@ -2051,16 +2799,16 @@ the operator: block it (see *What stays on this machine*).
 The `>` and `>>` lines may also sit in `openings.txt`, beside `orders.txt`. A
 line added there only takes words out of what counts as the operator's, so an
 agent adds to that file under the operator's grant (`agent-writes.txt`) with
-no yes, with an Edit or a Write. Taking a line away, or writing the file
-through the shell, needs the yes, as does the same on a file an `include` line
+an Edit or a Write. Taking a line away, or writing the file
+through the shell, is the guard's tab's, as is the same on a file an `include` line
 names (which takes added openings with no grant) and taking away a folder that
 holds one. Anything but a `>`, `>>` or `include` line there is not read, so it
-never orders or approves. `include <file>` there reads the `>` and `>>` lines of another file,
+never orders. `include <file>` there reads the `>` and `>>` lines of another file,
 one level deep: a client keeps the openings of everything it types in its own
 repository and adds one with no hand on the machine. An include is read only
 when it names a regular file that reads as text, and a `>` or `>>` line only
 when its opening holds at least 12 characters; adding a line that would not be
-read needs the yes.
+read is the guard's tab's to add.
 
 ```
 # openings.txt
@@ -2073,7 +2821,7 @@ for whatever else has to tell a relayed message apart.
 #### A message relayed with the operator's answer
 
 The operator may answer in another tab than the one that asks: a tab that is
-stuck waiting for a yes is often not the one the operator is looking at. A
+stuck waiting for an order is often not the one the operator is looking at. A
 client may then relay the operator's last message in the sending tab at the
 head of what it carries, a block only the client writes:
 
@@ -2081,31 +2829,31 @@ head of what it carries, a block only the client writes:
 Message from another session, relayed by the client (the operator did not type this):
 <agent-message from="<sending tab>" session="<sending tab's id>">
 <operator-said>
-はい
+送信して
 </operator-said>
 ...
 </agent-message>
 ```
 
-A turn that such a message opened takes that answer as the operator's, for a
-send and for a change alike, when all of these hold in the sending tab's
+A turn that such a message opened takes that answer as the operator's order for a
+send when all of these hold in the sending tab's
 conversation, found through the client's table of which conversation each tab
 runs (`<root>/state/claude-pwa-client/data/jsonl_bindings.json`, an entry the
 client confirmed; `GUARD_TAB_BINDINGS` names another file):
 
 - the words are the last message the operator typed there,
-- they order the send or approve the change, as above,
-- the agent there showed this very call in a `send` or `guard` block just
+- they order the send, as above,
+- the agent there showed this very call in a `send` block just
   before them.
 
 The operator has still seen the call they answer, in the tab where they
 answered it, and the block is spent once, there or here. A message without
 the block, from a tab with no confirmed conversation, or from another machine
-takes no order and no yes.
+takes no order.
 
 This works between tabs that have read different boundaries: asked with
 `--typed-in`, the operator's words are held back only for what they say, so a
-bare yes, which names nothing, is relayed with them.
+bare order phrase, which names nothing, is relayed with them.
 
 #### A message from another machine
 
@@ -2191,6 +2939,22 @@ contract:
   match the word list (`pre-commit`, `commit-msg`). The scan reads the
   staged blobs, not the working tree — cleaning a file after staging it
   does not unblock the leak. Pinned in `tests/git-hooks/hooks.bats`.
+- **A file is read by what is in it**, and passed by its name only where no
+  text of the agent's can be in it: an image (`.png`, `.jpg`, `.jpeg`, `.gif`),
+  a compressed stream (`.gz`), a file a build made (`.so`, `.dylib`, `.dll`,
+  `.exe`) and a `.pdf` (its body is a compressed stream; a document is read
+  with `pdftotext` by the corpus scan). A `.zip`, a `.tar`, a `.npy` and a `.bin`
+  keep the text put in them as it is, so they are read: a zip member by member,
+  a file with a NUL in its first 8,000 bytes by the runs of text in it, where a
+  word of four characters or fewer counts only with no letter or digit going on
+  from it on either side (the bytes of weights and packed data hold three letters
+  between letters by chance; a path a build wrote has a symbol around the name),
+  and a longer word counts wherever it stands. The matches in a run are taken
+  from the left, one place at a time: where the reading the word list's pattern
+  chooses first does not count, the other readings of the pattern at that same
+  place are tried in the pattern's order and the first that counts is the hit;
+  nothing is tried across places. Pinned in
+  `tests/scanners/words/scanners.bats`.
 - **No push publishes** matching content: every outgoing commit is
   deep-scanned — all blobs (full diffs), the message, and the
   author/committer name+email — and the pushed branch or tag name is
@@ -2214,6 +2978,52 @@ contract:
   too, so the destination is fetched once and every check leaves out the
   same things — files whose blob it holds, commit texts it holds, authors
   and committers it carries. What the rewrite made new is checked as before.
+  A commit whose author, committer, both dates and text are those of a commit
+  a remote declared in the destination's boundary (`repo:` lines of
+  `destinations.txt`; a remote declared `outside`, or not at all, is not
+  compared) holds counts as that remote's own in the identity check: a history
+  cut out of a repository with `git filter-repo` numbers every commit anew and
+  keeps these, so a colleague's commit in it is not taken for one made here.
+  The tree is not compared (the cut changes it; the word scan and the
+  document scan still read what is in it), and one thing differing, a date or a
+  word of the text, sends the commit to the check as before. What the remote
+  holds is read from the tips it reports itself (`git ls-remote`, one call per
+  remote of the boundary), not from the remote-tracking refs, which a
+  command can write to anything: a commit number is a digest of its history,
+  so what is reached from a reported tip is the remote's. The remote is asked
+  at the very address its boundary was drawn from (its push address), from a
+  folder outside the repository, so the repository's own settings
+  (`remote.<name>.url`, `url.*.insteadOf`) cannot send the question somewhere
+  else. The question goes out with a listed environment only: `PATH`, `LANG`
+  and `LC_*`, `SSH_AUTH_SOCK` (ssh's keys), `GH_TOKEN` and `GITHUB_TOKEN` (what
+  the `gh auth git-credential` helper reads), and the operator's own home
+  from the password database, not the variable. Every `GIT_*` variable and
+  every proxy variable is dropped, because a push line can carry
+  `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_PROXY_COMMAND`, a `GIT_EXEC_PATH` with a
+  helper of its own, or a proxy with `GIT_SSL_NO_VERIFY`, and they reach the
+  question but not the push, which goes the real way. A proxy the operator
+  needs is read from git's own settings in the home, not the environment.
+  A remote that does not answer holds nothing for this, and `dest-known.py`
+  names it on stderr with git's first line of the reason, so the one who
+  pushes can tell a remote that was not asked (a token in the environment it
+  refuses, for one) from a remote that holds none of what goes.
+  The question is put once per ref of a rewrite, and only for a rewrite (a
+  whole history sent again counts as one): `dest-known.py kin` writes, for each
+  commit of the range a remote of the boundary holds under another hash, the
+  lines the original adds into a file, and every check of that ref reads the
+  file named in `GUARD_DEST_KIN` and asks nothing more. A push that is no
+  rewrite does not put the question through it. The document scan leaves out
+  of such a commit a line the original adds too (path not compared; only the
+  lines the original added, read in one `git log --no-walk` call), and the
+  `clean (...)` line says how many it left out. The deep word audit leaves out
+  the same: those lines, the commit's text and its author and committer, which
+  are the original's whatever the cut did to the tree. A line the cut made new
+  is still compared and scanned. A `GUARD_DEST_KIN` that cannot be read leaves
+  out nothing and says so; a question that fails refuses the push.
+  Only a destination GitHub answers is private has remotes of its boundary: a
+  public one is outside every boundary whatever a `repo:` line says, and one
+  whose visibility is unknown is taken the same way, so nothing a private
+  remote holds is left out of a push to it, for the identity check either.
   Pinned in `tests/git-hooks/hooks.bats` (a check added without what the destination
   holds fails it) and `tests/scanners/corpus/corpus-scan.bats`.
   The scan runs while git holds the connection to the remote open, so a
@@ -2249,9 +3059,12 @@ contract:
 - **A Claude Code session with the agent entry guard registered** does not
   write a repository outside the areas it read, and does not commit, push or
   send through `gh` outside them; with or without areas, it does not run a
-  command that switches the guards off or around. Pinned in
-  `tests/agent-hooks/claude-code/area-guard.bats` and `approval.bats`; installing and registering it in
-  `tests/scripts/install.bats`.
+  command that switches the guards off or around, does not start a Claude
+  Code session of its own and does not write Claude Code's settings. Pinned in
+  `tests/agent-hooks/claude-code/area-guard.bats`, `area-guard-writes.bats`,
+  `area-guard-handoff.bats`, `area-guard-switch-off.bats`, `nested-claude.bats`
+  and `approval.bats`;
+  installing and registering it in `tests/scripts/install.bats`.
 - After the fact, `anon-audit-deep` sweeps 11 sources — tracked files,
   every history blob, commit messages, branch names, tag names +
   annotations, author/committer fields, GitHub PR + Issue title/body +
@@ -2286,6 +3099,38 @@ contract:
   innermost area holding it, `-` for one outside every area, so its findings
   reach the sessions that read there. `area-guard.py reach` prints the areas a
   session of `GUARD_WORK_FOLDER` may read inside, one per line, to match against.
+- **A finding a fixed scanner no longer reports is looked at again with
+  `scripts/weekly-audit.sh --recheck [<repo>...]`.** A weekly log is the record
+  of one run and is never rewritten, so the finding stays in it until the next
+  run. `--recheck` audits again, with today's guard, the repositories the
+  newest weekly run that reached its `=== done:` line reported
+  (`scripts/_internal/audit_recheck.py` reads it), or only the ones named; a
+  repository the weekly audit does not cover is refused. Each is scanned as the
+  weekly run scans it: the same settings, the same known record (`ACCEPT_BEFORE`
+  included, made in a scratch folder when the weekly run would make it) and the
+  same area. It changes nothing the weekly run keeps: no weekly log, known
+  record, incremental state or `MESSAGE_DIR` report, and it takes no decision as
+  the operator's (that is `--accept`). With `ACCEPT_REPORTED=1` the known record
+  already holds what the weekly run reported, so a recheck shows what the next
+  weekly run would report. Exit: 0 all clean, 1 findings remain, 2 no settings,
+  no finished weekly run, or a repository named that the audit does not cover.
+  The result is a log of its own, `recheck-<UTC time>.log` (`2026-12-14T03-10-00Z`),
+  in the folder of the weekly logs; `weekly-audit-*.log` does not match it, so it is
+  never taken for a run:
+
+  ```
+  recheck of weekly-audit-2026-12-13.log at 2026-12-14T03:10:00Z
+  left out: <repo> (not audited now)
+  --- <repo> (<sweep>[, known findings accepted[ before <time>]], area <name>) ---
+  <what the scan printed>
+  --- <repo>: clean ---                  (or `--- <repo>: FINDINGS ---`)
+  === done: <n> repo(s) with findings ===
+  ```
+
+  The first line names the log the run came from; a `left out:` line is a
+  repository of that run the audit no longer covers; each repository opens and
+  ends as in a weekly log. A log with no `=== done:` line stopped half way and is
+  not a result. Pinned in `tests/scripts/weekly-recheck.bats`.
 - **A GitHub source that cannot be fetched is reported as a finding, never
   as clean.** The audit settles reachability once before scanning and falls
   back to the keyring credential when an environment token cannot see the
@@ -2316,6 +3161,20 @@ What the guard is for is in *What it watches*; these lie outside it.
 
 ### Not covered — gaps inside the purpose
 
+- The calling side of `tabs remote-run` (*A command run for another machine*)
+  is read from the command line a tab types. A program that calls it with a
+  name it puts together (the repository template's `heavy_run.py --where`) is
+  not read, so a session that has read inside a boundary can still hand the
+  words of a command to another machine that way. What the command reads
+  there is judged by the receiving machine as for any other call.
+- A tier's `boundary.txt` is changed unseen by a git that names no file
+  (`pull`, `rebase`, `reset`, `stash`, a `checkout` of a branch), by a program
+  that edits in place a file it is handed and the guard does not know to write
+  (`perl -pi`), and by an unpacked archive that holds one.
+- A walk made by an installed package, and one over a path put together
+  from `__file__`, an argument or what a call returns, are not read. A tool
+  that walks the tiers or the folders of the areas that way asks with
+  `may-read` before it walks, and leaves out what it may not read.
 - The hold a message from another machine puts on a session is read from the
   session's transcript, and only a tool call is refused: the agent still
   reads the message and still answers in words. A script the agent started
@@ -2357,6 +3216,22 @@ What the guard is for is in *What it watches*; these lie outside it.
   name, so an endpoint reachable under it needs its own line.
 - The agent entry guard sees tool calls only: a program that runs git for
   the agent (a script in another language) is left to the git hooks.
+- A Claude Code session started by a name the command only builds as it runs
+  (`$BIN -p`, a list the code puts together before it hands it to `subprocess`),
+  by a script of the agent's tools as committed, listed in the setting and run with
+  no variable given, or by a program the guard does not read, is not seen; nor is a Claude Code settings file in a folder whose
+  name does not start with `.claude` (the folder `CLAUDE_CONFIG_DIR` names), or
+  a settings file a program the guard does not know writes or takes away. A
+  link to a settings folder made by code in a language other than Python, one
+  made from a path that code joins out of pieces (`Path(home) / ".claude"`) and
+  `Path.link_to` are not seen. The settings truths the distribution script copies are read as they
+  stand when the call is judged: a program the guard does not read that changes
+  one while the script runs is not seen.
+- A listed script is trusted as its text is: what it does with the files it is
+  handed, or with a variable the session's own environment already holds
+  (`BASH_ENV` exported by an earlier call; the guard sees one command line), is not
+  seen. A program option that loads code (`node -r`, `python3 -m` with a module of
+  the folder) beside a listed script is not read as a variable.
 - While the guard cannot judge, the calls that only read pass unjudged: they
   mark nothing, and the folder a session works in does not hold them back.
 - While the guard cannot judge, `tabs send` and `tabs report` are refused too,
@@ -2377,10 +3252,11 @@ What the guard is for is in *What it watches*; these lie outside it.
   in a folder of its own, so before shipping a version that changes a value run
   `corpus-scan.py --refresh` from a copy of that version), `GUARD_CORPUS_CODE_LINES` (how many consecutive whole
   lines of an area's code a sent file must hold to be a hit),
-  `GUARD_CORPUS_WALK_WAIT` (seconds a scan waits for a full walk or a build it started, default 60),
+  `GUARD_CORPUS_WALK_WAIT` (seconds a scan waits for the walk or the build it needs when no tables on disk can judge, default 60),
+  `GUARD_CORPUS_DUE_WALK_WAIT` (seconds a scan waits for a full walk that is due while tables that fit are on disk, default 0),
   `GUARD_VISIBILITY_TTL` (seconds a repository's visibility is remembered).
 - An AI agent is held to none of these: the agent entry guard refuses any
-  command that carries them, but on the operator's yes to that very command.
+  command that carries them: it is the operator's own to do by hand.
 - Full uninstall:
   `git config --global --unset core.hooksPath && rm -rf ~/.git-hooks`,
   `rm ~/.local/bin/gh`, and the `area-guard.py` entry in each Claude Code
@@ -2391,7 +3267,7 @@ What the guard is for is in *What it watches*; these lie outside it.
 ```
 git-hooks/          entry points git calls: pre-commit / commit-msg / pre-push
   _internal/        the dispatcher library they share (dispatcher-common.sh) and
-                    force_push.py, the grant of a forced push
+                    force_push.py, the check of a push that rewrites or deletes a default branch
 gh-shim/            entry point PATH resolves as `gh`: gh-guard.sh
 agent-hooks/        entry points an AI agent calls before each tool:
                     claude-code/fail_closed.py, which runs area-guard.py and
@@ -2399,9 +3275,15 @@ agent-hooks/        entry points an AI agent calls before each tool:
                     (read_only.py says what only reads);
                     claude-code/area-guard.py (with outgoing.py, the send guard,
                     closed_files.py, the files closed to every session,
+                    boundary_keys.py, who may write a tier's boundary.txt,
                     local_doors.py, the endpoints of this machine given to
                     someone, order.py, the operator's order for a send, push_options.py,
-                    how a `git push` is read for a force, peers.py,
+                    how a `git push` is read for a force, substitution_words.py, a substitution
+                    kept in its command's words, new_repositories.py, whether a
+                    command's git stays in the repositories it makes, config_home.py,
+                    whether a command moves where git reads the operator's settings,
+                    nested_claude.py, whether a command starts a Claude Code session of its own
+                    and which files are Claude Code's settings, peers.py,
                     another session as a destination, and children/, the
                     register of a session's children and what each may do);
                     claude-code/programs/, the table of what each program does
@@ -2417,14 +3299,18 @@ scanners/           the judgement the entry points call, one folder per role:
                     push sends)
   _internal/        setup-lib.sh, the logging the shell scripts share
 _common/            guard_places.py: where every setting, mark and cache sits
-                    (read by the hooks, the scanners and the scripts)
+                    (read by the hooks, the scanners and the scripts);
+                    guard_registration.py: whether a Claude Code settings file
+                    registers the guard's entry hook (read by doctor.sh and the entry guard)
 configs/            anon-words.example.txt, the format of a word list
 skills/             the plugin's skills (guard-settings), listed by
                     .claude-plugin/ (plugin.json and marketplace.json)
 scripts/            setting up and checking a machine: bootstrap-machine.sh,
-                    install.sh, doctor.sh, pr-create.sh,
+                    install.sh, doctor.sh, pr-create.sh, tier-archive.sh,
                     weekly-audit.sh, install-weekly-audit.sh, self-test.sh
-                    (whether a checkout's entry guard still judges calls)
+                    (whether a checkout's entry guard still judges calls),
+                    hook-verdicts.sh and new-stops.sh (what a change of the
+                    entry guard would stop)
 tests/              bats suite, the same tree as the parts it tests
   _internal/        helpers.bash, the fixtures every test loads
 docs/               documents for contributors: internals/verification.md
@@ -2445,11 +3331,11 @@ list of names in the code that reads a command. `agent-hooks/claude-code/program
 per program (`tar.toml`, with the other names it goes by in `names`) and, for a language's calls, one per
 call (`agent-hooks/claude-code/programs/python/os.walk.toml`). `agent-hooks/claude-code/programs/registry.py`
 is the only reader of the files; the guard's modules ask it (`names_with`, `words_of`, `entries`) and keep
-the verdict (what to refuse, what to hold for the operator's yes) to themselves.
+the verdict (what to refuse, and whose it is to change) to themselves.
 
-A file holds tables of the fifteen kinds of work a program does (`runs_rest`, `code`, `code_file`,
-`stdin_code`, `no_exec`, `writes`, `removes`, `moves`, `links`, `unpacks_into`, `reads`, `walks`, `sends`,
-`changes_credential`, `skips_hooks`), and under them the keys that say how the arguments are used.
+A file holds tables of the seventeen kinds of work a program does (`runs_rest`, `code`, `code_file`,
+`stdin_code`, `no_exec`, `writes`, `removes`, `moves`, `links`, `unpacks_into`, `archive`, `reads`, `walks`, `sends`,
+`changes_credential`, `skips_hooks`, `carries_text`), and under them the keys that say how the arguments are used.
 `agent-hooks/claude-code/programs/_template.toml` lists every kind and key with what it means; a table of any
 other kind is refused. Adding a program is one new file; nothing else changes. The table is read with
 Python's `tomllib` (3.11 or later) once per process, and kept parsed beside the files in a `__pycache__`
@@ -2482,6 +3368,37 @@ difference, never the command's text. A difference is opened by finding the comm
 the records, from a session that may read where it ran. Register it with
 `bash scripts/install-tree-parallel.sh` (launchd, asked every hour and at login); a machine without shfmt
 (`brew install shfmt`) records that it skipped.
+
+### Counting what a tightening would stop
+
+Before a change that tightens the entry guard is merged, a reviewer asks which real commands it would start to
+stop. `scripts/hook-verdicts.sh <tree of the guard> <cwd> <file of commands>` gives one tree's verdict on each line of
+a file, with the kind of its reason (`area`, `records`, `settings`) and never the reason. `scripts/new-stops.sh`
+does the whole count in one command:
+
+```sh
+bash scripts/new-stops.sh <version before> <version after> --match <regex> [--match <regex> ...] \
+    [--with <regex>] [--days 14] [--records unmarked|<folder or file of records>...] [--count-only] [--show]
+```
+
+It exports both versions with `git archive` (the copies are removed at the end), reads the Bash calls made within
+the last `--days` from the conversation records, keeps each distinct command once, takes in those a `--match`
+pattern finds (and `--with` too, when given), and has `hook-verdicts.sh`'s judge run the area-guard.py of each
+version on them under a trial session id of its own. Nothing is run. It prints two lines, what was read
+(`records N / commands N / matched N`) and the pairs of verdicts (`pass->stop=3 pass->pass=40`), then one line for
+each command whose verdict changed: its number, the verdict before and after, and the kind of the reason. It
+prints neither a command nor a reason, which may carry a word of a boundary; `--show` adds the first 80
+characters of each changed command, for records that hold none.
+
+Before it judges, it writes one line to the standard error, `matched N of M commands in R records; judging takes
+about T min`, so a wide pattern shows its size first. `--count-only` writes that line and stops with exit code 0,
+without exporting a version or judging a command; narrow the patterns until the time is short, then run the count.
+
+`--records unmarked`, the default, reads the records of every session whose mark file names no area (a session with
+no mark file counts), found by the names and times of the entries of the folders of records, so the record of a
+marked session is never opened; give folders or files of records instead where the reader may
+read them. The `--match` and `--with` patterns of a pull request, written in its description, let a reviewer on
+another machine repeat the count with the one command.
 
 ## Tests
 
