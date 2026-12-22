@@ -4304,6 +4304,14 @@ def _excluded_dirs(words: list[str]) -> list[str]:
     return [n.strip("'\"").rstrip("/") for n in names if n]
 
 
+def taken_paths(word: str, folder: str) -> list[Path]:
+    """The paths a word hands a program that takes folders whole, from the folder it is read from:
+    the one it spells and, for a glob, those it matches (glob_paths), as the shell hands them on."""
+    spelled = os.path.expanduser(os.path.expandvars(word))
+    matched = glob_paths(os.path.join(glob.escape(str(folder)), spelled))
+    return list(dict.fromkeys([real(word, folder), *matched]))
+
+
 def recursive_reads(command: str, cwd: str, depth: int = 0, *,
                     listings: bool = False) -> list[tuple[Path, list[str]]]:
     """The folders a Bash command reads every file under, each with the folder names its walk
@@ -4312,7 +4320,8 @@ def recursive_reads(command: str, cwd: str, depth: int = 0, *,
     when it is given nothing (but for a program that may take its names from a pipe). With `listings`,
     also the folders whose every name it writes out without picking by a name (`find` unnarrowed,
     `ls -R`, `tree`, `du`, `rg --files`): what an area's names are told by, and nothing of what a
-    file holds. A walk that follows symlinks adds what they lead to, folders and files.
+    file holds. A walk that follows symlinks adds what they lead to, folders and files. A glob among
+    the words gives the folders it matches (taken_paths).
     A shell's `-c` string, and a shell script the command runs from a file (calls.read), is
     followed the same way. A relative folder is the one the command stands
     in when it reaches it (= `cd /b && grep -r x .` reads /b; see Standing).
@@ -4621,7 +4630,7 @@ def _program_walked_from(rest: list[str], steps: list, index: int, cwd: str, dep
         walks += [(name, pruned) for name in written or ["."]]
     for word, left_out in walks:
         for name in brace_expanded(word):
-            for folder in made_walks.places(real(name, cwd), made):
+            for folder in [place for path in taken_paths(name, cwd) for place in made_walks.places(path, made)]:
                 # `os.path.isdir` takes a word too long to be a name for no folder, where `Path.is_dir` raises.
                 if os.path.isdir(folder):
                     found.append((folder, left_out))
@@ -4630,9 +4639,9 @@ def _program_walked_from(rest: list[str], steps: list, index: int, cwd: str, dep
         left_out = [entry for entry in walks[0][1] if not entry.startswith(PRUNED_PATH)]
         for word in [name for name, _ in walks] if linked is None else linked:
             for name in brace_expanded(word):
-                folder = real(name, cwd)
-                if os.path.isdir(folder):
-                    found += [(real(each), left_out) for each in followed_links.targets(folder)]
+                for folder in taken_paths(name, cwd):
+                    if os.path.isdir(folder):
+                        found += [(real(each), left_out) for each in followed_links.targets(folder)]
     return found + [(each, []) for each in through]
 
 
@@ -4964,10 +4973,10 @@ def taken_whole(command: str, cwd: str, depth: int = 0) -> tuple[list[Path], lis
                 inner += code_options.first_code(tool, args)
             for here in places:
                 if tool in LINK_NAMES:
-                    folders += [real(each, here) for word in (operands[:-1] if len(operands) > 1 else operands)
-                                for each in brace_expanded(word)]
-                folders += [real(each, folder) for place, folder in packed_from(tool, args, here, line)
-                            for each in brace_expanded(args[place])]
+                    folders += [path for word in (operands[:-1] if len(operands) > 1 else operands)
+                                for each in brace_expanded(word) for path in taken_paths(each, here)]
+                folders += [path for place, folder in packed_from(tool, args, here, line)
+                            for each in brace_expanded(args[place]) for path in taken_paths(each, folder)]
                 if tool in registry.names_with("writes", operand="last", remote=None) and len(operands) > 1:
                     landing = real(operands[-1], here)
                     if os.path.isdir(landing):
