@@ -304,6 +304,18 @@ many_folders() {
         "python3 -c \"import glob, os; [open(os.path.join(d, 'files', 'k')).read() for d in glob.glob('${H}/x/*')]\""
 }
 
+@test "closed: a glob of many files that starts past a link and a .. is read where the link leads" {
+    printf '~/x/zz/files\n' >> "${GUARD_CONFIG_DIR}/closed.txt"
+    many_folders "${H}/x" f
+    ln -s "${H}/x/d1" "${H}/work/lk"
+    # The shell and the kernel follow the link before going up, so these are ~/x/*, ~/x/*/* and ~/x/**/f.
+    all_closed "cat ${H}/work/lk/../*" "grep -r key ${H}/work/lk/../*" "cat ${H}/work/lk/../*/*" \
+        "python3 -c \"import glob; [open(p).read() for p in glob.glob('${H}/work/lk/../*/*')]\"" \
+        "cat ${H}/work/lk/../**/f"
+    # As ~/x/*/f passes (no name of it can be `files`), so does the same glob spelled past the link.
+    all_pass "cat ${H}/x/*/f" "cat ${H}/work/lk/../*/f"
+}
+
 @test "closed: a glob of many files is compared with a line that is a glob, name by name" {
     printf '~/s/service.db*\n' >> "${GUARD_CONFIG_DIR}/closed.txt"
     many "${H}/s" .db-wal

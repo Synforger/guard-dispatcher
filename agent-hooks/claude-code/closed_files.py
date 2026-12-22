@@ -77,9 +77,9 @@ class ClosedFiles:
         plain = _plain_depth(parts)
         if "**" in pattern or ".." in parts[plain:]:
             return self.held_under(os.path.join(*parts[:plain]))
-        written = os.path.normpath(pattern)
-        return any(all(map(_may_share, names, line))
-                   for names in (_names(written), _names(_followed(written))) for line in self._listed)
+        # Followed before it is folded: a `..` after a link goes up from where the link leads.
+        spellings = (_names(os.path.normpath(pattern)), _names(_followed(pattern)))
+        return any(all(map(_may_share, names, line)) for names in spellings for line in self._listed)
 
 
 def _names(path: str) -> Names:
@@ -87,10 +87,11 @@ def _names(path: str) -> Names:
 
 
 def _spellings(path: str) -> list[Names]:
-    """A path as it is written and where its links lead."""
+    """A path as it is written and where its links lead. The links are followed in the path as given,
+    before its `..` are folded, as the kernel does: `link/..` is the folder above where the link leads."""
     written = os.path.normpath(path)
     try:
-        led = os.path.realpath(written)
+        led = os.path.realpath(path)
     except (OSError, ValueError):
         led = written
     return list(dict.fromkeys([_names(written), _names(led)]))
