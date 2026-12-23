@@ -602,10 +602,13 @@ def area_lines(source: Path | None = None, instead: tuple[Path, list[str]] | Non
             continue
         if len(parts) < 2:
             skip(own, line, "is not a line of areas.txt")
-        elif parts[0] in (CARRIES, FORMERLY):
+        elif parts[0] == CARRIES:
             carries.append((owner, own, parts, line))
         elif parts[0] == SHOWS:
             skip(own, line, "only the machine's own areas.txt shows an area's name outside it")
+        elif parts[0] == FORMERLY:
+            # A name no line holds any more cannot be told to have been inside the owner.
+            skip(own, line, "only the machine's own areas.txt gives the names an area went by")
         elif parts[0].startswith("_"):
             skip(own, line, "only the machine's own areas.txt sets a folder apart from every area")
         elif parts[0] in top and not within(parts[0], owner, top):
@@ -620,12 +623,8 @@ def area_lines(source: Path | None = None, instead: tuple[Path, list[str]] | Non
         areas = _areas_of(lines)
         for owner, own, parts, line in carries:
             named = parts[1:]
-            # A `_formerly` line names one area within the owner and the names it went by, none an area now.
-            within_owner = named[:1] if parts[0] == FORMERLY else named
-            if len(named) < 2 or any(any(c in n for c in "*?[") for n in named) \
-                    or any(not within(n, owner, areas) for n in within_owner) \
-                    or (parts[0] == FORMERLY and any(n in areas for n in named[1:])):
-                skip(own, line, f"a {parts[0]} line here names areas within {owner} only, without globs")
+            if len(named) < 2 or any(any(c in n for c in "*?[") or not within(n, owner, areas) for n in named):
+                skip(own, line, f"a {CARRIES} line here names areas within {owner} only, without globs")
             else:
                 lines.append(line)
     return lines
@@ -1121,7 +1120,9 @@ def load_carries(areas: dict[str, list[Path]], source: Path | None = None) -> di
 
 def load_renames(source: Path | None = None) -> dict[str, str]:
     """The name each area went by before it was renamed -> its name now, from the `_formerly <area>
-    <name it went by> ...` lines (the machine's own file, and an area's own for an area within it).
+    <name it went by> ...` lines of the machine's own file. An area's own file gives none (area_lines
+    skips them): a name no line holds any more cannot be told to have been inside the area that owns
+    the file, so such a line could read the old marks of a session outside it as marks inside it.
 
     A session's marks keep the name of each area it read inside, and a mark is never taken away. When
     an area is renamed (its line given a new name, its folders moved), the marks of a session that read
