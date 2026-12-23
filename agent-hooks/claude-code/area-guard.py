@@ -6044,8 +6044,19 @@ def destination(target: Path, dest_args: list[str]) -> tuple[Path | None, str | 
 
 
 def load_state(session: str) -> dict:
-    """A session's marks and the pages its browser tabs were opened at (session_state)."""
-    return session_state.load(STATE, session)
+    """A session's marks and the pages its browser tabs were opened at (session_state), each mark of
+    an area read under the area's name now (corpus-scan's load_renames: a renamed area's marks keep
+    its old name, as no mark is taken away)."""
+    state = session_state.load(STATE, session)
+    if not state["areas"]:
+        return state
+    try:
+        module = corpus_module()
+        if set(state["areas"]) - set(module.load_areas(AREAS)) - {EXEMPT, NO_AREA}:
+            state["areas"] = module.renamed(state["areas"], module.load_renames(AREAS))
+    except Exception:  # noqa: BLE001 -- a broken areas.txt refuses every call through load_areas
+        pass
+    return state
 
 
 def add_marks(session: str, names: set[str]) -> None:

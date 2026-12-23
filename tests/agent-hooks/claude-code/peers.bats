@@ -306,6 +306,35 @@ hub_fixture() {
     [[ "${output}" == *"no longer names"* ]]
 }
 
+@test "peers: a mark of an area's former name is read as its name now, by a _formerly line of the machine's areas.txt" {
+    jq -n '{areas: ["retired"], tabs: {}}' > "${AREA_GUARD_STATE}/${ID_PLAIN}.json"
+    printf '%s\n' '_formerly client retired' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    tell plain "${CLIENT_TEXT}"
+    passed
+    tell plain "${COMPANY_TEXT}"
+    denied
+    [[ "${output}" == *"a session that has read inside client"* ]]
+    run python3 "${PEERS}" --place-for "${ID_PLAIN}"
+    [ "${status}" -eq 0 ]
+}
+
+@test "peers: a _formerly line of an area's own areas.txt, or one that gives a name that is an area now, renames nothing" {
+    jq -n '{areas: ["retired"], tabs: {}}' > "${AREA_GUARD_STATE}/${ID_PLAIN}.json"
+    mkdir -p "${GUARD_CONFIG_DIR}/areas/company"
+    # an area's own file gives no former name, not even of an area inside it: the old mark stays unjudged
+    printf '%s\n' '_formerly client retired' > "${GUARD_CONFIG_DIR}/areas/company/areas.txt"
+    tell plain "${OWN_TEXT}"
+    denied
+    [[ "${output}" == *"no longer names"* ]]
+    # a name that is an area now is no former name: no line is read until it is fixed, and the old mark
+    # still cannot be judged
+    rm "${GUARD_CONFIG_DIR}/areas/company/areas.txt"
+    printf '%s\n' '_formerly client company retired' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    tell plain "${OWN_TEXT}"
+    denied
+    [[ "${output}" == *"no longer names"* ]]
+}
+
 @test "peers: on a machine with no areas a message passes" {
     rm "${GUARD_CONFIG_DIR}/areas.txt"
     tell plain "${CLIENT_TEXT}"

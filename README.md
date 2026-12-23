@@ -319,6 +319,9 @@ documents themselves. Everything it reads is configured on this machine only:
                                         _exempt <path> ...           never scanned
                                         _carries <area> <other> ...  what a repository in <area> may hold
                                         _shows <area> <name> ...     a name of <area> any session may be told
+                                        _formerly <area> <name> ...  the names <area> went by before it was
+                                                                     renamed: a session's mark of one is read
+                                                                     as <area> (marks are never taken away)
 ~/.config/guard/patterns/<name>.txt     regular expressions for identifiers of a shape
                                         (product codes, client names), case-insensitive
 ~/.config/guard/allow.txt               phrases that are fine to send
@@ -446,7 +449,7 @@ inside the area only:
 
 | file | read | not read |
 |---|---|---|
-| `areas.txt` | a sub-area whose folders lie inside the area's; a `_carries` line between areas within it | `_exempt` / `_outside` / `_shows`, an area of the machine's own file outside it, a folder outside it |
+| `areas.txt` | a sub-area whose folders lie inside the area's; a `_carries` line between areas within it | `_exempt` / `_outside` / `_shows` / `_formerly` (a former name no line holds cannot be told to have been inside the area), an area of the machine's own file outside it, a folder outside it |
 | `destinations.txt` | a destination placed in the area or an area within it, or `block`ed; `+<area>` and `order` as in the machine's file (on a `repo:` line `order` holds a forced push and a deletion of a default branch) | `outside`, a pattern that catches every destination (`*`), an area outside it; a `+<area>` word that cannot stand is left out alone and the rest of its line is read |
 | `routes.txt` | `<glob of hosts> <the whole ssh command>`: the one ssh command a send or a fetch to such a host may be given (`GIT_SSH_COMMAND`, `-c core.sshCommand`, the repository's `core.sshCommand`), for the hosts the area's own `destinations.txt` places inside it | a line for a host the area's `destinations.txt` does not place inside it (skipped, and the refusal says so) |
 | `allow.txt` | a phrase fine to send of the text of the areas within it | — |
