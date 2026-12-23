@@ -732,6 +732,23 @@ def area_of(path: Path, areas) -> str | None:
     return None
 
 
+def starts_new_area(path: Path, areas) -> bool:
+    """Whether path is not there yet and lies in an area while the nearest folder above it that is there
+    lies in another (or none): the first folder of an area whose line was just added, and what lies
+    under it. Nothing of the area is written there yet, so naming it reads nothing inside the area.
+    A new file in a folder the area already holds is not this, nor is a word table, nor a path the file
+    system cannot tell about: those still count."""
+    if path_checks.exists(path, untold=True) or holds(WORD_TABLES, path):
+        return False
+    here = area_of(path, areas)
+    if not here or here == EXEMPT:
+        return False
+    above = path.parent
+    while above != above.parent and not path_checks.exists(above, untold=True):
+        above = above.parent
+    return area_of(above, areas) != here
+
+
 def area_as_written(path: Path, areas) -> str | None:
     """area_of by the letters alone, for what lets a repository go unasked whether it publishes
     outside every area: a folder spelled in another case than the line is asked."""
@@ -8797,7 +8814,9 @@ def main() -> int:
     doors = doors_of(tool, args, cwd, tabs)
     remote |= read | doors.areas        # reaching an area's endpoint reads inside the area
     recorded = record_areas(tool, args, cwd) - {EXEMPT, NO_AREA}
-    new = {a for a in (area_of(p, areas) for p in touched) if a and a != EXEMPT} | remote | recorded
+    # A path that is not there yet and opens an area whose line has no folder yet reads nothing inside it.
+    read_here = (p for p in touched if not starts_new_area(real(p), areas))
+    new = {a for a in (area_of(p, areas) for p in read_here) if a and a != EXEMPT} | remote | recorded
     narrowed, searches = None, []
     if (reachable := reach(areas)) is not None and (beyond := new - reachable):
         # A search that reads beyond only for naming no channel runs with those channels left out,

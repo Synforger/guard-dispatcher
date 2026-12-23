@@ -1031,6 +1031,15 @@ step earlier, before each tool call, from the same `areas.txt`:
   line of a note being written, a replacement string (`"the format is kept in
   <path> now"`). Nothing opens it, so writing about an area is not reading it.
 
+  A path that is not there yet, whose nearest folder above it that is there lies
+  in another area than the path does (or in none), reads nothing inside the
+  area: it is the first folder of an area whose line was just added, and
+  nothing of the area is written under it yet (`mkdir -p <area>/tiers/x`,
+  `cd <area>/tiers/x`, `git -C <area>/repo init`, links followed first). A new
+  file in a folder the area already holds, and a file of the area that the same
+  call reads or copies, count as before; so does what a session that read inside
+  an area writes to another area, which is judged by its writes.
+
   A read that walks a folder reads inside the areas the folder lies in and
   every area whose root lies under it: a recursive `grep` (`-r`, `-R`,
   `--recursive`), `rg` / `ag` / `ack`, a
