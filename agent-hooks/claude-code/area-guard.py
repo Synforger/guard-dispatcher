@@ -5061,11 +5061,11 @@ def areas_of_read(event: dict, areas) -> set[str]:
     places: list[Path] = []
     remote: set[str] = set()
     if tool in READS:
-        places = read_places(tool, args, cwd, areas)
+        places = without_files(read_places(tool, args, cwd, areas), guard_tab_reads_files(tool, args, cwd))
     elif tool == "Bash":
         command = args.get("command", "")
         calls.judging(command, cwd)
-        places = bash_marks(command, cwd, areas)
+        places = without_files(bash_marks(command, cwd, areas), guard_tab_reads_files(tool, args, cwd))
         remote = remote_marks(command, cwd)
     found = {area_of(p, areas) for p in places} | remote | record_areas(tool, args, cwd)
     return found - {None, EXEMPT, NO_AREA}
@@ -6171,13 +6171,13 @@ def written_text(tool: str, args: dict) -> str:
 def area_word_lists(targets: list[Path], areas) -> dict[str, tuple[Path, Path]]:
     """area -> (its word list, the first target inside it) for the areas whose folders hold a
     target and that keep a list of their own beside the operator's (`company.txt`): the words that
-    area's readers must not meet. A target in an agent's own folder is the agent's notes, which
-    hold its own names, and is left out."""
+    area's readers must not meet. A target in an agent's own folder (its notes, which hold its own
+    names) or in the platform's settings (read by the tools, and naming the agents' folders) is left
+    out (guard_places.own_folders)."""
     lists = guard_places.words_folder()
-    agents = guard_places.agents_folder()
     found: dict[str, tuple[Path, Path]] = {}
     for target in targets:
-        if agents is not None and (target == agents or agents in target.parents):
+        if guard_places.in_own_folder(target):
             continue
         for name, folder in areas:
             if name not in found and holds(folder, target) \
@@ -6579,8 +6579,8 @@ def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]
     folders are those that hold a path the command names as written (write_targets), or a script writes
     where its arguments say (script_argument_orders), and, when code writes where it does not say
     (`open(os.environ["DEST"], "w")`, another language's code, code the guard did not read, a path made
-    of a shell variable), those that hold this session's work folder. A path in an agent's own folder,
-    its notes, is none of them. Where code is run, the folder of a file it names is looked at in full:
+    of a shell variable), those that hold this session's work folder. A path in an agent's own folder
+    or in the platform's settings (guard_places.own_folders) is none of them. Where code is run, the folder of a file it names is looked at in full:
     the code may write below it; for a copy only the folder it names. A folder of an area the session
     may not read, inside one it reads, is not looked at (`skips`): what changes there is not named to
     a session that may not read it.
@@ -6599,13 +6599,11 @@ def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]
     unread = runs_unread_code(command, cwd)
     runs_code = bool(ran or inline or unread)
     lists = guard_places.words_folder()
-    agents = guard_places.agents_folder()
     # what the code writes where the words handed to it say is a target too (`python3 fix.py <path>`)
     said = script_argument_orders(command, cwd, None, refuses=lambda path: bool(area_word_lists([path], areas)),
                                   fresh_temporary=fresh, printed_paths=False, plain_guesses=False)[0] if ran else []
     written = named_with_folders(command, cwd, fresh_temporary=fresh, printed_paths=False)[0]
-    targets = [target for target in map(holding_fresh, [*written, *said])
-               if agents is None or not (target == agents or agents in target.parents)]
+    targets = [target for target in map(holding_fresh, [*written, *said]) if not guard_places.in_own_folder(target)]
     unknown = unread \
         or any(not SHELL_CODE.fullmatch(source.program) and (
             calls.arguments.python_writes_where_unknown(source) if source.program.startswith("python") else True)
@@ -8357,6 +8355,29 @@ def work_folder() -> Path | None:
     return real(folder) if folder else None
 
 
+def guard_tab_reads_files(tool: str, args: dict, cwd: str) -> list[Path]:
+    """The reads files (READS_FILE, in any case) that a call of the guard's own tab opens with a Read or names as a
+    place it writes (a redirection, `tee`, a copy to that name); none for any other session. The file holds the
+    names of areas, a setting of the guard like `boundary.txt`, not text of the area it lies in, so the call does
+    not read inside that area by it. What else the call names counts as it always did. The tab's own file is
+    refused where a write is judged (the folder's session does not widen what it reads)."""
+    if owner_refusal() is not None:
+        return []
+    if tool == "Read":
+        found = [real(args["file_path"], cwd)] if args.get("file_path") else []
+    elif tool == "Bash" and READS_FILE.casefold() in args.get("command", "").casefold():
+        command = args.get("command", "")
+        found = write_targets(command, cwd)
+    else:
+        return []
+    return [path for path in found if path.name.casefold() == READS_FILE.casefold()]
+
+
+def without_files(places: list[Path], files: list[Path]) -> list[Path]:
+    """`places` but for the files in `files` (one file under two spellings counts as one)."""
+    return [place for place in places if not any(same_file(real(place), file) for file in files)]
+
+
 def reach(areas) -> set[str] | None:
     """The areas this session may read inside, or None when no work folder is named."""
     home = work_folder()
@@ -8637,7 +8658,8 @@ def main() -> int:
     if tool == "Bash" and areas and GRANT.is_file():
         command = args.get("command", "")
         changed = changed_boundaries(command, cwd, boundaries)
-        reads = (p for p in bash_marks(command, cwd, areas) if real(p) not in changed)
+        reads = (p for p in without_files(bash_marks(command, cwd, areas), guard_tab_reads_files(tool, args, cwd))
+                 if real(p) not in changed)
         writer |= {a for a in (area_of(p, areas) for p in reads) if a and a != EXEMPT}
         writer |= remote_marks(command, cwd)
     if boundaries and tool in boundary_keys.TELL_NEW_TEXT:
@@ -8740,11 +8762,12 @@ def main() -> int:
     remote: set[str] = set()
 
     if tool in READS:
-        touched += read_places(tool, args, cwd, areas)
+        touched += without_files(read_places(tool, args, cwd, areas), guard_tab_reads_files(tool, args, cwd))
     elif tool == "Bash":
         command = args.get("command", "")
         changed = changed_boundaries(command, cwd, boundaries)
-        touched += [p for p in bash_marks(command, cwd, areas) if real(p) not in changed]
+        touched += [p for p in without_files(bash_marks(command, cwd, areas), guard_tab_reads_files(tool, args, cwd))
+                    if real(p) not in changed]
         remote = remote_marks(command, cwd)
         def refuses(path: Path) -> bool:
             return not may_write(path, marks, areas)

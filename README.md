@@ -965,7 +965,18 @@ step earlier, before each tool call, from the same `areas.txt`:
   not write the `guard-reads.txt` of its own folder, by any way a command
   puts one there: a redirection, a copy, move or link of a file of that name
   into the folder (in any case), a `git mv` to that name. What it may read is
-  kept by the operator, or by another session. The refusal names whom to ask: each
+  kept by the operator, or by the guard's tab (a session of a folder in
+  `guard-owners.txt`, no child tab): the file holds the names of areas, a
+  setting of the guard like `boundary.txt`, not text of the area it lies in,
+  so the guard's tab opens the `guard-reads.txt` of another folder with a
+  `Read`, writes it with an `Edit` or a `Write`, and appends to or overwrites
+  it by a redirection (`>>`, `>`, `tee`) without that counting as reading
+  inside the area the folder is in: nothing is refused or marked for the file.
+  The name is compared in any case; `guard-reads.txt.bak` and `xguard-reads.txt`
+  are other files. What else the same call names counts as it always did
+  (`cat <area>/a.md >> <folder>/guard-reads.txt` reads `a.md`), and a copy that
+  names only the folder it puts the file in names that folder. The guard's tab
+  does not write the file of its own folder either. The refusal names whom to ask: each
   role (`roles.txt`, below) the session may see whose folder reaches every area
   the call wanted, with the command that asks it (`tabs send <role> <file>`),
   or a session that works there when no role does.
@@ -1526,7 +1537,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   not a reason: the call writes nothing of it), so that taking out the text between two pieces of a
   word is refused though what the call writes holds none; a file the scan leaves out by its name
   (`*.lock`, `config.json`) is held to it in the same way. A file in an agent's own folder
-  (`<platform root>/agents/…`) is the agent's notes and is not held to it. What a program reads
+  (`<platform root>/agents/…`) is the agent's notes and is not held to it, and neither is one in the
+  platform's settings (`<platform root>/config/…`): the tools read those, no reader of an area does,
+  and a path in them names an agent's folder (the client's list of Deck books names the folder each
+  book is checked in). What a program reads
   from elsewhere and writes is not seen before the call, so a command that runs code (a script from
   a file, `python3 -c`, a heredoc fed to an interpreter, a module run by its name, a file `xargs` or
   `find -exec` hands to an interpreter) or copies a file there (`cat notes > file`, `cp`, `tee`) that
@@ -1577,8 +1591,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   it found, takes at most four seconds (the walk two of them). A call that may write into more than
   one area's folders has the places of each walked for up to two seconds of their own, so that one
   large folder does not leave the next unwalked, and each walk after the first adds the time it takes
-  to the four seconds (a call into three areas: eight seconds at most). The agents' own folders are
-  not walked. A binary file of 8 MiB or more whose first bytes name a form that keeps no text in it as
+  to the four seconds (a call into three areas: eight seconds at most). The agents' own folders and
+  the platform's settings are not walked. A binary file of 8 MiB or more whose first bytes name a form that keeps no text in it as
   it is (a video: MP4 and the like, Matroska and WebM, AVI; a sound: WAVE, MP3 with a tag, FLAC; an
   image: PNG, JPEG, GIF, WebP, TIFF; a compressed stream: gzip, xz, Zstandard, bzip2; also a NumPy
   array whose dtype, read from the header at its start, is a number (`f`, `i`, `u`, `b`, `c`); the

@@ -565,6 +565,25 @@ SH
     denied
 }
 
+@test "area-guard: the platform's settings inside an area hold the names of the agents' folders" {
+    area_words
+    export AGENT_PLATFORM_ROOT="${H}/platform"
+    local books="${H}/platform/config/deck/books"
+    mkdir -p "${books}"
+    printf 'company ~/platform/config/deck/books/company.txt\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    printf 'company ~/db.sqlite ~/platform/agents/handlename/tiers/co company\n' > "${books}/company.txt"
+    local line='client ~/c.sqlite ~/platform/agents/handlename/tiers/co/tiers/client client'
+    call Write "$(jq -n --arg f "${books}/company.txt" --arg c "${line}"$'\n' '{file_path: $f, content: $c}')"
+    passed
+    call Edit "$(jq -n --arg f "${books}/company.txt" --arg n "${line}" '{file_path: $f, old_string: "company company", new_string: ("company company\n" + $n)}')"
+    passed
+    bash_in "${H}" "printf '%s\\n' '${line}' >> ${books}/company.txt"
+    passed
+    # A file of the area outside the platform's settings is held to the list as before.
+    call Write "$(jq -n --arg f "${COMPANY_REPO}/books.txt" --arg c "${line}" '{file_path: $f, content: $c}')"
+    denied
+}
+
 # A call of the hook costs about 0.6 s at load 22 and 1.0 s at load 26 (8 cores) here, because the hook reads each
 # script the command runs as code. The test limit is 17 s, so one test makes at most 5 calls (5 x 1.0 s = 5 s,
 # a factor of 3 under the limit); the six tests below were one test of 25 calls, 14.2 s at load 22, which ran

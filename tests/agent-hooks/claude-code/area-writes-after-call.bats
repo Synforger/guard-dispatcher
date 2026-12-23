@@ -34,6 +34,24 @@ setup() { after_call_setup; }
     grep -q "${SENTINEL}" "${H}/org/team/settings.txt"
 }
 
+@test "after-call: a file of the platform's settings in the area's folder is not held to its list" {
+    export AGENT_PLATFORM_ROOT="${H}/platform"
+    mkdir -p "${H}/platform/config/deck"
+    printf 'company ~/org ~/platform/config/deck\n' > "${GUARD_CONFIG_DIR}/areas.txt"
+    command="python3 build.py ${H}/platform/config/deck/books.txt notes-dirty.txt"
+    before "${command}"
+    passed
+    ran "${command}"
+    after
+    passed
+    # The same script into the area's own folder is reported as before.
+    command="python3 build.py ${H}/org/team/settings.txt notes-dirty.txt"
+    before "${command}"
+    ran "${command}"
+    after
+    reported
+}
+
 @test "after-call: a script that names the area's folder in its own code is reported the same way" {
     before "python3 build-to-org.py"
     passed

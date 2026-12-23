@@ -181,6 +181,26 @@ def agents_folder() -> Path | None:
     return root / "agents" if root is not None else None
 
 
+def config_folder() -> Path | None:
+    """The platform's folder of settings (`<root>/config`), or None when the guard runs on its own. The
+    tools read what lies there (the client's list of Deck books, the guard's own settings); no reader of
+    an area does."""
+    root = platform_root()
+    return root / "config" if root is not None else None
+
+
+def own_folders() -> tuple[Path, ...]:
+    """The platform's folders that hold its own words rather than text for an area's readers: the
+    agents' folders (their notes name the agents) and the platform's settings (a path in them names an
+    agent's folder). An area's word list is not held to what is written there."""
+    return tuple(folder for folder in (agents_folder(), config_folder()) if folder is not None)
+
+
+def in_own_folder(path: Path) -> bool:
+    """Whether a path lies in one of own_folders, or is one."""
+    return any(path == folder or folder in path.parents for folder in own_folders())
+
+
 #: What a shell script may ask for, by name.
 PLACES = {
     **{name: (lambda name=name: setting(name)) for name in SETTINGS},
@@ -194,6 +214,7 @@ PLACES = {
     "audit-logs": audit_logs_folder,
     "corpus": corpus_folder,
     "agents": agents_folder,
+    "config": config_folder,
 }
 
 

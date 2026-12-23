@@ -1011,6 +1011,86 @@ new_area() {
     bash_in "${PERSONAL}" "cp other/guard-reads.txt other/second.txt"; passed
 }
 
+# step_reads — a work folder inside the company (an area) with a guard-reads.txt, and the guard's own tab's folder,
+# which lies in no area; guard-owners.txt names the second.
+step_reads() {
+    unset AGENT_CHILD
+    STEP="${H}/org/steps/shop"
+    GUARD_TAB="${H}/tabs/guard"
+    mkdir -p "${STEP}" "${GUARD_TAB}"
+    printf 'client\n' > "${STEP}/guard-reads.txt"
+    printf '%s\n' "${GUARD_TAB}" > "${GUARD_CONFIG_DIR}/guard-owners.txt"
+}
+
+# widen_forms <file> <verdict> — the calls that read or write a guard-reads.txt (a Read, an Edit, a Write, a `>>`, a `>`),
+# each judged by <verdict> (`passed` or `denied`); a call that is judged otherwise prints itself and fails. An Edit and a
+# Write by a session that has read inside no area pass anywhere, so they are judged only for `passed`: what stops them
+# for another session is the Read an Edit needs first.
+widen_forms() {
+    local file="$1" verdict="$2"
+    agent Read file_path "${file}"; "${verdict}" || { echo "Read: ${output}"; return 1; }
+    if [ "${verdict}" = passed ]; then
+        agent Edit file_path "${file}"; "${verdict}" || { echo "Edit: ${output}"; return 1; }
+        write_to "${file}"; "${verdict}" || { echo "Write: ${output}"; return 1; }
+    fi
+    bash_in "${H}" "printf 'x\\n' >> ${file}"; "${verdict}" || { echo "printf >>: ${output}"; return 1; }
+    bash_in "${H}" "echo x > ${file}"; "${verdict}" || { echo "echo >: ${output}"; return 1; }
+}
+
+@test "area-guard: the guard's own tab reads and writes the guard-reads.txt of a company step, and it marks nothing" {
+    step_reads
+    export GUARD_WORK_FOLDER="${GUARD_TAB}"
+    widen_forms "${STEP}/guard-reads.txt" passed
+    # the name is compared in any case
+    bash_in "${H}" "printf 'x\n' >> ${STEP}/Guard-Reads.TXT"; passed
+    # a copy into the folder names the folder, which lies in the company: it counts as it always did
+    printf 'x\n' > "${GUARD_TAB}/guard-reads.txt"
+    bash_in "${H}" "cp ${GUARD_TAB}/guard-reads.txt ${STEP}/"; denied "reads inside company"
+    bash_in "${H}" "cp ${GUARD_TAB}/guard-reads.txt ${STEP}/guard-reads.txt"; passed
+    bash_in "${H}" "echo x | tee -a ${STEP}/guard-reads.txt"; passed
+    # it reads inside no area by this, so what it reads and writes after is what it was
+    unmarked
+    bash_in "${H}" "cat ${STEP}/guard-reads.txt"; denied "reads inside company"
+}
+
+@test "area-guard: a session that reads inside no area and is not the guard's tab is refused a Read and a redirection into it, as before" {
+    step_reads
+    mkdir -p "${H}/tabs/other"
+    export GUARD_WORK_FOLDER="${H}/tabs/other"
+    widen_forms "${STEP}/guard-reads.txt" denied
+    # a child tab of the guard's tab too
+    export GUARD_WORK_FOLDER="${GUARD_TAB}" AGENT_CHILD=1
+    widen_forms "${STEP}/guard-reads.txt" denied
+    unset AGENT_CHILD
+    # and the work folder of a step does not write its own
+    export GUARD_WORK_FOLDER="${STEP}"
+    printf 'company\n' > "${STEP}/guard-reads.txt"
+    write_to "${STEP}/guard-reads.txt"; denied "does not widen"
+}
+
+@test "area-guard: the guard's own tab does not write the guard-reads.txt of its own folder" {
+    step_reads
+    export GUARD_WORK_FOLDER="${GUARD_TAB}"
+    write_to "${GUARD_TAB}/guard-reads.txt"; denied "does not widen"
+    agent Edit file_path "${GUARD_TAB}/guard-reads.txt"; denied "does not widen"
+    bash_in "${GUARD_TAB}" "echo company >> guard-reads.txt"; denied "does not widen"
+}
+
+@test "area-guard: the guard's own tab reads inside the company when a call names more than the guard-reads.txt, or another file by that name" {
+    step_reads
+    export GUARD_WORK_FOLDER="${GUARD_TAB}"
+    local command
+    for command in "cat ${COMPANY_REPO}/notes.md >> ${STEP}/guard-reads.txt" \
+                   "printf 'x\n' >> ${STEP}/guard-reads.txt.bak" \
+                   "printf 'x\n' >> ${STEP}/xguard-reads.txt" \
+                   "echo x > ${STEP}/guard-reads.txt; cat ${COMPANY_REPO}/notes.md"; do
+        bash_in "${H}" "${command}"
+        denied "reads inside company" || { echo "passed: ${command}"; echo "${output}"; return 1; }
+    done
+    agent Read file_path "${STEP}/guard-reads.txt.bak"; denied "reads inside company"
+    agent Read file_path "${STEP}/xguard-reads.txt"; denied "reads inside company"
+}
+
 @test "area-guard: with no work folder named, a read marks the session as before" {
     unset GUARD_WORK_FOLDER
     read_case
