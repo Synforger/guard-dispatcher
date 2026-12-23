@@ -737,11 +737,14 @@ def starts_new_area(path: Path, areas) -> bool:
     lies in another (or none): the first folder of an area whose line was just added, and what lies
     under it. Nothing of the area is written there yet, so naming it reads nothing inside the area.
     A new file in a folder the area already holds is not this, nor is a word table, nor a path the file
-    system cannot tell about: those still count."""
+    system cannot tell about: those still count. Nor is a path under a folder of its area that is there,
+    however the path spells it: a file system that tells case apart says another spelling is not there."""
     if path_checks.exists(path, untold=True) or holds(WORD_TABLES, path):
         return False
     here = area_of(path, areas)
     if not here or here == EXEMPT:
+        return False
+    if any(name == here and holds(folder, path) and path_checks.exists(folder, untold=True) for name, folder in areas):
         return False
     above = path.parent
     while above != above.parent and not path_checks.exists(above, untold=True):
