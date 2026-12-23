@@ -36,8 +36,9 @@ anywhere in it, so its calls say nothing of a file there) is told with a word th
 another session working in the area ran a call: nothing is left out for it and the number of files named does
 not change. One a command left running put there between two calls is told as before.
 
-A file in an agent's own folder (`<platform root>/agents/`) is the agent's notes and is not held to
-the list, as before a write: those folders are not walked. Each change of a file is judged once per
+A file in an agent's own folder (`<platform root>/agents/`, its notes) or in the platform's settings
+(`<platform root>/config/`, read by the tools) is not held to the list, as before a write: those
+folders are not walked (guard_places.own_folders). Each change of a file is judged once per
 area (area_marks).
 
 A binary file of BIG_FILE_BYTES or more whose first bytes name a form that keeps no text in it as it
@@ -145,8 +146,7 @@ def reasons(event: dict, session: str, began: Callable[[], float]) -> tuple[list
     since = began()
     records = call_records.load(session, since=since)
     check_deadline = time.monotonic() + CHECK_LIMIT_S
-    agents = guard_places.agents_folder()
-    unwalked = (agents,) if agents is not None else ()
+    unwalked = guard_places.own_folders()
     refused, notes = [], []
     for at, mark in enumerate(marks):
         tally = call_changes.Tally()
@@ -173,8 +173,7 @@ def _judged(session: str, mark: AreaMark, changed: list[tuple[Path, int]], walke
     `time.monotonic()` passed `deadline` before the changed ones were all held to the list). Each is
     empty when there is nothing of it to say. A file `during_other` says was changed while another session
     working in the area ran a call is told with a word that says so."""
-    agents = guard_places.agents_folder()
-    carried, unchanged = _carried(session, mark, agents)
+    carried, unchanged = _carried(session, mark)
     # A file an earlier look left that has not changed since is that call's, though it changed close
     # enough to this call's start to fall in its window; one that has changed since is this call's when
     # its walk found it, and stays carried when it did not.
@@ -268,7 +267,7 @@ def _numeric_array(head: bytes) -> bool:
     return end <= len(head) and header.count(b"'descr'") == 1 and NUMERIC_DTYPE.search(header) is not None
 
 
-def _carried(session: str, mark: AreaMark, agents: Path | None) -> tuple[dict[Path, int], set[Path]]:
+def _carried(session: str, mark: AreaMark) -> tuple[dict[Path, int], set[Path]]:
     """The files an earlier look of the session in this area did not reach that are still there, still in
     a folder the session may read and not judged since, with their change time now; and which of them
     have not changed since that look found them."""
@@ -279,7 +278,7 @@ def _carried(session: str, mark: AreaMark, agents: Path | None) -> tuple[dict[Pa
         except OSError:
             continue
         if not any(holds_below(skipped, path) for skipped in mark.skips) \
-                and not (agents is not None and agents in path.parents) and not judged_before(mark.area, path, changed_ns):
+                and not guard_places.in_own_folder(path) and not judged_before(mark.area, path, changed_ns):
             carried[path] = changed_ns
             if kept_ns is None or kept_ns == changed_ns:
                 unchanged.add(path)
