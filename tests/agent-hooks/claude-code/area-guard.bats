@@ -770,6 +770,48 @@ print(place == m.Path('${CASE_REPO}'), note)
     agent Read file_path "${NOTES}/today.md"; passed
 }
 
+# An area's line is added before its folder is: the first folder under it holds nothing of the area yet.
+new_area() {
+    BETA="${H}/org/clients/beta"
+    printf 'beta ~/org/clients/beta\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+}
+
+@test "area-guard: a session that reads inside no area makes the first folders of an area whose folder is not there yet" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    new_area
+    bash_in "${H}" "mkdir -p ${BETA}/tiers/x ${BETA}/materials && cp -R ${PERSONAL}/. ${BETA}/tiers/x/ && git -C ${BETA}/repo init -q"; passed
+    bash_in "${H}" "mkdir -p ${BETA}/tiers/y && cd ${BETA}/tiers/y"; passed
+    # a guard key stays the operator's own to write, in a folder that is not there yet as in any other
+    bash_in "${H}" "git -C ${BETA}/repo config guard.scope beta"; denied
+    [[ "${output}" == *"switches the hooks off"* ]]
+    # nothing was read: the session still writes its own repository
+    write_to "${PERSONAL}/a.py"; passed
+    unmarked
+}
+
+@test "area-guard: a new file in a folder an area holds, and what the call reads inside an area, still count" {
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    new_area
+    bash_in "${H}" "touch ${CASE}/new"; denied
+    [[ "${output}" == *"reads inside client"* ]]
+    bash_in "${H}" "cat ${CASE}/received/memo.md"; denied
+    bash_in "${H}" "cp -R ${CASE}/received ${BETA}/b"; denied
+    bash_in "${H}" "mkdir -p ${BETA}/x && cat ${CASE}/received/memo.md > ${BETA}/x/b"; denied
+    # once its folder is there, the area's own path counts as any other
+    mkdir -p "${BETA}"
+    bash_in "${H}" "touch ${BETA}/new"; denied
+    [[ "${output}" == *"reads inside beta"* ]]
+}
+
+@test "area-guard: a session that read an area still cannot write another area whose folder is not there yet" {
+    new_area
+    read_case
+    bash_in "${H}" "echo x > ${BETA}/x/a.md"; denied
+    bash_in "${H}" "mkdir -p ${BETA}/x && echo x > ${BETA}/x/a.md"; denied
+    bash_in "${H}" "cp ${CASE}/received/memo.md ${BETA}/x/a.md"; denied
+    write_to "${BETA}/x/a.md"; denied
+}
+
 @test "area-guard: a recursive read of a folder that holds areas reads inside each of them" {
     export GUARD_WORK_FOLDER="${PERSONAL}"
     # the home folder holds the company and the client: what walks it reads them both
