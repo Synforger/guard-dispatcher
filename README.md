@@ -965,7 +965,18 @@ step earlier, before each tool call, from the same `areas.txt`:
   not write the `guard-reads.txt` of its own folder, by any way a command
   puts one there: a redirection, a copy, move or link of a file of that name
   into the folder (in any case), a `git mv` to that name. What it may read is
-  kept by the operator, or by another session. The refusal names whom to ask: each
+  kept by the operator, or by the guard's tab (a session of a folder in
+  `guard-owners.txt`, no child tab): the file holds the names of areas, a
+  setting of the guard like `boundary.txt`, not text of the area it lies in,
+  so the guard's tab opens the `guard-reads.txt` of another folder with a
+  `Read`, writes it with an `Edit` or a `Write`, and appends to or overwrites
+  it by a redirection (`>>`, `>`, `tee`) without that counting as reading
+  inside the area the folder is in: nothing is refused or marked for the file.
+  The name is compared in any case; `guard-reads.txt.bak` and `xguard-reads.txt`
+  are other files. What else the same call names counts as it always did
+  (`cat <area>/a.md >> <folder>/guard-reads.txt` reads `a.md`), and a copy that
+  names only the folder it puts the file in names that folder. The guard's tab
+  does not write the file of its own folder either. The refusal names whom to ask: each
   role (`roles.txt`, below) the session may see whose folder reaches every area
   the call wanted, with the command that asks it (`tabs send <role> <file>`),
   or a session that works there when no role does.
