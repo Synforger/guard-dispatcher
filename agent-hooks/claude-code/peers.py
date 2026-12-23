@@ -164,6 +164,13 @@ def marks(session: str) -> list[str]:
     except (OSError, ValueError):
         data = []
     own = set(data if isinstance(data, list) else data.get("areas") or [])
+    # A renamed area's marks keep its old name (no mark is taken away): read under its name now.
+    if own:
+        try:
+            module = corpus_module()
+            own = set(module.renamed(own, module.load_renames()))
+        except Exception:  # noqa: BLE001 -- a broken areas.txt refuses the send where the marks are judged
+            pass
     return sorted(registry.marks_of(session, own))
 
 

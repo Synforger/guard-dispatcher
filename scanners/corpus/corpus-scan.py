@@ -246,6 +246,8 @@ UNSCANNED = {EXEMPT, NO_AREA}
 CARRIES = "_carries"
 #: Not an area: a line of areas.txt that says which names of an area are no secret.
 SHOWS = "_shows"
+#: Not an area: a line of areas.txt that gives the names an area went by before it was renamed.
+FORMERLY = "_formerly"
 #: A root on another machine: `host:<host>:<absolute path>` (read by load_remote_areas, not load_areas).
 REMOTE = "host:"
 OFFICE = {".pptx", ".docx", ".xlsx", ".pptm", ".docm", ".xlsm"}
@@ -498,8 +500,8 @@ def _areas_of(lines: list[str]) -> dict[str, list[Path]]:
     templates: list[tuple[str, list[Path]]] = []
     for line in lines:
         parts = shlex.split(line, comments=True)
-        # `_carries` and `_shows` give names, not paths: load_carries, load_shown
-        if len(parts) < 2 or parts[0] in (CARRIES, SHOWS):
+        # `_carries`, `_shows` and `_formerly` give names, not paths: load_carries, load_shown, load_renames
+        if len(parts) < 2 or parts[0] in (CARRIES, SHOWS, FORMERLY):
             continue
         # A relative path would resolve against wherever the scan runs -- an `_exempt .` would
         # exempt every folder. A line that is not a definition is a broken file, not a pass.
@@ -600,7 +602,7 @@ def area_lines(source: Path | None = None, instead: tuple[Path, list[str]] | Non
             continue
         if len(parts) < 2:
             skip(own, line, "is not a line of areas.txt")
-        elif parts[0] == CARRIES:
+        elif parts[0] in (CARRIES, FORMERLY):
             carries.append((owner, own, parts, line))
         elif parts[0] == SHOWS:
             skip(own, line, "only the machine's own areas.txt shows an area's name outside it")
@@ -618,8 +620,12 @@ def area_lines(source: Path | None = None, instead: tuple[Path, list[str]] | Non
         areas = _areas_of(lines)
         for owner, own, parts, line in carries:
             named = parts[1:]
-            if len(named) < 2 or any(any(c in n for c in "*?[") or not within(n, owner, areas) for n in named):
-                skip(own, line, f"a {CARRIES} line here names areas within {owner} only, without globs")
+            # A `_formerly` line names one area within the owner and the names it went by, none an area now.
+            within_owner = named[:1] if parts[0] == FORMERLY else named
+            if len(named) < 2 or any(any(c in n for c in "*?[") for n in named) \
+                    or any(not within(n, owner, areas) for n in within_owner) \
+                    or (parts[0] == FORMERLY and any(n in areas for n in named[1:])):
+                skip(own, line, f"a {parts[0]} line here names areas within {owner} only, without globs")
             else:
                 lines.append(line)
     return lines
@@ -1111,6 +1117,40 @@ def load_carries(areas: dict[str, list[Path]], source: Path | None = None) -> di
             raise ValueError(f"areas.txt: {line!r} names {bad[0]!r}, not an area's name")
         carries.setdefault(parts[1], []).extend(parts[2:])
     return carries
+
+
+def load_renames(source: Path | None = None) -> dict[str, str]:
+    """The name each area went by before it was renamed -> its name now, from the `_formerly <area>
+    <name it went by> ...` lines (the machine's own file, and an area's own for an area within it).
+
+    A session's marks keep the name of each area it read inside, and a mark is never taken away. When
+    an area is renamed (its line given a new name, its folders moved), the marks of a session that read
+    it before still say the old name, which no line names any more, so where that session sits could
+    not be judged and nothing could be sent to it. Read through this table, such a mark is the area's
+    mark under its name now. A line that is not `_formerly <an area> <a name> ...`, or gives as a former
+    name one that is an area now, raises ValueError; the readers of marks then rename nothing, and an
+    old mark stays one that cannot be judged, as before the line."""
+    areas = load_areas(source)
+    renames: dict[str, str] = {}
+    for line in area_lines(source):
+        parts = shlex.split(line, comments=True)
+        if not parts or parts[0] != FORMERLY:
+            continue
+        if len(parts) < 3:
+            raise ValueError(f"areas.txt: {line!r} is not `{FORMERLY} <area> <name it went by> ...`")
+        if parts[1] not in areas or parts[1] in UNSCANNED:
+            raise ValueError(f"areas.txt: {line!r} names {parts[1]!r}, which is no area")
+        if bad := [w for w in parts[2:] if w in areas or w.startswith(("/", "~", "$", "_")) or any(c in w for c in "*?[")]:
+            raise ValueError(f"areas.txt: {line!r} gives {bad[0]!r}, which is an area now or no area's name")
+        for old in parts[2:]:
+            if renames.setdefault(old, parts[1]) != parts[1]:
+                raise ValueError(f"areas.txt: {old!r} is given as the former name of two areas")
+    return renames
+
+
+def renamed(marks: list[str] | set[str], renames: dict[str, str]) -> list[str]:
+    """Marks with each name an area went by read as its name now (load_renames)."""
+    return sorted({renames.get(name, name) for name in marks})
 
 
 # Set by git for a hook, and by a command run in a linked worktree: they name the repository the

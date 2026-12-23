@@ -306,6 +306,42 @@ hub_fixture() {
     [[ "${output}" == *"no longer names"* ]]
 }
 
+@test "peers: a mark of an area's former name is read as its name now, by a _formerly line of the machine or of the area around it" {
+    jq -n '{areas: ["retired"], tabs: {}}' > "${AREA_GUARD_STATE}/${ID_PLAIN}.json"
+    printf '%s\n' '_formerly client retired' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    tell plain "${CLIENT_TEXT}"
+    passed
+    tell plain "${COMPANY_TEXT}"
+    denied
+    [[ "${output}" == *"a session that has read inside client"* ]]
+    run python3 "${PEERS}" --place-for "${ID_PLAIN}"
+    [ "${status}" -eq 0 ]
+    # the company's own file renames an area inside it as well
+    sed -i.bak '/^_formerly/d' "${GUARD_CONFIG_DIR}/areas.txt"
+    mkdir -p "${GUARD_CONFIG_DIR}/areas/company"
+    printf '%s\n' '_formerly client retired' > "${GUARD_CONFIG_DIR}/areas/company/areas.txt"
+    tell plain "${CLIENT_TEXT}"
+    passed
+}
+
+@test "peers: a _formerly line that renames no area inside its file, or gives a name that is an area now, renames nothing" {
+    jq -n '{areas: ["retired"], tabs: {}}' > "${AREA_GUARD_STATE}/${ID_PLAIN}.json"
+    printf '%s\n' 'other ~/other' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    mkdir -p "${H}/other" "${GUARD_CONFIG_DIR}/areas/company"
+    # the company's file does not rename an area outside it
+    printf '%s\n' '_formerly other retired' > "${GUARD_CONFIG_DIR}/areas/company/areas.txt"
+    tell plain "${OWN_TEXT}"
+    denied
+    [[ "${output}" == *"no longer names"* ]]
+    # a name that is an area now is no former name: no line is read until it is fixed, and the old mark
+    # still cannot be judged
+    rm "${GUARD_CONFIG_DIR}/areas/company/areas.txt"
+    printf '%s\n' '_formerly client company retired' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    tell plain "${OWN_TEXT}"
+    denied
+    [[ "${output}" == *"no longer names"* ]]
+}
+
 @test "peers: on a machine with no areas a message passes" {
     rm "${GUARD_CONFIG_DIR}/areas.txt"
     tell plain "${CLIENT_TEXT}"
