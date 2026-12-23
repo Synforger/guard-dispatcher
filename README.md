@@ -1517,7 +1517,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   not a reason: the call writes nothing of it), so that taking out the text between two pieces of a
   word is refused though what the call writes holds none; a file the scan leaves out by its name
   (`*.lock`, `config.json`) is held to it in the same way. A file in an agent's own folder
-  (`<platform root>/agents/…`) is the agent's notes and is not held to it. What a program reads
+  (`<platform root>/agents/…`) is the agent's notes and is not held to it, and neither is one in the
+  platform's settings (`<platform root>/config/…`): the tools read those, no reader of an area does,
+  and a path in them names an agent's folder (the client's list of Deck books names the folder each
+  book is checked in). What a program reads
   from elsewhere and writes is not seen before the call, so a command that runs code (a script from
   a file, `python3 -c`, a heredoc fed to an interpreter, a module run by its name, a file `xargs` or
   `find -exec` hands to an interpreter) or copies a file there (`cat notes > file`, `cp`, `tee`) that
@@ -1568,8 +1571,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   it found, takes at most four seconds (the walk two of them). A call that may write into more than
   one area's folders has the places of each walked for up to two seconds of their own, so that one
   large folder does not leave the next unwalked, and each walk after the first adds the time it takes
-  to the four seconds (a call into three areas: eight seconds at most). The agents' own folders are
-  not walked. A binary file of 8 MiB or more whose first bytes name a form that keeps no text in it as
+  to the four seconds (a call into three areas: eight seconds at most). The agents' own folders and
+  the platform's settings are not walked. A binary file of 8 MiB or more whose first bytes name a form that keeps no text in it as
   it is (a video: MP4 and the like, Matroska and WebM, AVI; a sound: WAVE, MP3 with a tag, FLAC; an
   image: PNG, JPEG, GIF, WebP, TIFF; a compressed stream: gzip, xz, Zstandard, bzip2; also a NumPy
   array whose dtype, read from the header at its start, is a number (`f`, `i`, `u`, `b`, `c`); the
