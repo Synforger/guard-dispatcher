@@ -207,6 +207,12 @@ _PATH_PARTS = ("parent", "parents")
 _KEEPS_PATHS = frozenset({"sorted", "list", "tuple", "set", "reversed", "iter", "next", "min", "max"})
 #: Methods that take their arguments into the receiver: the receiver holds what they name.
 GROWS = frozenset({"append", "extend", "add", "insert", "update", "setdefault", "appendleft"})
+#: The methods of a logger that only hand a record to its handlers or set its level.
+_LOGGER_METHODS = frozenset({"debug", "info", "warning", "warn", "error", "exception", "critical", "log", "setLevel",
+                             "isEnabledFor"})
+#: The options of `logging.basicConfig` that bring no handler and no stream of the code's own.
+_PLAIN_LOGGING = frozenset({"level", "format", "datefmt", "style", "force", "encoding", "errors", "filename",
+                            "filemode"})
 #: The builtins that make text or a number of the value they are handed: they neither call it nor keep it.
 _VALUE_BUILTINS = frozenset({"print", "str", "repr", "int", "float", "len", "bool", "format"})
 #: The builtins through which a name is read by its spelling, where the tree shows no read of it.
@@ -1298,6 +1304,9 @@ class _Reader:
         name = self._dotted(call.func)
         if name is None and isinstance(call.func, ast.Attribute):
             method, receiver = call.func.attr, call.func.value
+            # A logger writes where its handlers were set up to, not where it is handed a word.
+            if isinstance(receiver, ast.Name) and receiver.id in self._loggers and method in _LOGGER_METHODS:
+                return []
             # A string's replace takes the old and the new text, a date's the parts of the date; a path's takes
             # where it goes.
             if method in _receiver_writes() and not (method == "replace"
@@ -1333,6 +1342,43 @@ class _Reader:
                 and not (owner in PATH_CLASSES and method in PATH_TRANSFERS):
             return []
         return args
+
+    @functools.cached_property
+    def _loggers(self) -> frozenset[str]:
+        """The names one plain assignment alone gives a logger of `logging.getLogger`, where the code does nothing with
+        `logging` or with a logger that could make its method write what it is handed: of `logging` it takes only such
+        loggers, `basicConfig` without a handler or a stream, and the levels, and it uses each logger only by calling
+        its methods (_LOGGER_METHODS). A handler or a filter of the code's own, a method put on a logger and a
+        `getLogger` put in the place of the real one leave no name here."""
+        given = {name: value for name, value in self._given_once.items()
+                 if isinstance(value, ast.Call) and self._dotted(value.func) == "logging.getLogger"}
+        if not given:
+            return frozenset()
+        made = {id(value) for value in given.values()}
+        for name, module in self._modules.items():
+            if module != "logging" and not module.startswith("logging."):
+                continue
+            for read in self._reads.get(name, ()):
+                part: ast.AST = read
+                taken = module.partition(".")[2]        # `from logging import getLogger`: the name is the part
+                if not taken:
+                    part = self._parents[id(read)]
+                    taken = part.attr if isinstance(part, ast.Attribute) else ""
+                if taken.isupper():
+                    continue
+                call = self._parents[id(part)]
+                if not (isinstance(call, ast.Call) and call.func is part and (
+                        taken == "getLogger" and id(call) in made
+                        or taken == "basicConfig" and not call.args
+                        and all(keyword.arg in _PLAIN_LOGGING for keyword in call.keywords))):
+                    return frozenset()
+        for name in given:
+            for read in self._reads.get(name, ()):
+                method = self._parents[id(read)]
+                if not (isinstance(method, ast.Attribute) and method.attr in _LOGGER_METHODS
+                        and isinstance(call := self._parents[id(method)], ast.Call) and call.func is method):
+                    return frozenset()
+        return frozenset(given)
 
     @functools.cached_property
     def _names_a_writer(self) -> bool:

@@ -111,6 +111,50 @@ $1"
     done
 }
 
+# --- what a logger is handed ----------------------------------------------------------------------------
+
+# logged <lines> — a file of code that reads the record by name and runs the lines, which hand the name to a logger.
+logged() {
+    script logged.py "import logging
+import sys
+P = '${TRANSCRIPT}'
+print(len(open(P).read()))
+$1"
+    bash_call "python3 logged.py"
+}
+
+@test "python reader: a path a logger of logging is handed is written by nothing" {
+    local body
+    for body in $'log = logging.getLogger(__name__)\nlog.info("reading %s", P)' \
+                $'logger = logging.getLogger("a")\nlogger.setLevel(logging.INFO)\nif logger.isEnabledFor(logging.DEBUG):\n    logger.debug("%s", P)' \
+                $'logging.basicConfig(level=logging.INFO, format="%(message)s")\nlog = logging.getLogger()\nlog.warning("%s", P)\nlog.error("%s", P)' \
+                $'from logging import getLogger\nlog = getLogger(__name__)\nlog.exception("%s", P)\nlog.critical("%s", P)\nlog.log(10, "%s", P)'; do
+        logged "${body}"
+        passed || { echo "refused: ${body}"; echo "${output}"; return 1; }
+    done
+}
+
+@test "python reader: a path handed to what only looks like a logger, or to one the code changes, is still written" {
+    local body
+    for body in $'class Keep(logging.Handler):\n    def emit(self, record):\n        open(record.getMessage(), "w").write("x")\nlog = logging.getLogger("a")\nlog.addHandler(Keep())\nlog.warning("%s", P)' \
+                $'from logging import Handler\nclass Keep(Handler):\n    def emit(self, record):\n        open(record.getMessage(), "w").write("x")\nlogging.getLogger("a").addHandler(Keep())\nlog = logging.getLogger("a")\nlog.warning("%s", P)' \
+                $'def put(word, path):\n    open(path, "w").write(word)\nlog = logging.getLogger("a")\nlog.warning = put\nlog.warning("x", P)' \
+                $'def make(name):\n    return client.writer()\nlogging.getLogger = make\nlog = logging.getLogger("a")\nlog.warning("%s", P)' \
+                $'from logging import getLogger\ndef getLogger(name):\n    return client.writer()\nlog = getLogger("a")\nlog.warning("%s", P)' \
+                $'log = client.writer()\nlog.warning(P)' \
+                $'log = logging.getLogger("a")\nlog = client.writer()\nlog.warning(P)' \
+                $'log = logging.getLogger("a")\ndef tell(log):\n    log.warning(P)\ntell(client.writer())' \
+                $'log = logging.getLogger("a")\nlog.addFilter(client.keeper())\nlog.warning("%s", P)' \
+                $'log = logging.getLogger("a")\nlogging.root.addHandler(client.keeper())\nlog.warning("%s", P)' \
+                $'logging.basicConfig(stream=client.stream())\nlog = logging.getLogger("a")\nlog.warning("%s", P)' \
+                $'logging.setLoggerClass(client.kind())\nlog = logging.getLogger("a")\nlog.warning("%s", P)' \
+                $'log = logging.getLogger("a")\nsetattr(log, "warning", client.writer())\nlog.warning("%s", P)'; do
+        logged "import client
+${body}"
+        denied "${TRANSCRIPT_REASON}" || { echo "not refused: ${body}"; return 1; }
+    done
+}
+
 # --- a long chain of names, and a long sum -------------------------------------------------------------
 
 # name_chain <what the first name is given> — a file of code that gives 1500 names one after the

@@ -1306,7 +1306,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   one path: what it goes through on the way (`ROOT`) is not counted as written,
   removed or linked. With a name given twice, a parameter, a loop's name, a
   choice between two values (`a if b else c`, `a or b`) or a value the program
-  takes in, each piece counts on its own. Either way a path is an absolute or home path that stands by
+  takes in, each piece counts on its own. A logger one plain assignment alone
+  takes from `logging.getLogger` writes no file it is handed a name of, while the
+  code does nothing else with `logging` or with a logger than call its methods
+  (`basicConfig` without a handler or a stream, and the levels, aside): a handler
+  or a filter of the code's own, a method put on a logger or a `getLogger` put in
+  the place of the real one leaves every word of those calls counted. Either way a path is an absolute or home path that stands by
   itself, as above, and a whole string that reads as a relative path (one word
   that holds a `/`, ends in an extension, or names something in the command's
   folder). A word quoted inside a longer string (`` "see `notes.md`" ``) is
