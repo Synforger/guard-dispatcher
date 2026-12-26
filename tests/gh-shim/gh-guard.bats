@@ -35,6 +35,14 @@ ran() { [ -f "${RAN_MARKER}" ]; }
     ! ran
 }
 
+@test "gh-guard: a listed word public-names.txt names too is still refused: the list is for web lookups alone" {
+    mkdir -p "${GUARD_CONFIG_DIR}"
+    printf '%s\n' "${SENTINEL}" > "${GUARD_CONFIG_DIR}/public-names.txt"
+    run gh issue create --title news --body "news about ${SENTINEL}"
+    [ "$status" -ne 0 ]
+    ! ran
+}
+
 @test "gh-guard: a flagged identifier in a body file is refused" {
     printf 'looks fine\nbut mentions %s\n' "${SENTINEL}" > "${BATS_TEST_TMPDIR}/body.md"
     run gh pr create --title "ok" --body-file "${BATS_TEST_TMPDIR}/body.md"

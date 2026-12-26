@@ -155,7 +155,7 @@ for a place: `python3 _common/guard_places.py marks`).
 | `~/.config/guard/areas.txt`, `areas/`, `ignore.txt`, `patterns/` | `<root>/config/guard/boundaries/` (same names) |
 | `~/.config/guard/background.txt` | `<root>/config/guard/boundaries/public.txt` |
 | `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt`, `trusted-scripts.txt` | `<root>/config/guard/entry/` |
-| `~/.config/guard/allow.txt`, `destinations.txt`, `routes.txt`, `orders.txt` | `<root>/config/guard/exit/` |
+| `~/.config/guard/allow.txt`, `destinations.txt`, `routes.txt`, `orders.txt`, `public-names.txt` | `<root>/config/guard/exit/` |
 | `~/.config/anon-words/` (the word lists) | `<root>/config/guard/exit/words/` |
 | `~/.config/guard-dispatcher/weekly-audit.conf`, `known/` | `<root>/config/guard/audit/` |
 | `~/.cache/area-guard/` (the marks) | `<root>/state/guard/marks/` |
@@ -1575,7 +1575,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   neither told nor counted among those that could not be read; one that cannot be read for another reason
   is. (A file left for the operator is judged by
   its modification time alone: the operator who opens, renames or gives another mode to a file they were
-  handed has not written it.)
+  handed has not written it. The report on one that holds a listed word names the word and its line, as
+  a refused send does.)
   The places are the folder a path the command names as written (or a script is
   handed as its destination) is, in full; the folder of a file it names, with all that is under it
   where code runs and only the files in it for a copy; and, when the code writes where it does not
@@ -1892,11 +1893,26 @@ step earlier, before each tool call, from the same `areas.txt`:
   the head of the call runs none of it, so `bash -n run.sh` there is judged
   as `cat run.sh`: only `sh`, `bash`, `zsh`, `dash` or `ksh` (bare, or in
   `/bin` or `/usr/bin`) with `-n` or `-o noexec` and one file written out,
-  one after another, after a `cd` to a folder written out at most. Anywhere
+  one after another, after a `cd` to a folder written out at most; its output
+  may be thrown away (`2>&1`, `>/dev/null`, `2>/dev/null`). Anywhere
   else (after another command, an assignment or a function, in a pipe, with
   another option) it is read as a run, since what stands before it can make
   that name run the file, and a refusal of a
-  call that holds one says to run the check as a call of its own. Not read: a
+  call that holds one says to run the check as a call of its own. `node --check`
+  and `node -c` run nothing of the file, so the file is not read as code there
+  (it is still read as a file the command names). That holds only where the check
+  can be told from the command line alone: each of its other commands is another
+  such check, one of `[`, `cat`, `cd`, `echo`, `false`, `grep`, `head`, `ls`,
+  `printf`, `pwd`, `tail`, `test`, `true` and `wc`, or Python code written on
+  the line that can start no program and imports no local file. A script, a `-c`
+  string or a function on the line may set what `node` stands for where the guard
+  does not look, so beside any other command the check is read as a run. It also
+  holds only for `node` by its bare name or in `/bin`, `/usr/bin`,
+  `/usr/local/bin` or `/opt/homebrew/bin`, with nothing but `--` and
+  `--no-warnings` beside the option before the file. With an option that loads a
+  file first (`-r`, `--require`, `--import`, `--loader`), with `NODE_OPTIONS`
+  set, or on a line that sets `PATH` or `NODE_OPTIONS`, it is read as a run.
+  Not read: a
   program found on PATH by its bare name, what the code starts in turn, an
   installed package, a file over 512 KiB and one that is not text. What a Python
   call runs beside its own code is read as its file is: the modules it imports,
@@ -2041,6 +2057,25 @@ guard is not asked about is one it cannot judge. A call that passes prints nothi
 A refusal is one line naming the area and the destination. `doctor.sh` reports
 whether the hook is installed and, per Claude Code config dir, registered; an
 unregistered config dir is a finding on a machine that defines areas.
+
+#### Which line a refusal met
+
+A refusal of a command ends with where the command or the code it runs met it (`hit_places.py`):
+`(from <file>:<line>: <the line, its first 80 characters>)`, or `the command line: <word>` for a word
+of the command itself, `heredoc:<line>` and `-c:<line>` for code written into it. The first three
+places are named and the rest counted. It covers a write or a removal a marked session may not make,
+a read beyond the session's reach, a closed file (`closed.txt`), the guard's settings, a
+conversation record and the start of a Claude Code session.
+
+It is looked for only once the call is refused, and changes nothing about what is refused: each file
+the call runs is put to the reader that refused it, alone, then narrowed to the lines that are enough
+by themselves. The search has 2 seconds; a line it did not reach is left out, down to the file alone
+or to the refusal as it is, and a search that breaks leaves the refusal as it is. The text of a line
+is quoted only for a file in no area or in one the session is already marked with, and never for a
+closed file, which is not named either. A refusal for a closed file quotes no word and no line, since
+either may be the file's name: it gives the place alone (`(from <file>:<line>)`, `heredoc:<line>`,
+`-c:<line>`, `the command line`). Of code the command itself writes into a file or feeds a program, which may be
+copied out of another file, only a line the command spells is quoted.
 
 #### Claude Code started by an agent
 
@@ -2403,6 +2438,22 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   and one inside an area gets that area's own word list when the machine keeps
   one beside the master (`company.txt` next to `master.txt`: the company takes
   real names but not the operator's handles).
+- **Public names in a web search or a fetch**: a company's name is public and is
+  on the word list all the same, so a search for it would be refused.
+  `$GUARD_CONFIG_DIR/public-names.txt` lists such names, one a line (a line
+  starting with `#` is a comment), and is a setting of the guard like the others.
+  In a call of Claude Code's WebSearch or WebFetch, a hit of the word list whose
+  whole text is one of those lines, in either case, is not counted. A longer hit
+  is (a row that reads on past the name), so is a hit of any other word, in the
+  same line as well, and the private-document scan stands. A hit is what the row
+  of the list matched: where that row matches the name alone, a longer word or a
+  host name that holds the name passes with it. In the host of a mail address a
+  listed name is counted as ever, as the address names a person
+  (`someone@name.example`, a full-width sign, `%40` in a URL); `@name` on its
+  own and `name@example.com` pass, and an address spelled out in words is not
+  looked for. Every other send is judged as
+  without the file, a command that reaches the same host included (`curl`, `gh`),
+  and so are commits and pushes. With no file, nothing changes.
 - **Which words may go where**: a table built from the word lists and `destinations.txt` gives
   each list with the destinations it is held to, and each word with the lists that stop it and the
   places it passes. A send into an area takes that area's own list; a write into its folders takes
@@ -3313,6 +3364,7 @@ agent-hooks/        entry points an AI agent calls before each tool:
                     refuses what changes anything when it cannot judge
                     (read_only.py says what only reads);
                     claude-code/area-guard.py (with outgoing.py, the send guard,
+                    hit_places.py, which line a refusal met,
                     closed_files.py, the files closed to every session,
                     boundary_keys.py, who may write a tier's boundary.txt,
                     local_doors.py, the endpoints of this machine given to

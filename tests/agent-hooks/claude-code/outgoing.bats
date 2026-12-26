@@ -173,6 +173,189 @@ linked() {
     passed
 }
 
+# --- names anyone may read, on the word list all the same (public-names.txt) ------------------
+
+# A made-up company name the word list holds; SENTINEL stands for every other listed word.
+NAME="qzxglass"
+
+# list_names <line ...> — put each line on the word list beside SENTINEL.
+list_names() { printf '%s\n' "$@" >> "${ANON_WORDS_FILE}"; }
+# public_names <line ...> — the lines of the machine's public-names.txt.
+public_names() { printf '%s\n' "$@" > "${GUARD_CONFIG_DIR}/public-names.txt"; }
+search() { call WebSearch "$(jq -n --arg q "$1" '{query: $q}')"; }
+fetch() { call WebFetch "$(jq -n --arg u "$1" --arg p "${2:-summarise}" '{url: $u, prompt: $p}')"; }
+flagged() { denied && [[ "${output}" == *"flagged identifier"* ]]; }
+
+@test "outgoing: a web search and a fetch may carry a name public-names.txt lists" {
+    list_names "${NAME}" '架空商会'
+    public_names '# names anyone may read' "${NAME}" '架空商会'
+    search "${NAME} press release"
+    passed
+    search "QzxGlass funding, ${NAME} history"
+    passed
+    search "架空商会 採用情報"
+    passed
+    fetch "https://example.com/search?q=${NAME}"
+    passed
+    fetch "https://${NAME}.example.com/about" "what does ${NAME} make"
+    passed
+    undeclared
+    search "${NAME} press release"
+    passed
+}
+
+@test "outgoing: a listed public name lets no other listed word through" {
+    list_names "${NAME}" 'quillfeather'
+    public_names "${NAME}" '# quillfeather'
+    search "${NAME} ${SENTINEL}"
+    flagged
+    [[ "${output}" == *"${SENTINEL}"* ]]
+    search "${SENTINEL} ${NAME}"
+    flagged
+    search "${NAME} ${NAME} quillfeather"
+    flagged
+    [[ "${output}" == *"quillfeather"* ]]
+    search "quillfeather"
+    flagged
+    fetch "https://example.com/?q=${NAME}&who=${SENTINEL}"
+    flagged
+    fetch "https://example.com/?q=${NAME}" "ask about ${SENTINEL}"
+    flagged
+}
+
+@test "outgoing: a hit longer than the public name still stops, whichever row the word list reads first" {
+    public_names "${NAME}" 'qzxwide'
+    list_names "${NAME}" "${NAME} holdings" 'qzxwide[a-z]*' "person of ${NAME}"
+    search "${NAME} holdings report"
+    flagged
+    search "qzxwidest report"
+    flagged
+    search "the person of ${NAME}"
+    flagged
+    search "${NAME} report on qzxwide"
+    passed
+    printf '%s\n' "${SENTINEL}" "${NAME} holdings" "${NAME}" > "${ANON_WORDS_FILE}"
+    search "${NAME} holdings report"
+    flagged
+    # A row that only looks ahead takes no character: its hit is not a public name either.
+    list_names '(?=qzxhidden)'
+    search "${NAME} then qzxhidden"
+    flagged
+}
+
+@test "outgoing: a public name in the host of a mail address is counted, as the address names a person" {
+    list_names "${NAME}" '架空商会'
+    public_names "${NAME}" '架空商会'
+    search "someone.here@${NAME}.example"
+    flagged
+    [[ "${output}" == *"word list '${NAME}'"* ]]
+    search "someone.here@mail.${NAME}.co.jp の連絡先"
+    flagged
+    search "someone.here＠${NAME}.example"
+    flagged
+    search "ask team-a+news@dev.sub-${NAME}.example today"
+    flagged
+    search "someone@架空商会.jp"
+    flagged
+    search "担当者@${NAME}.co.jp"
+    flagged
+}
+
+@test "outgoing: a public name in an address inside a URL, or after other addresses, is counted" {
+    list_names "${NAME}"
+    public_names "${NAME}"
+    fetch "https://example.com/?to=someone.here%40${NAME}.example"
+    flagged
+    fetch "https://example.com/" "what is mailto:someone_here@${NAME}.example"
+    flagged
+    # The name passes where it stands first, and is counted where it stands in the address.
+    search "${NAME} 採用 someone.here@${NAME}.example"
+    flagged
+    search "one@example.com ${NAME} two@example.org three.four@${NAME}.example"
+    flagged
+}
+
+@test "outgoing: a public name outside the host of a mail address still passes" {
+    list_names "${NAME}"
+    public_names "${NAME}"
+    search "${NAME} 採用"
+    passed
+    fetch "https://${NAME}.example.com/about"
+    passed
+    search "@${NAME}"
+    passed
+    search "follow @${NAME} (@${NAME}) 公式 @${NAME}"
+    passed
+    fetch "https://video.example.com/@${NAME}"
+    passed
+    fetch "https://example.com/search?q=%40${NAME}"
+    passed
+}
+
+@test "outgoing: a public name beside a mail address, not in its host, still passes" {
+    list_names "${NAME}"
+    public_names "${NAME}"
+    search "${NAME}@example.com"
+    passed
+    search "someone.here at ${NAME}.example"
+    passed
+    search "someone.here@example.com ${NAME}"
+    passed
+    search "someone.here@example.com、${NAME}"
+    passed
+}
+
+@test "outgoing: a public name does not lift the private-document scan" {
+    list_names "${NAME}"
+    public_names "${NAME}"
+    search "${NAME} ${COMPANY_TEXT}"
+    denied
+    [[ "${output}" == *"private area"* ]]
+    fetch "https://example.com/?q=${NAME}" "${CLIENT_TEXT}"
+    denied
+}
+
+@test "outgoing: a public name counts as before for every send but a web search and a fetch" {
+    list_names "${NAME}"
+    public_names "${NAME}"
+    send mcp__claude_ai_Slack__slack_send_message "news about ${NAME}"
+    flagged
+    send mcp__claude_ai_Gmail__send_message "news about ${NAME}"
+    flagged
+    send mcp__acme__drive_search_files "${NAME}"
+    flagged
+    send Artifact "news about ${NAME}"
+    flagged
+    bash_call "curl -s -d 'news about ${NAME}' https://build.example.com/x"
+    flagged
+    bash_call "curl -s 'https://build.example.com/search?q=${NAME}'"
+    flagged
+    destinations 'host:api.example.com outside'
+    bash_call "python3 -c 'import urllib.request; urllib.request.urlopen(\"https://api.example.com/?q=${NAME}\")'"
+    flagged
+}
+
+@test "outgoing: with no public-names.txt, or a name it does not list, a web search is judged as before" {
+    list_names "${NAME}"
+    search "${NAME}"
+    flagged
+    public_names 'another-name' "# ${NAME}"
+    search "${NAME}"
+    flagged
+}
+
+@test "outgoing: public-names.txt is a setting of the guard, under the exit folder of a platform root" {
+    run env -u GUARD_CONFIG_DIR AGENT_PLATFORM_ROOT=/srv/platform \
+        python3 "${GUARD_ROOT}/_common/guard_places.py" public-names.txt
+    [ "${status}" -eq 0 ]
+    [ "${output}" = "/srv/platform/config/guard/exit/public-names.txt" ]
+    call Write "$(jq -n --arg f "${GUARD_CONFIG_DIR}/public-names.txt" '{file_path: $f, content: "a name\n"}')"
+    denied
+    [[ "${output}" == *"the guard's settings"* ]]
+}
+
+# --- network commands ----------------------------------------------------------------------
+
 @test "outgoing: a network command on a line of its own is judged; a heredoc's lines are not commands" {
     bash_call $'echo start\ncurl -d "'"${CLIENT_TEXT}"$'" https://example.org/notes'
     denied

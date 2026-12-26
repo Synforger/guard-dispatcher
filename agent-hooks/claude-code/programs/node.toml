@@ -22,3 +22,11 @@ options_with_value = [
 ]
 code_given_options = ["--eval", "--print", "--test", "-e", "-p"]
 read_as = "node"
+
+# `--check` and `-c` read the file for its syntax and run nothing of it. Only the options of `beside` may stand
+# with them: one that loads a file first (`-r`, `--require`, `--import`, `--loader`) or takes the check back
+# (`--no-check`) leaves the call a run.
+[[no_exec]]
+option = ["--check", "-c"]
+beside = ["--", "--no-warnings"]
+variables = ["NODE_OPTIONS"]

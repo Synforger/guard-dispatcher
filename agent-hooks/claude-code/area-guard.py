@@ -8459,6 +8459,16 @@ def deny(reason: str) -> None:
         "permissionDecisionReason": " ".join([reason, *HINTS])}}, ensure_ascii=False))
 
 
+def placed(session: str, stop: str, command: str, cwd: str, *about: object) -> str:
+    """The `(from <file>:<line>: <text>)` a refusal already decided ends with: where the code or the command line
+    met it (hit_places), or "". Nothing that goes wrong here may take the refusal away."""
+    try:
+        import hit_places   # only a refused call loads it
+        return hit_places.note(globals(), session, stop, command, cwd, *about)
+    except BaseException:  # noqa: BLE001 — a search that breaks, or runs out of time, leaves the refusal as it is
+        return ""
+
+
 def replace_input(arguments: dict) -> None:
     """Let the call run with `arguments` as its input. No permissionDecision: the guard narrows a call
     and approves none."""
@@ -8564,6 +8574,9 @@ def main() -> int:
     cdpath.judging(split_heredocs(monitor_calls.as_shell(tool, args)[1].get("command", ""))[0])
     # A closed file stays closed whatever the session read, and on a machine with no areas.
     if why := closed_refusal(*monitor_calls.as_shell(tool, args), cwd):
+        run_as, run_with = monitor_calls.as_shell(tool, args)
+        if run_as == "Bash":
+            why += placed(session, "closed", run_with.get("command", ""), cwd)
         deny(why)
         return 0
     # A message from another machine holds the session until the operator types, areas or none.
@@ -8636,7 +8649,8 @@ def main() -> int:
     # A Claude Code session of the agent's own has hooks, settings and an environment of its own, and a
     # settings file it writes can switch the hooks off: neither is the agent's to make, with or without areas.
     if tool == "Bash" and (started := started_claude(args.get("command", ""), cwd)):
-        deny(f"area-guard: an agent does not start Claude Code ({started}): {nested_claude.SESSION_WHY}")
+        deny(f"area-guard: an agent does not start Claude Code ({started}): {nested_claude.SESSION_WHY}"
+             + placed(session, "starts", args.get("command", ""), cwd))
         return 0
     if tool in (*WRITES, "Bash") and (why := claude_settings_refusal(tool, args, cwd)):
         deny(why)
@@ -8712,7 +8726,9 @@ def main() -> int:
         if not is_setting or why:
             deny(f"area-guard: an agent does not write or remove {what[0]}: {what[1]} "
                  f"(code written into a command counts as writing every path it names)"
-                 + (f"; {unread}" if unread else "") + (f": {why}" if why else ""))
+                 + (f"; {unread}" if unread else "") + (f": {why}" if why else "")
+                 + (placed(session, "kept", args.get("command", ""), cwd, what, transcript, writer)
+                    if tool == "Bash" else ""))
             return 0
 
     # A password, a key, a token or a login is not an agent's to change (after the settings and the
@@ -8806,13 +8822,15 @@ def main() -> int:
             # A boundary.txt that got here was let through by its key, as a setting is.
             if target not in boundaries and not may_write(target, marks, areas):
                 deny(f"area-guard: this session has read inside {', '.join(sorted(marks))}, so it cannot "
-                     f"write {target} (areas: {AREAS}). Do it in another session{handoff_unset_note()}")
+                     f"write {target} (areas: {AREAS}). Do it in another session{handoff_unset_note()}"
+                     + placed(session, "writes", command, cwd, target, marks))
                 return 0
         # What the command removes (`rm`, `unlink`, `rmdir`, `shred`, the source of `mv`) carries no text.
         for target in removed:
             if target not in boundaries and not may_remove(target, marks, areas):
                 deny(f"area-guard: this session has read inside {', '.join(sorted(marks))}, so it cannot "
-                     f"write or remove {target}, which lies in another area (areas: {AREAS}). Do it in another session")
+                     f"write or remove {target}, which lies in another area (areas: {AREAS}). Do it in another session"
+                     + placed(session, "removes", command, cwd, target))
                 return 0
         for target, dest_args in sends_of(command, cwd) if marks else []:
             if area_of(target, areas) == EXEMPT:
@@ -8885,7 +8903,8 @@ def main() -> int:
                  f"(it works in {work_folder()}), and this call reads inside {', '.join(sorted(beyond))}"
                  f"{' (it cannot be checked: ' + '; '.join(unchecked) + ')' if unchecked else ''}"
                  f"{' (a conversation record holds what its session read inside)' if beyond & recorded else ''}. "
-                 f"{ask_whom(beyond, areas, marks)}")
+                 f"{ask_whom(beyond, areas, marks)}"
+                 + (placed(session, "reads", args.get("command", ""), cwd, beyond) if tool == "Bash" else ""))
             return 0
         new -= beyond
         searches = [{"call": event.get("tool_use_id"), "tool": tool, "argument": narrowed.argument,
