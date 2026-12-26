@@ -6395,7 +6395,7 @@ def writing_parts(command: str, cwd: str, holds, *, written: list[Path], folders
 
     `mask` is put over what comes from the line itself (its words, heredocs and here-strings), not over
     the code of the scripts it runs; `paths_mask` over the words of each command that reaches no area
-    (reaches_no_area), one by one, when the line is read up to the last write it is seen to make."""
+    (reaches_no_area), one by one, when a command by itself is seen to write there."""
     mask = mask or (lambda line: line)
     paths_mask = paths_mask or (lambda word: word)
     whole = [mask(command), *(code for _, code, _ in ran_scripts(command, cwd))]
@@ -6483,7 +6483,7 @@ def writing_parts(command: str, cwd: str, holds, *, written: list[Path], folders
         read = put.read
         if no_folder and each.program and os.path.basename(each.program[0]) == "cd":
             read = frozenset(word for word in each.program[1:] if not word.startswith("-"))
-        parts += [mask(READ_PATH if word in read else paths_mask(word) if put.alone and to_last_write else word)
+        parts += [mask(READ_PATH if word in read else paths_mask(word) if put.alone and not none_seen else word)
                   for word in put.words]
         parts += put.fed
         if none_seen:
