@@ -53,13 +53,14 @@ import ast
 import copy
 import functools
 import importlib
+import posixpath
 import re
 import shlex
 import sys
 import types
 import typing
 import warnings
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import text_reads
 from programs import registry
@@ -206,6 +207,9 @@ _PATH_PARTS = ("parent", "parents")
 _KEEPS_PATHS = frozenset({"sorted", "list", "tuple", "set", "reversed", "iter", "next", "min", "max"})
 #: Methods that take their arguments into the receiver: the receiver holds what they name.
 GROWS = frozenset({"append", "extend", "add", "insert", "update", "setdefault", "appendleft"})
+#: The calls that give the path they are handed, spelled another way, and the methods of a path that give it.
+_SPELLING_CALLS = frozenset({"str", "os.fspath", "posixpath.expanduser"})
+_SAME_PATH = frozenset({"expanduser", "resolve", "absolute", "as_posix"})
 #: The calls that make a path of the one string they are given (`Path("out.json")`).
 PATH_MAKERS = frozenset({"pathlib.Path", "pathlib.PurePath", "pathlib.PosixPath", "pathlib.PurePosixPath",
                          "Path", "PurePath", "PosixPath", "PurePosixPath"})
@@ -357,6 +361,9 @@ DATA_DUNDERS = frozenset({"__name__", "__qualname__", "__module__", "__doc__"})
 #: value handed on, `sorted(xs, key=eval)`), they make the code one this module does not know.
 #: How much of a part of the code a refusal line shows.
 SHOWN_SOURCE_LENGTH = 60
+#: How many pieces a put-together path is read through. One made of more is taken as one the code does not settle
+#: (a name put onto itself doubles at each step), so its pieces are counted each on its own.
+JOINED_PIECES = 100
 #: The name of an exception class (`json.JSONDecodeError`, `subprocess.TimeoutExpired`): handed on (`except`,
 #: `isinstance`) it writes nothing, as a constant does not.
 EXCEPTION_CLASS = re.compile(r"[A-Z]\w*(?:Error|Exception|Warning|Exit|Expired)")
@@ -580,6 +587,7 @@ class _Reader:
         self._handed: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = {}   # _handed_functions, once bound
         self._rebound: set[str] = set()          # names something other than one def or one import binds
         self._aliases: dict[str, ast.expr] = {}  # a name one plain assignment alone binds -> what it is given
+        self._given_once: dict[str, ast.expr] = {}   # the same, whatever the value is (_joined)
         self._resolving: set[str] = set()        # the aliases being followed, so a cycle stops
         self._nodes = walked(tree)               # the tree, walked once for every reading of it
         self._calls = walked_of(tree, ast.Call)
@@ -604,7 +612,7 @@ class _Reader:
         seen: set[int] = set()
         parts: list[str] = []
         for target in targets:
-            self._sources(target, seen, parts)
+            self._sources(target, seen, parts, joined=True)
         return "\n".join(parts)
 
     def taken_away_targets(self) -> str:
@@ -612,7 +620,7 @@ class _Reader:
         seen: set[int] = set()
         parts: list[str] = []
         for target in (t for node in self._calls for t in self._taken_away(node)):
-            self._sources(target, seen, parts)
+            self._sources(target, seen, parts, joined=True)
         return "\n".join(parts)
 
     def linked_targets(self) -> str:
@@ -620,7 +628,7 @@ class _Reader:
         seen: set[int] = set()
         parts: list[str] = []
         for target in (t for node in self._calls for t in self._linked(node)):
-            self._sources(target, seen, parts)
+            self._sources(target, seen, parts, joined=True)
         return "\n".join(parts)
 
     def _linked(self, call: ast.Call) -> list[ast.AST]:
@@ -898,6 +906,7 @@ class _Reader:
         self._rebound = _rebound_names(bound)
         self._counts = _binding_counts(bound)
         self._aliases = _aliases(walked_of(self._tree, ast.Assign), self._counts)
+        self._given_once = _given_once(walked_of(self._tree, ast.Assign, ast.AnnAssign), self._counts)
         for node in walked_of(self._tree, ast.Import, ast.ImportFrom, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef,
                               ast.Assign, ast.AugAssign, ast.AnnAssign, ast.NamedExpr, ast.For, ast.AsyncFor,
                               ast.comprehension, ast.With, ast.AsyncWith, ast.Match):
@@ -1684,6 +1693,9 @@ class _Reader:
             seen.add(id(part))
             if isinstance(part, (ast.BinOp, ast.Call)) and not self._is_held(part):
                 return None
+            if (path := self._joined(part)) is not None:
+                names.append(path)
+                return None
             if isinstance(part, ast.Constant):
                 if isinstance(part.value, str):
                     names.append(part.value)
@@ -1734,12 +1746,75 @@ class _Reader:
             self._held_nodes[node] = answer
         return answer
 
-    def _sources(self, node: ast.AST, seen: set[int], parts: list[str], name: str | None = None) -> None:
+    def _joined(self, node: ast.AST) -> str | None:
+        """The one path `node` puts together of names and strings where the code leaves no doubt of it
+        (`ROOT / "config/x"` with `ROOT = Path.home() / "platform"` is `~/platform/config/x`): each name in it is
+        given once, by a plain assignment, and each call only joins or spells a path. What such a path goes through on
+        the way (`ROOT`) is then nothing the code writes. None for anything else (a name given twice, a parameter, a
+        loop's name, a choice between two values, a value the program takes in), and for a node that puts no name
+        together."""
+        if not isinstance(node, (ast.BinOp, ast.JoinedStr, ast.Call)):
+            return None
+        pieces = 0
+        named = False
+
+        def text(part: ast.AST) -> str | None:
+            nonlocal pieces, named
+            pieces += 1
+            if pieces > JOINED_PIECES:
+                return None
+            if isinstance(part, ast.Constant):
+                return part.value if isinstance(part.value, str) else None
+            if isinstance(part, ast.Name):
+                named = True
+                given = self._given_once.get(part.id)
+                return None if given is None else text(given)
+            if isinstance(part, ast.BinOp) and isinstance(part.op, (ast.Add, ast.Div)):
+                if (left := text(part.left)) is None or (right := text(part.right)) is None:
+                    return None
+                return left + right if isinstance(part.op, ast.Add) else posixpath.join(left, right)
+            if isinstance(part, ast.JoinedStr):
+                return together(part.values, "".join)
+            if isinstance(part, ast.FormattedValue):
+                return text(part.value) if part.conversion == -1 and part.format_spec is None else None
+            if not isinstance(part, ast.Call) or part.keywords:
+                return None
+            name = self._dotted(part.func)
+            if name is None:
+                if not isinstance(part.func, ast.Attribute):
+                    return None
+                if part.func.attr == "joinpath":
+                    return together([part.func.value, *part.args], lambda found: posixpath.join(*found))
+                return text(part.func.value) if part.func.attr in _SAME_PATH and not part.args else None
+            if name in self._functions:      # a function the code defines under the name may give anything
+                return None
+            if name == "pathlib.Path.home" and not part.args:
+                return "~"
+            if name in _SPELLING_CALLS and len(part.args) == 1:
+                return text(part.args[0])
+            if (name in PATH_MAKERS or name == "posixpath.join") and part.args:
+                return together(part.args, lambda found: posixpath.join(*found))
+            return None
+
+        def together(parts: list[ast.expr], join: Callable[[list[str]], str]) -> str | None:
+            found: list[str] = []
+            for each in parts:
+                if (piece := text(each)) is None:
+                    return None
+                found.append(piece)
+            return join(found)
+
+        path = text(node)
+        return path if named else None
+
+    def _sources(self, node: ast.AST, seen: set[int], parts: list[str], name: str | None = None, *,
+                 joined: bool = False) -> None:
         """Add the source of `node`, and of every value its names were given, to `parts`. A value is
         given as `name = value`, so a reader of the parts still sees which name stands for it (`h =
         Path.home()` and `h / "a"`). A function the code defines, handed on without being called, adds
         its whole definition: what it is handed to may read its annotations and defaults or run its body
-        (`typing.get_type_hints(f)`).
+        (`typing.get_type_hints(f)`). With `joined`, a path put together that the code settles (_joined) is given as
+        that one path, and what it was put together from is not followed.
 
         The parts are read with a stack of its own, so that how long a chain of names runs does not
         reach the depth of the program's; each node, each value of a name (however often the name is
@@ -1765,13 +1840,14 @@ class _Reader:
                     + lines[last].encode()[:end_column].decode())
 
         def enter(part: ast.AST, label: str | None) -> Iterator[tuple[ast.AST, str | None]] | None:
-            """The parts that follow `part`, or None when `part` was read."""
+            """The parts that follow `part`, or None when `part` was read or is a path the code settles."""
             if id(part) in seen:
                 return None
             seen.add(id(part))
-            if source := source_of(part):
+            path = self._joined(part) if joined else None
+            if source := source_of(part) if path is None else repr(path):
                 parts.append(f"{label} = {source}" if label else source)
-            return follow(part)
+            return follow(part) if path is None else None
 
         def follow(part: ast.AST) -> Iterator[tuple[ast.AST, str | None]]:
             for inner in ast.walk(part):
@@ -2426,6 +2502,18 @@ def _aliases(nodes: list[ast.AST], bindings: dict[str, int]) -> dict[str, ast.ex
     return {node.targets[0].id: node.value for node in nodes
             if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
             and isinstance(node.value, (ast.Name, ast.Attribute)) and bindings.get(node.targets[0].id) == 1}
+
+
+def _given_once(nodes: list[ast.AST], bindings: dict[str, int]) -> dict[str, ast.expr]:
+    """The names one plain assignment (`name = value`, annotated or not) binds and nothing else binds, with the value.
+    `bindings` are the counts of `_binding_counts` of the same nodes."""
+    given: dict[str, ast.expr] = {}
+    for node in nodes:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        if len(targets) == 1 and isinstance(targets[0], ast.Name) and bindings.get(targets[0].id) == 1 \
+                and node.value is not None:
+            given[targets[0].id] = node.value
+    return given
 
 
 def _local_module(name: str) -> bool:

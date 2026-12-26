@@ -68,6 +68,49 @@ many_values() {
     bash_call "python3 many.py"; denied; says "${TRANSCRIPT_REASON}"
 }
 
+# --- a path put together from a folder that holds what is kept ---------------------------------------
+
+# under_root <lines> — a file of code that gives a name to the folder that holds the guard's settings and runs
+# the lines. A path beside the settings is written, not that folder, where the code settles which path that is.
+under_root() {
+    script under.py "import os
+import shutil
+import sys
+from pathlib import Path
+ROOT = '${H%/home}'
+$1"
+    bash_call "python3 under.py w"
+}
+
+@test "python reader: a path put together that the code settles is the one written, not the folder it starts from" {
+    local body
+    for body in $'OUT = os.path.join(ROOT, "work/out.json")\nos.replace("work/tmp", OUT)' \
+                 $'OUT = Path(ROOT) / "work" / "out"\nshutil.rmtree(OUT)' \
+                 $'WORK = ROOT + "/work"\nshutil.rmtree(WORK)' \
+                 'shutil.rmtree(f"{ROOT}/work")' \
+                 $'TOP = Path(ROOT)\nWORK = TOP / "work"\nshutil.rmtree(str(WORK.resolve()))' \
+                 $'BASE = Path(ROOT)\nWORK = BASE.joinpath("work", "out")\nWORK.write_text("x")'; do
+        under_root "${body}"
+        passed || { echo "refused: ${body}"; echo "${output}"; return 1; }
+    done
+}
+
+@test "python reader: a written path the code does not settle counts every folder it may start from" {
+    local body
+    for body in $'def drop(root):\n    shutil.rmtree(os.path.join(root, "work"))\ndrop(ROOT)' \
+                 $'for name in ("work", "out"):\n    shutil.rmtree(os.path.join(ROOT, name))' \
+                 $'WORK = ROOT + ("/work" if sys.argv[1] else "/out")\nshutil.rmtree(WORK)' \
+                 $'WORK = (sys.argv[1] or ROOT) + "/work"\nshutil.rmtree(WORK)' \
+                 $'WORK = os.path.join(ROOT, "work")\nif sys.argv[1]:\n    WORK = ROOT\nshutil.rmtree(WORK)' \
+                 $'WORK = os.path.join(ROOT, sys.argv[1])\nshutil.rmtree(WORK)' \
+                 'shutil.rmtree(os.path.join(ROOT, "guard-config"))' \
+                 $'KEPT = Path(ROOT) / "home" / ".claude" / "projects"\nshutil.rmtree(KEPT)' \
+                 $'OUT = os.path.join(ROOT, "work")\nshutil.rmtree(OUT)\nshutil.rmtree(ROOT)'; do
+        under_root "${body}"
+        denied || { echo "not refused: ${body}"; return 1; }
+    done
+}
+
 # --- a long chain of names, and a long sum -------------------------------------------------------------
 
 # name_chain <what the first name is given> — a file of code that gives 1500 names one after the

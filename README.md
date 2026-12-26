@@ -1297,7 +1297,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   (`parts.scheme in ("http", "https")`), subscripted or used as a subscript,
   written into an f-string or walked by a loop is used where it stands, so it is
   not handed on; one that reaches a call, a name, a result or a list or tuple is,
-  and so is a method that writes, wherever it stands. Either way a path is an absolute or home path that stands by
+  and so is a method that writes, wherever it stands. A path put together of
+  names and strings that the code settles (`ROOT / "config/x"` where `ROOT` is
+  given once, by a plain assignment, and so is every name it is made of) is that
+  one path: what it goes through on the way (`ROOT`) is not counted as written,
+  removed or linked. With a name given twice, a parameter, a loop's name, a
+  choice between two values (`a if b else c`, `a or b`) or a value the program
+  takes in, each piece counts on its own. Either way a path is an absolute or home path that stands by
   itself, as above, and a whole string that reads as a relative path (one word
   that holds a `/`, ends in an extension, or names something in the command's
   folder). A word quoted inside a longer string (`` "see `notes.md`" ``) is

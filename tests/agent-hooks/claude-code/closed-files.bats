@@ -117,6 +117,25 @@ all_pass() {
         "ln -s ${H}/work/* ${H}/other/" "grep -r key ${H}/board/*.key"
 }
 
+@test "closed: code that removes or copies a folder holding a listed file is refused, however it puts the path together" {
+    local body
+    for body in $'BOARD = Path.home() / "board"\nshutil.rmtree(BOARD)' \
+                 $'BOARD = os.path.join(os.path.expanduser("~"), "board")\nshutil.rmtree(os.path.join(BOARD, "run"))' \
+                 $'BOARD = "~/board"\nshutil.copytree(os.path.expanduser(f"{BOARD}/run"), "work/x")'; do
+        printf 'import os\nimport shutil\nfrom pathlib import Path\n%s\n' "${body}" > "${H}/work/drop.py"
+        bash_call "python3 drop.py"
+        closed || { echo "not closed: ${body}"; echo "${output}"; return 1; }
+    done
+}
+
+@test "closed: code that removes a folder beside a listed file, put together from the folder above, is as before" {
+    mkdir -p "${H}/board/docs"
+    printf '%s\n' 'import shutil' 'from pathlib import Path' 'BOARD = Path.home() / "board"' \
+        'DOCS = BOARD / "docs"' 'shutil.rmtree(DOCS)' > "${H}/work/drop.py"
+    bash_call "python3 drop.py"
+    passed || { echo "${output}"; return 1; }
+}
+
 @test "closed: a link to a listed file or to its folder, and moving or removing the folder, are refused" {
     all_closed "ln -s ${RUN} ${H}/work/link" "ln -s ${H}/board ${H}/work/link" "ln -s ${RUN}/config.yml ${H}/work/link" \
         "ln ${RUN}/config.yml ${H}/work/link" "mv ${RUN} ${H}/work/x" "rm -rf ${RUN}"
