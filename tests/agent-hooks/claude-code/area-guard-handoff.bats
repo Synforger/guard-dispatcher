@@ -563,6 +563,119 @@ first_write() { printf "printf 'clean\\\\n' > %s/a.toml; " "${COMPANY_REPO}"; }
     done
 }
 
+# A folder outside every area whose name holds a word of the area's list, as an agent's folder or a
+# tool's does. Sets M. tool.py prints; keep.py writes its first argument into the file of its second.
+marked_folder() {
+    area_words
+    M="${H}/tmp/agents-handlename"
+    mkdir -p "${M}"
+    printf 'clean\n' > "${M}/x.md"
+    printf "print('ok')\n" > "${M}/tool.py"
+    printf '%s\n' 'import pathlib, sys' 'pathlib.Path(sys.argv[2]).write_text(sys.argv[1])' > "${M}/keep.py"
+    CLEAN="printf 'clean\\n' > ${COMPANY_REPO}/m.toml"
+    EDIT="sed -i '' 's/internal/inside/' ${COMPANY_REPO}/notes.md"
+}
+
+@test "area-guard: the folder of a cd is no word written when no command read can write where it stands" {
+    marked_folder
+    local script="cat > ${H}/tmp/t.py <<'EOF'
+import sys
+sys.path.insert(0, '${COMPANY_REPO}/tests')
+from parts import x
+EOF"
+    all_pass "cd ${M} && sed -i '' 's/a/b/' x.md; sed -n 1,20p ${COMPANY_REPO}/notes.md; ${script}
+${EDIT}" \
+             "cd ${M} && ${EDIT}" \
+             "cd ${M} && ${CLEAN}" \
+             "cd ${M} && cat > ${COMPANY_REPO}/m.toml <<'EOF'
+clean
+EOF" \
+             "cd ${M}; cat x.md; grep -c x x.md; ${CLEAN}"
+}
+
+@test "area-guard: the folder of a cd is held when a command read can print where it stands" {
+    marked_folder
+    local f="${COMPANY_REPO}/m.toml"
+    all_denied "cd ${M} && pwd > ${f}" \
+               "cd ${M}; printf %s \"\$PWD\" > ${f}" \
+               "cd ${M} && ls .. > ${f}" \
+               "cd ${M} && python3 tool.py > ${f}" \
+               "cd ${M} && git rev-parse --show-toplevel > ${f}" \
+               "cd ${M}; cd ${H}/tmp; echo \"\$OLDPWD\" > ${f}" \
+               "cd ${M}; echo \$_ > ${f}"
+}
+
+@test "area-guard: the folder of a cd is held when its output is carried, traced, or a sed script can run or name" {
+    marked_folder
+    local f="${COMPANY_REPO}/m.toml"
+    all_denied "{ cd ${M}; cat x.md; } > ${f}" \
+               "(cd ${M}; cat x.md) > ${f}" \
+               "cd ${M} > ${f}" \
+               "set -x; cd ${M} && cat x.md 2> ${f}" \
+               "cd ${M} && echo ~+ > ${f}" \
+               "cd ${M} && sed 'e pwd' x.md > ${f}" \
+               "cd ${M} && sed -n F x.md > ${f}"
+}
+
+@test "area-guard: a path a command only reads or runs where it reaches no area is no word written" {
+    marked_folder
+    all_pass "ls ${M}; ${CLEAN}" \
+             "test -f ${M}/x.md && ${CLEAN}" \
+             "head -n 3 ${M}/x.md; ${EDIT}" \
+             "git -C ${M} log --oneline -3; ${CLEAN}" \
+             "python3 ${M}/tool.py; ${CLEAN}" \
+             "R=${COMPANY_REPO}; printf 'clean\n' > \$R/m.toml; ls ${M}" \
+             "R=${COMPANY_REPO}
+sed -i '' 's/internal/inside/' \$R/notes.md
+grep -c x ${M}/x.md"
+}
+
+@test "area-guard: a listed word that a command writes after a cd or a read of such a folder is held" {
+    marked_folder
+    local f="${COMPANY_REPO}/m.toml"
+    all_denied "cd ${M} && sed -i '' 's/internal/handlename/' ${COMPANY_REPO}/notes.md" \
+               "cd ${M} && cat > ${f} <<'EOF'
+handlename
+EOF" \
+               "ls ${M}; X=handlename; echo \$X > ${f}" \
+               "cd ${M} && printf handlename | tee ${f}" \
+               "ls ${M}; echo handlename > ${H}/tmp/t && cp ${H}/tmp/t ${f}"
+}
+
+@test "area-guard: a path that a command writes, or a later one can carry into the area, is held" {
+    marked_folder
+    local f="${COMPANY_REPO}/m.toml"
+    all_denied "ls -d ${M} > ${H}/tmp/o; cp ${H}/tmp/o ${f}" \
+               "ls -d ${M} | tee ${f}" \
+               "python3 ${M}/keep.py ${M}/x.md ${H}/tmp/o && cp ${H}/tmp/o ${f}" \
+               "python3 ${M}/keep.py ${M}/x.md ${H}/tmp/o; ${EDIT}" \
+               "some-gen --out ${M}/x.md && ${EDIT}" \
+               "echo ${M}/x.md > ${H}/tmp/o; cp ${H}/tmp/o ${f}" \
+               "ls -d ${M}; echo \$_ > ${f}"
+}
+
+@test "area-guard: a path that a substitution takes into what is written is held" {
+    marked_folder
+    local f="${COMPANY_REPO}/m.toml"
+    all_denied "X=\$(ls -d ${M}); echo \$X > ${f}" \
+               "echo \"\$(ls -d ${M})\" > ${f}" \
+               "X=\`ls -d ${M}\`; echo \$X > ${f}" \
+               "X=\$(true; ls -d ${M}; true); echo \$X > ${f}" \
+               "cat <(ls -d ${M}) > ${f}" \
+               "mapfile -t a < <(ls -d ${M}); echo \${a[0]} > ${f}"
+}
+
+@test "area-guard: a line no command of which is seen to write is read command by command, or whole where it runs what it does not show" {
+    marked_folder
+    local first="R=${COMPANY_REPO};"
+    all_denied "${first} eval 'echo ok' > \$R/m.toml; ls ${M}" \
+               "${first} printf 'clean\n' > \$R/m.toml & ls ${M}" \
+               "${first} case x in x) echo handlename > \$R/m.toml;; esac" \
+               "${first} echo \"\$(printf handlename)\" > \$R/m.toml" \
+               "A=(handlename b); ${first} echo \${A[0]} > \$R/m.toml" \
+               "${first} printf x > \$R/handlename.md"
+}
+
 @test "area-guard: a session that read inside an area runs Python that only looks a tool up outside, not one that writes there" {
     read_case
     mkdir -p "${PERSONAL}/bin"
