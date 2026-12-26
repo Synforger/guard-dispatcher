@@ -243,6 +243,68 @@ flagged() { denied && [[ "${output}" == *"flagged identifier"* ]]; }
     flagged
 }
 
+@test "outgoing: a public name in the host of a mail address is counted, as the address names a person" {
+    list_names "${NAME}" '架空商会'
+    public_names "${NAME}" '架空商会'
+    search "someone.here@${NAME}.example"
+    flagged
+    [[ "${output}" == *"word list '${NAME}'"* ]]
+    search "someone.here@mail.${NAME}.co.jp の連絡先"
+    flagged
+    search "someone.here＠${NAME}.example"
+    flagged
+    search "ask team-a+news@dev.sub-${NAME}.example today"
+    flagged
+    search "someone@架空商会.jp"
+    flagged
+    search "担当者@${NAME}.co.jp"
+    flagged
+}
+
+@test "outgoing: a public name in an address inside a URL, or after other addresses, is counted" {
+    list_names "${NAME}"
+    public_names "${NAME}"
+    fetch "https://example.com/?to=someone.here%40${NAME}.example"
+    flagged
+    fetch "https://example.com/" "what is mailto:someone_here@${NAME}.example"
+    flagged
+    # The name passes where it stands first, and is counted where it stands in the address.
+    search "${NAME} 採用 someone.here@${NAME}.example"
+    flagged
+    search "one@example.com ${NAME} two@example.org three.four@${NAME}.example"
+    flagged
+}
+
+@test "outgoing: a public name outside the host of a mail address still passes" {
+    list_names "${NAME}"
+    public_names "${NAME}"
+    search "${NAME} 採用"
+    passed
+    fetch "https://${NAME}.example.com/about"
+    passed
+    search "@${NAME}"
+    passed
+    search "follow @${NAME} (@${NAME}) 公式 @${NAME}"
+    passed
+    fetch "https://video.example.com/@${NAME}"
+    passed
+    fetch "https://example.com/search?q=%40${NAME}"
+    passed
+}
+
+@test "outgoing: a public name beside a mail address, not in its host, still passes" {
+    list_names "${NAME}"
+    public_names "${NAME}"
+    search "${NAME}@example.com"
+    passed
+    search "someone.here at ${NAME}.example"
+    passed
+    search "someone.here@example.com ${NAME}"
+    passed
+    search "someone.here@example.com、${NAME}"
+    passed
+}
+
 @test "outgoing: a public name does not lift the private-document scan" {
     list_names "${NAME}"
     public_names "${NAME}"
