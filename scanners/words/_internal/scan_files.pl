@@ -6,6 +6,13 @@
 #   ANON_PATTERN=<alternation> perl scan_files.pl --stdin0 < <NUL-separated paths>
 #   ANON_PATTERN=<alternation> [ANON_LABEL=<name to report>] perl scan_files.pl <file>
 #
+# `--pass-words <file>`, ahead of those, names words (one a line, a line starting with `#` a
+# comment) whose own hits in a line of text are not counted: a hit whose whole text is one of them,
+# in either case. A longer reading of a row and a hit of another row are counted as ever, in the
+# same line as well, and so is any hit in the host of a mail address, which names a person. A binary
+# file is read as without it. No environment variable turns this on: only the caller's own command
+# line does.
+#
 # Prints `<label>:<line>:<text>` for each hit (`<label>!<member>` inside an archive, `text <n>` for
 # the n-th run of a binary), and exits 1 when anything was found or could not be read, else 0.
 # With ANON_SHOW_MATCH set, `<text>` is the word hit, a tab, and the text around it: a refusal of
@@ -39,6 +46,20 @@ my $ZIP = "PK\x03\x04";
 
 my $pattern = NFKC(decode("UTF-8", $ENV{ANON_PATTERN} // ""));
 my $re = qr/(?i)$pattern/;
+# What a reading of $re that starts at \G must not end as, under --pass-words: one assertion a word.
+# /aa keeps each lookbehind as long as its word: without it `ss` may also match one character.
+my $NOT_PASSED = "";
+if (@ARGV >= 2 && $ARGV[0] eq "--pass-words") {
+    my (undef, $file) = splice(@ARGV, 0, 2);
+    open(my $handle, "<:raw", $file) or die "$file: could not be read ($!)\n";
+    while (defined(my $line = <$handle>)) {
+        my $word = decode("UTF-8", $line);
+        $word =~ s/\A\s+|\s+\z//g;
+        next if $word eq "" || $word =~ /\A#/;
+        $word = quotemeta(NFKC($word));
+        $NOT_PASSED .= "(?<!\\G(?^aai:$word))";
+    }
+}
 # In a run of a binary a short word counts only where no ASCII letter or digit goes on from it on
 # either side: weights and packed data hold twelve printable bytes by chance, and the letters of a
 # short word fall between letters in them (in 100 MB of random bytes, three-letter words did; a
@@ -112,6 +133,41 @@ sub first_hit {
     return ();
 }
 
+# The host of each mail address in a line, as [first, after last] positions, left to right: the ASCII
+# letters, digits, `.` and `-` that follow `@` (or `%40`, as a URL spells it) behind a character of a
+# name. A hit that starts anywhere in one, or where it ends, is part of an address.
+sub mail_hosts {
+    my ($folded) = @_;
+    my @hosts;
+    while ($folded =~ /(?<=[\w.%+\-])(?:@|%40)([A-Za-z0-9.\-]*)/g) {
+        push @hosts, [pos($folded) - length($1), pos($folded)];
+    }
+    return @hosts;
+}
+
+# Where the first hit of $re in a line that --pass-words does not let through is, as (begin, end), or
+# () when there is none. Every position a reading starts at is looked at, as a hit may lie further on
+# or inside a passed one; at each, the first reading the pattern gives that is not a passed word, and
+# in the host of a mail address the first reading of all.
+# The match at a position is not a //g one: after the empty match that found the position, //g takes
+# no second empty one there, and a row that only looks ahead would be lost.
+# The hosts are found once for the line and walked beside the positions: a slice of the line cut at
+# every hit took a time that grew with the square of the line's length.
+sub first_unpassed {
+    my ($folded) = @_;
+    my @hosts = mail_hosts($folded);
+    my $next = 0;
+    while ($folded =~ /(?=$re)/g) {
+        my $begin = pos($folded);
+        $next++ while $next < @hosts && $hosts[$next][1] < $begin;
+        my $in_host = $next < @hosts && $hosts[$next][0] <= $begin;
+        # One statement, not two blocks: what a match captures is gone when its block ends.
+        next unless $in_host ? $folded =~ /\G(?<guard_hit>$re)/ : $folded =~ /\G(?<guard_hit>$re)$NOT_PASSED/;
+        return ($begin, $begin + length($+{guard_hit}));
+    }
+    return ();
+}
+
 sub scan_lines {
     my ($label, $next_line) = @_;
     my $n = 0;
@@ -120,7 +176,11 @@ sub scan_lines {
         my $text = decode("UTF-8", $line);
         my $folded = NFKC($text);
         next unless $folded =~ $re;
-        report($label, $n, $SHOW_MATCH ? matched($folded, $-[0], $+[0]) : $text);
+        my ($begin, $end) = ($-[0], $+[0]);
+        if ($NOT_PASSED ne "") {
+            ($begin, $end) = first_unpassed($folded) or next;
+        }
+        report($label, $n, $SHOW_MATCH ? matched($folded, $begin, $end) : $text);
     }
 }
 

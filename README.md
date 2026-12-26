@@ -155,7 +155,7 @@ for a place: `python3 _common/guard_places.py marks`).
 | `~/.config/guard/areas.txt`, `areas/`, `ignore.txt`, `patterns/` | `<root>/config/guard/boundaries/` (same names) |
 | `~/.config/guard/background.txt` | `<root>/config/guard/boundaries/public.txt` |
 | `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt`, `trusted-scripts.txt` | `<root>/config/guard/entry/` |
-| `~/.config/guard/allow.txt`, `destinations.txt`, `routes.txt`, `orders.txt` | `<root>/config/guard/exit/` |
+| `~/.config/guard/allow.txt`, `destinations.txt`, `routes.txt`, `orders.txt`, `public-names.txt` | `<root>/config/guard/exit/` |
 | `~/.config/anon-words/` (the word lists) | `<root>/config/guard/exit/words/` |
 | `~/.config/guard-dispatcher/weekly-audit.conf`, `known/` | `<root>/config/guard/audit/` |
 | `~/.cache/area-guard/` (the marks) | `<root>/state/guard/marks/` |
@@ -1912,11 +1912,26 @@ step earlier, before each tool call, from the same `areas.txt`:
   the head of the call runs none of it, so `bash -n run.sh` there is judged
   as `cat run.sh`: only `sh`, `bash`, `zsh`, `dash` or `ksh` (bare, or in
   `/bin` or `/usr/bin`) with `-n` or `-o noexec` and one file written out,
-  one after another, after a `cd` to a folder written out at most. Anywhere
+  one after another, after a `cd` to a folder written out at most; its output
+  may be thrown away (`2>&1`, `>/dev/null`, `2>/dev/null`). Anywhere
   else (after another command, an assignment or a function, in a pipe, with
   another option) it is read as a run, since what stands before it can make
   that name run the file, and a refusal of a
-  call that holds one says to run the check as a call of its own. Not read: a
+  call that holds one says to run the check as a call of its own. `node --check`
+  and `node -c` run nothing of the file, so the file is not read as code there
+  (it is still read as a file the command names). That holds only where the check
+  can be told from the command line alone: each of its other commands is another
+  such check, one of `[`, `cat`, `cd`, `echo`, `false`, `grep`, `head`, `ls`,
+  `printf`, `pwd`, `tail`, `test`, `true` and `wc`, or Python code written on
+  the line that can start no program and imports no local file. A script, a `-c`
+  string or a function on the line may set what `node` stands for where the guard
+  does not look, so beside any other command the check is read as a run. It also
+  holds only for `node` by its bare name or in `/bin`, `/usr/bin`,
+  `/usr/local/bin` or `/opt/homebrew/bin`, with nothing but `--` and
+  `--no-warnings` beside the option before the file. With an option that loads a
+  file first (`-r`, `--require`, `--import`, `--loader`), with `NODE_OPTIONS`
+  set, or on a line that sets `PATH` or `NODE_OPTIONS`, it is read as a run.
+  Not read: a
   program found on PATH by its bare name, what the code starts in turn, an
   installed package, a file over 512 KiB and one that is not text. What a Python
   call runs beside its own code is read as its file is: the modules it imports,
@@ -2423,6 +2438,22 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   and one inside an area gets that area's own word list when the machine keeps
   one beside the master (`company.txt` next to `master.txt`: the company takes
   real names but not the operator's handles).
+- **Public names in a web search or a fetch**: a company's name is public and is
+  on the word list all the same, so a search for it would be refused.
+  `$GUARD_CONFIG_DIR/public-names.txt` lists such names, one a line (a line
+  starting with `#` is a comment), and is a setting of the guard like the others.
+  In a call of Claude Code's WebSearch or WebFetch, a hit of the word list whose
+  whole text is one of those lines, in either case, is not counted. A longer hit
+  is (a row that reads on past the name), so is a hit of any other word, in the
+  same line as well, and the private-document scan stands. A hit is what the row
+  of the list matched: where that row matches the name alone, a longer word or a
+  host name that holds the name passes with it. In the host of a mail address a
+  listed name is counted as ever, as the address names a person
+  (`someone@name.example`, a full-width sign, `%40` in a URL); `@name` on its
+  own and `name@example.com` pass, and an address spelled out in words is not
+  looked for. Every other send is judged as
+  without the file, a command that reaches the same host included (`curl`, `gh`),
+  and so are commits and pushes. With no file, nothing changes.
 - **Which words may go where**: a table built from the word lists and `destinations.txt` gives
   each list with the destinations it is held to, and each word with the lists that stop it and the
   places it passes. A send into an area takes that area's own list; a write into its folders takes
