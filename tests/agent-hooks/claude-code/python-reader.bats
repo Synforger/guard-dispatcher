@@ -637,24 +637,49 @@ $1"
     bash_call "python3 asked.py '{}'"
 }
 
-@test "python reader: an attribute that is only compared, subscripted, written into an f-string or looped over hands nothing on" {
-    local line
-    for line in 'print(found.kind in ("a", "b"))' \
+@test "python reader: an attribute that is only compared, written into an f-string, used as a subscript or taken apart into those hands nothing on" {
+    local body
+    for body in 'print(found.kind in ("a", "b"))' \
                 'print(found.kind == "a")' \
                 'print("a" in found.kinds)' \
-                'print(found.rows[0])' \
                 'print({"a": 1}[found.kind])' \
                 'print(f"{found.total} rows")' \
-                $'for row in found.rows:\n    print(row)' \
-                'print([row for row in found.rows])'; do
-        asked_of "${line}"
-        passed || { echo "refused: ${line}"; echo "${output}"; return 1; }
+                'print(found.rows[0] == "a")' \
+                'print(f"{found.rows[0][1]}")' \
+                'print({"a": 1}[found.rows[0]])' \
+                'found.rows[0].get("a")' \
+                $'for row in found.rows:\n    if row == "a":\n        print("a")' \
+                $'for row in found.rows:\n    for cell in row:\n        print(f"{cell}")' \
+                'print([f"{row}" for row in found.rows])'; do
+        asked_of "${body}"
+        passed || { echo "refused: ${body}"; echo "${output}"; return 1; }
+    done
+}
+
+@test "python reader: what is taken out of an attribute by a subscript or a loop is still handed on where it goes further" {
+    local body
+    for body in 'sorted([1], key=found.ops[0])' \
+                'list(map(found.ops[0], ["x"]))' \
+                $'kept = found.ops[0]\nsorted([1], key=kept)' \
+                $'for step in found.steps:\n    sorted([1], key=step)' \
+                '[sorted([1], key=s) for s in found.steps]' \
+                'found.ops[0]("x")' \
+                $'for step in found.steps:\n    step()' \
+                $'for step in found.steps:\n    pass\nkept = step' \
+                $'for step in found.steps:\n    run(step)' \
+                'sorted([1], key=found.rows[0].get)' \
+                'sorted([1], key=found.rows[0].get("a"))' \
+                'print([row for row in found.rows])' \
+                $'for step in found.steps:\n    locals()["step"]()' \
+                $'def pick():\n    return found.ops[0]'; do
+        asked_of "${body}"
+        denied "${TRANSCRIPT_REASON}" || { echo "not refused: ${body}"; return 1; }
     done
 }
 
 @test "python reader: an attribute that reaches a call, a name or a result is still handed on" {
-    local line
-    for line in 'kept = found.wipe' \
+    local body
+    for body in 'kept = found.wipe' \
                 'run(found.wipe)' \
                 'sorted([1], key=found.wipe)' \
                 $'def pick():\n    return found.wipe' \
@@ -666,8 +691,8 @@ $1"
                 'print(found.write_text in ("a",))' \
                 'print(f"{found.unlink}")' \
                 $'for step in found.open:\n    step()'; do
-        asked_of "${line}"
-        denied "${TRANSCRIPT_REASON}" || { echo "not refused: ${line}"; return 1; }
+        asked_of "${body}"
+        denied "${TRANSCRIPT_REASON}" || { echo "not refused: ${body}"; return 1; }
     done
 }
 

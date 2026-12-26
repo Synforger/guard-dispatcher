@@ -207,6 +207,8 @@ _PATH_PARTS = ("parent", "parents")
 _KEEPS_PATHS = frozenset({"sorted", "list", "tuple", "set", "reversed", "iter", "next", "min", "max"})
 #: Methods that take their arguments into the receiver: the receiver holds what they name.
 GROWS = frozenset({"append", "extend", "add", "insert", "update", "setdefault", "appendleft"})
+#: The builtins through which a name is read by its spelling, where the tree shows no read of it.
+_NAME_REACHERS = frozenset({"locals", "globals", "vars", "eval", "exec"})
 #: The calls that give the path they are handed, spelled another way, and the methods of a path that give it.
 _SPELLING_CALLS = frozenset({"str", "os.fspath", "posixpath.expanduser"})
 _SAME_PATH = frozenset({"expanduser", "resolve", "absolute", "as_posix"})
@@ -817,8 +819,8 @@ class _Reader:
         """The first part of the code that names, other than as the function of a call, something of an
         imported module that is not pure, a known value or a constant (`key=os.system`, `o = os`), an
         `open` (`functools.reduce(open, [path, "w"])` opens for writing), or a method that is neither
-        pure nor data (`key=p.write_text`); None when there is none. An attribute of a value that is only
-        asked about (_only_asked) is read as data, unless it is a method that writes."""
+        pure nor data (`key=p.write_text`); None when there is none. An attribute of a value that goes no further
+        than where it stands (_used_up) is read as data, unless it is a method that writes."""
         called: set[int] = set()
         inner: set[int] = set()
         for node in walked_of(self._tree, ast.Call, ast.Attribute):
@@ -832,7 +834,6 @@ class _Reader:
                 inner.add(id(node.value))
         handed_nowhere = self._never_handed()
         data = self._data_fields()
-        asked = self._only_asked()
         for node in walked_of(self._tree, ast.Name, ast.Attribute):
             if id(node) in called or id(node) in inner or id(node) in handed_nowhere \
                     or not isinstance(getattr(node, "ctx", None), ast.Load):
@@ -845,7 +846,7 @@ class _Reader:
                 if name is None:
                     if node.attr in _receiver_writes() or node.attr == "open" or self._transfers_path(node) or not (
                             node.attr in PURE_METHODS or node.attr in GROWS or node.attr.startswith("is_")
-                            or node.attr in data or _data_attribute(node.attr) or id(node) in asked):
+                            or node.attr in data or _data_attribute(node.attr) or self._used_up(node)):
                         return node
                     continue
             else:
@@ -870,22 +871,54 @@ class _Reader:
                 found += [each for each in node.decorator_list if self._dotted(each) in WRAPPING_DECORATORS]
         return {id(each) for part in found for each in ast.walk(part)}
 
-    def _only_asked(self) -> set[int]:
-        """The nodes whose value is compared, subscripted or used as a subscript, written into an f-string or walked
-        by a loop: the value is used there and then, so no call gets it to run. Only the node that is itself the
-        operand counts: one inside a tuple a loop walks reaches the loop's name, which may be called."""
-        asked: list[ast.AST] = []
-        for node in walked_of(self._tree, ast.Compare, ast.Subscript, ast.FormattedValue, ast.For, ast.AsyncFor,
-                              ast.comprehension):
-            if isinstance(node, ast.Compare):
-                asked += [node.left, *node.comparators]
-            elif isinstance(node, ast.Subscript):
-                asked += [node.value, node.slice]
-            elif isinstance(node, ast.FormattedValue):
-                asked.append(node.value)
-            else:
-                asked.append(node.iter)
-        return {id(each) for each in asked}
+    def _used_up(self, node: ast.AST) -> bool:
+        """Whether the value of `node` goes no further than where it stands: it is compared, written into an f-string
+        or used as a subscript. What is taken out of it (by a subscript, a loop's name, an attribute or a method call
+        on it) is followed to where that goes, and has to end the same way: handed to a call, given a name, returned
+        or put into a list, it may be a method that is called later."""
+        pending = [node]
+        walked_names: set[str] = set()      # the loop names whose reads were taken up
+        while pending:
+            part = pending.pop()
+            while True:
+                above = self._parents[id(part)]
+                if isinstance(above, (ast.Compare, ast.FormattedValue, ast.Expr)) \
+                        or isinstance(above, ast.Subscript) and part is above.slice:
+                    break
+                if isinstance(above, ast.Subscript):
+                    part = above
+                elif isinstance(above, ast.Attribute):
+                    call = self._parents[id(above)]
+                    part = call if isinstance(call, ast.Call) and call.func is above else above
+                elif isinstance(above, (ast.For, ast.AsyncFor, ast.comprehension)) and part is above.iter:
+                    names = _plain_targets(above.target)
+                    if names is None or self._reaches_names:
+                        return False
+                    for name in names - walked_names:
+                        walked_names.add(name)
+                        pending.extend(self._reads.get(name, ()))
+                    break
+                else:
+                    return False
+        return True
+
+    @functools.cached_property
+    def _parents(self) -> dict[int, ast.AST]:
+        return {id(child): node for node in self._nodes for child in ast.iter_child_nodes(node)}
+
+    @functools.cached_property
+    def _reads(self) -> dict[str, list[ast.Name]]:
+        """Every place the code reads each name."""
+        reads: dict[str, list[ast.Name]] = {}
+        for node in self._nodes:
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                reads.setdefault(node.id, []).append(node)
+        return reads
+
+    @functools.cached_property
+    def _reaches_names(self) -> bool:
+        """Whether the code may read a name by its spelling (`locals()["step"]`), where no read of it shows."""
+        return not _NAME_REACHERS.isdisjoint(self._reads)
 
     def _data_fields(self) -> set[str]:
         """The names the code's own classes declare as fields and define no method of: an attribute of that name
@@ -2514,6 +2547,22 @@ def _given_once(nodes: list[ast.AST], bindings: dict[str, int]) -> dict[str, ast
                 and node.value is not None:
             given[targets[0].id] = node.value
     return given
+
+
+def _plain_targets(target: ast.AST) -> set[str] | None:
+    """The names a loop's target binds, or None when it also puts a value elsewhere (`for self.x in ...`)."""
+    if isinstance(target, ast.Name):
+        return {target.id}
+    if isinstance(target, ast.Starred):
+        return _plain_targets(target.value)
+    if not isinstance(target, (ast.Tuple, ast.List)):
+        return None
+    found: set[str] = set()
+    for element in target.elts:
+        if (names := _plain_targets(element)) is None:
+            return None
+        found |= names
+    return found
 
 
 def _local_module(name: str) -> bool:

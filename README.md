@@ -1293,11 +1293,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   pure nor data (`key=shutil.copy`, `starmap(shutil.copy, …)`,
   `key=p.write_text`), and every other interpreter's code (`node -e`, `ruby -e`), counts
   every path it names, since code that reads a file cannot be told apart from
-  code that writes it. An attribute of a value that is itself only compared
-  (`parts.scheme in ("http", "https")`), subscripted or used as a subscript,
-  written into an f-string or walked by a loop is used where it stands, so it is
-  not handed on; one that reaches a call, a name, a result or a list or tuple is,
-  and so is a method that writes, wherever it stands. A path put together of
+  code that writes it. An attribute of a value that is only compared
+  (`parts.scheme in ("http", "https")`), written into an f-string or used as a
+  subscript goes no further, so it is not handed on. What is taken out of it, by
+  a subscript, a loop's name or a method call on it, has to end the same way:
+  one that reaches a call, a name, a result or a list or tuple is handed on, and
+  so is a method that writes, wherever it stands. A path put together of
   names and strings that the code settles (`ROOT / "config/x"` where `ROOT` is
   given once, by a plain assignment, and so is every name it is made of) is that
   one path: what it goes through on the way (`ROOT`) is not counted as written,
