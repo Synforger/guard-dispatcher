@@ -1546,8 +1546,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   or group around it: their words, what is fed to them and the code of the scripts they run. A copy's
   paths are read by their last name, the folder a `cd` goes to and a file a program that writes what
   it holds reads (`cat`, `sed`, `sort`, `head` or `tail` of one file, …) not at all. The commands after, which
-  put nothing there, are not read for the list; a line with a command in that stretch that acts later
-  (sent to the background, a trap, a function, an `exec` that opens a file) is read whole. A word of
+  put nothing there, are not read for the list, unless one of them may write there to a name a command by itself
+  does not tell: the line writes a place in the area that no command is seen to write (`> "$R/x"` after `R=…`), or
+  holds a name with a part not read that may lie in an area (a loop's variable, `> "$(…)/x"`, an array), or hands
+  `sed -i` a file held in a variable, or writes after a `cd` to a folder not told. Then every command of the line
+  is read. A line with a command in the stretch read that acts later (sent to the background, a trap, a
+  function, an `exec` that opens a file) is read whole. A word of
   the list is refused before it is written, with the words it met. A file or folder a variable set to
   `$(mktemp …)` names is a new temporary place, outside the area, so what is written there (`> "$file"`
   after `file="$folder/${#files[@]}.yml"`, however the name is made) is not read for the list, unless
@@ -1597,7 +1601,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   neither told nor counted among those that could not be read; one that cannot be read for another reason
   is. (A file left for the operator is judged by
   its modification time alone: the operator who opens, renames or gives another mode to a file they were
-  handed has not written it.)
+  handed has not written it. The report on one that holds a listed word names the word and its line, as
+  a refused send does.)
   The places are the folder a path the command names as written (or a script is
   handed as its destination) is, in full; the folder of a file it names, with all that is under it
   where code runs and only the files in it for a copy; and, when the code writes where it does not
@@ -2078,6 +2083,25 @@ guard is not asked about is one it cannot judge. A call that passes prints nothi
 A refusal is one line naming the area and the destination. `doctor.sh` reports
 whether the hook is installed and, per Claude Code config dir, registered; an
 unregistered config dir is a finding on a machine that defines areas.
+
+#### Which line a refusal met
+
+A refusal of a command ends with where the command or the code it runs met it (`hit_places.py`):
+`(from <file>:<line>: <the line, its first 80 characters>)`, or `the command line: <word>` for a word
+of the command itself, `heredoc:<line>` and `-c:<line>` for code written into it. The first three
+places are named and the rest counted. It covers a write or a removal a marked session may not make,
+a read beyond the session's reach, a closed file (`closed.txt`), the guard's settings, a
+conversation record and the start of a Claude Code session.
+
+It is looked for only once the call is refused, and changes nothing about what is refused: each file
+the call runs is put to the reader that refused it, alone, then narrowed to the lines that are enough
+by themselves. The search has 2 seconds; a line it did not reach is left out, down to the file alone
+or to the refusal as it is, and a search that breaks leaves the refusal as it is. The text of a line
+is quoted only for a file in no area or in one the session is already marked with, and never for a
+closed file, which is not named either. A refusal for a closed file quotes no word and no line, since
+either may be the file's name: it gives the place alone (`(from <file>:<line>)`, `heredoc:<line>`,
+`-c:<line>`, `the command line`). Of code the command itself writes into a file or feeds a program, which may be
+copied out of another file, only a line the command spells is quoted.
 
 #### Claude Code started by an agent
 
@@ -3366,6 +3390,7 @@ agent-hooks/        entry points an AI agent calls before each tool:
                     refuses what changes anything when it cannot judge
                     (read_only.py says what only reads);
                     claude-code/area-guard.py (with outgoing.py, the send guard,
+                    hit_places.py, which line a refusal met,
                     closed_files.py, the files closed to every session,
                     boundary_keys.py, who may write a tier's boundary.txt,
                     local_doors.py, the endpoints of this machine given to

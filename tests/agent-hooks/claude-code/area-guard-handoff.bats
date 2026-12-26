@@ -514,6 +514,55 @@ SH
     done
 }
 
+# A write the guard sees first, so that the line is read command by command up to the last write it
+# sees: what comes after may write there to a name only the shell tells.
+first_write() { printf "printf 'clean\\\\n' > %s/a.toml; " "${COMPANY_REPO}"; }
+
+@test "area-guard: a word written after the last seen write to a name a variable holds is refused" {
+    area_words
+    local first command; first="$(first_write)"
+    for command in "R=${COMPANY_REPO}; printf 'handlename' > \$R/b.toml" \
+                   "R=${COMPANY_REPO}; printf 'handlename' > \${R}/b.toml" \
+                   "A=${COMPANY_REPO}; R=\$A/sub; printf 'handlename' > \$R/b.toml" \
+                   "A=${COMPANY_REPO}; R=\$A/sub; cd \$R && printf 'handlename' > b.toml" \
+                   "cd ${H} && R=${COMPANY_REPO}; ( cd \"\$R\" && printf 'handlename' > b.toml )" \
+                   "cd ${H} && R=${COMPANY_REPO%/*}; ( cd \$R && printf 'handlename' > ${COMPANY_REPO##*/}/b.toml )" \
+                   "( cd \$R && printf 'handlename' > b.toml ); true && R=${H}/tmp" \
+                   "cd \$(echo ${COMPANY_REPO}) && printf 'handlename' > b.toml"; do
+        bash_in "${H}" "${first}${command}"
+        denied || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+@test "area-guard: a word written after the last seen write to a name a loop or a substitution gives is refused" {
+    area_words
+    local first command; first="$(first_write)"
+    for command in "for f in ${COMPANY_REPO}/b.toml; do printf 'handlename' > \"\$f\"; done" \
+                   "for f in ${COMPANY_REPO}/notes.md; do sed -i '' 's/internal/handlename/' \$f; done" \
+                   "for d in ${COMPANY_REPO}; do cd \$d; printf 'handlename' > b.toml; done" \
+                   "printf 'handlename' > \"\$(echo ${COMPANY_REPO})/b.toml\"" \
+                   "A=(${COMPANY_REPO}/b.toml); printf 'handlename' > \${A[0]}"; do
+        bash_in "${H}" "${first}${command}"
+        denied || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+@test "area-guard: a line whose writes are all seen or placed outside the area is read to its last write" {
+    area_words
+    mkdir -p "${H}/tmp"
+    local first command; first="$(first_write)"
+    for command in "printf 'clean\n' > ${COMPANY_REPO}/b.toml; echo handlename" \
+                   "T=${H}/tmp; printf 'clean\n' > \$T/t; echo handlename" \
+                   "T=\"\$(mktemp -d)\"; printf 'clean\n' > \"\$T/t\"; echo handlename" \
+                   "for n in a b; do printf 'clean\n' > ${H}/tmp/\$n; done 2>&1; echo handlename" \
+                   "sed -i '' '\$d' ${COMPANY_REPO}/notes.md; echo handlename" \
+                   "cd ${H}/tmp && printf 'clean\n' > t; echo handlename" \
+                   "cd ${H} && T=${H}/tmp; ( cd \"\$T\" && printf 'clean\n' > t ); echo handlename"; do
+        bash_in "${H}" "${first}${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: a session that read inside an area runs Python that only looks a tool up outside, not one that writes there" {
     read_case
     mkdir -p "${PERSONAL}/bin"
