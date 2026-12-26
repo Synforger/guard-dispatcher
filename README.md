@@ -2423,7 +2423,11 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   is (a row that reads on past the name), so is a hit of any other word, in the
   same line as well, and the private-document scan stands. A hit is what the row
   of the list matched: where that row matches the name alone, a longer word or a
-  host name that holds the name passes with it. Every other send is judged as
+  host name that holds the name passes with it. In the host of a mail address a
+  listed name is counted as ever, as the address names a person
+  (`someone@name.example`, a full-width sign, `%40` in a URL); `@name` on its
+  own and `name@example.com` pass, and an address spelled out in words is not
+  looked for. Every other send is judged as
   without the file, a command that reaches the same host included (`curl`, `gh`),
   and so are commits and pushes. With no file, nothing changes.
 - **Which words may go where**: a table built from the word lists and `destinations.txt` gives

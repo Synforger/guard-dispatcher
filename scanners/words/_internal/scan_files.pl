@@ -9,8 +9,9 @@
 # `--pass-words <file>`, ahead of those, names words (one a line, a line starting with `#` a
 # comment) whose own hits in a line of text are not counted: a hit whose whole text is one of them,
 # in either case. A longer reading of a row and a hit of another row are counted as ever, in the
-# same line as well. A binary file is read as without it. No environment variable turns this on:
-# only the caller's own command line does.
+# same line as well, and so is any hit in the host of a mail address, which names a person. A binary
+# file is read as without it. No environment variable turns this on: only the caller's own command
+# line does.
 #
 # Prints `<label>:<line>:<text>` for each hit (`<label>!<member>` inside an archive, `text <n>` for
 # the n-th run of a binary), and exits 1 when anything was found or could not be read, else 0.
@@ -132,16 +133,36 @@ sub first_hit {
     return ();
 }
 
+# The host of each mail address in a line, as [first, after last] positions, left to right: the ASCII
+# letters, digits, `.` and `-` that follow `@` (or `%40`, as a URL spells it) behind a character of a
+# name. A hit that starts anywhere in one, or where it ends, is part of an address.
+sub mail_hosts {
+    my ($folded) = @_;
+    my @hosts;
+    while ($folded =~ /(?<=[\w.%+\-])(?:@|%40)([A-Za-z0-9.\-]*)/g) {
+        push @hosts, [pos($folded) - length($1), pos($folded)];
+    }
+    return @hosts;
+}
+
 # Where the first hit of $re in a line that --pass-words does not let through is, as (begin, end), or
 # () when there is none. Every position a reading starts at is looked at, as a hit may lie further on
-# or inside a passed one; at each, the first reading the pattern gives that is not a passed word.
+# or inside a passed one; at each, the first reading the pattern gives that is not a passed word, and
+# in the host of a mail address the first reading of all.
 # The match at a position is not a //g one: after the empty match that found the position, //g takes
 # no second empty one there, and a row that only looks ahead would be lost.
+# The hosts are found once for the line and walked beside the positions: a slice of the line cut at
+# every hit took a time that grew with the square of the line's length.
 sub first_unpassed {
     my ($folded) = @_;
+    my @hosts = mail_hosts($folded);
+    my $next = 0;
     while ($folded =~ /(?=$re)/g) {
         my $begin = pos($folded);
-        next unless $folded =~ /\G(?<guard_hit>$re)$NOT_PASSED/;
+        $next++ while $next < @hosts && $hosts[$next][1] < $begin;
+        my $in_host = $next < @hosts && $hosts[$next][0] <= $begin;
+        # One statement, not two blocks: what a match captures is gone when its block ends.
+        next unless $in_host ? $folded =~ /\G(?<guard_hit>$re)/ : $folded =~ /\G(?<guard_hit>$re)$NOT_PASSED/;
         return ($begin, $begin + length($+{guard_hit}));
     }
     return ();
