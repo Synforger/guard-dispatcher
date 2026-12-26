@@ -885,9 +885,10 @@ class _Reader:
 
     def _used_up(self, node: ast.AST) -> bool:
         """Whether the value of `node` goes no further than where it stands: it is compared, written into an f-string,
-        used as a subscript or handed by position to a builtin that only makes text or a number of it. What is taken out of it (by a subscript, a loop's name, an attribute or a method call
-        on it) is followed to where that goes, and has to end the same way: handed to a call, given a name, returned
-        or put into a list, it may be a method that is called later."""
+        used as a subscript or handed by position to a builtin that only makes text or a number of it. What is taken out
+        of it (by a subscript, a loop's name, an attribute or a method call on it) is followed to where that goes, and
+        has to end the same way: handed to a call, given a name, returned or put into a list, it may be a method that is
+        called later."""
         pending = [node]
         walked_names: set[str] = set()      # the loop names whose reads were taken up
         while pending:
@@ -1839,7 +1840,7 @@ class _Reader:
             if isinstance(part, ast.Call):
                 name = self._dotted(part.func)
                 if name is None and isinstance(part.func, ast.Attribute) and part.func.attr in PURE_METHODS:
-                    if part.args and all(arg in self._tested_for for arg in part.args[:1]):
+                    if part.args and part.args[0] in self._tested_for:
                         return iter([part.func.value])
                     # what `with_suffix` is handed is the end of a name, never a file of its own
                     return iter([part.func.value]) if part.func.attr == "with_suffix" else handed(part, part.func.value)
