@@ -184,6 +184,7 @@ import ssh_routes  # noqa: E402
 import skip_variables  # noqa: E402
 import tier_lines  # noqa: E402  (found where boundary_keys put it on the path)
 import trusted_scripts  # noqa: E402
+import untold_writes  # noqa: E402
 import orders_edit  # noqa: E402
 import service_reads  # noqa: E402
 from service_reads import search_exclude  # noqa: E402
@@ -6335,7 +6336,8 @@ def reaches_no_area(steps: list, at: int, depth: int, writing: bool) -> bool:
     return not (os.path.basename(head[0]) == "printf" and "-v" in head[1:])
 
 
-def writing_parts(command: str, cwd: str, holds, *, mask: Callable[[str], str] | None = None,
+def writing_parts(command: str, cwd: str, holds, *, written: list[Path], folders: list[Path],
+                  fresh_temporary: bool = False, mask: Callable[[str], str] | None = None,
                   paths_mask: Callable[[str], str] | None = None) -> list[str]:
     """What a command line puts where `holds` says yes, read command by command as the shell runs
     them (a `cd` moves the rest, a subshell gives the place back): every command from the head of the
@@ -6343,7 +6345,9 @@ def writing_parts(command: str, cwd: str, holds, *, mask: Callable[[str], str] |
     What is written comes in through those commands: a variable set before, an earlier stage of a
     pipe, a file written first and then moved. Of each, its words (a copy's paths by their last name,
     the files a program that writes what they hold reads not at all, a `cd` by the folder it goes to, which `pwd` writes), the heredocs and here-strings fed to it and the code of the scripts it runs.
-    The commands after are not what is written. The whole line and the code it runs are read when the
+    The commands after are not what is written, unless one of them may write there unseen (untold_writes.py:
+    `written`, what reading the whole line sees it write, `folders`, the areas' folders, `fresh_temporary`, as
+    `written` was read): then every command is read. The whole line and the code it runs are read when the
     line cannot be split, when nothing in it is seen to write there command by command, when its
     loops and groups do not close, and when a command within that stretch acts later in the line
     (one sent to the background, a trap, a function defined, an `exec` that only opens a file), or
@@ -6365,6 +6369,7 @@ def writing_parts(command: str, cwd: str, holds, *, mask: Callable[[str], str] |
     writes: list[bool] = []
     acts_later_at: list[bool] = []
     depths: list[int] = []
+    described: list[untold_writes.Step] = []
     depth = 0
     for at, (words, redirects, here_string, ended_by) in enumerate(steps):
         count = sum(1 for operator, _ in redirects if operator in ("<<", "<<-"))
@@ -6373,6 +6378,7 @@ def writing_parts(command: str, cwd: str, holds, *, mask: Callable[[str], str] |
         later = step_acts_later(steps, at)
         put: list[str] = []
         writing = False
+        targets: list[Path] = []
         if head and standing.move(os.path.basename(head[0]), head[1:]):
             # Where the line stands can be written from there on (`pwd`, `env`, `ls ..`): the folder is put.
             put = [mask(word) for word in words]
@@ -6382,7 +6388,8 @@ def writing_parts(command: str, cwd: str, holds, *, mask: Callable[[str], str] |
             step += "".join(f" <<'GUARD_BODY_{n}'\n{body}\nGUARD_BODY_{n}" for n, (_, body) in enumerate(mine))
             if here_string is not None:
                 step += f" <<< {shlex.quote(here_string)}"
-            writing = any(holds(target) for target in write_targets(step, standing.here))
+            targets = write_targets(step, standing.here)
+            writing = any(holds(target) for target in targets)
             later = later or code_acts_later(step, standing.here)
             alone = reaches_no_area(steps, at, depth, writing)
             put = [mask(paths_mask(part) if alone else part)
@@ -6390,6 +6397,7 @@ def writing_parts(command: str, cwd: str, holds, *, mask: Callable[[str], str] |
                 + [mask(body) for _, body in mine] \
                 + ([mask(here_string)] if here_string is not None else []) \
                 + [code for _, code, _ in ran_scripts(step, standing.here)]
+        described.append(untold_writes.Step(head, targets, untold_writes.writes_a_file(redirects)))
         puts.append(put)
         writes.append(writing)
         acts_later_at.append(later)
@@ -6404,9 +6412,15 @@ def writing_parts(command: str, cwd: str, holds, *, mask: Callable[[str], str] |
     # What ends a subshell stands after its `)` with no words of its own (`( … ) &`, `( … ) > f`).
     while end is not None and end + 1 < len(steps) and not steps[end + 1][0]:
         end += 1
+    codes: list[str] = []
+    if end is not None and untold_writes.any_unseen(
+            described, line, written=written, folders=folders, holds=holds,
+            written_from_root=lambda: write_targets(command, os.sep, fresh_temporary=fresh_temporary),
+            filled=lambda word: with_values_held(word, line)):
+        end, codes = len(steps) - 1, whole[1:]     # a script run by a name in a variable is read from the whole line
     if end is None or min(depths) < 0 or any(acts_later_at[:end + 1]):
         return whole
-    return [part for put in puts[:end + 1] for part in put]
+    return [part for put in puts[:end + 1] for part in put] + codes
 
 
 def area_words_refusal(tool: str, args: dict, cwd: str, areas) -> str | None:
@@ -6420,7 +6434,8 @@ def area_words_refusal(tool: str, args: dict, cwd: str, areas) -> str | None:
         text = written_text(tool, args)
     elif tool == "Bash":
         command = args.get("command", "")
-        targets = write_targets(command, cwd, fresh_temporary=names_new_temporary_places(command, cwd))
+        fresh_temporary = names_new_temporary_places(command, cwd)
+        targets = write_targets(command, cwd, fresh_temporary=fresh_temporary)
         held = area_word_lists(targets, areas)
         held_targets = {target for _, target in held.values()}
         # A path into an agent's folder that the command only reads or runs, or that a command reaching no area
@@ -6431,6 +6446,8 @@ def area_words_refusal(tool: str, args: dict, cwd: str, areas) -> str | None:
         masks = agent_roots.masked(command, spellings, read_or_run) != command
         text = "\n".join(writing_parts(
             command, cwd, lambda path: bool(area_word_lists([path], areas)),
+            written=targets, fresh_temporary=fresh_temporary,
+            folders=[folder for name, folder in areas if (guard_places.words_folder() / f"{name}.txt").is_file()],
             mask=(lambda line: spellings.sub(agent_roots.PLACEHOLDER, line)) if masks else None,
             paths_mask=lambda word: agent_roots.masked_word(word, spellings))) \
             if held_targets else ""
