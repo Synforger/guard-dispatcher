@@ -199,6 +199,32 @@ $1"
     done
 }
 
+@test "python reader: a class that keeps what it is handed in a list of its own only reads" {
+    local body head=$'class Reader:\n    def __init__(self, path):\n        self.path = path\n'
+    for body in "${head}"$'        self.rows = []\n        self.count = 0\n        for line in open(path):\n            self.rows.append(line)\n            self.count += 1\nprint(len(Reader(P).rows))' \
+                "${head}"$'    def read(self):\n        found = {}\n        rows = list()\n        for line in open(self.path):\n            found[line] = 1\n            rows.append(line)\n        return rows, found\nprint(Reader(P).read())'; do
+        held_by "${body}"
+        passed || { echo "refused: ${body}"; echo "${output}"; return 1; }
+    done
+}
+
+@test "python reader: a path a class carries out of its own value, for other code to write, is still written" {
+    local body head=$'SEEN = []\nclass Reader:\n    def __init__(self, path, box=None):\n        self.path = path\n'
+    for body in "${head}"$'        SEEN.append(path)\nReader(P)\nPath(SEEN[0]).unlink()' \
+                "${head}"$'        SEEN.append(path)\nReader(P)\nfor each in SEEN:\n    Path(each).unlink()' \
+                "${head}"$'        SEEN[:] = [path]\nReader(P)\nPath(SEEN[0]).unlink()' \
+                "${head}"$'        SEEN.append(self)\nReader(P)\nPath(SEEN[0].path).unlink()' \
+                "${head}"$'        seen = SEEN\n        seen.append(path)\nReader(P)\nPath(SEEN[0]).unlink()' \
+                "${head}"$'        box.append(path)\nReader(P, SEEN)\nPath(SEEN[0]).unlink()' \
+                "${head}"$'        box += [path]\nReader(P, SEEN)\nPath(SEEN[0]).unlink()' \
+                "${head}"$'        self.box = box\n        self.box.append(path)\nReader(P, SEEN)\nPath(SEEN[0]).unlink()' \
+                "${head}"$'        global KEPT\n        KEPT = path\nReader(P)\nPath(KEPT).unlink()' \
+                "${head}"$'        Reader.kept = path\nReader(P)\nPath(Reader.kept).unlink()'; do
+        held_by "${body}"
+        denied "${TRANSCRIPT_REASON}" || { echo "not refused: ${body}"; return 1; }
+    done
+}
+
 # --- a long chain of names, and a long sum -------------------------------------------------------------
 
 # name_chain <what the first name is given> — a file of code that gives 1500 names one after the
@@ -777,6 +803,9 @@ $1"
                 $'def apply(len):\n    len(found.wipe)\napply(run)' \
                 $'import builtins\nbuiltins.print = run\nprint(found.wipe)' \
                 $'from client import *\nprint(found.wipe)' \
+                $'globals()["print"] = run\nprint(found.wipe)' \
+                $'vars()["print"] = run\nprint(found.wipe)' \
+                $'globals().update(print=run)\nprint(found.wipe)' \
                 'print("a", file=found.wipe)' \
                 'print(*found.wipe)' \
                 'print(sorted(found.wipe))' \

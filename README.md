@@ -1297,7 +1297,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   (`parts.scheme in ("http", "https")`), written into an f-string, used as a
   subscript or handed by position to `print`, `str`, `repr`, `int`, `float`,
   `len`, `bool` or `format` (where the code gives none of these names a value of
-  its own and takes no `import *`) goes no further, so it is not handed on. What is taken out of it, by
+  its own, takes no `import *` and names no `globals`, `vars`, `locals`, `eval` or `exec`) goes no further, so it is not handed on. What is taken out of it, by
   a subscript, a loop's name or a method call on it, has to end the same way:
   one that reaches a call, a name, a result or a list or tuple is handed on, and
   so is a method that writes, wherever it stands. A path put together of
@@ -1316,8 +1316,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   value about is no part of what is written, removed or linked (the same string
   given to a name or joined onto a path still is). Making a class the code
   defines once, with no parent, is no write of what it is handed while every call
-  in its methods only reads, its body holds nothing but methods and written-out
-  values, and no function or lambda of the code that writes is handed on. Either way a path is an absolute or home path that stands by
+  in its methods only reads, its methods keep what they are handed only in
+  `self`, in names of their own and in lists and the like made there (not in a
+  list of the module, the class or the caller, and with no `global`), its body
+  holds nothing but methods and written-out values, and no function or lambda of the code that writes is handed on. Either way a path is an absolute or home path that stands by
   itself, as above, and a whole string that reads as a relative path (one word
   that holds a `/`, ends in an extension, or names something in the command's
   folder). A word quoted inside a longer string (`` "see `notes.md`" ``) is

@@ -591,6 +591,7 @@ class _Reader:
         self._own_values: dict[tuple[int, str], list[ast.AST]] = {}          # (function, name) -> values given there
         self._functions: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
         self._classes: dict[str, ast.ClassDef] = {}
+        self._used_up_names: set[str] = set()    # loop names every read of which goes no further (_used_up)
         self._counts: dict[str, int] = {}        # name -> how many bindings it has (_binding_counts)
         self._splatted = False                   # some call is handed `*arguments` or `**options`
         self._bound = False                      # the parameters were bound to the arguments of the calls
@@ -888,7 +889,8 @@ class _Reader:
         used as a subscript or handed by position to a builtin that only makes text or a number of it. What is taken out
         of it (by a subscript, a loop's name, an attribute or a method call on it) is followed to where that goes, and
         has to end the same way: handed to a call, given a name, returned or put into a list, it may be a method that is
-        called later."""
+        called later. The loop names a value of the answer yes was followed through are kept (_used_up_names), as
+        many loops of one file give the same name."""
         pending = [node]
         walked_names: set[str] = set()      # the loop names whose reads were taken up
         while pending:
@@ -908,21 +910,22 @@ class _Reader:
                     names = _plain_targets(above.target)
                     if names is None or self._reaches_names:
                         return False
-                    for name in names - walked_names:
+                    for name in names - walked_names - self._used_up_names:
                         walked_names.add(name)
                         pending.extend(self._reads.get(name, ()))
                     break
                 else:
                     return False
+        self._used_up_names |= walked_names
         return True
 
     def _makes_a_value(self, function: ast.expr) -> bool:
         """Whether `function` is a builtin of _VALUE_BUILTINS under its own name: the code binds the name nowhere,
-        takes no `import *` that could bind it unseen, and does not reach the module of the builtins to put another
-        under it."""
+        takes no `import *` and reaches no names by their spelling (`globals()["print"] = run`), which could bind it
+        unseen, and does not reach the module of the builtins to put another under it."""
         return (isinstance(function, ast.Name) and function.id in _VALUE_BUILTINS and function.id not in self._counts
                 and "builtins" not in self._modules.values() and "__builtins__" not in self._reads
-                and not self._takes_all_names)
+                and not self._takes_all_names and not self._reaches_names)
 
     @functools.cached_property
     def _takes_all_names(self) -> bool:
@@ -944,7 +947,7 @@ class _Reader:
 
     @functools.cached_property
     def _reaches_names(self) -> bool:
-        """Whether the code may read a name by its spelling (`locals()["step"]`), where no read of it shows."""
+        """Whether the code may read or bind a name by its spelling (`locals()["step"]`), where neither shows."""
         return not _NAME_REACHERS.isdisjoint(self._reads)
 
     def _data_fields(self) -> set[str]:
@@ -1149,8 +1152,9 @@ class _Reader:
     @functools.cached_property
     def _reading_classes(self) -> frozenset[str]:
         """The classes the code defines, once and with no parent, whose making and methods write nothing: every call in
-        a method is one that only reads, the body holds nothing but methods and written-out values, and no function or
-        lambda of the code that writes is handed on, which a method could be given to call."""
+        a method is one that only reads, a method keeps what it is handed nowhere but in its own value
+        (_keeps_to_itself), the body holds nothing but methods and written-out values, and no function or lambda of
+        the code that writes is handed on, which a method could be given to call."""
         if not self._classes or self._hands_on_a_writer():
             return frozenset()
         return frozenset(name for name, cls in self._classes.items()
@@ -1158,7 +1162,7 @@ class _Reader:
                          and all(self._dotted(base) == "object" for base in cls.bases)
                          and all(self._dotted(item.func if isinstance(item, ast.Call) else item) == "dataclasses.dataclass"
                                  for item in cls.decorator_list)
-                         and all(map(self._reads_only_member, cls.body)))
+                         and all(map(self._reads_only_member, cls.body)) and self._keeps_to_itself(cls))
 
     def _reads_only_member(self, member: ast.stmt) -> bool:
         """Whether a statement of a class's body writes nothing when the class is made or used."""
@@ -1169,6 +1173,52 @@ class _Reader:
         return (isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef))
                 and all(self._dotted(each) in _PLAIN_METHOD_DECORATORS for each in member.decorator_list)
                 and self._calls_only_read(member))
+
+    def _keeps_to_itself(self, cls: ast.ClassDef) -> bool:
+        """Whether the methods of `cls` put what they are handed only where a reader of its value finds it: in an
+        attribute of `self`, a name of the method, or a list or the like that the method or `self` was given new
+        (`self.rows = []`). A list of the module, of the class or of the caller, a `global` and an attribute of
+        anything else carry it out, to be written by code that never names the value."""
+        methods = [item for item in cls.body if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))]
+        own = {id(method): _self_name(method) for method in methods}
+        attributes: dict[str, bool] = {}        # an attribute of `self` -> whether all it is given is new
+        for method in methods:
+            for target, value in _given_in(method):
+                if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) \
+                        and target.value.id == own[id(method)]:
+                    attributes[target.attr] = attributes.get(target.attr, True) and _is_new(value)
+        return all(self._method_keeps_to_itself(method, own[id(method)], attributes) for method in methods)
+
+    def _method_keeps_to_itself(self, method: ast.FunctionDef | ast.AsyncFunctionDef, own: str | None,
+                                attributes: dict[str, bool]) -> bool:
+        """_keeps_to_itself of one method, whose value is named `own` in it (None where it has none)."""
+        names: dict[str, bool] = {}             # a name of the method -> whether all it is given is new
+        for target, value in _given_in(method):
+            if isinstance(target, ast.Name):
+                names[target.id] = names.get(target.id, True) and _is_new(value)
+        names.update({arg.arg: False for arg in ast.walk(method) if isinstance(arg, ast.arg)})
+
+        def is_new(holder: ast.AST) -> bool:
+            if isinstance(holder, ast.Name):
+                return names.get(holder.id, False)
+            return isinstance(holder, ast.Attribute) and isinstance(holder.value, ast.Name) \
+                and holder.value.id == own and attributes.get(holder.attr, False)
+
+        for node in ast.walk(method):
+            if isinstance(node, (ast.Global, ast.Nonlocal)):
+                return False
+            if isinstance(node, ast.AugAssign) and not is_new(node.target):
+                return False
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in GROWS \
+                    and not is_new(node.func.value):
+                return False
+            if not isinstance(getattr(node, "ctx", None), ast.Store):
+                continue
+            if isinstance(node, ast.Subscript) and not is_new(node.value) \
+                    or isinstance(node, ast.Name) and node.id == own \
+                    or isinstance(node, ast.Attribute) and not (isinstance(node.value, ast.Name) and node.value.id == own):
+                return False
+        return True
 
     def _calls_only_read(self, function: ast.AST) -> bool:
         """Whether every call written in `function` only reads (_only_reads), with no copy or move to somewhere: what
@@ -2709,6 +2759,40 @@ def _plain_targets(target: ast.AST) -> set[str] | None:
             return None
         found |= names
     return found
+
+
+def _self_name(method: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
+    """What a method calls the value it is called on, or None for one that is called on the class or on nothing."""
+    first = [*method.args.posonlyargs, *method.args.args][:1]
+    if not first or any(isinstance(each, ast.Name) and each.id in ("staticmethod", "classmethod")
+                        for each in method.decorator_list):
+        return None
+    return first[0].arg
+
+
+def _given_in(function: ast.AST) -> Iterator[tuple[ast.AST, ast.AST | None]]:
+    """Each name, attribute and place a function gives a value, with the value; None for one that is a part of what it
+    is given (a loop's name, an unpacking, a `with`)."""
+    plain: set[int] = set()
+    for node in ast.walk(function):
+        targets = node.targets if isinstance(node, ast.Assign) else \
+            [node.target] if isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value is not None else []
+        for target in targets:
+            plain.add(id(target))
+            yield target, node.value
+        if isinstance(node, ast.AugAssign):
+            plain.add(id(node.target))          # what it adds to is judged where it stands
+    for node in ast.walk(function):
+        if isinstance(getattr(node, "ctx", None), ast.Store) and id(node) not in plain:
+            yield node, None
+
+
+def _is_new(value: ast.AST | None) -> bool:
+    """Whether a value is made where it stands, so nothing else of the code holds it: a constant, a list or the like
+    written out or built by a comprehension, or an empty call of `list`, `dict` or `set`."""
+    return isinstance(value, (ast.Constant, ast.List, ast.Dict, ast.Set, ast.ListComp, ast.DictComp, ast.SetComp)) \
+        or isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id in ("list", "dict", "set") \
+        and not value.args and not value.keywords
 
 
 def _path_source(path: str) -> str:
