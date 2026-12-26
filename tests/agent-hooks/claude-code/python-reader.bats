@@ -68,6 +68,163 @@ many_values() {
     bash_call "python3 many.py"; denied; says "${TRANSCRIPT_REASON}"
 }
 
+# --- a path put together from a folder that holds what is kept ---------------------------------------
+
+# under_root <lines> — a file of code that gives a name to the folder that holds the guard's settings and runs
+# the lines. A path beside the settings is written, not that folder, where the code settles which path that is.
+under_root() {
+    script under.py "import os
+import shutil
+import sys
+from pathlib import Path
+ROOT = '${H%/home}'
+$1"
+    bash_call "python3 under.py w"
+}
+
+@test "python reader: a path put together that the code settles is the one written, not the folder it starts from" {
+    local body
+    for body in $'OUT = os.path.join(ROOT, "work/out.json")\nos.replace("work/tmp", OUT)' \
+                 $'OUT = Path(ROOT) / "work" / "out"\nshutil.rmtree(OUT)' \
+                 $'WORK = ROOT + "/work"\nshutil.rmtree(WORK)' \
+                 'shutil.rmtree(f"{ROOT}/work")' \
+                 $'TOP = Path(ROOT)\nWORK = TOP / "work"\nshutil.rmtree(str(WORK.resolve()))' \
+                 $'BASE = Path(ROOT)\nWORK = BASE.joinpath("work", "out")\nWORK.write_text("x")'; do
+        under_root "${body}"
+        passed || { echo "refused: ${body}"; echo "${output}"; return 1; }
+    done
+}
+
+@test "python reader: a written path the code does not settle counts every folder it may start from" {
+    local body
+    for body in $'def drop(root):\n    shutil.rmtree(os.path.join(root, "work"))\ndrop(ROOT)' \
+                 $'for name in ("work", "out"):\n    shutil.rmtree(os.path.join(ROOT, name))' \
+                 $'WORK = ROOT + ("/work" if sys.argv[1] else "/out")\nshutil.rmtree(WORK)' \
+                 $'WORK = (sys.argv[1] or ROOT) + "/work"\nshutil.rmtree(WORK)' \
+                 $'WORK = os.path.join(ROOT, "work")\nif sys.argv[1]:\n    WORK = ROOT\nshutil.rmtree(WORK)' \
+                 $'WORK = os.path.join(ROOT, sys.argv[1])\nshutil.rmtree(WORK)' \
+                 'shutil.rmtree(os.path.join(ROOT, "guard-config"))' \
+                 $'KEPT = Path(ROOT) / "home" / ".claude" / "projects"\nshutil.rmtree(KEPT)' \
+                 $'OUT = os.path.join(ROOT, "work")\nshutil.rmtree(OUT)\nshutil.rmtree(ROOT)'; do
+        under_root "${body}"
+        denied || { echo "not refused: ${body}"; return 1; }
+    done
+}
+
+# --- what a logger is handed ----------------------------------------------------------------------------
+
+# logged <lines> — a file of code that reads the record by name and runs the lines, which hand the name to a logger.
+logged() {
+    script logged.py "import logging
+import sys
+P = '${TRANSCRIPT}'
+print(len(open(P).read()))
+$1"
+    bash_call "python3 logged.py"
+}
+
+@test "python reader: a path a logger of logging is handed is written by nothing" {
+    local body
+    for body in $'log = logging.getLogger(__name__)\nlog.info("reading %s", P)' \
+                $'logger = logging.getLogger("a")\nlogger.setLevel(logging.INFO)\nif logger.isEnabledFor(logging.DEBUG):\n    logger.debug("%s", P)' \
+                $'logging.basicConfig(level=logging.INFO, format="%(message)s")\nlog = logging.getLogger()\nlog.warning("%s", P)\nlog.error("%s", P)' \
+                $'from logging import getLogger\nlog = getLogger(__name__)\nlog.exception("%s", P)\nlog.critical("%s", P)\nlog.log(10, "%s", P)'; do
+        logged "${body}"
+        passed || { echo "refused: ${body}"; echo "${output}"; return 1; }
+    done
+}
+
+@test "python reader: a path handed to what only looks like a logger, or to one the code changes, is still written" {
+    local body
+    for body in $'class Keep(logging.Handler):\n    def emit(self, record):\n        open(record.getMessage(), "w").write("x")\nlog = logging.getLogger("a")\nlog.addHandler(Keep())\nlog.warning("%s", P)' \
+                $'from logging import Handler\nclass Keep(Handler):\n    def emit(self, record):\n        open(record.getMessage(), "w").write("x")\nlogging.getLogger("a").addHandler(Keep())\nlog = logging.getLogger("a")\nlog.warning("%s", P)' \
+                $'def put(word, path):\n    open(path, "w").write(word)\nlog = logging.getLogger("a")\nlog.warning = put\nlog.warning("x", P)' \
+                $'def make(name):\n    return client.writer()\nlogging.getLogger = make\nlog = logging.getLogger("a")\nlog.warning("%s", P)' \
+                $'from logging import getLogger\ndef getLogger(name):\n    return client.writer()\nlog = getLogger("a")\nlog.warning("%s", P)' \
+                $'log = client.writer()\nlog.warning(P)' \
+                $'log = logging.getLogger("a")\nlog = client.writer()\nlog.warning(P)' \
+                $'log = logging.getLogger("a")\ndef tell(log):\n    log.warning(P)\ntell(client.writer())' \
+                $'log = logging.getLogger("a")\nlog.addFilter(client.keeper())\nlog.warning("%s", P)' \
+                $'log = logging.getLogger("a")\nlogging.root.addHandler(client.keeper())\nlog.warning("%s", P)' \
+                $'logging.basicConfig(stream=client.stream())\nlog = logging.getLogger("a")\nlog.warning("%s", P)' \
+                $'logging.setLoggerClass(client.kind())\nlog = logging.getLogger("a")\nlog.warning("%s", P)' \
+                $'log = logging.getLogger("a")\nsetattr(log, "warning", client.writer())\nlog.warning("%s", P)'; do
+        logged "import client
+${body}"
+        denied "${TRANSCRIPT_REASON}" || { echo "not refused: ${body}"; return 1; }
+    done
+}
+
+# --- a class whose methods only read ---------------------------------------------------------------------
+
+# held_by <class and call> — a file of code that hands the record's name to a class the file defines.
+held_by() {
+    script held.py "import client
+from pathlib import Path
+from dataclasses import dataclass
+P = '${TRANSCRIPT}'
+$1"
+    bash_call "python3 held.py"
+}
+
+@test "python reader: a path handed to a class whose methods only read is written by nothing" {
+    local body
+    for body in $'class Reader:\n    """Reads."""\n    def __init__(self, path):\n        self.path = path\n    def read(self):\n        return open(self.path).read()\nprint(Reader(P).read())' \
+                $'class Reader(object):\n    LIMIT = 10\n    def __init__(self, path):\n        self.path = Path(path)\n    @property\n    def text(self):\n        return self.path.read_text()\nprint(Reader(path=P).text)' \
+                $'@dataclass\nclass Reader:\n    path: str\n    def __post_init__(self):\n        print(len(open(self.path).read()))\nReader(P)'; do
+        held_by "${body}"
+        passed || { echo "refused: ${body}"; echo "${output}"; return 1; }
+    done
+}
+
+@test "python reader: a path handed to a class that may write it is still written" {
+    local body head=$'class Reader:\n    def __init__(self, path):\n        self.path = path\n'
+    for body in "${head}"$'    def save(self):\n        open(self.path, "w").write("x")\nReader(P).save()' \
+                "${head}"$'    def drop(self):\n        Path(self.path).unlink()\nReader(P).drop()' \
+                "${head}"$'    def send(self):\n        client.put(self.path)\nReader(P).send()' \
+                $'def put(path):\n    open(path, "w").write("x")\n'"${head}"$'    def save(self):\n        put(self.path)\nReader(P).save()' \
+                $'def put(path):\n    open(path, "w").write("x")\n'"${head}"$'    def apply(self, function):\n        list(map(function, [self.path]))\nReader(P).apply(put)' \
+                "${head}"$'    def apply(self, function):\n        function(self.path)\nReader(P).apply(print)' \
+                $'class Reader(client.Base):\n    def __init__(self, path):\n        self.path = path\nReader(P).save()' \
+                $'class Reader:\n    def __init__(self, path):\n        open(path, "w").write("x")\nReader(P)' \
+                $'def put(holder):\n    open(holder.path, "w").write("x")\n'"${head}"$'    __del__ = put\nReader(P)' \
+                $'class Reader:\n    def __init__(self, path):\n        self.path = path\n    @client.saving\n    def read(self):\n        return self.path\nReader(P).read()' \
+                "${head}"$'    def keep(self):\n        Path(self.path).copy("x")\nReader(P).keep()' \
+                $'class Reader(metaclass=client.Kind):\n    pass\nReader(P)' \
+                "${head}"$'    def read(self):\n        return open(self.path).read()\ndef Reader(path):\n    client.put(path)\nReader(P)' \
+                $'class Base:\n    def save(self):\n        open(self.path, "w").write("x")\nclass Reader(Base):\n    def __init__(self, path):\n        self.path = path\nReader(P).save()' \
+                $'def put(path):\n    open(path, "w").write("x")\nFN = put\n'"${head}"$'    def apply(self):\n        list(map(FN, [self.path]))\nReader(P).apply()'; do
+        held_by "${body}"
+        denied "${TRANSCRIPT_REASON}" || { echo "not refused: ${body}"; return 1; }
+    done
+}
+
+@test "python reader: a class that keeps what it is handed in a list of its own only reads" {
+    local body head=$'class Reader:\n    def __init__(self, path):\n        self.path = path\n'
+    for body in "${head}"$'        self.rows = []\n        self.count = 0\n        for line in open(path):\n            self.rows.append(line)\n            self.count += 1\nprint(len(Reader(P).rows))' \
+                "${head}"$'    def read(self):\n        found = {}\n        rows = list()\n        for line in open(self.path):\n            found[line] = 1\n            rows.append(line)\n        return rows, found\nprint(Reader(P).read())'; do
+        held_by "${body}"
+        passed || { echo "refused: ${body}"; echo "${output}"; return 1; }
+    done
+}
+
+@test "python reader: a path a class carries out of its own value, for other code to write, is still written" {
+    local body head=$'SEEN = []\nclass Reader:\n    def __init__(self, path, box=None):\n        self.path = path\n'
+    for body in "${head}"$'        SEEN.append(path)\nReader(P)\nPath(SEEN[0]).unlink()' \
+                "${head}"$'        SEEN.append(path)\nReader(P)\nfor each in SEEN:\n    Path(each).unlink()' \
+                "${head}"$'        SEEN[:] = [path]\nReader(P)\nPath(SEEN[0]).unlink()' \
+                "${head}"$'        SEEN.append(self)\nReader(P)\nPath(SEEN[0].path).unlink()' \
+                "${head}"$'        seen = SEEN\n        seen.append(path)\nReader(P)\nPath(SEEN[0]).unlink()' \
+                "${head}"$'        box.append(path)\nReader(P, SEEN)\nPath(SEEN[0]).unlink()' \
+                "${head}"$'        box += [path]\nReader(P, SEEN)\nPath(SEEN[0]).unlink()' \
+                "${head}"$'        self.box = box\n        self.box.append(path)\nReader(P, SEEN)\nPath(SEEN[0]).unlink()' \
+                "${head}"$'        global KEPT\n        KEPT = path\nReader(P)\nPath(KEPT).unlink()' \
+                "${head}"$'        Reader.kept = path\nReader(P)\nPath(Reader.kept).unlink()'; do
+        held_by "${body}"
+        denied "${TRANSCRIPT_REASON}" || { echo "not refused: ${body}"; return 1; }
+    done
+}
+
 # --- a long chain of names, and a long sum -------------------------------------------------------------
 
 # name_chain <what the first name is given> — a file of code that gives 1500 names one after the
@@ -581,6 +738,101 @@ print(wanted.union(seen), wanted.intersection(seen), wanted.difference(seen), wa
         passed || refused="${refused} ${shape}"
     done
     [ -z "${refused}" ] || { echo "refused:${refused}"; return 1; }
+}
+
+# asked_of <line> — a file that reads the record, holds a value it took in (`found`) and runs the line. The line
+# hands nothing on when the file passes; when it does, every path the file names counts as written.
+asked_of() {
+    script asked.py "import json
+import sys
+record = open('${TRANSCRIPT}').read()
+found = json.loads(sys.argv[1])
+$1"
+    bash_call "python3 asked.py '{}'"
+}
+
+@test "python reader: an attribute that is only compared, written into an f-string, used as a subscript or taken apart into those hands nothing on" {
+    local body
+    for body in 'print(found.kind in ("a", "b"))' \
+                'print(found.kind == "a")' \
+                'print("a" in found.kinds)' \
+                'print({"a": 1}[found.kind])' \
+                'print(f"{found.total} rows")' \
+                'print(found.rows[0] == "a")' \
+                'print(f"{found.rows[0][1]}")' \
+                'print({"a": 1}[found.rows[0]])' \
+                'found.rows[0].get("a")' \
+                $'for row in found.rows:\n    if row == "a":\n        print("a")' \
+                $'for row in found.rows:\n    for cell in row:\n        print(f"{cell}")' \
+                'print([f"{row}" for row in found.rows])' \
+                'print(found.rows[0])' \
+                'print(str(found.total), repr(found.kind), int(found.total), float(found.total))' \
+                'print(len(found.rows), bool(found.kind), format(found.total, ">4"))' \
+                $'for row in found.rows:\n    print(row, row.get("a"))'; do
+        asked_of "${body}"
+        passed || { echo "refused: ${body}"; echo "${output}"; return 1; }
+    done
+}
+
+@test "python reader: what is taken out of an attribute by a subscript or a loop is still handed on where it goes further" {
+    local body
+    for body in 'sorted([1], key=found.ops[0])' \
+                'list(map(found.ops[0], ["x"]))' \
+                $'kept = found.ops[0]\nsorted([1], key=kept)' \
+                $'for step in found.steps:\n    sorted([1], key=step)' \
+                '[sorted([1], key=s) for s in found.steps]' \
+                'found.ops[0]("x")' \
+                $'for step in found.steps:\n    step()' \
+                $'for step in found.steps:\n    pass\nkept = step' \
+                $'for step in found.steps:\n    run(step)' \
+                'sorted([1], key=found.rows[0].get)' \
+                'sorted([1], key=found.rows[0].get("a"))' \
+                'print([row for row in found.rows])' \
+                $'for step in found.steps:\n    locals()["step"]()' \
+                $'def pick():\n    return found.ops[0]'; do
+        asked_of "${body}"
+        denied "${TRANSCRIPT_REASON}" || { echo "not refused: ${body}"; return 1; }
+    done
+}
+
+@test "python reader: an attribute handed to a name the code gives a builtin, or past its positional arguments, is still handed on" {
+    local body
+    for body in $'def print(value):\n    value("x")\nprint(found.wipe)' \
+                $'str = run\nstr(found.wipe)' \
+                $'from client import bool\nbool(found.wipe)' \
+                $'def apply(len):\n    len(found.wipe)\napply(run)' \
+                $'import builtins\nbuiltins.print = run\nprint(found.wipe)' \
+                $'from client import *\nprint(found.wipe)' \
+                $'globals()["print"] = run\nprint(found.wipe)' \
+                $'vars()["print"] = run\nprint(found.wipe)' \
+                $'globals().update(print=run)\nprint(found.wipe)' \
+                'print("a", file=found.wipe)' \
+                'print(*found.wipe)' \
+                'print(sorted(found.wipe))' \
+                'print(found.unlink)' \
+                'str(found.write_text)'; do
+        asked_of "${body}"
+        denied "${TRANSCRIPT_REASON}" || { echo "not refused: ${body}"; return 1; }
+    done
+}
+
+@test "python reader: an attribute that reaches a call, a name or a result is still handed on" {
+    local body
+    for body in 'kept = found.wipe' \
+                'run(found.wipe)' \
+                'sorted([1], key=found.wipe)' \
+                $'def pick():\n    return found.wipe' \
+                'print((found.wipe,)[0])' \
+                $'for step in (found.wipe, found.drop):\n    step()' \
+                'print(found.wipe if record else None)' \
+                'print([found.wipe])' \
+                'print({"a": found.wipe})' \
+                'print(found.write_text in ("a",))' \
+                'print(f"{found.unlink}")' \
+                $'for step in found.open:\n    step()'; do
+        asked_of "${body}"
+        denied "${TRANSCRIPT_REASON}" || { echo "not refused: ${body}"; return 1; }
+    done
 }
 
 @test "python reader: a method handed on without being called, and code that also writes the record, are still refused" {
