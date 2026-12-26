@@ -728,6 +728,21 @@ unchecked_scripts() {
     done
 }
 
+@test "script files: a syntax check at the head of a call may throw its output away" {
+    unchecked_scripts
+    local command
+    for command in "bash -n w.sh 2>/dev/null" "sh -n land.sh >/dev/null" "bash -n w.sh >/dev/null 2>&1" \
+                   "bash -n w.sh 2> /dev/null; echo checked" $'bash -n w.sh 1>/dev/null\nzsh -n land.sh 2>/dev/null'; do
+        bash_call "${command}"
+        passed || { echo "refused: ${command}"; echo "${output}"; return 1; }
+    done
+    for command in "bash -n w.sh 2>/dev/nullx" "bash -n w.sh 2>errors.txt" "bash -n w.sh 2>/dev/null | cat" \
+                   "bash -n w.sh 2>/dev/null & echo started" "bash -n w.sh 2>/dev/null +n" "bash w.sh 2>/dev/null"; do
+        bash_call "${command}"
+        denied || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
 @test "script files: what stands before or beside a syntax check makes it a run" {
     unchecked_scripts
     local command
@@ -766,6 +781,17 @@ unchecked_scripts() {
     export GUARD_WORK_FOLDER="${TOOL}"
     bash_call "bash -n ~/org/clients/acme/received/memo.md"; denied
     says "reads inside client"
+}
+
+@test "script files: a check of syntax still reads the file it is given, whatever it throws away" {
+    bash_call "cat ~/org/clients/acme/received/memo.md"; passed
+    export GUARD_WORK_FOLDER="${TOOL}"
+    local command
+    for command in "node --check ~/org/clients/acme/received/memo.md" "bash -n ~/org/clients/acme/received/memo.md >/dev/null" \
+                   "true; node -c ~/org/clients/acme/received/memo.md 2>/dev/null"; do
+        bash_call "${command}"
+        denied "reads inside client" || { echo "not refused: ${command}: ${output}"; return 1; }
+    done
 }
 
 @test "script files: code that only looks at a link or whether a path is there writes neither" {

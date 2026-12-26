@@ -73,6 +73,36 @@ N"
     starts_refused s1 "node ${cli} -p hi" "node --no-warnings ${cli} -p hi"
 }
 
+@test "nested-claude: node told only to check the syntax of a file runs nothing of it" {
+    local cli='~/.local/lib/node_modules/@anthropic-ai/claude-code/cli.js'
+    printf 'require("child_process").execSync("claude -p hi")\n' > "${PERSONAL}/starts.js"
+    runs_free s1 "node --check starts.js" "node -c starts.js" "node --check ${cli}" "node --no-warnings --check -- starts.js" \
+        "node --check starts.js 2>/dev/null" $'python3 - <<\'PY\'\nprint(1)\nPY\nnode --check starts.js'
+}
+
+node_files() {
+    printf 'require("child_process").execSync("claude -p hi")\n' > "${PERSONAL}/starts.js"
+    printf '1\n' > "${PERSONAL}/pre.js"
+}
+
+@test "nested-claude: node that loads a file first, or takes its check back, runs what it is handed" {
+    node_files
+    starts_refused s1 "node starts.js --check" "node --check --no-check starts.js" \
+        "node -r ./pre.js --check starts.js" "node --check --require=./pre.js starts.js" "node --import ./pre.js -c starts.js" \
+        "node --loader ./pre.js --check starts.js" "node --experimental-loader ./pre.js --check starts.js" \
+        "bun -c starts.js" "node --check starts.js && node starts.js"
+    NODE_OPTIONS='--require ./pre.js' starts_refused s1 "node --check starts.js"
+}
+
+@test "nested-claude: a check by node on a line that may give it a file or another node is read as a run" {
+    node_files
+    starts_refused s1 "NODE_OPTIONS='--require ./pre.js' node --check starts.js" \
+        "export NODE_OPTIONS=--require=./pre.js; node --check starts.js" "PATH=./bin:/usr/bin node --check starts.js" \
+        "source ./env.sh; node --check starts.js" 'node(){ /usr/local/bin/node "$2"; }; node --check starts.js' \
+        "alias node='node -r ./pre.js'; node --check starts.js" "hash -p ./bin/node node; node --check starts.js" \
+        "./bin/node --check starts.js"
+}
+
 @test "nested-claude: code that starts a session is refused, written into the command or kept in a script" {
     starts_refused s1 "python3 -c \"import os, subprocess; subprocess.run(['claude', '-p', 'hi'], env=dict(os.environ, GUARD_CONFIG_DIR='/tmp/g'))\"" \
         "python3 -c \"import os; os.system('CLAUDE_CONFIG_DIR=/tmp/x claude -p hi')\"" \

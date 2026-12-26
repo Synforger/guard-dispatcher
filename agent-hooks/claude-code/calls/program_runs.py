@@ -14,6 +14,8 @@ program is that code one step away, so the file a command runs is found the same
 - a file an interpreter that takes no file reads its code from on standard input: `bash < run.sh`,
   `cat run.sh | bash`, `python3 - < fix.py` (the caller says which files feed the command).
 
+A file a program is told only to check the syntax of is not run (calls.syntax_only): `node --check x.js`.
+
 What is not found: a module run by name (`python3 -m pkg`), a program found on PATH by its bare name,
 a file named only as the command runs (`xargs bash`, `find -exec bash {} +`, a variable the line
 does not set). Those run unread. A C shell, fish or another shell is read as Bash: close enough to find
@@ -26,9 +28,9 @@ import os
 import re
 import shlex
 
-from calls import texts
+from calls import syntax_only, texts
 from calls.languages import kind_row, language_of
-from calls.line import Line
+from calls.line import Line, current
 from programs import registry
 
 #: What stands for standard input where an interpreter takes a file.
@@ -49,6 +51,9 @@ def run_of(words: list[str], here: str, line: Line | None) -> tuple[str, str, li
     if name in ("deno", "bun") and args[:1] == ["run"]:
         args = args[1:]
     if (kind := language_of(program)) is not None:
+        judged = current()
+        if syntax_only.runs_nothing(program, args, None if judged is None else judged.command, os.environ):
+            return None
         return _after_options(kind, args)
     if "/" in program:
         return _by_its_line(program, args, here, line)

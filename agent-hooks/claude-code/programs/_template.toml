@@ -92,8 +92,11 @@ reads_text = true
 # The program reads the code from its standard input (not used by a reader yet).
 # stdin_code = "sh"
 
-# The program does not run what it is given (not used by a reader yet).
-# no_exec = ["-n"]
+# The program only checks the syntax of the file it is handed, and runs nothing of it: `no_exec` (calls/syntax_only.py).
+[[no_exec]]
+option = ["--check"]              # the options that make it check and no more, as whole words before the file
+beside = ["--"]                   # the only other options that may stand before the file: any other leaves the call a run
+variables = ["NODE_OPTIONS"]      # variables that, set for the guard's own process, give it a file to load first
 
 # --- Changing files ---------------------------------------------------------------------------------
 
