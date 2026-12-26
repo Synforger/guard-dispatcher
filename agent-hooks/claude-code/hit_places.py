@@ -10,7 +10,8 @@ after SECONDS with what was found.
 
 The text of a file is quoted only when the file is in no area or in one the session is already marked with, and
 is not closed (closed.txt); of code the command writes or feeds, only the lines the command itself spells: a
-refusal is no way to read a file.
+refusal is no way to read a file. A refusal for a closed file quotes nothing, no word and no line: it gives the
+place alone, since what stands there may be the closed file's name.
 """
 
 from __future__ import annotations
@@ -124,6 +125,7 @@ class _Search:
         self._found = found
         self._read = calls.read
         self._target = ""       # the path the refusal names, when it names one
+        self._quotes = stop != "closed"     # a word or a line that meets a closed file may be its name
         try:
             self._areas = guard["load_areas"]()
             self._marks = set(guard["load_state"](session)["areas"])
@@ -268,7 +270,7 @@ class _Search:
         # command itself spells is quoted
         on_disk = source.file is not None and not source.written_by_command and self._quotable(source.file)
         spelled = " ".join(command.split())
-        self._narrow(name, (f"{name}:{number}: {text}" if on_disk or text in spelled else f"{name}:{number}"
+        self._narrow(name, (self._place(name, number, text, on_disk or text in spelled)
                             for number, text in self._lines(source.program, source.text, fires)))
 
     def _narrow(self, piece: str, lines: Iterator[str]) -> None:
@@ -281,6 +283,14 @@ class _Search:
                 self._found.append(line)
             else:
                 self._found[named], named = line, None
+
+    def _place(self, piece: str, number: int, text: str, quoted: bool = True) -> str:
+        """A line of a piece of code, its text with it where the refusal may quote it."""
+        return f"{piece}:{number}: {text}" if quoted and self._quotes else f"{piece}:{number}"
+
+    def _of_command(self, text: str) -> str:
+        """A word or a line of the command line itself."""
+        return f"the command line: {text}" if self._quotes else "the command line"
 
     def _quotable(self, path: Path) -> bool:
         if not self._quotes_files:
@@ -324,7 +334,7 @@ class _Search:
                 continue
             name = "heredoc" if len(bodies) == 1 else f"heredoc {index + 1}"
             program = os.path.basename(found.program)
-            self._narrow(name, (f"{name}:{number}: {text}" for number, text in self._lines(program, body, fed)))
+            self._narrow(name, (self._place(name, number, text) for number, text in self._lines(program, body, fed)))
 
     def _words(self, line: str, fires: Fires) -> None:
         """The word of a command line without which the refusal is not met; the lines that are enough
@@ -343,10 +353,10 @@ class _Search:
                     continue
                 word = line[first:last]
                 if "\n" not in word or not self._inline(line, word, fires):
-                    self._found.append(f"the command line: {_quote(word)}")
+                    self._found.append(self._of_command(_quote(word)))
                 return
         for _, text in self._lines("sh", line, fires):
-            self._found.append(f"the command line: {text}")
+            self._found.append(self._of_command(text))
 
     def _inline(self, line: str, word: str, fires: Fires) -> bool:
         """The lines of code a command line hands a program as one word of several lines (`-c`)."""
@@ -358,7 +368,7 @@ class _Search:
             return False
         except SyntaxError:
             program = "sh"
-        places = [f"-c:{number}: {text}" for number, text in self._lines(
+        places = [self._place("-c", number, text) for number, text in self._lines(
             program, code, lambda body: fires(line.replace(word, shlex.quote(body), 1)))]
         self._found.extend(places)
         return bool(places)

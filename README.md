@@ -2068,8 +2068,9 @@ the call runs is put to the reader that refused it, alone, then narrowed to the 
 by themselves. The search has 2 seconds; a line it did not reach is left out, down to the file alone
 or to the refusal as it is, and a search that breaks leaves the refusal as it is. The text of a line
 is quoted only for a file in no area or in one the session is already marked with, and never for a
-closed file, which is not named either; a refusal for a closed file adds the line that reaches it,
-not the file's name. Of code the command itself writes into a file or feeds a program, which may be
+closed file, which is not named either. A refusal for a closed file quotes no word and no line, since
+either may be the file's name: it gives the place alone (`(from <file>:<line>)`, `heredoc:<line>`,
+`-c:<line>`, `the command line`). Of code the command itself writes into a file or feeds a program, which may be
 copied out of another file, only a line the command spells is quoted.
 
 #### Claude Code started by an agent

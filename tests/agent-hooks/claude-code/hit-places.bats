@@ -5,6 +5,17 @@
 load ../../_internal/helpers
 load _internal/area-guard
 
+# hook_entry <area-guard.py> — the entry guard with the search given all the time it needs: what it finds is tested
+# here, and how loaded the machine is must not decide that. The limit has a test of its own.
+hook_entry() {
+    python3 -c "import runpy, sys
+sys.path[:0] = ['${1%/*}', '${GUARD_ROOT}/_common', '${GUARD_ROOT}/git-hooks/_internal']
+import hit_places
+hit_places.SECONDS = 60
+sys.argv = ['$1']
+runpy.run_path('$1', run_name='__main__')"
+}
+
 # reason — what the last refusal said.
 reason() { jq -r '.hookSpecificOutput.permissionDecisionReason' <<< "${output}"; }
 
@@ -132,7 +143,7 @@ PY
     says '(from ~/tools/start.py:3: subprocess.run(["claude", "-p", "hello"]))'
 }
 
-@test "hit-places: a closed file refusal gives the line of code, and adds no closed name of its own" {
+@test "hit-places: a closed file refusal gives the file and line of the code, and quotes nothing" {
     file vault/key.pem <<< "made up"
     file tools/pack.py <<PY
 import shutil
@@ -141,7 +152,28 @@ shutil.copytree("${H}/vault", "${H}/tools/copy")
 PY
     printf '%s\n' "${H}/vault/key.pem" > "${GUARD_CONFIG_DIR}/closed.txt"
     bash_in "${H}" "python3 tools/pack.py"
-    says "(from ~/tools/pack.py:3: shutil.copytree("
+    says "(from ~/tools/pack.py:3)"
+    lacks "key.pem"
+    lacks "copytree"
+}
+
+@test "hit-places: a closed file refusal adds no closed name from the command line, a heredoc or -c code" {
+    file vault/key.pem <<< "made up"
+    printf '%s\n' "${H}/vault/key.pem" > "${GUARD_CONFIG_DIR}/closed.txt"
+    bash_in "${H}" "cat vault/key.pem"
+    says "(from the command line)"
+    lacks "key.pem"
+    bash_in "${H}" "python3 - <<'EOF'
+x = 1
+print(open('${H}/vault/key.pem').read())
+EOF"
+    says "(from heredoc:2)"
+    lacks "key.pem"
+    bash_in "${H}" "python3 -c \"
+x = 1
+print(open('${H}/vault/key.pem').read())
+\""
+    says "(from -c:3)"
     lacks "key.pem"
 }
 
