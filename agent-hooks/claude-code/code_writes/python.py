@@ -207,6 +207,8 @@ _PATH_PARTS = ("parent", "parents")
 _KEEPS_PATHS = frozenset({"sorted", "list", "tuple", "set", "reversed", "iter", "next", "min", "max"})
 #: Methods that take their arguments into the receiver: the receiver holds what they name.
 GROWS = frozenset({"append", "extend", "add", "insert", "update", "setdefault", "appendleft"})
+#: The builtins that make text or a number of the value they are handed: they neither call it nor keep it.
+_VALUE_BUILTINS = frozenset({"print", "str", "repr", "int", "float", "len", "bool", "format"})
 #: The builtins through which a name is read by its spelling, where the tree shows no read of it.
 _NAME_REACHERS = frozenset({"locals", "globals", "vars", "eval", "exec"})
 #: The calls that give the path they are handed, spelled another way, and the methods of a path that give it.
@@ -872,8 +874,8 @@ class _Reader:
         return {id(each) for part in found for each in ast.walk(part)}
 
     def _used_up(self, node: ast.AST) -> bool:
-        """Whether the value of `node` goes no further than where it stands: it is compared, written into an f-string
-        or used as a subscript. What is taken out of it (by a subscript, a loop's name, an attribute or a method call
+        """Whether the value of `node` goes no further than where it stands: it is compared, written into an f-string,
+        used as a subscript or handed by position to a builtin that only makes text or a number of it. What is taken out of it (by a subscript, a loop's name, an attribute or a method call
         on it) is followed to where that goes, and has to end the same way: handed to a call, given a name, returned
         or put into a list, it may be a method that is called later."""
         pending = [node]
@@ -883,7 +885,8 @@ class _Reader:
             while True:
                 above = self._parents[id(part)]
                 if isinstance(above, (ast.Compare, ast.FormattedValue, ast.Expr)) \
-                        or isinstance(above, ast.Subscript) and part is above.slice:
+                        or isinstance(above, ast.Subscript) and part is above.slice \
+                        or isinstance(above, ast.Call) and part in above.args and self._makes_a_value(above.func):
                     break
                 if isinstance(above, ast.Subscript):
                     part = above
@@ -901,6 +904,12 @@ class _Reader:
                 else:
                     return False
         return True
+
+    def _makes_a_value(self, function: ast.expr) -> bool:
+        """Whether `function` is a builtin of _VALUE_BUILTINS under its own name: the code binds the name nowhere,
+        and does not reach the module of the builtins to put another under it."""
+        return (isinstance(function, ast.Name) and function.id in _VALUE_BUILTINS and function.id not in self._counts
+                and "builtins" not in self._modules.values() and "__builtins__" not in self._reads)
 
     @functools.cached_property
     def _parents(self) -> dict[int, ast.AST]:

@@ -650,7 +650,11 @@ $1"
                 'found.rows[0].get("a")' \
                 $'for row in found.rows:\n    if row == "a":\n        print("a")' \
                 $'for row in found.rows:\n    for cell in row:\n        print(f"{cell}")' \
-                'print([f"{row}" for row in found.rows])'; do
+                'print([f"{row}" for row in found.rows])' \
+                'print(found.rows[0])' \
+                'print(str(found.total), repr(found.kind), int(found.total), float(found.total))' \
+                'print(len(found.rows), bool(found.kind), format(found.total, ">4"))' \
+                $'for row in found.rows:\n    print(row, row.get("a"))'; do
         asked_of "${body}"
         passed || { echo "refused: ${body}"; echo "${output}"; return 1; }
     done
@@ -672,6 +676,23 @@ $1"
                 'print([row for row in found.rows])' \
                 $'for step in found.steps:\n    locals()["step"]()' \
                 $'def pick():\n    return found.ops[0]'; do
+        asked_of "${body}"
+        denied "${TRANSCRIPT_REASON}" || { echo "not refused: ${body}"; return 1; }
+    done
+}
+
+@test "python reader: an attribute handed to a name the code gives a builtin, or past its positional arguments, is still handed on" {
+    local body
+    for body in $'def print(value):\n    value("x")\nprint(found.wipe)' \
+                $'str = run\nstr(found.wipe)' \
+                $'from client import bool\nbool(found.wipe)' \
+                $'def apply(len):\n    len(found.wipe)\napply(run)' \
+                $'import builtins\nbuiltins.print = run\nprint(found.wipe)' \
+                'print("a", file=found.wipe)' \
+                'print(*found.wipe)' \
+                'print(sorted(found.wipe))' \
+                'print(found.unlink)' \
+                'str(found.write_text)'; do
         asked_of "${body}"
         denied "${TRANSCRIPT_REASON}" || { echo "not refused: ${body}"; return 1; }
     done

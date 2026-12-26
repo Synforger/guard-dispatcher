@@ -1294,8 +1294,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   `key=p.write_text`), and every other interpreter's code (`node -e`, `ruby -e`), counts
   every path it names, since code that reads a file cannot be told apart from
   code that writes it. An attribute of a value that is only compared
-  (`parts.scheme in ("http", "https")`), written into an f-string or used as a
-  subscript goes no further, so it is not handed on. What is taken out of it, by
+  (`parts.scheme in ("http", "https")`), written into an f-string, used as a
+  subscript or handed by position to `print`, `str`, `repr`, `int`, `float`,
+  `len`, `bool` or `format` (where the code gives none of these names a value of
+  its own) goes no further, so it is not handed on. What is taken out of it, by
   a subscript, a loop's name or a method call on it, has to end the same way:
   one that reaches a call, a name, a result or a list or tuple is handed on, and
   so is a method that writes, wherever it stands. A path put together of
