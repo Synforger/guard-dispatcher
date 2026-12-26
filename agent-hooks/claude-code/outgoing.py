@@ -138,6 +138,9 @@ WRITING = frozenset({"create", "update", "delete", "remove", "add", "send", "pos
 # `suggest_time` returns free slots, while `suggest_edits`, `suggest_insertion` or `suggest_fix`
 # put a suggestion into what the service holds. A word not listed, or no word, is a send.
 READS_WITH = {"suggest": frozenset({"time", "times", "slot", "slots", "availability"})}
+# The calls that look something up on the web: a public name in them is not counted by the word list
+# (send-scan's `--web-lookup`). By the tool alone: a command that reaches the same host is not one.
+WEB_LOOKUPS = frozenset({"WebFetch", "WebSearch"})
 # Tools of the host (not MCP) that send to a service. WebFetch and WebSearch fetch, but the URL,
 # the prompt and the query they carry reach the search or fetch service, so they are sends.
 HOST_SENDERS = {"Artifact", "ArtifactData", "ArtifactComments", "WebFetch", "WebSearch", "RemoteTrigger",
@@ -1542,7 +1545,8 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
         try:
             r = subprocess.run(["python3", str(send_scan), "--dest", name, "--text", written[0],
                                 *(["--handles", written[1]] if handles else []),
-                                *(["--reading"] if reading else [])],
+                                *(["--reading"] if reading else []),
+                                *(["--web-lookup"] if tool in WEB_LOOKUPS else [])],
                                capture_output=True, text=True, timeout=180)
         except subprocess.TimeoutExpired:
             return (f"outgoing: not sent to {name}: the send scan did not finish within 180s -- "

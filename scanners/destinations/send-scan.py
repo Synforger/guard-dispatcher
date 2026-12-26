@@ -70,13 +70,18 @@ areas the destination sits outside of; a destination outside every area also get
 scan (`anon-scan.sh`), as a public repository does, and one inside an area gets that area's own
 word list when the machine keeps one next to the master (`company.txt` beside `master.txt`).
 
+A company's name is public, and is on the word list all the same. In a web search and a fetch
+(`--web-lookup`) a hit of the word list whose whole text is a line of public-names.txt, beside
+destinations.txt, is not counted. A longer hit, a hit of any other word and the private-document
+scan stand as for every other send.
+
 The ids a call names objects of the service by (`--handles`: the file to read, the page to write
 to) are not text it carries there: the service already holds what they name. They get the word
 list and not the private-document scan, which would take an id a private document links to for a
 run of that document.
 
 Usage:
-    send-scan.py --dest NAME --text FILE [--handles FILE] [--reading]
+    send-scan.py --dest NAME --text FILE [--handles FILE] [--reading] [--web-lookup]
                                            exit 0 passes, 1 refuses (one line why), 2 cannot judge
     send-scan.py --where NAME              print where NAME sits: an area, outside, block or undeclared
                                            (followed by ` order` when its sends need one)
@@ -107,6 +112,8 @@ import host_numbers  # noqa: E402
 import words_file  # noqa: E402
 
 DESTINATIONS = guard_places.setting("destinations.txt")
+# Names anyone may read, one a line: not counted by the word list in a web search or a fetch.
+PUBLIC_NAMES = guard_places.setting("public-names.txt")
 CORPUS = HERE.parent / "corpus/corpus-scan.py"
 ANON = HERE.parent / "words/anon-scan.sh"
 # The operator's word lists: master.txt, and one per area that has its own readers (`company.txt`
@@ -335,11 +342,13 @@ def needs_order(name: str) -> bool:
     return find(name)[1]
 
 
-def judge(name: str, payload: Path, reading: bool = False, handles: Path | None = None) -> tuple[int, str]:
+def judge(name: str, payload: Path, reading: bool = False, handles: Path | None = None,
+          web_lookup: bool = False) -> tuple[int, str]:
     """(exit status, the line why) for a payload bound for `name`. A reading call to a destination
     blocked for sending is judged as outside every area: reading through it still works, except at
     an endpoint of this machine (`local:`), which a block closes to reads as well. `handles`
-    holds the ids the call names the service's objects by: read against the word list only."""
+    holds the ids the call names the service's objects by: read against the word list only.
+    `web_lookup` says the call is a web search or a fetch: the public names pass the word list."""
     try:
         destination, held, taken = placed(name)
     except Broken as broken:
@@ -369,8 +378,9 @@ def judge(name: str, payload: Path, reading: bool = False, handles: Path | None 
         # Outside, the folder the call is typed in does not choose the list (its `guard.wordlist` would).
         if destination == OUTSIDE and not env.get("ANON_WORDS_FILE") and master.is_file():
             words["ANON_WORDS_FILE"] = str(master)
+        passed = ["--pass-words", str(PUBLIC_NAMES)] if web_lookup and PUBLIC_NAMES.is_file() else []
         try:
-            r = subprocess.run(["bash", str(ANON)], capture_output=True, text=True, timeout=60,
+            r = subprocess.run(["bash", str(ANON), *passed], capture_output=True, text=True, timeout=60,
                                env={**env, **words, "ANON_SHOW_MATCH": "1",
                                     "ANON_SCAN_PATHS": "\n".join(map(str, filter(None, (payload, handles))))})
         except subprocess.TimeoutExpired:
@@ -495,6 +505,8 @@ def main() -> int:
     parser.add_argument("--handles", type=Path, help="a file holding the ids the call names the service's "
                         "objects by: read against the word list, not against the private documents")
     parser.add_argument("--reading", action="store_true", help="the payload is a reading call's own strings")
+    parser.add_argument("--web-lookup", action="store_true", help="the call is a web search or a fetch: "
+                        "the names public-names.txt lists pass the word list")
     parser.add_argument("--session-areas", metavar="AREAS", help="the destination is another agent session that "
                         "has read inside these areas (joined by commas; empty for none)")
     parser.add_argument("--session-takes", metavar="AREAS", default="", help="with --session-areas: the areas "
@@ -525,7 +537,7 @@ def main() -> int:
         return 0
     if not (args.dest and args.text):
         parser.error("give --dest and --text, or --where")
-    status, why = judge(args.dest, args.text, args.reading, args.handles)
+    status, why = judge(args.dest, args.text, args.reading, args.handles, args.web_lookup)
     if why:
         print(f"send-scan: {why}", file=sys.stderr)
     return status
