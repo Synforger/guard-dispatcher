@@ -918,9 +918,16 @@ class _Reader:
 
     def _makes_a_value(self, function: ast.expr) -> bool:
         """Whether `function` is a builtin of _VALUE_BUILTINS under its own name: the code binds the name nowhere,
-        and does not reach the module of the builtins to put another under it."""
+        takes no `import *` that could bind it unseen, and does not reach the module of the builtins to put another
+        under it."""
         return (isinstance(function, ast.Name) and function.id in _VALUE_BUILTINS and function.id not in self._counts
-                and "builtins" not in self._modules.values() and "__builtins__" not in self._reads)
+                and "builtins" not in self._modules.values() and "__builtins__" not in self._reads
+                and not self._takes_all_names)
+
+    @functools.cached_property
+    def _takes_all_names(self) -> bool:
+        """Whether the code has a `from x import *`, which binds names the tree does not show."""
+        return any(alias.name == "*" for node in walked_of(self._tree, ast.ImportFrom) for alias in node.names)
 
     @functools.cached_property
     def _parents(self) -> dict[int, ast.AST]:
@@ -1886,9 +1893,10 @@ class _Reader:
     @functools.cached_property
     def _tested_for(self) -> frozenset[ast.AST]:
         """The first arguments of `startswith` and `endswith` that are a string, or a tuple of strings, written out: the
-        value is asked whether it begins or ends so, and no path is made of them. None where the code defines either
-        name itself."""
-        if not _TESTS.isdisjoint(node.name for node in walked_of(self._tree, ast.FunctionDef, ast.AsyncFunctionDef)):
+        value is asked whether it begins or ends so, and no path is made of them. None where the code gives either
+        name a meaning of its own: a function, a name of a class's body or an attribute put on a value."""
+        put_on = (node.attr for node in walked_of(self._tree, ast.Attribute) if isinstance(node.ctx, ast.Store))
+        if not _TESTS.isdisjoint(self._counts) or not _TESTS.isdisjoint(put_on):
             return frozenset()
         found: list[ast.AST] = []
         for call in self._calls:

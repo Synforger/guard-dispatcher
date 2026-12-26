@@ -161,6 +161,8 @@ drops() {
                 $'top = "~/board"\nkept = p if p.startswith(top) else top\nshutil.rmtree(kept)' \
                 $'top = "~/board"\nkept = p if p.startswith((top, "x")) else p\nshutil.rmtree(kept)' \
                 $'class Word:\n    def startswith(self, word):\n        return word\nshutil.rmtree(Word().startswith("~/board"))' \
+                $'class Word:\n    startswith = lambda self, word: word\nshutil.rmtree(Word().startswith("~/board"))' \
+                $'class Word:\n    pass\nWord.startswith = lambda self, word: word\nshutil.rmtree(Word().startswith("~/board"))' \
                 $'kept = p if p.startswith("x") else Path.home() / "board"\nshutil.rmtree(kept)' \
                 'shutil.rmtree("~/board")'; do
         drops "${body}"

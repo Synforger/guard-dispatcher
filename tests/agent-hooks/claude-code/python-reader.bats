@@ -776,6 +776,7 @@ $1"
                 $'from client import bool\nbool(found.wipe)' \
                 $'def apply(len):\n    len(found.wipe)\napply(run)' \
                 $'import builtins\nbuiltins.print = run\nprint(found.wipe)' \
+                $'from client import *\nprint(found.wipe)' \
                 'print("a", file=found.wipe)' \
                 'print(*found.wipe)' \
                 'print(sorted(found.wipe))' \
