@@ -17,6 +17,21 @@ load _internal/agent-words
         "cd ${C} && sha256sum ${AGENT}/_scratch/in.txt; echo hi > t.txt"
 }
 
+@test "agent folder arguments: the path is no word written when the line then moves to a folder it does not tell" {
+    agent_words
+    local made="mkdir -p ${AGENT}/_scratch/x && cd \$_ && cat > read.py <<'EOF'"
+    bash_in "${C}" "${made}
+print('hi')
+EOF
+python3 -I read.py a b"
+    passed || { echo "${output}"; return 1; }
+    bash_in "${C}" "${made}
+print('${AGENT}/x')
+EOF
+python3 -I read.py a b"
+    denied
+}
+
 @test "agent folder arguments: a command that writes into an area keeps the path it is handed held" {
     agent_words
     every denied "sha256sum ${AGENT}/_scratch/in.txt > ${C}/sums.txt" "file ${AGENT}/_scratch/in.txt > ${C}/kinds.txt" \

@@ -1544,14 +1544,27 @@ step earlier, before each tool call, from the same `areas.txt`:
   area is: the text an Edit or a Write puts there, and of a command line every command up to the
   last one that writes there (a redirection, `sed -i`, a program's code) and to the close of the loop
   or group around it: their words, what is fed to them and the code of the scripts they run. A copy's
-  paths are read by their last name, the folder a `cd` goes to and a file a program that writes what
-  it holds reads (`cat`, `sed`, `sort`, `head` or `tail` of one file, …) not at all. The commands after, which
+  paths are read by their last name, and a file a program that writes what it holds reads (`cat`, `sed`,
+  `sort`, `head` or `tail` of one file, …) not at all. Two more kinds of path are no words of what is
+  written. The folder a `cd` goes to, when no command read can write the name of the folder it stands in:
+  each is a `cd`, an assignment of a literal, or a `cat`, `cp`, `echo`, `grep`, `head`, `ls`, `mkdir`, `mv`,
+  `printf`, `rm`, `sed` (a script that only prints, deletes or substitutes), `tail`, `tee`, `test`, `touch`
+  or `wc` named bare or in a folder of the system's programs; no `cd` sends its output to a file or a pipe;
+  and the line holds none of `pwd`, `dirs`, `PWD`, `DIRSTACK`, `CDPATH`, `BASH_EXECUTION_STRING`, `/proc/`, `$_`, `$(`, a backtick, `..`,
+  `~+` and `~-`. With `pwd`, a script, `git` or any other program, the folder is read as a word. And, of a command
+  whose output reaches no area (no redirection, no pipe, no group, nothing set for the commands after), the
+  paths that are there and that it only reads or runs: every one for a program the program table knows only
+  reads (`ls`, `grep`, `test`, `head`, `sed` without `-i`, a git subcommand that reads), else the program and
+  the file of code it runs alone -- the words handed to that script stay, since it may write them into a
+  file a later command copies. A line with `$_` or `BASH_EXECUTION_STRING` keeps them all. The commands after, which
   put nothing there, are not read for the list, unless one of them may write there to a name a command by itself
   does not tell: the line writes a place in the area that no command is seen to write (`> "$R/x"` after `R=…`), or
   holds a name with a part not read that may lie in an area (a loop's variable, `> "$(…)/x"`, an array), or hands
   `sed -i` a file held in a variable, or writes after a `cd` to a folder not told. Then every command of the line
-  is read. A line with a command in the stretch read that acts later (sent to the background, a trap, a
-  function, an `exec` that opens a file) is read whole. A word of
+  is read, as it is when no command by itself is seen to write there (then the files its redirections write are
+  read too). A line with a command in the stretch read
+  that acts later (sent to the background, a trap, a function, an `exec` that opens a file) is read whole, and
+  so is one with `eval`, `source`, `.`, `alias` or `exec` where no command by itself is seen to write. A word of
   the list is refused before it is written, with the words it met. A file or folder a variable set to
   `$(mktemp …)` names is a new temporary place, outside the area, so what is written there (`> "$file"`
   after `file="$folder/${#files[@]}.yml"`, however the name is made) is not read for the list, unless

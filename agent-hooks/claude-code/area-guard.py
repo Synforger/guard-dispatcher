@@ -194,6 +194,7 @@ import text_reads  # noqa: E402
 import ticket_places  # noqa: E402
 import work_reads  # noqa: E402
 import words_file  # noqa: E402
+import written_words  # noqa: E402
 from shell_commands import _tokens as shell_tokens, env_split, find_runs, option_runs, program_of, runner_option, with_inner_first, xargs_replace  # noqa: E402
 from shell_lines import CONTINUES, with_line_breaks  # noqa: E402
 from substitution_words import with_substitutions_held  # noqa: E402
@@ -6316,6 +6317,33 @@ STATE_SETTERS = frozenset({"export", "declare", "typeset", "local", "readonly", 
                            "unalias", "eval", "source", ".", "set", "shopt", "trap", "pushd", "popd", "cd", "let",
                            "getopts", "exec", "hash", "unset", "umask", "enable", "builtin", "command"})
 PIPES = ("|", "|&")
+# Commands that run text or words the line does not show where they stand: a line with one is read whole where no
+# command of it is seen to write.
+RUNS_UNSEEN = frozenset({"eval", "source", ".", "alias", "exec"})
+#: What a path a command only reads or runs is read as once it is taken out.
+READ_PATH = "READ_PATH"
+
+
+class Put(NamedTuple):
+    """What one command of a line may put where the line writes (writing_parts)."""
+
+    words: list[str]        # its words, a path it only reads or runs taken out (READ_PATH)
+    fed: list[str]          # what is fed to it and the code of the scripts it runs, as read already
+    alone: bool             # its output reaches no area (reaches_no_area)
+    named: list[str]        # the files its redirections write, as the line spells them
+
+
+def without_quoted_bodies(command: str) -> str:
+    """The command without the bodies of the heredocs whose delimiter is quoted: what is left is what the shell
+    expands."""
+    out, pos = [], 0
+    for found in read_heredocs(command):
+        opening = HEREDOC.match(command, found.opening_start)
+        if opening and opening.group(2):
+            out.append(command[pos:found.line_end + 1])
+            pos = found.body_end
+    out.append(command[pos:])
+    return "".join(out)
 
 
 def reaches_no_area(steps: list, at: int, depth: int, writing: bool) -> bool:
@@ -6345,16 +6373,28 @@ def writing_parts(command: str, cwd: str, holds, *, written: list[Path], folders
     line up to the last one that writes there, and up to the close of the loop or group around it.
     What is written comes in through those commands: a variable set before, an earlier stage of a
     pipe, a file written first and then moved. Of each, its words (a copy's paths by their last name,
-    the files a program that writes what they hold reads not at all, a `cd` by the folder it goes to, which `pwd` writes), the heredocs and here-strings fed to it and the code of the scripts it runs.
-    The commands after are not what is written, unless one of them may write there unseen (untold_writes.py:
-    `written`, what reading the whole line sees it write, `folders`, the areas' folders, `fresh_temporary`, as
-    `written` was read): then every command is read. The whole line and the code it runs are read when the
-    line cannot be split, when nothing in it is seen to write there command by command, when its
-    loops and groups do not close, and when a command within that stretch acts later in the line
-    (one sent to the background, a trap, a function defined, an `exec` that only opens a file), or
-    hands on to run what does, at any depth (code_acts_later). `mask` is put over what comes from the
-    line itself (its words, heredocs and here-strings), not over the code of the scripts it runs;
-    `paths_mask` over the words of each command that reaches no area (reaches_no_area), one by one."""
+    the files a program that writes what they hold reads not at all), the heredocs and here-strings fed
+    to it and the code of the scripts it runs.
+
+    Two kinds of path are left out, as no command puts them into what is written. The folder a `cd`
+    goes to, when no command read can write where it stands (written_words.prints_no_folder: `pwd`
+    can). And, of a command that reaches no area, the paths it only reads or runs
+    (written_words.read_paths), unless the line holds `$_` or `$BASH_EXECUTION_STRING`.
+
+    The commands after the last write are not what is written, unless one of them may write there
+    unseen (untold_writes.py: `written`, what reading the whole line sees it write, `folders`, the
+    areas' folders, `fresh_temporary`, as `written` was read). Then every command is read, and so is
+    every command when none by itself is seen to write there, with the files their redirections write.
+
+    The whole line and the code it runs are read when the line cannot be split, when no command is seen
+    to write there and one runs what the line does not show (RUNS_UNSEEN), when its loops and groups do
+    not close, and when a command within the stretch read acts later in the line (one sent to the
+    background, a trap, a function defined, an `exec` that only opens a file), or hands on to run what
+    does, at any depth (code_acts_later).
+
+    `mask` is put over what comes from the line itself (its words, heredocs and here-strings), not over
+    the code of the scripts it runs; `paths_mask` over the words of each command that reaches no area
+    (reaches_no_area), one by one, when a command by itself is seen to write there."""
     mask = mask or (lambda line: line)
     paths_mask = paths_mask or (lambda word: word)
     whole = [mask(command), *(code for _, code, _ in ran_scripts(command, cwd))]
@@ -6366,7 +6406,9 @@ def writing_parts(command: str, cwd: str, holds, *, written: list[Path], folders
     standing = Standing(cwd, line=line)
     bodies = list(fed)
     errors_redirected = bool(ERRORS_REDIRECTED.search(line))
-    puts: list[list[str]] = []
+    puts: list[Put] = []
+    commands: list[written_words.Command] = []
+    line_is_written = written_words.WRITES_THE_LINE.search(command) is not None
     writes: list[bool] = []
     acts_later_at: list[bool] = []
     depths: list[int] = []
@@ -6377,12 +6419,13 @@ def writing_parts(command: str, cwd: str, holds, *, written: list[Path], folders
         mine, bodies = bodies[:count], bodies[count:]
         head = program_words(words)[0]
         later = step_acts_later(steps, at)
-        put: list[str] = []
+        put = Put([], [], False, [])
         writing = False
         targets: list[Path] = []
         if head and standing.move(os.path.basename(head[0]), head[1:]):
-            # Where the line stands can be written from there on (`pwd`, `env`, `ls ..`): the folder is put.
-            put = [mask(word) for word in words]
+            # Where the line stands can be written from there on (`pwd`, `env`): the folder is put here, and
+            # left out below when nothing read can write it.
+            put = put._replace(words=list(words))
         elif words or redirects or mine or here_string is not None:
             step = " ".join(shlex.quote(word) for word in words) + "".join(
                 f" {operator} {shlex.quote(target)}" for operator, target in redirects if operator not in ("<<", "<<-"))
@@ -6393,11 +6436,18 @@ def writing_parts(command: str, cwd: str, holds, *, written: list[Path], folders
             writing = any(holds(target) for target in targets)
             later = later or code_acts_later(step, standing.here)
             alone = reaches_no_area(steps, at, depth, writing)
-            put = [mask(paths_mask(part) if alone else part)
-                   for part in put_words(words, head, standing.here, errors_redirected=errors_redirected)] \
-                + [mask(body) for _, body in mine] \
-                + ([mask(here_string)] if here_string is not None else []) \
-                + [code for _, code, _ in ran_scripts(step, standing.here)]
+            read = written_words.read_paths(
+                head, standing.here, fed_files(redirects, steps[at - 1] if at else None),
+                system=SYSTEM_BINARIES, writes_no_file=reads_only) if alone and not line_is_written else frozenset()
+            lead = len(words) - len(head)
+            kept = [READ_PATH if at - lead in read else word for at, word in enumerate(words)]
+            put = Put(put_words(kept, kept[lead:], standing.here, errors_redirected=errors_redirected),
+                      [mask(body) for _, body in mine]
+                      + ([mask(here_string)] if here_string is not None else [])
+                      + [code for _, code, _ in ran_scripts(step, standing.here)], alone,
+                      [target for operator, target in redirects
+                       if untold_writes.writes_a_file([(operator, target)])])
+        commands.append(written_words.Command(words, head, redirects, ended_by))
         described.append(untold_writes.Step(head, targets, untold_writes.writes_a_file(redirects)))
         puts.append(put)
         writes.append(writing)
@@ -6413,16 +6463,33 @@ def writing_parts(command: str, cwd: str, holds, *, written: list[Path], folders
     # What ends a subshell stands after its `)` with no words of its own (`( … ) &`, `( … ) > f`).
     while end is not None and end + 1 < len(steps) and not steps[end + 1][0]:
         end += 1
-    codes: list[str] = []
-    if end is not None and untold_writes.any_unseen(
-            described, line, written=written, folders=folders, holds=holds,
-            written_from_root=lambda: write_targets(command, os.sep, fresh_temporary=fresh_temporary),
-            filled=lambda word: with_values_held(word, line),
-            chained=lambda word: with_values_held(word, line, chained=True)):
-        end, codes = len(steps) - 1, whole[1:]     # a script run by a name in a variable is read from the whole line
-    if end is None or min(depths) < 0 or any(acts_later_at[:end + 1]):
+    to_last_write = end is not None and not untold_writes.any_unseen(
+        described, line, written=written, folders=folders, holds=holds,
+        written_from_root=lambda: write_targets(command, os.sep, fresh_temporary=fresh_temporary),
+        filled=lambda word: with_values_held(word, line),
+        chained=lambda word: with_values_held(word, line, chained=True))
+    none_seen = end is None      # no name of a file it makes there is seen either: they are read too
+    if none_seen and any(os.path.basename(word) in RUNS_UNSEEN
+                         for each in commands for word in each.words[:len(each.words) - len(each.program) + 1]):
         return whole
-    return [part for put in puts[:end + 1] for part in put] + codes
+    codes: list[str] = []
+    if not to_last_write:
+        end, codes = len(steps) - 1, whole[1:]     # a script run by a name in a variable is read from the whole line
+    if not steps or min(depths) < 0 or any(acts_later_at[:end + 1]):
+        return whole
+    no_folder = written_words.prints_no_folder(without_quoted_bodies(command), commands[:end + 1],
+                                               system=SYSTEM_BINARIES)
+    parts: list[str] = []
+    for each, put in zip(commands[:end + 1], puts):
+        folder: frozenset[str] = frozenset()
+        if no_folder and each.program and os.path.basename(each.program[0]) == "cd":
+            folder = frozenset(word for word in each.program[1:] if not word.startswith("-"))
+        parts += [mask(READ_PATH if word in folder else paths_mask(word) if put.alone and not none_seen else word)
+                  for word in put.words]
+        parts += put.fed
+        if none_seen:
+            parts += [mask(name) for name in put.named]
+    return parts + codes
 
 
 def area_words_refusal(tool: str, args: dict, cwd: str, areas) -> str | None:
