@@ -1314,7 +1314,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   the place of the real one leaves every word of those calls counted. A string,
   or a tuple of strings, written out as what `startswith` or `endswith` asks a
   value about is no part of what is written, removed or linked (the same string
-  given to a name or joined onto a path still is). Either way a path is an absolute or home path that stands by
+  given to a name or joined onto a path still is). Making a class the code
+  defines once, with no parent, is no write of what it is handed while every call
+  in its methods only reads, its body holds nothing but methods and written-out
+  values, and no function or lambda of the code that writes is handed on. Either way a path is an absolute or home path that stands by
   itself, as above, and a whole string that reads as a relative path (one word
   that holds a `/`, ends in an extension, or names something in the command's
   folder). A word quoted inside a longer string (`` "see `notes.md`" ``) is

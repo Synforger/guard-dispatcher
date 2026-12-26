@@ -155,6 +155,50 @@ ${body}"
     done
 }
 
+# --- a class whose methods only read ---------------------------------------------------------------------
+
+# held_by <class and call> — a file of code that hands the record's name to a class the file defines.
+held_by() {
+    script held.py "import client
+from pathlib import Path
+from dataclasses import dataclass
+P = '${TRANSCRIPT}'
+$1"
+    bash_call "python3 held.py"
+}
+
+@test "python reader: a path handed to a class whose methods only read is written by nothing" {
+    local body
+    for body in $'class Reader:\n    """Reads."""\n    def __init__(self, path):\n        self.path = path\n    def read(self):\n        return open(self.path).read()\nprint(Reader(P).read())' \
+                $'class Reader(object):\n    LIMIT = 10\n    def __init__(self, path):\n        self.path = Path(path)\n    @property\n    def text(self):\n        return self.path.read_text()\nprint(Reader(path=P).text)' \
+                $'@dataclass\nclass Reader:\n    path: str\n    def __post_init__(self):\n        print(len(open(self.path).read()))\nReader(P)'; do
+        held_by "${body}"
+        passed || { echo "refused: ${body}"; echo "${output}"; return 1; }
+    done
+}
+
+@test "python reader: a path handed to a class that may write it is still written" {
+    local body head=$'class Reader:\n    def __init__(self, path):\n        self.path = path\n'
+    for body in "${head}"$'    def save(self):\n        open(self.path, "w").write("x")\nReader(P).save()' \
+                "${head}"$'    def drop(self):\n        Path(self.path).unlink()\nReader(P).drop()' \
+                "${head}"$'    def send(self):\n        client.put(self.path)\nReader(P).send()' \
+                $'def put(path):\n    open(path, "w").write("x")\n'"${head}"$'    def save(self):\n        put(self.path)\nReader(P).save()' \
+                $'def put(path):\n    open(path, "w").write("x")\n'"${head}"$'    def apply(self, function):\n        list(map(function, [self.path]))\nReader(P).apply(put)' \
+                "${head}"$'    def apply(self, function):\n        function(self.path)\nReader(P).apply(print)' \
+                $'class Reader(client.Base):\n    def __init__(self, path):\n        self.path = path\nReader(P).save()' \
+                $'class Reader:\n    def __init__(self, path):\n        open(path, "w").write("x")\nReader(P)' \
+                $'def put(holder):\n    open(holder.path, "w").write("x")\n'"${head}"$'    __del__ = put\nReader(P)' \
+                $'class Reader:\n    def __init__(self, path):\n        self.path = path\n    @client.saving\n    def read(self):\n        return self.path\nReader(P).read()' \
+                "${head}"$'    def keep(self):\n        Path(self.path).copy("x")\nReader(P).keep()' \
+                $'class Reader(metaclass=client.Kind):\n    pass\nReader(P)' \
+                "${head}"$'    def read(self):\n        return open(self.path).read()\ndef Reader(path):\n    client.put(path)\nReader(P)' \
+                $'class Base:\n    def save(self):\n        open(self.path, "w").write("x")\nclass Reader(Base):\n    def __init__(self, path):\n        self.path = path\nReader(P).save()' \
+                $'def put(path):\n    open(path, "w").write("x")\nFN = put\n'"${head}"$'    def apply(self):\n        list(map(FN, [self.path]))\nReader(P).apply()'; do
+        held_by "${body}"
+        denied "${TRANSCRIPT_REASON}" || { echo "not refused: ${body}"; return 1; }
+    done
+}
+
 # --- a long chain of names, and a long sum -------------------------------------------------------------
 
 # name_chain <what the first name is given> — a file of code that gives 1500 names one after the

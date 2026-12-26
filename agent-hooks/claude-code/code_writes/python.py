@@ -207,6 +207,8 @@ _PATH_PARTS = ("parent", "parents")
 _KEEPS_PATHS = frozenset({"sorted", "list", "tuple", "set", "reversed", "iter", "next", "min", "max"})
 #: Methods that take their arguments into the receiver: the receiver holds what they name.
 GROWS = frozenset({"append", "extend", "add", "insert", "update", "setdefault", "appendleft"})
+#: The decorators of a method that change only how it is called.
+_PLAIN_METHOD_DECORATORS = frozenset({"property", "staticmethod", "classmethod"})
 #: The methods that ask a string how it begins or ends.
 _TESTS = frozenset({"startswith", "endswith"})
 #: The methods of a logger that only hand a record to its handlers or set its level.
@@ -1130,9 +1132,51 @@ class _Reader:
                             for item in cls.body))
 
     def _defined_call(self, call: ast.Call) -> bool:
-        """Whether `call` makes a plain class's value or calls a function the code defines that a parameter
-        stands for: what it does is in code that was read, so what it is handed is not a target."""
-        return self._plain_class(call.func) or bool(self._handed_functions(call.func))
+        """Whether `call` makes the value of a plain class or of one whose methods only read, or calls a function the
+        code defines that a parameter stands for: what it does is in code that was read, so what it is handed is not a
+        target."""
+        return (self._plain_class(call.func) or isinstance(call.func, ast.Name) and call.func.id in self._reading_classes
+                or bool(self._handed_functions(call.func)))
+
+    @functools.cached_property
+    def _reading_classes(self) -> frozenset[str]:
+        """The classes the code defines, once and with no parent, whose making and methods write nothing: every call in
+        a method is one that only reads, the body holds nothing but methods and written-out values, and no function or
+        lambda of the code that writes is handed on, which a method could be given to call."""
+        if not self._classes or self._hands_on_a_writer():
+            return frozenset()
+        return frozenset(name for name, cls in self._classes.items()
+                         if self._counts.get(name) == 1 and not cls.keywords
+                         and all(self._dotted(base) == "object" for base in cls.bases)
+                         and all(self._dotted(item.func if isinstance(item, ast.Call) else item) == "dataclasses.dataclass"
+                                 for item in cls.decorator_list)
+                         and all(map(self._reads_only_member, cls.body)))
+
+    def _reads_only_member(self, member: ast.stmt) -> bool:
+        """Whether a statement of a class's body writes nothing when the class is made or used."""
+        if isinstance(member, ast.Pass) or isinstance(member, ast.Expr) and isinstance(member.value, ast.Constant):
+            return True
+        if isinstance(member, (ast.Assign, ast.AnnAssign)):
+            return member.value is None or all(isinstance(part, BUILT_OF) for part in ast.walk(member.value))
+        return (isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and all(self._dotted(each) in _PLAIN_METHOD_DECORATORS for each in member.decorator_list)
+                and self._calls_only_read(member))
+
+    def _calls_only_read(self, function: ast.AST) -> bool:
+        """Whether every call written in `function` only reads (_only_reads), with no copy or move to somewhere: what
+        a path's `copy` writes is named by its argument, whatever its receiver reads as."""
+        return all(self._only_reads(node) and not (isinstance(node.func, ast.Attribute)
+                                                   and node.func.attr in PATH_TRANSFERS and (node.args or node.keywords))
+                   for node in ast.walk(function) if isinstance(node, ast.Call))
+
+    def _hands_on_a_writer(self) -> bool:
+        """Whether a function or a lambda of the code that does more than read is named other than to be called."""
+        if any(isinstance(node, ast.Lambda) and not self._calls_only_read(node) for node in self._nodes):
+            return True
+        called = {id(node.func) for node in self._calls}
+        return any(id(read) not in called and (function := self._function(read)) is not None
+                   and not self._calls_only_read(function)
+                   for reads in self._reads.values() for read in reads)
 
     def _replaces_text_or_date(self, call: ast.Call, receiver: ast.AST) -> bool:
         """Whether a `replace` is a string's or a date's: it is given the old and the new text, or only the
