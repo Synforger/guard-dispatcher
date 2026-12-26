@@ -142,6 +142,28 @@ drops() {
     bash_call "python3 drop.py x"
 }
 
+@test "closed: code that unlinks or replaces a listed file, or moves the folder it is in, is refused" {
+    local body
+    for body in '(Path.home() / "board" / "run" / "config.yml").unlink()' \
+                $'RUN = Path.home() / "board" / "run"\n(RUN / "config.yml").unlink(missing_ok=True)' \
+                'os.replace("work/new.yml", Path.home() / "board" / "run" / "config.yml")' \
+                $'BOARD = Path.home() / "board"\nos.replace(BOARD, "work/old")' \
+                $'BOARD = Path.home() / "board"\nshutil.rmtree(BOARD / "run")'; do
+        drops "${body}"
+        closed || { echo "not closed: ${body}"; echo "${output}"; return 1; }
+    done
+}
+
+@test "closed: a tool that unlinks a file only it finds, and names folders beside it, is as before" {
+    local body
+    for body in $'for old in Path(p).glob("*.tmp"):\n    old.unlink()' \
+                $'CACHE = Path.home() / "cache"\nfor old in CACHE.glob("*.tmp"):\n    old.unlink()' \
+                $'made = Path(p).with_suffix(".tmp")\nmade.write_text("x")\nos.replace(made, p)'; do
+        drops "${body}"
+        passed || { echo "refused: ${body}"; echo "${output}"; return 1; }
+    done
+}
+
 @test "closed: a string a value is only asked to begin or end with is no path the code removes" {
     local body
     for body in $'def place(file):\n    return Path(file) if file.startswith("~/") else Path("out") / file\nos.remove(place(p))' \
