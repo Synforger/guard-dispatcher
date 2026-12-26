@@ -1520,8 +1520,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   or group around it: their words, what is fed to them and the code of the scripts they run. A copy's
   paths are read by their last name, the folder a `cd` goes to and a file a program that writes what
   it holds reads (`cat`, `sed`, `sort`, `head` or `tail` of one file, …) not at all. The commands after, which
-  put nothing there, are not read for the list; a line with a command in that stretch that acts later
-  (sent to the background, a trap, a function, an `exec` that opens a file) is read whole. A word of
+  put nothing there, are not read for the list, unless one of them may write there to a name a command by itself
+  does not tell: the line writes a place in the area that no command is seen to write (`> "$R/x"` after `R=…`), or
+  holds a name with a part not read that may lie in an area (a loop's variable, `> "$(…)/x"`, an array), or hands
+  `sed -i` a file held in a variable, or writes after a `cd` to a folder not told. Then every command of the line
+  is read. A line with a command in the stretch read that acts later (sent to the background, a trap, a
+  function, an `exec` that opens a file) is read whole. A word of
   the list is refused before it is written, with the words it met. A file or folder a variable set to
   `$(mktemp …)` names is a new temporary place, outside the area, so what is written there (`> "$file"`
   after `file="$folder/${#files[@]}.yml"`, however the name is made) is not read for the list, unless
