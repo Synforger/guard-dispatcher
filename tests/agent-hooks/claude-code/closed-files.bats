@@ -136,6 +136,38 @@ all_pass() {
     passed || { echo "${output}"; return 1; }
 }
 
+# drops <lines> — a file of code that takes a word (`p`) and runs the lines.
+drops() {
+    printf 'import os\nimport shutil\nimport sys\nfrom pathlib import Path\np = sys.argv[1]\n%s\n' "$1" > "${H}/work/drop.py"
+    bash_call "python3 drop.py x"
+}
+
+@test "closed: a string a value is only asked to begin or end with is no path the code removes" {
+    local body
+    for body in $'def place(file):\n    return Path(file) if file.startswith("~/") else Path("out") / file\nos.remove(place(p))' \
+                $'kept = p if p.startswith(("/", "~/")) else os.path.join("out", p)\nos.remove(kept)' \
+                $'kept = p[:-2] if p.endswith("/*") else p\nshutil.rmtree(kept)' \
+                $'kept = p[3:] if p.startswith("/~/") else p\nshutil.rmtree(kept)'; do
+        drops "${body}"
+        passed || { echo "refused: ${body}"; echo "${output}"; return 1; }
+    done
+}
+
+@test "closed: the same string given, joined or removed still reaches a listed file" {
+    local body
+    for body in $'if p.startswith("~/"):\n    pass\ntop = "~/"\nshutil.rmtree(top)' \
+                $'kept = p if p.startswith("~/board") else "~/board"\nshutil.rmtree(kept)' \
+                $'kept = p if p.startswith("~/") else os.path.join("~/", "board")\nshutil.rmtree(kept)' \
+                $'top = "~/board"\nkept = p if p.startswith(top) else top\nshutil.rmtree(kept)' \
+                $'top = "~/board"\nkept = p if p.startswith((top, "x")) else p\nshutil.rmtree(kept)' \
+                $'class Word:\n    def startswith(self, word):\n        return word\nshutil.rmtree(Word().startswith("~/board"))' \
+                $'kept = p if p.startswith("x") else Path.home() / "board"\nshutil.rmtree(kept)' \
+                'shutil.rmtree("~/board")'; do
+        drops "${body}"
+        closed || { echo "not closed: ${body}"; echo "${output}"; return 1; }
+    done
+}
+
 @test "closed: a link to a listed file or to its folder, and moving or removing the folder, are refused" {
     all_closed "ln -s ${RUN} ${H}/work/link" "ln -s ${H}/board ${H}/work/link" "ln -s ${RUN}/config.yml ${H}/work/link" \
         "ln ${RUN}/config.yml ${H}/work/link" "mv ${RUN} ${H}/work/x" "rm -rf ${RUN}"

@@ -1311,7 +1311,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   code does nothing else with `logging` or with a logger than call its methods
   (`basicConfig` without a handler or a stream, and the levels, aside): a handler
   or a filter of the code's own, a method put on a logger or a `getLogger` put in
-  the place of the real one leaves every word of those calls counted. Either way a path is an absolute or home path that stands by
+  the place of the real one leaves every word of those calls counted. A string,
+  or a tuple of strings, written out as what `startswith` or `endswith` asks a
+  value about is no part of what is written, removed or linked (the same string
+  given to a name or joined onto a path still is). Either way a path is an absolute or home path that stands by
   itself, as above, and a whole string that reads as a relative path (one word
   that holds a `/`, ends in an extension, or names something in the command's
   folder). A word quoted inside a longer string (`` "see `notes.md`" ``) is

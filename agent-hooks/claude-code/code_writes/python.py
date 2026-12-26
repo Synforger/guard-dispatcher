@@ -207,6 +207,8 @@ _PATH_PARTS = ("parent", "parents")
 _KEEPS_PATHS = frozenset({"sorted", "list", "tuple", "set", "reversed", "iter", "next", "min", "max"})
 #: Methods that take their arguments into the receiver: the receiver holds what they name.
 GROWS = frozenset({"append", "extend", "add", "insert", "update", "setdefault", "appendleft"})
+#: The methods that ask a string how it begins or ends.
+_TESTS = frozenset({"startswith", "endswith"})
 #: The methods of a logger that only hand a record to its handlers or set its level.
 _LOGGER_METHODS = frozenset({"debug", "info", "warning", "warn", "error", "exception", "critical", "log", "setLevel",
                              "isEnabledFor"})
@@ -1793,6 +1795,8 @@ class _Reader:
             if isinstance(part, ast.Call):
                 name = self._dotted(part.func)
                 if name is None and isinstance(part.func, ast.Attribute) and part.func.attr in PURE_METHODS:
+                    if part.args and all(arg in self._tested_for for arg in part.args[:1]):
+                        return iter([part.func.value])
                     # what `with_suffix` is handed is the end of a name, never a file of its own
                     return iter([part.func.value]) if part.func.attr == "with_suffix" else handed(part, part.func.value)
                 if name is None or name in self._functions or not (name in PATH_MAKERS or _pure(name)):
@@ -1833,6 +1837,39 @@ class _Reader:
                 answer = self._held_shapes[shape] = self._held(node, frozenset())
             self._held_nodes[node] = answer
         return answer
+
+    @functools.cached_property
+    def _tested_for(self) -> frozenset[ast.AST]:
+        """The first arguments of `startswith` and `endswith` that are a string, or a tuple of strings, written out: the
+        value is asked whether it begins or ends so, and no path is made of them. None where the code defines either
+        name itself."""
+        if not _TESTS.isdisjoint(node.name for node in walked_of(self._tree, ast.FunctionDef, ast.AsyncFunctionDef)):
+            return frozenset()
+        found: list[ast.AST] = []
+        for call in self._calls:
+            if isinstance(call.func, ast.Attribute) and call.func.attr in _TESTS and call.args \
+                    and self._dotted(call.func) is None:
+                tested = call.args[0]
+                words = tested.elts if isinstance(tested, ast.Tuple) else [tested]
+                if all(isinstance(word, ast.Constant) and isinstance(word.value, (str, bytes)) for word in words):
+                    found.append(tested)
+        return frozenset(found)
+
+    @functools.cached_property
+    def _code_without_tests(self) -> str:
+        """The code with each string of _tested_for written as an empty one, padded to the length it had, so that every
+        node stands where the tree says. A string over more than one line stays as it is."""
+        words = [word for tested in self._tested_for
+                 for word in (tested.elts if isinstance(tested, ast.Tuple) else [tested])
+                 if word.lineno == word.end_lineno]
+        if not words:
+            return self._code
+        lines = _lines_of(self._code)
+        for word in words:
+            line = lines[word.lineno - 1].encode()
+            blank = b'""'.ljust(word.end_col_offset - word.col_offset)
+            lines[word.lineno - 1] = (line[:word.col_offset] + blank + line[word.end_col_offset:]).decode()
+        return "".join(lines)
 
     def _joined(self, node: ast.AST) -> str | None:
         """The one path `node` puts together of names and strings where the code leaves no doubt of it
@@ -1901,8 +1938,9 @@ class _Reader:
         given as `name = value`, so a reader of the parts still sees which name stands for it (`h =
         Path.home()` and `h / "a"`). A function the code defines, handed on without being called, adds
         its whole definition: what it is handed to may read its annotations and defaults or run its body
-        (`typing.get_type_hints(f)`). With `joined`, a path put together that the code settles (_joined) is given as
-        that one path, and what it was put together from is not followed.
+        (`typing.get_type_hints(f)`). With `joined`, for the targets of calls, a path put together that the code settles
+        (_joined) is given as that one path, and what it was put together from is not followed; and a string that is
+        only tested for (_tested_for) is left out of the source.
 
         The parts are read with a stack of its own, so that how long a chain of names runs does not
         reach the depth of the program's; each node, each value of a name (however often the name is
@@ -1920,7 +1958,7 @@ class _Reader:
             if end_line is None or end_column is None:
                 return None
             if not lines:
-                lines.extend(re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+", self._code))
+                lines.extend(_lines_of(self._code_without_tests if joined else self._code))
             first, last = part.lineno - 1, end_line - 1
             if first == last:
                 return lines[first].encode()[part.col_offset:end_column].decode()
@@ -2618,6 +2656,11 @@ def _plain_targets(target: ast.AST) -> set[str] | None:
             return None
         found |= names
     return found
+
+
+def _lines_of(code: str) -> list[str]:
+    """The lines of `code` with their ends, split where the tree counts a new line."""
+    return re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+", code)
 
 
 def _local_module(name: str) -> bool:
