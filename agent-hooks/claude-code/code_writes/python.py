@@ -2024,7 +2024,7 @@ class _Reader:
                 return None
             seen.add(id(part))
             path = self._joined(part) if joined else None
-            if source := source_of(part) if path is None else repr(path):
+            if source := source_of(part) if path is None else _path_source(path):
                 parts.append(f"{label} = {source}" if label else source)
             return follow(part) if path is None else None
 
@@ -2709,6 +2709,14 @@ def _plain_targets(target: ast.AST) -> set[str] | None:
             return None
         found |= names
     return found
+
+
+def _path_source(path: str) -> str:
+    """`path` as code spells it. One under the home folder is spelled from `Path.home()`: in a string of code a `~`
+    is a name like any other, and the readers of the source take no home folder from it."""
+    if path == "~":
+        return "Path.home()"
+    return f"Path.home() / {path[2:]!r}" if path.startswith("~/") else repr(path)
 
 
 def _lines_of(code: str) -> list[str]:
