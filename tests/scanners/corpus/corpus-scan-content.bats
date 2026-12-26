@@ -243,6 +243,27 @@ print(c.join_wrapped(['採寸表の三段目は夜', '明けに読み直すこ�
     [ "$status" -eq 0 ]
 }
 
+@test "corpus: the namespaces of a public standard pass once their host is in allow.txt, and the area's own lines beside them do not" {
+    NAMESPACES='P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
+R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"'
+    OWN='    calibrated = apply_offset_table(raw_frames, acme_offsets, window=17)
+    result = merge_panels(calibrated, seam_allowance=0.35)'
+    mk_repo_at "${CLIENT}/repos/pipeline"
+    printf '%s\n' "${NAMESPACES}" "${OWN}" > deck.py
+    git add deck.py
+    commit_bypassing_hooks "read a deck"
+    mk_repo other
+    commit_line "${NAMESPACES}"
+    scan_last
+    [ "$status" -eq 1 ]
+    printf 'http://schemas.openxmlformats.org/\n' > "${GUARD_CONFIG_DIR}/allow.txt"
+    scan_last
+    [ "$status" -eq 0 ]
+    commit_line "${OWN}"
+    scan_last
+    [ "$status" -eq 1 ]
+}
+
 @test "corpus: a repository holding the area from outside keeps its notes out of the area" {
     # an agent's state tree (a repository) with a folder for the company inside it
     STATE="${BATS_TEST_TMPDIR}/state-tree"

@@ -574,6 +574,25 @@ gh_shim() {
     [ "$status" -eq 0 ]
 }
 
+@test "gh-guard: the signature line of a pull request passes once it is in allow.txt, and private text beside it does not" {
+    # an area's document that quotes the line every pull request ends with
+    SIGNATURE='🤖 Generated with [Claude Code](https://claude.com/claude-code)'
+    printf '%s\n' "${SIGNATURE}" > "${CLIENT}/received/pull-requests.md"
+    seed_visibility someone/public-tool public
+    gh_shim
+    mk_repo other
+    PATH="${GH_PATH}" run gh pr create -R someone/public-tool --title t --body "Fix the label"$'\n\n'"${SIGNATURE}"
+    [ "$status" -ne 0 ]
+    [ ! -f "${BATS_TEST_TMPDIR}/ran" ]
+    printf '%s\n' "${SIGNATURE}" > "${GUARD_CONFIG_DIR}/allow.txt"
+    PATH="${GH_PATH}" run gh pr create -R someone/public-tool --title t --body "see: ${CLIENT_TEXT}"$'\n\n'"${SIGNATURE}"
+    [ "$status" -ne 0 ]
+    [ ! -f "${BATS_TEST_TMPDIR}/ran" ]
+    PATH="${GH_PATH}" run gh pr create -R someone/public-tool --title t --body "Fix the label"$'\n\n'"${SIGNATURE}"
+    [ "$status" -eq 0 ]
+    [ -f "${BATS_TEST_TMPDIR}/ran" ]
+}
+
 @test "corpus: text that also appears in public background text passes" {
     printf 'from a public readme: %s\n' "${COMPANY_TEXT}" > "${BATS_TEST_TMPDIR}/public/README.md"
     printf '%s\n' "${BATS_TEST_TMPDIR}/public" > "${GUARD_CONFIG_DIR}/background.txt"
