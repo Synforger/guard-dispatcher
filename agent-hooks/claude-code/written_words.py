@@ -28,13 +28,14 @@ CANNOT_TELL_FOLDER = frozenset({"cat", "cp", "echo", "egrep", "fgrep", "grep", "
 TAKE_PATTERNS = frozenset({"egrep", "fgrep", "grep"})
 #: What in a command line's text tells a folder it stands or stood in, or runs a command inside another.
 TELLS_FOLDER = re.compile(
-    r"PWD|DIRSTACK|CDPATH|/proc/|`|\$\(|[<>]\(|\$\{!|\$\{?_(?![A-Za-z0-9_])|~[-+0-9]"
+    r"PWD|DIRSTACK|CDPATH|BASH_EXECUTION_STRING|/proc/|`|\$\(|[<>]\(|\$\{!|\$\{?_(?![A-Za-z0-9_])|~[-+0-9]"
     r"|(?<![\w./-])(?:pwd|dirs)(?![\w./-])"
     r"|(?:(?<=[\s/'\"=:{,])|^)\.\.(?=$|[\s/'\";|&)<>},])", re.M)
 #: A pattern that matches `..`, the folder above (`.*`, `.?`).
 DOT_PATTERN = re.compile(r"(?:^|/)\.[*?\[]")
-#: The last word of the command before, which `$_` writes wherever it stands later.
-LAST_WORD = re.compile(r"\$\{?_(?![A-Za-z0-9_])")
+#: What writes words of other commands of the line wherever it stands: `$_` the last word of the one before,
+#: `$BASH_EXECUTION_STRING` the whole line.
+WRITES_THE_LINE = re.compile(r"\$\{?_(?![A-Za-z0-9_])|BASH_EXECUTION_STRING")
 _ADDRESS = r"(?:\d+|\$|/(?:\\.|[^/\\\n])*/I?)"
 #: One command of a `sed` script that writes nothing but lines: print, delete, quit, the line number, or
 #: a substitution with no `e` or `w` flag. GNU sed's `e` runs a command and its `F` writes a file name.
@@ -133,18 +134,18 @@ def _is_there(word: str, here: str, check: Callable[[str], bool]) -> bool:
 
 
 def read_paths(program: Sequence[str], here: str, fed: Sequence[str], *, system: frozenset[str],
-               writes_no_file: Callable[[list[str], bool], bool]) -> frozenset[str]:
-    """The words of a command that name a file or folder that is there and that it only reads or runs:
-    every one for a program the table knows to only read (`writes_no_file` answers for those that take
-    no option that writes), else the program and the file of code it runs alone -- a script may write
-    what it is handed."""
+               writes_no_file: Callable[[list[str], bool], bool]) -> frozenset[int]:
+    """The places in a command of the words that name a file or folder that is there and that it only
+    reads or runs: every one for a program the table knows to only read (`writes_no_file` answers for
+    those that take no option that writes), else the program and the file of code it runs alone -- a
+    script may write what it is handed, its own path too (`keep.py keep.py`)."""
     if not program:
         return frozenset()
     if _only_reads(program, system, writes_no_file):
-        return frozenset(word for word in program[1:] if _is_there(word, here, os.path.exists))
-    run = {program[0]} if "/" in program[0] else set()
+        return frozenset(at for at, word in enumerate(program) if at and _is_there(word, here, os.path.exists))
+    run = {0} if "/" in program[0] else set()
     if sources := calls.read(Call(tuple(program), here, tuple(fed))).sources:
         at = len(program) - len(sources[0].arguments) - 1
         if at >= 0:
-            run.add(program[at])
-    return frozenset(word for word in run if _is_there(word, here, os.path.isfile))
+            run.add(at)
+    return frozenset(at for at in run if _is_there(program[at], here, os.path.isfile))

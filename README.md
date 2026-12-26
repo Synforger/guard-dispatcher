@@ -1524,13 +1524,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   each is a `cd`, an assignment of a literal, or a `cat`, `cp`, `echo`, `grep`, `head`, `ls`, `mkdir`, `mv`,
   `printf`, `rm`, `sed` (a script that only prints, deletes or substitutes), `tail`, `tee`, `test`, `touch`
   or `wc` named bare or in a folder of the system's programs; no `cd` sends its output to a file or a pipe;
-  and the line holds none of `pwd`, `dirs`, `PWD`, `DIRSTACK`, `CDPATH`, `/proc/`, `$_`, `$(`, a backtick, `..`,
+  and the line holds none of `pwd`, `dirs`, `PWD`, `DIRSTACK`, `CDPATH`, `BASH_EXECUTION_STRING`, `/proc/`, `$_`, `$(`, a backtick, `..`,
   `~+` and `~-`. With `pwd`, a script, `git` or any other program, the folder is read as a word. And, of a command
   whose output reaches no area (no redirection, no pipe, no group, nothing set for the commands after), the
   paths that are there and that it only reads or runs: every one for a program the program table knows only
   reads (`ls`, `grep`, `test`, `head`, `sed` without `-i`, a git subcommand that reads), else the program and
   the file of code it runs alone -- the words handed to that script stay, since it may write them into a
-  file a later command copies. A line with `$_` keeps them all. The commands after, which
+  file a later command copies. A line with `$_` or `BASH_EXECUTION_STRING` keeps them all. The commands after, which
   put nothing there, are not read for the list, unless one of them may write there to a name a command by itself
   does not tell: the line writes a place in the area that no command is seen to write (`> "$R/x"` after `R=…`), or
   holds a name with a part not read that may lie in an area (a loop's variable, `> "$(…)/x"`, an array), or hands

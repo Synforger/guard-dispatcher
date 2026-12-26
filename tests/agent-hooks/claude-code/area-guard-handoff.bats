@@ -572,6 +572,8 @@ marked_folder() {
     printf 'clean\n' > "${M}/x.md"
     printf "print('ok')\n" > "${M}/tool.py"
     printf '%s\n' 'import pathlib, sys' 'pathlib.Path(sys.argv[2]).write_text(sys.argv[1])' > "${M}/keep.py"
+    printf '%s\n' '#!/bin/bash' 'echo "$1" > "$2"' > "${M}/keep.sh"
+    chmod +x "${M}/keep.sh"
     CLEAN="printf 'clean\\n' > ${COMPANY_REPO}/m.toml"
     EDIT="sed -i '' 's/internal/inside/' ${COMPANY_REPO}/notes.md"
 }
@@ -651,7 +653,12 @@ EOF" \
                "python3 ${M}/keep.py ${M}/x.md ${H}/tmp/o; ${EDIT}" \
                "some-gen --out ${M}/x.md && ${EDIT}" \
                "echo ${M}/x.md > ${H}/tmp/o; cp ${H}/tmp/o ${f}" \
-               "ls -d ${M}; echo \$_ > ${f}"
+               "ls -d ${M}; echo \$_ > ${f}" \
+               "python3 ${M}/keep.py ${M}/keep.py ${H}/tmp/o && cp ${H}/tmp/o ${f}" \
+               "bash ${M}/keep.sh ${M}/keep.sh ${H}/tmp/o && cp ${H}/tmp/o ${f}" \
+               "${M}/keep.sh ${M}/keep.sh ${H}/tmp/o && cp ${H}/tmp/o ${f}" \
+               "ls ${M}; echo \"\$BASH_EXECUTION_STRING\" > ${f}" \
+               "cd ${M} && echo \"\$BASH_EXECUTION_STRING\" > ${f}"
 }
 
 @test "area-guard: a path that a substitution takes into what is written is held" {

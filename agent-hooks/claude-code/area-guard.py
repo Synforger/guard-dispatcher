@@ -6327,10 +6327,9 @@ READ_PATH = "READ_PATH"
 class Put(NamedTuple):
     """What one command of a line may put where the line writes (writing_parts)."""
 
-    words: list[str]        # its words, masked as they are read
+    words: list[str]        # its words, a path it only reads or runs taken out (READ_PATH)
     fed: list[str]          # what is fed to it and the code of the scripts it runs, as read already
     alone: bool             # its output reaches no area (reaches_no_area)
-    read: frozenset[str]    # those of its words that name what it only reads or runs
     named: list[str]        # the files its redirections write, as the line spells them
 
 
@@ -6380,7 +6379,7 @@ def writing_parts(command: str, cwd: str, holds, *, written: list[Path], folders
     Two kinds of path are left out, as no command puts them into what is written. The folder a `cd`
     goes to, when no command read can write where it stands (written_words.prints_no_folder: `pwd`
     can). And, of a command that reaches no area, the paths it only reads or runs
-    (written_words.read_paths), unless the line holds `$_`.
+    (written_words.read_paths), unless the line holds `$_` or `$BASH_EXECUTION_STRING`.
 
     The commands after the last write are not what is written, unless one of them may write there
     unseen (untold_writes.py: `written`, what reading the whole line sees it write, `folders`, the
@@ -6409,7 +6408,7 @@ def writing_parts(command: str, cwd: str, holds, *, written: list[Path], folders
     errors_redirected = bool(ERRORS_REDIRECTED.search(line))
     puts: list[Put] = []
     commands: list[written_words.Command] = []
-    keeps_last_word = written_words.LAST_WORD.search(command) is not None
+    line_is_written = written_words.WRITES_THE_LINE.search(command) is not None
     writes: list[bool] = []
     acts_later_at: list[bool] = []
     depths: list[int] = []
@@ -6420,7 +6419,7 @@ def writing_parts(command: str, cwd: str, holds, *, written: list[Path], folders
         mine, bodies = bodies[:count], bodies[count:]
         head = program_words(words)[0]
         later = step_acts_later(steps, at)
-        put = Put([], [], False, frozenset(), [])
+        put = Put([], [], False, [])
         writing = False
         targets: list[Path] = []
         if head and standing.move(os.path.basename(head[0]), head[1:]):
@@ -6439,11 +6438,13 @@ def writing_parts(command: str, cwd: str, holds, *, written: list[Path], folders
             alone = reaches_no_area(steps, at, depth, writing)
             read = written_words.read_paths(
                 head, standing.here, fed_files(redirects, steps[at - 1] if at else None),
-                system=SYSTEM_BINARIES, writes_no_file=reads_only) if alone and not keeps_last_word else frozenset()
-            put = Put(put_words(words, head, standing.here, errors_redirected=errors_redirected),
+                system=SYSTEM_BINARIES, writes_no_file=reads_only) if alone and not line_is_written else frozenset()
+            lead = len(words) - len(head)
+            kept = [READ_PATH if at - lead in read else word for at, word in enumerate(words)]
+            put = Put(put_words(kept, kept[lead:], standing.here, errors_redirected=errors_redirected),
                       [mask(body) for _, body in mine]
                       + ([mask(here_string)] if here_string is not None else [])
-                      + [code for _, code, _ in ran_scripts(step, standing.here)], alone, read,
+                      + [code for _, code, _ in ran_scripts(step, standing.here)], alone,
                       [target for operator, target in redirects
                        if untold_writes.writes_a_file([(operator, target)])])
         commands.append(written_words.Command(words, head, redirects, ended_by))
@@ -6480,10 +6481,10 @@ def writing_parts(command: str, cwd: str, holds, *, written: list[Path], folders
                                                system=SYSTEM_BINARIES)
     parts: list[str] = []
     for each, put in zip(commands[:end + 1], puts):
-        read = put.read
+        folder: frozenset[str] = frozenset()
         if no_folder and each.program and os.path.basename(each.program[0]) == "cd":
-            read = frozenset(word for word in each.program[1:] if not word.startswith("-"))
-        parts += [mask(READ_PATH if word in read else paths_mask(word) if put.alone and not none_seen else word)
+            folder = frozenset(word for word in each.program[1:] if not word.startswith("-"))
+        parts += [mask(READ_PATH if word in folder else paths_mask(word) if put.alone and not none_seen else word)
                   for word in put.words]
         parts += put.fed
         if none_seen:
