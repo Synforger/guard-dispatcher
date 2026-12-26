@@ -1293,7 +1293,33 @@ step earlier, before each tool call, from the same `areas.txt`:
   pure nor data (`key=shutil.copy`, `starmap(shutil.copy, …)`,
   `key=p.write_text`), and every other interpreter's code (`node -e`, `ruby -e`), counts
   every path it names, since code that reads a file cannot be told apart from
-  code that writes it. Either way a path is an absolute or home path that stands by
+  code that writes it. An attribute of a value that is only compared
+  (`parts.scheme in ("http", "https")`), written into an f-string, used as a
+  subscript or handed by position to `print`, `str`, `repr`, `int`, `float`,
+  `len`, `bool` or `format` (where the code gives none of these names a value of
+  its own, takes no `import *` and names no `globals`, `vars`, `locals`, `eval` or `exec`) goes no further, so it is not handed on. What is taken out of it, by
+  a subscript, a loop's name or a method call on it, has to end the same way:
+  one that reaches a call, a name, a result or a list or tuple is handed on, and
+  so is a method that writes, wherever it stands. A path put together of
+  names and strings that the code settles (`ROOT / "config/x"` where `ROOT` is
+  given once, by a plain assignment, and so is every name it is made of) is that
+  one path: what it goes through on the way (`ROOT`) is not counted as written,
+  removed or linked. With a name given twice, a parameter, a loop's name, a
+  choice between two values (`a if b else c`, `a or b`) or a value the program
+  takes in, each piece counts on its own. A logger one plain assignment alone
+  takes from `logging.getLogger` writes no file it is handed a name of, while the
+  code does nothing else with `logging` or with a logger than call its methods
+  (`basicConfig` without a handler or a stream, and the levels, aside): a handler
+  or a filter of the code's own, a method put on a logger or a `getLogger` put in
+  the place of the real one leaves every word of those calls counted. A string,
+  or a tuple of strings, written out as what `startswith` or `endswith` asks a
+  value about is no part of what is written, removed or linked (the same string
+  given to a name or joined onto a path still is). Making a class the code
+  defines once, with no parent, is no write of what it is handed while every call
+  in its methods only reads, its methods keep what they are handed only in
+  `self`, in names of their own and in lists and the like made there (not in a
+  list of the module, the class or the caller, and with no `global`), its body
+  holds nothing but methods and written-out values, and no function or lambda of the code that writes is handed on. Either way a path is an absolute or home path that stands by
   itself, as above, and a whole string that reads as a relative path (one word
   that holds a `/`, ends in an extension, or names something in the command's
   folder). A word quoted inside a longer string (`` "see `notes.md`" ``) is
