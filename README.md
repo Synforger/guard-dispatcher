@@ -1888,11 +1888,26 @@ step earlier, before each tool call, from the same `areas.txt`:
   the head of the call runs none of it, so `bash -n run.sh` there is judged
   as `cat run.sh`: only `sh`, `bash`, `zsh`, `dash` or `ksh` (bare, or in
   `/bin` or `/usr/bin`) with `-n` or `-o noexec` and one file written out,
-  one after another, after a `cd` to a folder written out at most. Anywhere
+  one after another, after a `cd` to a folder written out at most; its output
+  may be thrown away (`2>&1`, `>/dev/null`, `2>/dev/null`). Anywhere
   else (after another command, an assignment or a function, in a pipe, with
   another option) it is read as a run, since what stands before it can make
   that name run the file, and a refusal of a
-  call that holds one says to run the check as a call of its own. Not read: a
+  call that holds one says to run the check as a call of its own. `node --check`
+  and `node -c` run nothing of the file, so the file is not read as code there
+  (it is still read as a file the command names). That holds only where the check
+  can be told from the command line alone: each of its other commands is another
+  such check, one of `[`, `cat`, `cd`, `echo`, `false`, `grep`, `head`, `ls`,
+  `printf`, `pwd`, `tail`, `test`, `true` and `wc`, or Python code written on
+  the line that can start no program and imports no local file. A script, a `-c`
+  string or a function on the line may set what `node` stands for where the guard
+  does not look, so beside any other command the check is read as a run. It also
+  holds only for `node` by its bare name or in `/bin`, `/usr/bin`,
+  `/usr/local/bin` or `/opt/homebrew/bin`, with nothing but `--` and
+  `--no-warnings` beside the option before the file. With an option that loads a
+  file first (`-r`, `--require`, `--import`, `--loader`), with `NODE_OPTIONS`
+  set, or on a line that sets `PATH` or `NODE_OPTIONS`, it is read as a run.
+  Not read: a
   program found on PATH by its bare name, what the code starts in turn, an
   installed package, a file over 512 KiB and one that is not text. What a Python
   call runs beside its own code is read as its file is: the modules it imports,
