@@ -8,7 +8,8 @@ With `AGENT_PLATFORM_ROOT` set, everything sits under that root, in a folder per
     <root>/config/guard/boundaries/   areas.txt, areas/, public.txt, ignore.txt, patterns/
     <root>/config/guard/entry/        agent-writes.txt, agent-off, guard-owners.txt, handoff.txt, work-folders.txt, closed.txt,
                                       trusted-scripts.txt
-    <root>/config/guard/exit/         allow.txt, destinations.txt, routes.txt, orders.txt, openings.txt, words/
+    <root>/config/guard/exit/         allow.txt, destinations.txt, routes.txt, orders.txt, openings.txt,
+                                      public-names.txt, words/
     <root>/config/guard/audit/        weekly-audit.conf, known/
     <root>/state/guard/marks/         what each session has read
     <root>/state/guard/marks/relayed/ the prints of the text each area's sessions relayed (relayed_text.py)
@@ -59,6 +60,7 @@ SETTINGS = {
     "routes.txt": "exit/routes.txt",
     "orders.txt": "exit/orders.txt",
     "openings.txt": "exit/openings.txt",
+    "public-names.txt": "exit/public-names.txt",
 }
 #: The weekly audit's settings by name, and where they sit under `<root>/config/guard/`.
 AUDIT_SETTINGS = {

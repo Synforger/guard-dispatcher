@@ -30,6 +30,10 @@ set -euo pipefail
 #   - .tooling/local-ci/audit.sh (`task audit`, through ~/.git-hooks/scanners/)
 # CI (.github/workflows/ci.yml) does not scan the tree with it: its tests run it.
 #
+# Usage: anon-scan.sh [--pass-words <file>]
+#   --pass-words  words whose own hits in a text file are not counted (_internal/scan_files.pl);
+#                 send-scan.py names public-names.txt here for a web search and a fetch alone.
+#
 # Exit code:
 #   0 = clean
 #   1 = personal identifier found, or a file that could not be read
@@ -46,6 +50,11 @@ set -euo pipefail
 # =============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+# Set from the command line alone, never from the environment: it lets hits go uncounted.
+PASS_WORDS=""
+if [ "${1:-}" = "--pass-words" ]; then
+    PASS_WORDS="${2:?--pass-words needs a file}"
+fi
 # Word list resolution (operator master first — the guard checkout itself
 # never carries the real list):
 #   1. $ANON_WORDS_FILE            explicit override
@@ -269,7 +278,7 @@ if [ "${scanned_count}" -eq 0 ] && [ "${named_nonfile_count}" -gt 0 ]; then
 fi
 # Every other file in one process: started once per file, perl spent most of a repository of many
 # small files starting up.
-if [ "${#plain[@]}" -gt 0 ] && ! printf '%s\0' "${plain[@]}" | perl "${SCRIPT_DIR}/_internal/scan_files.pl" --stdin0; then
+if [ "${#plain[@]}" -gt 0 ] && ! printf '%s\0' "${plain[@]}" | perl "${SCRIPT_DIR}/_internal/scan_files.pl" ${PASS_WORDS:+--pass-words "${PASS_WORDS}"} --stdin0; then
     found=1
 fi
 
