@@ -74,17 +74,29 @@ def _edits_in_place_unread(program: Sequence[str], filled: Callable[[str], str])
     return any(filled(word).startswith(("$", "`")) for word in operands)
 
 
-def _writes_after_a_move_not_told(steps: Sequence[Step], line: str, filled: Callable[[str], str]) -> bool:
+def _outside(target: str, folders: Sequence[Path], holds: Callable[[Path], bool]) -> bool:
+    """Whether a folder spelled whole lies in no area and has none under it."""
+    if UNREAD.search(target) or not target.startswith("/"):
+        return False
+    folder = Path(os.path.normpath(target))
+    return not holds(folder / "file") and not any(folder in each.parents for each in folders)
+
+
+def _writes_after_a_move_not_told(steps: Sequence[Step], line: str, folders: Sequence[Path], holds: Callable[[Path], bool],
+                                  filled: Callable[[str], str], chained: Callable[[str], str]) -> bool:
     """Whether a command writes a file after a `cd` whose folder the line does not tell: a relative name
-    there may be anywhere."""
+    there may be anywhere. A variable set after `&&` (`cd a && S=/tmp/x`) holds its value or nothing, so a `cd`
+    to it is told when that value lies outside every area."""
     temporary = set(MADE_TEMPORARY.findall(line))
     moved = False
     for step in steps:
         tool = os.path.basename(step.program[0]) if step.program else ""
         if tool in ("cd", "pushd"):
-            target = filled(next((word for word in step.program[1:] if not word.startswith("-")), ""))
+            word = next((word for word in step.program[1:] if not word.startswith("-")), "")
+            target = filled(word)
             names = set(VARIABLE_NAME.findall(target))
-            moved = moved or bool(UNREAD.search(target)) and not (names and names <= temporary)
+            moved = moved or bool(UNREAD.search(target)) and not (names and names <= temporary) \
+                and not _outside(chained(word), folders, holds)
         elif moved and (step.redirected or step.targets):
             return True
     return False
@@ -92,12 +104,13 @@ def _writes_after_a_move_not_told(steps: Sequence[Step], line: str, filled: Call
 
 def any_unseen(steps: Sequence[Step], line: str, *, written: Sequence[Path],
                written_from_root: Callable[[], Iterable[Path]], folders: Sequence[Path],
-               holds: Callable[[Path], bool], filled: Callable[[str], str]) -> bool:
+               holds: Callable[[Path], bool], filled: Callable[[str], str], chained: Callable[[str], str]) -> bool:
     """Whether the line may write into an area by a command not seen to. `written` is what reading the
     whole line sees it write, `written_from_root` the same read as if the line stood in `/`, `folders`
-    the areas' folders, and `filled` writes out the variables whose value the line leaves in no doubt."""
+    the areas' folders, `filled` writes out the variables whose value the line leaves in no doubt, and `chained`
+    those set after `&&` too."""
     seen = {path for step in steps for path in step.targets}
     return any(holds(path) and path not in seen for path in written) \
         or _may_hold_an_area(written, written_from_root, folders) \
         or any(_edits_in_place_unread(step.program, filled) for step in steps) \
-        or _writes_after_a_move_not_told(steps, line, filled)
+        or _writes_after_a_move_not_told(steps, line, folders, holds, filled, chained)

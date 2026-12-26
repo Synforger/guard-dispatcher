@@ -525,6 +525,9 @@ first_write() { printf "printf 'clean\\\\n' > %s/a.toml; " "${COMPANY_REPO}"; }
                    "R=${COMPANY_REPO}; printf 'handlename' > \${R}/b.toml" \
                    "A=${COMPANY_REPO}; R=\$A/sub; printf 'handlename' > \$R/b.toml" \
                    "A=${COMPANY_REPO}; R=\$A/sub; cd \$R && printf 'handlename' > b.toml" \
+                   "cd ${H} && R=${COMPANY_REPO}; ( cd \"\$R\" && printf 'handlename' > b.toml )" \
+                   "cd ${H} && R=${COMPANY_REPO%/*}; ( cd \$R && printf 'handlename' > ${COMPANY_REPO##*/}/b.toml )" \
+                   "( cd \$R && printf 'handlename' > b.toml ); true && R=${H}/tmp" \
                    "cd \$(echo ${COMPANY_REPO}) && printf 'handlename' > b.toml"; do
         bash_in "${H}" "${first}${command}"
         denied || { echo "not refused: ${command}"; return 1; }
@@ -553,7 +556,8 @@ first_write() { printf "printf 'clean\\\\n' > %s/a.toml; " "${COMPANY_REPO}"; }
                    "T=\"\$(mktemp -d)\"; printf 'clean\n' > \"\$T/t\"; echo handlename" \
                    "for n in a b; do printf 'clean\n' > ${H}/tmp/\$n; done 2>&1; echo handlename" \
                    "sed -i '' '\$d' ${COMPANY_REPO}/notes.md; echo handlename" \
-                   "cd ${H}/tmp && printf 'clean\n' > t; echo handlename"; do
+                   "cd ${H}/tmp && printf 'clean\n' > t; echo handlename" \
+                   "cd ${H} && T=${H}/tmp; ( cd \"\$T\" && printf 'clean\n' > t ); echo handlename"; do
         bash_in "${H}" "${first}${command}"
         passed || { echo "refused: ${command}: ${output}"; return 1; }
     done

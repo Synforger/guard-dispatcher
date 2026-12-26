@@ -2136,16 +2136,16 @@ def found_after(place: str, before: str | None) -> str | None:
 
 
 @functools.lru_cache(maxsize=None)
-def with_values_held(text: str, line: str) -> str:
+def with_values_held(text: str, line: str, chained: bool = False) -> str:
     """`text`, a folder a command moves to, with each variable written out whose value `line`, the command
     line or script it stands in, leaves in no doubt (destination_words.known_values) and surely holds by
-    then (set_before_use). What the text and the line say alone decide it, and the readers of one line ask
+    then (set_before_use, which reads `chained`). What the text and the line say alone decide it, and the readers of one line ask
     the same of it for each of its calls, so each answer is kept."""
     values = destination_words.known_values(line)
 
     def written_out(m: re.Match) -> str:
         name = m.group(1) or m.group(2)
-        return values[name] if name in values and set_before_use(name, line) else m.group(0)
+        return values[name] if name in values and set_before_use(name, line, chained) else m.group(0)
 
     return VARIABLE.sub(written_out, text)
 
@@ -2159,17 +2159,18 @@ def startup_value_held(value: str, command: str) -> str:
 calls.python_imports.with_values_held = startup_value_held
 
 
-def set_before_use(name: str, line: str) -> bool:
+def set_before_use(name: str, line: str, chained: bool = False) -> bool:
     """Whether what `line` sets `name` to holds where it is used: it is set by a command of its own at the
     top of the line, before the first use. One set in a subshell, in a pipe, after `&&` or `||`, or after
-    its use may leave the variable empty there. True when the line does not set it (HOME, PWD)."""
+    its use may leave the variable empty there; with `chained`, one set after `&&` counts, for a reader to whom
+    an empty variable is no danger. True when the line does not set it (HOME, PWD)."""
     made = next((m for m in destination_words.LITERAL_ASSIGNMENT.finditer(line) if m.group(1) == name), None)
     if made is None:
         return True
     use = re.search(rf"\$\{{?{name}(?!\w)", line)
     before, after = line[:made.start()].rstrip(" \t"), line[made.end():].lstrip(" \t")
     return (use is None or made.end() <= use.start()) and _nesting(before) == 0 \
-        and (not before or before.endswith((";", "\n"))) \
+        and (not before or before.endswith((";", "\n", "&&") if chained else (";", "\n"))) \
         and (not after or after.startswith((";", "\n", "&&", "||")))
 
 
@@ -6416,7 +6417,8 @@ def writing_parts(command: str, cwd: str, holds, *, written: list[Path], folders
     if end is not None and untold_writes.any_unseen(
             described, line, written=written, folders=folders, holds=holds,
             written_from_root=lambda: write_targets(command, os.sep, fresh_temporary=fresh_temporary),
-            filled=lambda word: with_values_held(word, line)):
+            filled=lambda word: with_values_held(word, line),
+            chained=lambda word: with_values_held(word, line, chained=True)):
         end, codes = len(steps) - 1, whole[1:]     # a script run by a name in a variable is read from the whole line
     if end is None or min(depths) < 0 or any(acts_later_at[:end + 1]):
         return whole
