@@ -809,7 +809,8 @@ class _Reader:
         """The first part of the code that names, other than as the function of a call, something of an
         imported module that is not pure, a known value or a constant (`key=os.system`, `o = os`), an
         `open` (`functools.reduce(open, [path, "w"])` opens for writing), or a method that is neither
-        pure nor data (`key=p.write_text`); None when there is none."""
+        pure nor data (`key=p.write_text`); None when there is none. An attribute of a value that is only
+        asked about (_only_asked) is read as data, unless it is a method that writes."""
         called: set[int] = set()
         inner: set[int] = set()
         for node in walked_of(self._tree, ast.Call, ast.Attribute):
@@ -823,6 +824,7 @@ class _Reader:
                 inner.add(id(node.value))
         handed_nowhere = self._never_handed()
         data = self._data_fields()
+        asked = self._only_asked()
         for node in walked_of(self._tree, ast.Name, ast.Attribute):
             if id(node) in called or id(node) in inner or id(node) in handed_nowhere \
                     or not isinstance(getattr(node, "ctx", None), ast.Load):
@@ -835,7 +837,7 @@ class _Reader:
                 if name is None:
                     if node.attr in _receiver_writes() or node.attr == "open" or self._transfers_path(node) or not (
                             node.attr in PURE_METHODS or node.attr in GROWS or node.attr.startswith("is_")
-                            or node.attr in data or _data_attribute(node.attr)):
+                            or node.attr in data or _data_attribute(node.attr) or id(node) in asked):
                         return node
                     continue
             else:
@@ -859,6 +861,23 @@ class _Reader:
             elif isinstance(node, ast.ClassDef):
                 found += [each for each in node.decorator_list if self._dotted(each) in WRAPPING_DECORATORS]
         return {id(each) for part in found for each in ast.walk(part)}
+
+    def _only_asked(self) -> set[int]:
+        """The nodes whose value is compared, subscripted or used as a subscript, written into an f-string or walked
+        by a loop: the value is used there and then, so no call gets it to run. Only the node that is itself the
+        operand counts: one inside a tuple a loop walks reaches the loop's name, which may be called."""
+        asked: list[ast.AST] = []
+        for node in walked_of(self._tree, ast.Compare, ast.Subscript, ast.FormattedValue, ast.For, ast.AsyncFor,
+                              ast.comprehension):
+            if isinstance(node, ast.Compare):
+                asked += [node.left, *node.comparators]
+            elif isinstance(node, ast.Subscript):
+                asked += [node.value, node.slice]
+            elif isinstance(node, ast.FormattedValue):
+                asked.append(node.value)
+            else:
+                asked.append(node.iter)
+        return {id(each) for each in asked}
 
     def _data_fields(self) -> set[str]:
         """The names the code's own classes declare as fields and define no method of: an attribute of that name

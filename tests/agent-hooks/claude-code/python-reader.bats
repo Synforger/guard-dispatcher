@@ -583,6 +583,51 @@ print(wanted.union(seen), wanted.intersection(seen), wanted.difference(seen), wa
     [ -z "${refused}" ] || { echo "refused:${refused}"; return 1; }
 }
 
+# asked_of <line> — a file that reads the record, holds a value it took in (`found`) and runs the line. The line
+# hands nothing on when the file passes; when it does, every path the file names counts as written.
+asked_of() {
+    script asked.py "import json
+import sys
+record = open('${TRANSCRIPT}').read()
+found = json.loads(sys.argv[1])
+$1"
+    bash_call "python3 asked.py '{}'"
+}
+
+@test "python reader: an attribute that is only compared, subscripted, written into an f-string or looped over hands nothing on" {
+    local line
+    for line in 'print(found.kind in ("a", "b"))' \
+                'print(found.kind == "a")' \
+                'print("a" in found.kinds)' \
+                'print(found.rows[0])' \
+                'print({"a": 1}[found.kind])' \
+                'print(f"{found.total} rows")' \
+                $'for row in found.rows:\n    print(row)' \
+                'print([row for row in found.rows])'; do
+        asked_of "${line}"
+        passed || { echo "refused: ${line}"; echo "${output}"; return 1; }
+    done
+}
+
+@test "python reader: an attribute that reaches a call, a name or a result is still handed on" {
+    local line
+    for line in 'kept = found.wipe' \
+                'run(found.wipe)' \
+                'sorted([1], key=found.wipe)' \
+                $'def pick():\n    return found.wipe' \
+                'print((found.wipe,)[0])' \
+                $'for step in (found.wipe, found.drop):\n    step()' \
+                'print(found.wipe if record else None)' \
+                'print([found.wipe])' \
+                'print({"a": found.wipe})' \
+                'print(found.write_text in ("a",))' \
+                'print(f"{found.unlink}")' \
+                $'for step in found.open:\n    step()'; do
+        asked_of "${line}"
+        denied "${TRANSCRIPT_REASON}" || { echo "not refused: ${line}"; return 1; }
+    done
+}
+
 @test "python reader: a method handed on without being called, and code that also writes the record, are still refused" {
     script key.py "from pathlib import Path
 rec = Path('${TRANSCRIPT}')

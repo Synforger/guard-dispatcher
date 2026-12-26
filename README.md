@@ -1293,7 +1293,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   pure nor data (`key=shutil.copy`, `starmap(shutil.copy, …)`,
   `key=p.write_text`), and every other interpreter's code (`node -e`, `ruby -e`), counts
   every path it names, since code that reads a file cannot be told apart from
-  code that writes it. Either way a path is an absolute or home path that stands by
+  code that writes it. An attribute of a value that is itself only compared
+  (`parts.scheme in ("http", "https")`), subscripted or used as a subscript,
+  written into an f-string or walked by a loop is used where it stands, so it is
+  not handed on; one that reaches a call, a name, a result or a list or tuple is,
+  and so is a method that writes, wherever it stands. Either way a path is an absolute or home path that stands by
   itself, as above, and a whole string that reads as a relative path (one word
   that holds a `/`, ends in an extension, or names something in the command's
   folder). A word quoted inside a longer string (`` "see `notes.md`" ``) is
