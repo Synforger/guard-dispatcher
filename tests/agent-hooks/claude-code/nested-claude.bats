@@ -103,6 +103,33 @@ node_files() {
         "./bin/node --check starts.js"
 }
 
+@test "nested-claude: a check by node inside a script that may give it another node is read as a run" {
+    node_files
+    printf 'node(){ /usr/local/bin/node "$2"; }\nnode --check starts.js\n' > "${PERSONAL}/fn.sh"
+    printf 'PATH=./bin:$PATH\nnode --check starts.js\n' > "${PERSONAL}/path.sh"
+    printf 'PATH=./bin:$PATH\nbash plain.sh\n' > "${PERSONAL}/outer.sh"
+    printf 'export NODE_OPTIONS=--require=./pre.js\nbash plain.sh\n' > "${PERSONAL}/options.sh"
+    printf 'node --check starts.js\n' > "${PERSONAL}/plain.sh"
+    starts_refused s1 "bash fn.sh" "bash path.sh" "bash outer.sh" "bash options.sh"
+}
+
+@test "nested-claude: a check by node that code on the line may start is read as a run" {
+    node_files
+    printf 'import os\nos.environ["PATH"] = "./bin:" + os.environ["PATH"]\nos.system("node --check starts.js")\n' \
+        > "${PERSONAL}/p.py"
+    printf 'import os\nos.system("node --check starts.js")\n' > "${PERSONAL}/json.py"
+    starts_refused s1 "python3 p.py" "node --check starts.js; python3 p.py" \
+        $'python3 - <<\'PY\'\nimport json\nPY\nnode --check starts.js' \
+        'echo "$(python3 p.py)"; node --check starts.js'
+}
+
+@test "nested-claude: a check by node still runs nothing beside commands that hand on no other command" {
+    node_files
+    runs_free s1 "cd . && node --check starts.js && echo checked" "node --check starts.js 2>&1 | head -3" \
+        $'python3 - <<\'PY\'\nfrom pathlib import Path\nnote = Path("note.txt")\nnote.write_text("a".replace("a", "b"))\nPY\nnode --check starts.js' \
+        'for name in starts.js pre.js; do node --check "$name"; done'
+}
+
 @test "nested-claude: code that starts a session is refused, written into the command or kept in a script" {
     starts_refused s1 "python3 -c \"import os, subprocess; subprocess.run(['claude', '-p', 'hi'], env=dict(os.environ, GUARD_CONFIG_DIR='/tmp/g'))\"" \
         "python3 -c \"import os; os.system('CLAUDE_CONFIG_DIR=/tmp/x claude -p hi')\"" \

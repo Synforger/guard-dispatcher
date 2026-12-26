@@ -1894,14 +1894,20 @@ step earlier, before each tool call, from the same `areas.txt`:
   another option) it is read as a run, since what stands before it can make
   that name run the file, and a refusal of a
   call that holds one says to run the check as a call of its own. `node --check`
-  and `node -c` run nothing of the file wherever the command stands, so the file
-  is not read as code there (it is still read as a file the command names). That
+  and `node -c` run nothing of the file, so the file is not read as code there
+  (it is still read as a file the command names). That holds only where the check
+  can be told from the command line alone: each of its other commands is another
+  such check, one of `[`, `cat`, `cd`, `echo`, `false`, `grep`, `head`, `ls`,
+  `printf`, `pwd`, `tail`, `test`, `true` and `wc`, or Python code written on
+  the line that can start no program and imports no local file. A script, a `-c`
+  string or a function on the line may set what `node` stands for where the guard
+  does not look, so beside any other command the check is read as a run. It also
   holds only for `node` by its bare name or in `/bin`, `/usr/bin`,
   `/usr/local/bin` or `/opt/homebrew/bin`, with nothing but `--` and
   `--no-warnings` beside the option before the file. With an option that loads a
   file first (`-r`, `--require`, `--import`, `--loader`), with `NODE_OPTIONS`
-  set, or on a line that sets `PATH` or `NODE_OPTIONS`, runs `eval` or `source`,
-  or makes `node` a function or an alias, it is read as a run. Not read: a
+  set, or on a line that sets `PATH` or `NODE_OPTIONS`, it is read as a run.
+  Not read: a
   program found on PATH by its bare name, what the code starts in turn, an
   installed package, a file over 512 KiB and one that is not text. What a Python
   call runs beside its own code is read as its file is: the modules it imports,

@@ -52,7 +52,8 @@ def run_of(words: list[str], here: str, line: Line | None) -> tuple[str, str, li
         args = args[1:]
     if (kind := language_of(program)) is not None:
         judged = current()
-        if syntax_only.runs_nothing(program, args, None if judged is None else judged.command, os.environ):
+        command, line_folder = (None, here) if judged is None else (judged.command, judged.here)
+        if syntax_only.runs_nothing(program, args, command, line_folder, os.environ):
             return None
         return _after_options(kind, args)
     if "/" in program:
