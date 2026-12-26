@@ -175,7 +175,9 @@ def refusal(name: str, path: Path, mtime_ns: int, outgoing: ModuleType) -> str |
         os.unlink(fh.name)
     if r.returncode == 0:
         return None
-    return (r.stderr.strip().splitlines() or ["the send scan refused it"])[-1].removeprefix("send-scan: ")
+    why = (r.stderr.strip().splitlines() or ["the send scan refused it"])[-1].removeprefix("send-scan: ")
+    # the word and the line each hit stands on, as a send's refusal shows them
+    return why + "".join(f"\n    {line.strip()}" for line in r.stderr.splitlines() if line.startswith("    "))
 
 
 def handed_reasons(began: Callable[[], float]) -> list[str]:

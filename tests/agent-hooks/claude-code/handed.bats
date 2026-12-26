@@ -108,6 +108,13 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
     reported
 }
 
+@test "handed: a word found in a file another call left is reported with its line" {
+    printf 'draft\nsigned %s here\n' "${SENTINEL}" > "${H}/out/c.md"
+    after
+    reported
+    [[ "${output}" == *"line 2: word list '${SENTINEL}' in 'signed ${SENTINEL} here'"* ]]
+}
+
 @test "handed: a file changed before the call is not the call's, and one that is not text carries no words" {
     printf 'old %s\n' "${SENTINEL}" > "${H}/out/old.md"
     sleep 0.3
