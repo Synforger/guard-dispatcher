@@ -301,6 +301,37 @@ answer() { bash_call "$1"; if [[ "${output}" == *'"deny"'* ]]; then echo deny; e
     refused_all "bash linked.sh"
 }
 
+# A function defined inside another: its `$1` is the word of its own call, and a call no text spells keeps the
+# words of the function around it, so that a path handed on that way is not lost.
+INNER='w() { cp x.txt "$1"; }'
+
+@test "script functions: a function defined inside a function writes the word of its own call" {
+    script literal.sh 'main() {' "${INNER}" "w ${KEPT}" '}' 'main'
+    script loop.sh 'main() {' "${INNER}" 'for p in "$@"; do w "$p"; done' '}' "main note.md ${KEPT}"
+    refused_all "bash literal.sh" "bash loop.sh"
+}
+
+@test "script functions: a protected path reaches an inner function by a call no text spells" {
+    script held.sh 'main() {' "${INNER}" 'f=w' '"$f" "$1"' '}' "main ${KEPT}"
+    script text.sh 'main() {' "${INNER}" "eval 'w \"\$1\"'" '}' "main ${KEPT}"
+    script trap.sh 'main() {' "${INNER}" "trap 'w \"\$1\"' EXIT" '}' "main ${KEPT}"
+    script child.sh 'main() {' "${INNER}" 'export -f w' "bash -c 'w \"\$0\"' \"\$1\"" '}' "main ${KEPT}"
+    script taken.sh 'main() {' "${INNER}" 'x="$(w "$1")"' '}' "main ${KEPT}"
+    refused_all "bash held.sh" "bash text.sh" "bash trap.sh" "bash child.sh" "bash taken.sh"
+}
+
+@test "script functions: so are a place that keeps a key and the guard's own clone" {
+    mkdir -p "${H}/.ssh" "${H}/clone/scripts" "${H}/.git-hooks"
+    ln -s "${H}/clone/scripts" "${H}/.git-hooks/scripts"
+    local place name number=0
+    for place in "${H}/.ssh/id_ed25519" "${H}/clone/new.py"; do
+        number=$((number + 1))
+        script "by-name${number}.sh" 'main() {' "${INNER}" 'w "$1"' '}' "main ${place}"
+        script "held${number}.sh" 'main() {' "${INNER}" 'f=w' '"$f" "$1"' '}' "main ${place}"
+        refused_all "bash by-name${number}.sh" "bash held${number}.sh"
+    done
+}
+
 @test "script places: a path a group, a loop or a function prints is what xargs writes" {
     local say='say() { echo "$1"; }'
     refused_all "{ echo ${KEPT}; } | xargs rm -f" "( echo ${KEPT} ) | xargs rm -f" \
