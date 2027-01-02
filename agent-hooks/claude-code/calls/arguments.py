@@ -20,6 +20,7 @@ where that says all it sends (call_reading.sending_forms).
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import os
 import re

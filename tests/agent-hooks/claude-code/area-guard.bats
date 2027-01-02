@@ -384,6 +384,9 @@ setup_script() {
     done
 }
 
+# refused_as_read: the call is refused for what it does, and not since the guard broke on it.
+refused_as_read() { denied && [[ "${output}" != *"the guard broke"* ]]; }
+
 # The rest of the line behind such a `shift` is read as if it stood on a line of its own. A word that may come to none
 # or to several moves the places of those behind it, so there only a command that `"$@"` is itself is told.
 @test "area-guard: what stands behind a shift on its own line is handed the words that are left, and no fewer" {
@@ -396,7 +399,7 @@ f() { local a=\$1; shift; local b=\$1; shift; rm "\$1"; }; f ${held} ${held} ${f
 f() { n=\$1; shift; ( timeout 5 "\$@" > r\$n 2>&1; echo "exit=\$?" >> r\$n ) & }; f ${held} rm ${free} \$OTHER
 E
     while IFS= read -r -u 4 line; do
-        bash_in "${PERSONAL}" "${line}"; denied || { echo "passed: ${line}: ${output}"; return 1; }
+        bash_in "${PERSONAL}" "${line}"; refused_as_read || { echo "not refused: ${line}: ${output}"; return 1; }
     done 4<<E
 f() { n=\$1; shift; rm "\$@"; }; f 1 ${free} ${held}
 f() { n=\$1; shift; rm "\$1"; }; f 1 \$NONE ${held}
@@ -413,7 +416,7 @@ E
                 $'if [ -e x ]; then\nkept=$1; shift; :\nfi\nrm "$1"' $'kept=$1 # one; shift; :\nrm "$1"'; do
         init_script "${line}"
         bash_in "${PERSONAL}" "bash init.sh ${held} ${free}"
-        denied || { echo "passed: ${line}: ${output}"; return 1; }
+        refused_as_read || { echo "not refused: ${line}: ${output}"; return 1; }
     done
 }
 
