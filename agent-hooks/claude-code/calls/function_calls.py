@@ -27,7 +27,8 @@ import shlex
 from collections.abc import Sequence
 from typing import NamedTuple
 
-from calls.arguments import ANYWHERE, COMMENT_LINE, POSITIONAL, SET_ANOTHER_WAY, _escaped, shell_variants
+from calls.arguments import ANYWHERE, COMMENT_LINE, POSITIONAL, SET_ANOTHER_WAY, _escaped, shell_variants, \
+    shifted_variants
 from calls.languages import language_of
 from calls.source import Source
 from code_options import code_words
@@ -298,7 +299,7 @@ class _Filling:
         plain, moves_words = shell_variants(source)
         # where the text does not say how far the words have moved on, `$1` may be any of them
         shifted = [text for taken in range(1, len(given)) if moves_words
-                   for text in shell_variants(dataclasses.replace(source, arguments=tuple(given[taken:])))[0]]
+                   for text in shifted_variants(source, taken)]
         variants = list(dict.fromkeys([*shifted, *plain]))
         # the folder a sourced file's function moves to is not followed: no reading beside this one keeps the old
         held = function.sourced and (MOVES_FOLDER.search(body) or any(

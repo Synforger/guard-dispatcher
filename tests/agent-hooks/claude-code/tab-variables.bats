@@ -170,3 +170,14 @@ py() { printf "python3 -c 'import os,subprocess; %s'" "$1"; }
         "python3 -c 'import os; print(os.environ[\"PWA_SID\"])' && tabs deck mine" \
         "[[ -n \$PWA_SID ]] && tabs deck mine"
 }
+
+# A word left out of a call made a file of Python the program itself, read as bash: what its text holds between backticks
+# was then run by the line, the id of one sentence and the `tabs` of another.
+@test "tab variables: a file of Python behind a shift is not read as a script of the shell" {
+    mkdir -p "${REPO}/tests"
+    printf '"""Tests that `PWA_SID=%s` is told apart, and `tabs list` too."""\nprint(1)\n' "${OTHER}" > "${REPO}/tests/check.py"
+    judged passed 'run() { n=$1; shift; "$@"; }; run 1 python3 tests/check.py' \
+        'P=python3; run() { n=$1; shift; ( timeout 55 "$@" > "r$n" 2>&1; echo "exit=$?" ) & }; run 1 $P tests/check.py; wait'
+    judged denied 'run() { n=$1; shift; "$@"; }; run 1 bash tests/check.py' \
+        "run() { n=\$1; shift; \"\$@\"; }; run 1 env PWA_SID=${OTHER} tabs list"
+}
