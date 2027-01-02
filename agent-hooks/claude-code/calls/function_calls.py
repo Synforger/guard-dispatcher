@@ -195,10 +195,12 @@ class _Filling:
         self.once: frozenset[str] = frozenset()     # those to be moved to their one call
 
     def fill(self, line: str, functions: dict[str, _Function], depth: int,
-             moved: dict[str, list[tuple[int, int]]] | None = None) -> str:
+             moved: dict[str, list[tuple[int, int]]] | None = None,
+             as_defined: dict[str, _Function] | None = None) -> str:
         """`line` with each call of a function followed by its body, the call's words in place. A function of
         `moved` (the places of its bodies) that has one body and had it written behind a call is left empty where it
-        is defined: it is read once, where it runs."""
+        is defined: it is read once, where it runs. A call of a function of `as_defined` is filled with that body,
+        whatever `line` holds where it defines it."""
         tokens = _read(line)
         functions = dict(functions)
         if moved:
@@ -217,7 +219,8 @@ class _Filling:
             name, opener, closer = defined
             added += self._calls(line, tokens[start:at], functions, depth)
             if self.names is None or name in self.names:
-                functions[name] = _Function(line[tokens[opener].end:tokens[closer].start], tokens[opener].value == "{")
+                functions[name] = (as_defined or {}).get(name) \
+                    or _Function(line[tokens[opener].end:tokens[closer].start], tokens[opener].value == "{")
             at = start = closer + 1
         added += self._calls(line, tokens[start:], functions, depth)
         edits = [(place, place, text) for place, text in added]
@@ -295,6 +298,9 @@ class _Filling:
             body = "\n".join(text if AWK.search(text) else ZERO.sub(lambda _: named, text) for text in body.split("\n"))
         source = Source("bash", QUOTED_ONE.sub(r"$\1", body), tuple(given), None, False)
         texts = []
+        # A function the body defines takes its `$1` from its own calls. The copy written here holds the call's words
+        # there all the same, for a call no text spells; a call that is spelled is filled from what the body defines.
+        inside = _defined_inside(body)
         plain, moves_words = shell_variants(source)
         # where the text does not say how far the words have moved on, `$1` may be any of them
         shifted = [text for taken in range(1, len(given)) if moves_words
@@ -314,7 +320,7 @@ class _Filling:
             ended = "\n" if body.endswith("\n") else ""
             # `{ :;` leaves the body's first command to stand alone: the readers of assignments take no `{` before one
             opens, closes = (behind + "{ :;", "}") if stays and number == len(variants) - 1 else ("(", ")")
-            texts.append(f" ; {opens} {self.fill(text, functions, depth + 1)}{ended} {closes}")
+            texts.append(f" ; {opens} {self.fill(text, functions, depth + 1, as_defined=inside)}{ended} {closes}")
         return "".join(texts)
 
 
@@ -442,6 +448,18 @@ def _defined(code: str) -> dict[str, _Function]:
         found[name] = _Function(code[tokens[opener].end:tokens[closer].start], tokens[opener].value == "{", True)
         at = closer + 1
     return found
+
+
+def _defined_inside(code: str) -> dict[str, _Function]:
+    """Each function `code` defines once, at its top or inside another, by name."""
+    if not DEFINES.search(code):
+        return {}
+    tokens = _read(code)
+    found: dict[str, list[_Function]] = {}
+    for name, opener, closer in filter(None, (_definition(tokens, at) for at in range(len(tokens)))):
+        body = code[tokens[opener].end:tokens[closer].start]
+        found.setdefault(name, []).append(_Function(body, tokens[opener].value == "{"))
+    return {name: functions[0] for name, functions in found.items() if len(functions) == 1}
 
 
 def defined_bodies(code: str) -> dict[str, str]:
