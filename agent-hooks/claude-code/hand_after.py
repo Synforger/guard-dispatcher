@@ -97,6 +97,7 @@ import installed_files  # noqa: E402
 import left_outside  # noqa: E402
 import monitor_calls  # noqa: E402
 import records as conversation_records  # noqa: E402
+import session_folder  # noqa: E402
 import session_state  # noqa: E402
 import walk_rests  # noqa: E402
 from path_forms import compared_names, from_root, holds, holds_below, resolved  # noqa: E402
@@ -237,7 +238,7 @@ def expect(session: str, tool_use_id: str | None, places: Iterable[tuple[str | o
     record = _expected_file(session, tool_use_id)
     record.parent.mkdir(parents=True, exist_ok=True)
     # where the call stands, for the looks of other sessions while it runs; what it `cd`s to is not told here
-    stands = [*filter(None, [os.environ.get(call_records.WORK_FOLDER)])]
+    stands = [*filter(None, [session_folder.folder()])]
     with contextlib.suppress(OSError):
         stands.append(os.getcwd())
     places = [[None if path is None else os.fspath(path), bool(deep)] for path, deep in places]
@@ -380,7 +381,7 @@ def _broad_folders(cwd: str | None, command: object) -> list[tuple[Path, bool]]:
     if cwd and isinstance(command, str):
         for word in CHANGE_OF_FOLDER.findall(command):
             folders.append((os.path.join(cwd, os.path.expanduser(os.path.expandvars(word.strip("\"'")))), False))
-    if work := os.environ.get(call_records.WORK_FOLDER):
+    if work := session_folder.folder():
         folders.append((work, True))
     kept = {}
     for folder, is_work in folders:

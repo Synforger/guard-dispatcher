@@ -57,6 +57,22 @@ stage() {
     [[ "$output" != *"tiers/one/journal.md lies"* ]]
 }
 
+@test "staged places: a session whose tier was renamed commits under the new name, and no other tab's" {
+    export AGENT_PLATFORM_ROOT="${BATS_TEST_TMPDIR}/platform"
+    local data="${AGENT_PLATFORM_ROOT}/state/claude-pwa-client/data"
+    mkdir -p "${data}"
+    printf '{"%s": [[["tiers/alpha/tiers/one", "tiers/alpha/tiers/renamed"]]]}' "${REPO}" > "${data}/tier_moves.json"
+    mv tiers/alpha/tiers/one tiers/alpha/tiers/renamed
+    stage tiers/alpha/tiers/renamed/journal.md
+    run_pre_commit
+    [ "$status" -eq 0 ]
+    stage tiers/beta/picture.md
+    run_pre_commit
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"tiers/beta/picture.md lies in another tab's work folder"* ]]
+    [[ "$output" != *"tiers/renamed/journal.md lies"* ]]
+}
+
 @test "staged places: the session's own folder and shared files pass" {
     stage tiers/alpha/tiers/one/journal.md rules/always.md
     run_pre_commit

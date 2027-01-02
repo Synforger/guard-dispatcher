@@ -38,6 +38,8 @@ from pathlib import Path
 ROOT_VARIABLE = "AGENT_PLATFORM_ROOT"
 #: Where the client keeps the table `tab_bindings` names, under the platform root.
 TAB_BINDINGS = "state/claude-pwa-client/data/jsonl_bindings.json"
+#: Where the client keeps the table `tier_moves` names, under the platform root.
+TIER_MOVES = "state/claude-pwa-client/data/tier_moves.json"
 #: Where the corpus scan keeps its tables under the platform root, unless a variable names another place.
 CORPUS = "cache/guard/corpus"
 #: The folder of the word tables, beside the folder of the marks.
@@ -97,6 +99,12 @@ def tab_bindings() -> Path | None:
     named = os.environ.get("GUARD_TAB_BINDINGS")
     root = platform_root()
     return Path(named) if named else (root / TAB_BINDINGS if root else None)
+
+
+def tier_moves() -> Path | None:
+    """The client's record of the tiers it renamed (session_folder), or None without a platform root."""
+    root = platform_root()
+    return root / TIER_MOVES if root else None
 
 
 def setting(name: str) -> Path:
