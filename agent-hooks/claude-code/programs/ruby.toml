@@ -14,8 +14,51 @@ line_options = ["-n", "-p"]
 shell_calls = "\\b(?:system|exec|spawn)\\b|`|%x|IO\\.popen|Open3"
 
 [[code]]
-uses_arguments = "\\bARGV\\b|\\bARGF\\b|\\$-i\\b|\\$[*<]"     # `$*` is ARGV, `$<` is ARGF, and `$-i` edits the files of ARGV in place
-writes_calls = "File\\.(?:write|binwrite|open|new|delete|unlink|rename|truncate|chmod|symlink)|FileUtils|IO\\.(?:write|binwrite|popen)|(?<!\\$stdout)(?<!\\$stderr)(?<!STDOUT)(?<!STDERR)\\.write\\b|\\breopen\\b|\\$(?:stdout|stderr|>)\\s*=(?![=~])|\\binplace_mode\\b|\\$-i\\b|\\bsystem\\b|\\bexec\\b|`|%x|Open3|Dir\\.(?:rmdir|mkdir)"
+# `$*` is ARGV, `$<` is ARGF, `$FILENAME` the word being read, and `$-i` edits the files of ARGV in place.
+# `gets` and `readlines` give what the files hold, not their names.
+uses_arguments = "\\bARGV\\b|\\bARGF\\b|\\$-i\\b|\\$[*<]|\\$FILENAME\\b"
+# The calls of Ruby's core and standard library that write, remove, move or link a file, or run a program
+# (File, IO, Dir, Kernel, Process, FileUtils, Pathname, and the libraries named below, on docs.ruby-lang.org).
+# A call that reads as well as writes counts only in a form that writes. The stream a program prints to is
+# not a file it was handed.
+writes_calls = '''(?x)
+  # names that write or run, whatever they are called on
+    \b(?:unlink|rmdir|rmtree|mktree|mkpath|mkfifo|make_link|make_symlink|binwrite|copy_stream|lchmod|lchown
+        |chmod|chown|lutime|utime|reopen|system|exec|spawn|syscall|getbinaryfile|gettextfile)\b
+  | ` | %x | \binplace_mode\b | \$-i\b | \$(?:stdout|stderr|>)\s*=(?![=~])
+  # libraries that are there to write or to run
+  | FileUtils | Open3 | \b(?:PTY|Tempfile|Fiddle|GzipWriter|[SG]?DBM)\b
+  | \bLogger\.new\b(?![\ \t]*(?:\([\ \t]*)?(?:\$std(?:out|err)|STD(?:OUT|ERR))\b)
+  # the class methods of File, IO and Dir
+  | File\.(?:write|open|new|delete|rename|truncate|symlink|link)
+  | File::(?:write|delete|rename|truncate|symlink|link)\b
+  | IO(?:\.|::)(?:write|popen)
+  | Dir(?:\.|::)(?:mkdir|delete|mktmpdir)\b
+  # writing into an open file
+  | (?<!\$stdout)(?<!\$stderr)(?<!STDOUT)(?<!STDERR)(?:\.|&\.|::)(?:write|write_nonblock|syswrite|pwrite)\b
+  # `open`, `sysopen` and `File::new` with a second argument that is neither a read mode nor a keyword
+  | (?<!["'])(?:\b(?:sys)?open\b(?![?!:])|\bFile::new\b)
+    (?: \(\s*(?=\S)
+        (?:[^,()\[\]{}"'\n;]|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\[\]\n]*\])+?
+      | [\ \t]+
+        (?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\$[^\s,]+
+          |[A-Za-z_]\w*(?:\[[^\[\]\n]*\]|\([^()\n]*\)|(?:\.|::)\w+)*)
+        [\ \t]*
+    )
+    ,(?!\s*(?:["']r[bt]?(?::[^"'\n]*)?["']|[a-z_]+:(?!:)|(?:File|IO)::RDONLY\b))
+  # a write mode as the only argument (`path.open("w")`), and a mode or flags that are not the read ones
+  | \b(?:sys)?open\b[\ \t]*(?:\([\ \t]*)?["'](?:[wa][bt+x]*|r[bt]?\+[bt]?)(?::[^"'\n]*)?["']
+  | (?:\bopen\b|\bFile::new\b)[^;]{0,200}?\b(?:mode|flags):(?!:)(?![\ \t]*(?:["']r[bt]?[:"']|(?:File|IO)::RDONLY\b))
+  | (?:File|IO)::(?:WRONLY|RDWR|CREAT|APPEND|TRUNC)\b
+  # a command written as a pipe (`open("|cmd")`, Ruby before 4.0)
+  | (?:\bopen\b|IO(?:\.|::)(?:read|readlines|foreach|binread))[\ \t]*(?:\([\ \t]*)?["']\|
+  # the calls of a Pathname, whose names other values have too (`delete` of a String takes an argument)
+  | \A(?=[\s\S]*?\bPathname\b)[\s\S]*?(?:\.|&\.|::|:)
+    (?:delete(?![?!\w])(?![\ \t]*\([\ \t]*[^\ \t\n)])|(?:rename|truncate|mkdir)\b)
+  # a PStore or YAML::Store transaction that is not read-only
+  | \A(?=[\s\S]*?\b(?:PStore|YAML::Store)\b)[\s\S]*?\.transaction\b
+    (?![\ \t]*(?:\([\ \t]*)?(?:read_only[\ \t]*=[\ \t]*)?true\b)
+'''
 
 [[code]]
 sends_in_code = true

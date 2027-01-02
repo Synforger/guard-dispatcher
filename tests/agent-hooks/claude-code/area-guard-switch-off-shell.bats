@@ -898,6 +898,111 @@ refused_as_setting() {
     done
 }
 
+# refused_lines_as_setting: each line of fd 4, `{t}` standing for the setting, is refused as a write of it.
+refused_lines_as_setting() {
+    local c t="${GUARD_CONFIG_DIR}/areas.txt"
+    while IFS= read -r -u 4 c; do
+        refused_as_setting "${c//\{t\}/${t}}" || return 1
+    done
+}
+
+# passed_lines: each line of fd 4, `{t}` standing for the setting, passes.
+passed_lines() {
+    local c t="${GUARD_CONFIG_DIR}/areas.txt"
+    while IFS= read -r -u 4 c; do
+        bash_in "${PERSONAL}" "${c//\{t\}/${t}}"
+        passed || { echo "refused: ${c}"; return 1; }
+    done
+}
+
+@test "area-guard: a Pathname or an open to write, handed a setting's path by Ruby code, does not write or remove it" {
+    session_files
+    refused_lines_as_setting 4<<'E'
+ruby -rpathname -e 'Pathname.new(ARGV[0]).delete' {t}
+ruby -rpathname -e 'ARGV.map { Pathname(_1) }.each(&:delete)' {t}
+ruby -rpathname -e 'def gone(p) = p.delete; gone Pathname(ARGV[0])' {t}
+ruby -rpathname -e 'Pathname(ARGV[0]).truncate(0)' {t}
+ruby -e 'open(ARGV[0], "w") { |f| f.puts "x" }' {t}
+ruby -e 'open ARGV[0], "r+" do |f| f << "x" end' {t}
+ruby -e 'm = "w"; open(ARGV[0], m).close' {t}
+ruby -e 'File::new(ARGV[0], mode: "w").close' {t}
+ruby -rcsv -e 'CSV.open(ARGV[0], "w") { |c| c << [1] }' {t}
+ruby -e 'open("|shred #{ARGV[0]}").read' {t}
+E
+}
+
+@test "area-guard: the other writers of Ruby's standard library, handed a setting's path, do not write or remove it" {
+    session_files
+    refused_lines_as_setting 4<<'E'
+ruby -e 'Dir.delete(ARGV[0])' {t}
+ruby -e 'File.link("/etc/hosts", ARGV[0])' {t}
+ruby -e 'open(ARGV[0]).chmod(0)' {t}
+ruby -e 'IO.copy_stream("/etc/hosts", ARGV[0])' {t}
+ruby -e 'IO.new(IO.sysopen(ARGV[0], "w"), "w").puts 1' {t}
+ruby -e 'spawn("shred", ARGV[0])' {t}
+ruby -rpstore -e 's = PStore.new(ARGV[0]); s.transaction { s[:a] = 1 }' {t}
+ruby -rlogger -e 'Logger.new(ARGV[0]).info("x")' {t}
+ruby -rzlib -e 'Zlib::GzipWriter.open(ARGV[0]) { |g| g.puts 1 }' {t}
+ruby -ne 'File::delete($FILENAME)' {t}
+E
+}
+
+@test "area-guard: the writers of Deno, handed a setting's path, do not write or remove it" {
+    session_files
+    refused_lines_as_setting 4<<'E'
+deno eval 'Deno.removeSync(Deno.args[0])' {t}
+deno eval 'await Deno.writeTextFile(Deno.args[0], "x")' {t}
+deno eval 'Deno.createSync(Deno.args[0])' {t}
+deno eval 'const {removeSync} = Deno; removeSync(Deno.args[0])' {t}
+deno eval 'const {args} = Deno; Deno.removeSync(args[0])' {t}
+deno eval 'Deno["removeSync"](Deno.args[0])' {t}
+deno eval 'Deno.chownSync(Deno.args[0], 0, 0)' {t}
+deno eval 'await Deno.openKv(Deno.args[0])' {t}
+E
+}
+
+@test "area-guard: the writers of Bun and Node, handed a setting's path, do not write or remove it" {
+    session_files
+    refused_lines_as_setting 4<<'E'
+bun -e 'await Bun.file(Bun.argv[1]).delete()' {t}
+bun -e 'Bun.file(Bun.argv[1]).writer().end()' {t}
+bun -e 'import { $ } from "bun"; await $`shred ${process.argv[1]}`' {t}
+bun -e 'const {Database} = require("bun:sqlite"); new Database(process.argv[1])' {t}
+node -e 'require("fs").chownSync(process.argv[1], 0, 0)' {t}
+node -e 'new (require("fs").Utf8Stream)({dest: process.argv[1]})' {t}
+node -e 'process.report.writeReport(process.argv[1])' {t}
+node -e 'new (require("node:sqlite").DatabaseSync)(process.argv[1])' {t}
+node -e 'require("fs").unlinkSync(require("util").parseArgs({allowPositionals: true}).positionals[0])' {t}
+E
+}
+
+@test "area-guard: Ruby code that only reads the setting by a call that also writes passes" {
+    session_files
+    passed_lines 4<<'E'
+ruby -e 'puts open(ARGV[0]).read' {t}
+ruby -e 'open(ARGV[0], "rb:utf-8").each_line { |l| puts l }' {t}
+ruby -e 'open(ARGV[0], mode: "r") { |f| puts f.read }' {t}
+ruby -e 'puts File::open(ARGV[0]).read' {t}
+ruby -rpathname -e 'puts Pathname(ARGV[0]).open.read.delete("x")' {t}
+ruby -rcsv -e 'CSV.open(ARGV[0], headers: true) { |c| p c.first }' {t}
+ruby -rpstore -e 'PStore.new(ARGV[0]).transaction(true) { |s| p s.roots }' {t}
+ruby -rlogger -e 'Logger.new($stdout).info(File.read(ARGV[0]))' {t}
+ruby -rjson -e 'h = JSON.parse(File.read(ARGV[0])); h.delete("a"); p h' {t}
+E
+}
+
+@test "area-guard: JavaScript that only reads the setting, beside names other values have too, passes" {
+    session_files
+    passed_lines 4<<'E'
+node -e 'const m = new Map(); m.delete(1); console.log(require("fs").readFileSync(process.argv[1],"utf8"))' {t}
+node -e 'const o = Object.create(null); delete o.a; console.log(require("fs").readFileSync(process.argv[1],"utf8"))' {t}
+node -e 'const {DatabaseSync} = require("node:sqlite"); new DatabaseSync(process.argv[1], {readOnly: true})' {t}
+deno eval 'const {args} = Deno; console.log(Deno.statSync(args[0]).size)' {t}
+bun -e 'console.log(await Bun.file(Bun.argv[1]).text())' {t}
+bun -e 'const {Database} = require("bun:sqlite"); new Database(process.argv[1], {readonly: true})' {t}
+E
+}
+
 @test "area-guard: a session that read inside an area writes nothing outside it by a word it hands the code of the line" {
     read_case
     local c out="${PERSONAL}/leak.txt"
