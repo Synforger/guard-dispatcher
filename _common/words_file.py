@@ -16,14 +16,13 @@ import sys
 from pathlib import Path
 
 import guard_places
+import session_folder
 from path_forms import line_holds, resolved
 
 #: The table of a session that works in no area.
 NONE = "_none"
 #: Names in areas.txt that hold no session's work: the operator's own notes, and folders kept out of every area.
 UNPLACED = ("_exempt", "_outside")
-#: The variable that names the folder a session works in (area-guard.py's WORK_FOLDER).
-WORK_FOLDER = "GUARD_WORK_FOLDER"
 AGENT_HOOKS = Path(__file__).resolve().parents[1] / "agent-hooks/claude-code"
 #: Where tier_files.py lies, which knows the tiers' boundary.txt files.
 CORPUS_PARTS = Path(__file__).resolve().parents[1] / "scanners/corpus/_internal"
@@ -54,7 +53,7 @@ def area_of_work(folder: Path | None, areas: dict[str, list[Path]]) -> str | Non
 
 def work_folder() -> Path | None:
     """The folder this session works in, as whatever started it named it, or None."""
-    value = os.environ.get(WORK_FOLDER)
+    value = session_folder.folder()
     return resolved(os.path.expanduser(os.path.expandvars(value))) if value else None
 
 

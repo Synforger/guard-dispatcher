@@ -34,6 +34,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import call_changes  # noqa: E402
+import session_folder  # noqa: E402
 from path_forms import holds, resolved  # noqa: E402
 
 #: The calls of a session as the file keeps them: when each began, when it ended, whether it left a mark.
@@ -52,7 +53,6 @@ LINE_BYTES = 32
 # The size a line of `<session>.seen` is reckoned at: its times and a few paths. Past RECORDS_KEPT times this the
 # file is cut back to its last RECORDS_KEPT lines.
 SEEN_LINE_BYTES = 256
-WORK_FOLDER = "GUARD_WORK_FOLDER"
 
 
 def record(event: dict, session: str, *, marked: bool) -> None:
@@ -192,7 +192,7 @@ def _others(session: str, since: float) -> list[tuple[Path, call_changes.Within]
 
 def _keep_work_folder(session: str) -> None:
     """Keep the session's work folder in its file, and take the file away when the session has none."""
-    value = os.environ.get(WORK_FOLDER)
+    value = session_folder.folder()
     folder = str(resolved(os.path.expanduser(os.path.expandvars(value)))) if value else ""
     path = _work_folder_file(session)
     try:

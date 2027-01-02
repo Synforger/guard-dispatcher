@@ -170,6 +170,7 @@ import force_push  # noqa: E402
 import given_variables  # noqa: E402
 import glob_starts  # noqa: E402
 import guard_places  # noqa: E402
+import session_folder  # noqa: E402
 import judging_git  # noqa: E402
 import kept_names  # noqa: E402
 import hand_writes  # noqa: E402
@@ -290,7 +291,6 @@ READS = {"Read", "Grep", "Glob"}
 # inside the areas that hold that folder, the areas around them, and the areas the folder's READS_FILE
 # names; a call that reads inside any other area is refused before it runs, instead of marking the
 # session after. Unset, the session marks what it reads, as before.
-WORK_FOLDER = "GUARD_WORK_FOLDER"
 READS_FILE = work_reads.READS_FILE
 # What still runs while a message from another machine holds the session: reading, and asking
 # the operator.
@@ -5213,6 +5213,7 @@ OPENINGS_NAME = "openings.txt"
 ADDS_ONLY = "an agent only adds openings to it, with an Edit or a Write"
 TRANSCRIPT_WHY = "an order for a send is judged from it"
 COPIES_WHY = "a record that is lost is put back from it"
+RENAMES_WHY = "the folder a running session works in is read from it"
 INPUT_HISTORY = ("the history of what was typed to Claude Code",
                  "Claude Code alone writes it, and what changes in it is not looked at after a call")
 OPENED_WHY = "a change of its mode counts, since a hook that may not run, or a mark that cannot be read, is as one removed"
@@ -5535,6 +5536,8 @@ def kept(path: Path, transcript: str | None, marks: set[str] | None = None) -> t
             return "a session's transcript", TRANSCRIPT_WHY
     if (table := guard_places.tab_bindings()) is not None and same_file(path, real(table)):
         return "the table of the tabs' conversations", TRANSCRIPT_WHY
+    if (moves := guard_places.tier_moves()) is not None and same_file(path, real(moves)):
+        return "the client's record of renamed folders", RENAMES_WHY
     if records.in_copies(path, {Path.home(), real(Path.home())}):
         return "a copy of the conversation records", COPIES_WHY
     if records.is_input_history(path, {Path.home(), real(Path.home())}):
@@ -5960,15 +5963,21 @@ def kept_by(command: str, cwd: str, transcript: str | None,
     # A folder written as itself takes a file under a name the command does not say (`curl -OJ`), so
     # the folder of a setting only the operator writes is that setting's to keep.
     operator_folders = {real(guard_places.setting(name)).parent for name in OPERATOR_ONLY}
+    moves = guard_places.tier_moves()
     for path in written:
         if path in operator_folders:
             return (f"the folder of a setting only the operator writes ({path})",
                     f"{SETTINGS_WHY}; a file written into it under a name not known may be that setting")
+        if moves is not None and same_file(path, real(moves).parent):
+            return (f"the folder of the client's record of renamed folders ({path})",
+                    f"{RENAMES_WHY}; a file written into it under a name not known may be that record")
     for path in removed:
         if path in real(CONFIG).parents or path in CONFIG.parents:
             return "the folder holding the guard's settings", SETTINGS_WHY
         if holds_openings(path):
             return "a folder holding openings of relayed messages", f"{SETTINGS_WHY}, and {ADDS_ONLY}"
+        if moves is not None and path in real(moves).parents:
+            return "the folder holding the client's record of renamed folders", RENAMES_WHY
     if (unread := unread_removal_lists(command, cwd)) is not None:
         return f"a list of files an archive takes away ({unread})", UNREAD_LIST_WHY
     if (handed := operator_file_handed(command, cwd)) is not None:
@@ -8073,7 +8082,8 @@ def removal_may_lose(folder: str) -> bool:
     except (AreasBroken, closed_files.ClosedFilesBroken):
         return True
     table, root = guard_places.tab_bindings(), guard_places.platform_root()
-    places += [*installed_hooks(), *([real(table)] if table else [])]
+    moves = guard_places.tier_moves()
+    places += [*installed_hooks(), *(real(kept_file) for kept_file in (table, moves) if kept_file)]
     if root:    # the machine's own tables stand there, whatever place a variable names for this call
         places.append(real(root / guard_places.CORPUS))
     where = real(folder)
@@ -12281,8 +12291,8 @@ def linked_reach(target: Path, transcript: str | None, marks: set[str], owner: b
         return "a folder of tiers, where a boundary lies"
     if any(holds(place, target) for place in run_from):
         return "a place the guard runs from"
-    table = guard_places.tab_bindings()
-    over = [*run_from, *deployed_clones(str(Path.home())), *([real(table)] if table else []),
+    table, moves = guard_places.tab_bindings(), guard_places.tier_moves()
+    over = [*run_from, *deployed_clones(str(Path.home())), *(real(file) for file in (table, moves) if file),
             *(() if owner else (real(CONFIG), *(file for file, _, _ in boundary_keys._listed())))]
     if any(holds(target, place) for place in over) or (not owner and holds_openings(target)):
         return "a place the guard keeps"
@@ -12546,7 +12556,7 @@ def child_refusal(child: dict, tool: str, args: dict, cwd: str, written: str, tr
 
 
 def work_folder() -> Path | None:
-    folder = os.environ.get(WORK_FOLDER)
+    folder = session_folder.folder()
     return real(folder) if folder else None
 
 

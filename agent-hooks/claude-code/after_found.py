@@ -12,18 +12,21 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import sys
 import time
 from collections.abc import Callable, Iterator
+from pathlib import Path
 
-import after_queue
-import private_files
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+import after_queue  # noqa: E402
+import private_files  # noqa: E402
+import session_folder  # noqa: E402
 
 #: A finding nobody was told of for this long goes to another conversation of the same work folder.
 HANDOVER_S = float(os.environ.get("GUARD_LOOK_HANDOVER_S", "3600"))
 #: A finding older than this is removed: no conversation of its tab or folder came to take it.
 KEPT_S = 7 * 24 * 3600.0
 TAB = "PWA_SID"
-WORK_FOLDER = "GUARD_WORK_FOLDER"
 
 
 #: The records a look has to write of what it has told (hand_after.py, handed.py), held until the findings are kept:
@@ -51,7 +54,8 @@ def keep(session: str, refused: list[str], notes: list[str], variables: dict[str
     """Keep what was found for the session, whose call ran with `variables`. Nothing is kept for nothing."""
     if not refused and not notes:
         return
-    record = {"session": session, "tab": variables.get(TAB), "work": variables.get(WORK_FOLDER),
+    work = session_folder.followed(variables.get(session_folder.VARIABLE))
+    record = {"session": session, "tab": variables.get(TAB), "work": work,
               "refused": refused, "notes": notes, "at": time.time()}
     private_files.write(after_queue.FOUND / f"{time.time_ns():020d}-{os.getpid()}", json.dumps(record))
 
@@ -108,8 +112,9 @@ def _whose(record: dict, session: str, *, others: bool) -> str | None:
         return "own"
     if (tab := os.environ.get(TAB)) and record.get("tab") == tab:
         return "tab"
-    work = os.environ.get(WORK_FOLDER)
-    if others and work and record.get("work") == work and time.time() - record.get("at", 0) > HANDOVER_S:
+    work = session_folder.folder()    # a record left before its folder was renamed names the old one
+    if others and work and time.time() - record.get("at", 0) > HANDOVER_S \
+            and session_folder.followed(record.get("work")) == work:
         return "folder"
     return None
 

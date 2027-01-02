@@ -41,6 +41,7 @@ from typing import TYPE_CHECKING, Callable
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "agent-hooks" / "claude-code"))
 import guard_places  # noqa: E402
+import session_folder  # noqa: E402
 from commit_scope import commit_scope  # noqa: E402
 from path_forms import composed, resolved  # noqa: E402
 
@@ -49,8 +50,6 @@ from worktree_places import checkout_of, worktree_tops  # noqa: E402
 if TYPE_CHECKING:
     from commit_command import CommitCommand
 
-#: The environment variable that names the folder the session works in (set by the agent's launcher).
-WORK_FOLDER = "GUARD_WORK_FOLDER"
 #: The setting that lists the shapes of the work folders.
 WORK_FOLDERS = "work-folders.txt"
 
@@ -123,7 +122,7 @@ def main(argv: list[str]) -> int:
     if len(argv) != 1:
         print("usage: staged_places.py <repository top>  (staged paths on stdin, NUL-separated)", file=sys.stderr)
         return 2
-    work = os.environ.get(WORK_FOLDER)
+    work = session_folder.folder()
     patterns = load_patterns(guard_places.setting(WORK_FOLDERS))
     if not work or not patterns:
         return 0
