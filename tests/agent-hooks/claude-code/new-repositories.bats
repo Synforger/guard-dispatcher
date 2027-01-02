@@ -499,9 +499,9 @@ assert set_again({"T[0]"}, "read -r 'T[0]'") == ["T[0]"]
 
 def seconds(count):
     named = [f"V{n}" for n in range(count)]
-    code = "".join(f"echo V{n} of the work; (( n++ ))\n" for n in range(count))
     took = []
-    for _ in range(3):
+    for turn in range(3):       # a text of its own each time: the readings of one seen before are kept
+        code = "".join(f"echo V{n} of the work {turn}; (( n++ ))\n" for n in range(count))
         began = time.process_time()
         assert set_again(named, code) == []
         took.append(time.process_time() - began)
