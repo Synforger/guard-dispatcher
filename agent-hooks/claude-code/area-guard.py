@@ -3034,16 +3034,22 @@ def _rebinds(code: str, name: str) -> bool:
         return True
     expansion = re.compile(rf"\$\{{{word}(?:[^}}]*)\}}|\${word}(?!\w)")
     bare = re.compile(rf"(?<![\w$]){word}(?!\w)")
+    runners = registry.names_with_any(("runs_rest", "code", "code_file"), in_this_shell=True)
+
+    def stands_bare(part: str) -> bool:
+        # every expansion taken out spells the name, so a word without it holds nothing to look for
+        return name in part and bare.search(expansion.sub("", part)) is not None
+
     for words, redirects, _, _ in commands:
         rest = words
         while rest and (rest[0] in KEYWORDS or ASSIGNMENT.fullmatch(rest[0]) or rest[0] in ("builtin", "command")):
-            if bare.search(expansion.sub("", rest[0].partition("=")[0])):
+            if stands_bare(rest[0].partition("=")[0]):
                 return True
             rest = rest[1:]
-        if rest[:1] and rest[0] in registry.names_with_any(("runs_rest", "code", "code_file"), in_this_shell=True):
+        if rest[:1] and rest[0] in runners:
             return True
         checked = rest[:1] if rest[:1] == ["echo"] else rest
-        if any(bare.search(expansion.sub("", part)) for part in [*checked, *(target for _, target in redirects)]):
+        if any(map(stands_bare, checked)) or any(stands_bare(target) for _, target in redirects):
             return True
     return False
 
@@ -8526,6 +8532,8 @@ def _send_places(command: str, cwd: str, depth: int, given: tuple[tuple[str, str
     def filled(word: str) -> str:
         """The word with the variables this command line set to a literal, and the environment's, written out;
         as it was written when that leaves a new folder by a `..` (leaves_fresh_folder): a place not told."""
+        if "$" not in word:     # most words: nothing to write out, and the letters come back as they are
+            return word if leaves_fresh_folder(word) else str.__str__(word)
         written = os.path.expandvars(VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), word))
         return word if leaves_fresh_folder(written) else written
 
