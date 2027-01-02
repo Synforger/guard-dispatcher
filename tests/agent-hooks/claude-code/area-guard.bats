@@ -384,6 +384,36 @@ setup_script() {
     done
 }
 
+# The rest of the line behind such a `shift` is read as if it stood on a line of its own. A word that may come to none
+# or to several moves the places of those behind it, so there only `"$@"` is told.
+@test "area-guard: what stands behind a shift on its own line is handed the words that are left, and no fewer" {
+    local held="${GUARD_CONFIG_DIR}/areas.txt" free="${H}/scratch/old" line
+    while IFS= read -r -u 4 line; do
+        bash_in "${PERSONAL}" "${line}"; passed || { echo "refused: ${line}: ${output}"; return 1; }
+    done 4<<E
+f() { n=\$1; shift; rm "\$@"; }; f ${held} ${free}
+f() { local a=\$1; shift; local b=\$1; shift; rm "\$1"; }; f ${held} ${held} ${free}
+f() { n=\$1; shift; ( rm "\$@" > r\$n 2>&1; echo "exit=\$?" >> r\$n ) & }; f ${held} ${free} \$OTHER
+E
+    while IFS= read -r -u 4 line; do
+        bash_in "${PERSONAL}" "${line}"; denied || { echo "passed: ${line}: ${output}"; return 1; }
+    done 4<<E
+f() { n=\$1; shift; rm "\$@"; }; f 1 ${free} ${held}
+f() { n=\$1; shift; rm "\$1"; }; f 1 \$NONE ${held}
+f() { n=\$1; shift; rm "\$2"; }; f 1 \$NONE ${free} ${held}
+f() { n=\$1; shift; rm "\${@:2}"; }; f 1 \$NONE ${free} ${held}
+f() { n=\$1 m=\$2; shift; rm "\$m" "\$@"; }; f 1 \$NONE ${held}
+f() { n=\$1; shift; shift; rm "\$1"; }; f 1 \$NONE ${free} ${held}
+f() { n=\$1; shift; rm "\$@"; }; f \$NONE ${free} ${held}
+E
+    for line in $'UID=7; shift; :\nrm "$1"' $'kept=${x!}; shift; :\nrm "$1"' $'kept=$1; shift 3; :\nrm "$1"' \
+                $'if [ -e x ]; then\nkept=$1; shift; :\nfi\nrm "$1"' $'kept=$1 # one; shift; :\nrm "$1"'; do
+        init_script "${line}"
+        bash_in "${PERSONAL}" "bash init.sh ${held} ${free}"
+        denied || { echo "passed: ${line}: ${output}"; return 1; }
+    done
+}
+
 # A shell ends a line at a line break alone: a form feed, a carriage return or U+2028 leaves what follows in the comment.
 @test "area-guard: a shift in a comment behind a form feed, a carriage return or U+2028 is not run" {
     local held="${GUARD_CONFIG_DIR}/areas.txt" free="${H}/scratch/old" mark body

@@ -8248,7 +8248,7 @@ def handed_texts(source: calls.Source) -> list[str]:
     texts, shifted = calls.arguments.shell_variants(handed)
     if shifted:
         texts = [text for taken in range(len(words) + 1)
-                 for text in calls.arguments.shell_variants(dataclasses.replace(handed, arguments=words[taken:]))[0]]
+                 for text in calls.arguments.shifted_variants(handed, taken)]
     # A word the call does not give leaves `""`: `cd ""` stays where it stands, and an unquoted `cd $X` of the
     # same empty value goes HOME, so both are read.
     texts += [text.replace('""', '"."') for text in texts if text.count('""') > code.count('""')]

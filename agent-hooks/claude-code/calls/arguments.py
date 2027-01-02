@@ -61,10 +61,13 @@ _NAME = r"(?!(?:[A-Z0-9_]+|argv|status)\b)[A-Za-z_]\w*"
 _SETS = rf"(?:(?:local|declare|typeset|export)(?:[ \t]+{_NAME}(?:={_VALUE})?)+|{_NAME}={_VALUE}(?:[ \t]+{_NAME}={_VALUE})*" \
         r"|set[ \t]+-[a-z]+(?:[ \t]+pipefail)?)"
 ONLY_SETS = re.compile(rf"[ \t]*(?:{_SETS}(?:[ \t]*;[ \t]*{_SETS})*[ \t]*;?[ \t]*)?(?:(?:^|(?<=[ \t;]))#.*)?")
-#: Such a line with a `shift` behind it. Where all ahead of it is such lines, the shift surely runs, and once.
-SHIFT_ENDS = re.compile(rf"(?P<sets>[ \t]*{_SETS}(?:[ \t]*;[ \t]*{_SETS})*)[ \t]*;[ \t]*shift(?:[ \t]+(?P<by>\d+))?[ \t]*;?[ \t]*")
+#: Such settings with a `shift` behind them, at the end of the line or ahead of a `;`. Where all ahead of it is such
+#: settings, the shift surely runs, and once.
+SHIFT_BEHIND = re.compile(rf"(?P<sets>[ \t]*{_SETS}(?:[ \t]*;[ \t]*{_SETS})*)[ \t]*;[ \t]*shift(?:[ \t]+(?P<by>\d+))?[ \t]*(?:;[ \t]*|$)")
 #: A word the shell may make none or several of, or the mark such a word is given (function_calls._bodies).
 NOT_ONE_WORD = re.compile(r"[$`*?\[{]|__word_\d+__")
+#: The words of a script taken by where they stand or how many they are, and not all of them as they are (`"$@"`).
+BY_PLACE = re.compile(r"\$(?:[1-9#]|\{[^}]*[@*#!1-9])")
 #: `for f in <list>; do` and `for f; do` (a loop over the arguments themselves).
 FOR_LOOP = re.compile(r"\bfor\s+(?P<variable>\w+)(?:\s+in\s+(?P<list>[^;\n]*?))?\s*(?:;|\n)\s*do\b")
 #: What takes a shell script's words where they cannot be read from the text.
@@ -456,14 +459,14 @@ def _typed(word: str) -> str:
     return name + equals + (f'"{escaped}"' if "$" in value else shlex.quote(value))
 
 
-def shell_variants(source: Source) -> tuple[list[str], bool]:
+def shell_variants(source: Source, *, shifts: bool = True) -> tuple[list[str], bool]:
     """(the script written out with the words in place, once for each word a loop over the arguments
     takes, whether the script uses its arguments in a way the text does not say).
 
     `$1`..`$9` are the n-th word (empty when there is none; `${1:-x}` is `x` then), `$@` and `$*` all of
     them, `${@:n}` those from the n-th. A `shift` on a line of its own at the top of the script moves the
     words on from there. A `shift` inside a block, `getopts`, `set --`, `${!n}` and `eval` take the
-    words where the text does not say: the second value is True.
+    words where the text does not say: the second value is True. Without `shifts` no `shift` takes a word away.
 
     A `\\$1` is not this shell's: it is handed on, and the script is written out with it kept. The shell
     it is handed to is often given the same words (`bash -c "rm \\$1" _ "$1"`), which no reading follows,
@@ -473,7 +476,8 @@ def shell_variants(source: Source) -> tuple[list[str], bool]:
     texts: list[str] = []
     unreadable = False
     for keep_escaped in ([True, False] if ESCAPED_DOLLAR.search(code) else [True]):
-        filled, shifted_in_a_block = _without_shifts(code, words, keep_escaped)
+        filled, shifted_in_a_block = _without_shifts(code, words, keep_escaped) if shifts \
+            else (_filled(code, words, keep_escaped), False)
         texts.append(filled)
         unreadable = shifted_in_a_block or bool(UNREADABLE.search(code))
         for loop in FOR_LOOP.finditer(filled):
@@ -490,6 +494,14 @@ def shell_variants(source: Source) -> tuple[list[str], bool]:
                                     lambda found: found[0] if keep_escaped and _escaped(found) else _spelled(item),
                                     filled))
     return texts, unreadable
+
+
+def shifted_variants(source: Source, taken: int) -> list[str]:
+    """The script written out (shell_variants) for a call whose first `taken` words may be gone where the text does not
+    say: with each `shift` applied to the words left, and with none applied, since one of them may be what took the
+    words away."""
+    left = dataclasses.replace(source, arguments=source.arguments[taken:])
+    return list(dict.fromkeys([*shell_variants(left)[0], *shell_variants(left, shifts=False)[0]]))
 
 
 def python_written(source: Source, *, operands: bool = True) -> str:
@@ -719,18 +731,33 @@ def _shift_runs(ahead: str, count: int, left: list[str]) -> bool:
     return True
 
 
+def _takes_told_words(found: re.Match[str], left: list[str], rest: str) -> bool:
+    """Whether the shift `found` (SHIFT_BEHIND) surely takes away the words the text says, out of those `left`. Each word
+    is one for sure; or those taken away are, and the others are only handed on all together (`"$@"`) by `rest`, what
+    runs behind the shift: a word that may come to none or to several moves the places of those behind it."""
+    count = int(found["by"] or 1)
+    if count > len(left) or any(map(NOT_ONE_WORD.search, left[:count])):
+        return False
+    return not any(map(NOT_ONE_WORD.search, left[count:])) or not BY_PLACE.search(rest) \
+        and all(int(place) <= count for place in re.findall(r"\$\{?(\d)", found["sets"])) and "#" not in found["sets"]
+
+
 def _without_shifts(code: str, words: list[str], keep_escaped: bool) -> tuple[str, bool]:
     """(the script with each `shift` at its top level applied to what follows it, and whether one sits
     inside a block). The words of each stretch are written out here; the rest of the text is not touched."""
     depth, left, out, inside = 0, list(words), [], False
-    opening = not any(map(NOT_ONE_WORD.search, words))      # only names were set so far, and each word is one for sure
+    opening = True      # only names were set so far
     before = ""
     # a line ends where the shell ends it: splitlines() also cuts at a form feed or a carriage return in a comment
     for line in code.removesuffix("\n").split("\n"):
         shifted, ahead, before = False, before, before + line + "\n"
-        if opening and (ends := SHIFT_ENDS.fullmatch(line)) and int(ends["by"] or 1) <= len(left):
-            out.append(_filled(ends["sets"], left, keep_escaped))
-            left = left[int(ends["by"] or 1):]
+        sets: list[str] = []        # what the line sets ahead of a shift of its own
+        while opening and (found := SHIFT_BEHIND.match(line)) \
+                and _takes_told_words(found, left, line[found.end():] + "\n" + code[len(before):]):
+            sets.append(_filled(found["sets"], left, keep_escaped))
+            left, line = left[int(found["by"] or 1):], line[found.end():]
+        if sets and not line.strip():
+            out.append(";".join(sets))
             continue
         while depth == 0 and (shift := SHIFT_LEADS.match(line)):
             if line[shift.end():].strip() and not _shift_runs(ahead, int(shift.group(1) or 1), left):
@@ -738,10 +765,10 @@ def _without_shifts(code: str, words: list[str], keep_escaped: bool) -> tuple[st
             left = left[int(shift.group(1) or 1):]
             line, shifted = line[shift.end():], True
         opening = opening and ONLY_SETS.fullmatch(line) is not None
-        if shifted and not line.strip():
+        if shifted and not sets and not line.strip():
             continue
         inside = inside or bool(re.search(r"\bshift\b", line))
-        out.append(_filled(line, left, keep_escaped))
+        out.append("; ".join([*sets, _filled(line, left, keep_escaped)]))
         depth += len(BLOCK_OPENS.findall(line)) - len(BLOCK_CLOSES.findall(line))
         depth = max(depth, 0)
     return "\n".join(out), inside
