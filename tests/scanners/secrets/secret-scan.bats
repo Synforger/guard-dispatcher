@@ -941,3 +941,47 @@ STUB
     [ -e "${BATS_TEST_TMPDIR}/slow/diff" ]
     [ ! -e "${BATS_TEST_TMPDIR}/slow/alone" ]
 }
+
+# a private key made up here: its header, lines of text in base64 (`$2` long, 64 if not given) and its closing mark
+made_key() {
+    python3 - "$1" "${2:-64}" <<'PY'
+import base64, sys
+wide = int(sys.argv[2])
+body = base64.b64encode(bytes(range(7, 240)) * 2).decode()
+print(f"-----BEGIN {sys.argv[1]}PRIVATE " + "KEY-----", *(body[at:at + wide] for at in range(0, len(body), wide)),
+      f"-----END {sys.argv[1]}PRIVATE " + "KEY-----", sep="\n")
+PY
+}
+
+# the headers of private keys as patterns, one on a line between `$1` and `$2`
+headers() {
+    local kind
+    for kind in 'OPENSSH ' 'RSA ' 'EC ' 'DSA ' 'ENCRYPTED ' ''; do
+        printf '%s-----BEGIN %sPRIVATE %s-----%s\n' "$1" "${kind}" KEY "$2"
+    done
+}
+
+@test "secret-scan: a list of the headers of private keys is no key" {
+    headers '^' '' > words.txt
+    headers '    "' '",' > words.py
+    { printf 'some words\n'; headers '' ''; printf 'and more words, as many as a key has at the very least, and some more\n'; } > words.md
+    run python3 "${SCAN}" words.txt words.py words.md
+    echo "${output}"
+    [ "$status" -eq 0 ]
+}
+
+@test "secret-scan: a key below a list of headers, or with its header written twice, is told" {
+    { headers '^' ''; made_key 'RSA '; } > below.txt
+    { headers '^' ''; printf 'words between\n'; made_key ''; } > apart.txt
+    { made_key 'EC ' | head -n 1; made_key 'EC '; } > twice.txt
+    { made_key 'OPENSSH '; headers '^' ''; } > above.txt
+    { made_key 'RSA ' | tr '\n' ' '; echo; headers '' ''; } > one-line.txt
+    { headers '^' ''; made_key 'RSA ' 20; } > narrow.txt
+    { headers '^' ''; made_key 'RSA ' 20 | tail -n +2; } > last-is-its-header.txt
+    local file
+    for file in below apart twice above one-line narrow last-is-its-header; do
+        run python3 "${SCAN}" "${file}.txt"
+        echo "${file}: ${output}"
+        [ "$status" -eq 1 ]
+    done
+}
