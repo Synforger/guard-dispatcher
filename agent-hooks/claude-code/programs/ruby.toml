@@ -14,8 +14,8 @@ line_options = ["-n", "-p"]
 shell_calls = "\\b(?:system|exec|spawn)\\b|`|%x|IO\\.popen|Open3"
 
 [[code]]
-uses_arguments = "\\bARGV\\b|\\bARGF\\b"
-writes_calls = "File\\.(?:write|binwrite|open|new|delete|unlink|rename|truncate|chmod|symlink)|FileUtils|IO\\.(?:write|binwrite|popen)|(?<!\\$stdout)(?<!\\$stderr)(?<!STDOUT)(?<!STDERR)\\.write\\b|\\breopen\\b|\\$(?:stdout|stderr|>)\\s*=(?![=~])|\\binplace_mode\\b|\\bsystem\\b|\\bexec\\b|`|%x|Open3|Dir\\.(?:rmdir|mkdir)"
+uses_arguments = "\\bARGV\\b|\\bARGF\\b|\\$-i\\b|\\$[*<]"     # `$*` is ARGV, `$<` is ARGF, and `$-i` edits the files of ARGV in place
+writes_calls = "File\\.(?:write|binwrite|open|new|delete|unlink|rename|truncate|chmod|symlink)|FileUtils|IO\\.(?:write|binwrite|popen)|(?<!\\$stdout)(?<!\\$stderr)(?<!STDOUT)(?<!STDERR)\\.write\\b|\\breopen\\b|\\$(?:stdout|stderr|>)\\s*=(?![=~])|\\binplace_mode\\b|\\$-i\\b|\\bsystem\\b|\\bexec\\b|`|%x|Open3|Dir\\.(?:rmdir|mkdir)"
 
 [[code]]
 sends_in_code = true

@@ -860,6 +860,9 @@ refused_as_setting() {
         "ruby -e 'require \"pathname\"; \$stdout = Pathname.new(ARGV[0]).open(\"w\"); \$stdout.write(1)' ${t}" \
         "ruby -e 'open(ARGV[0], \"w\") { |f| \$stdout = f; \$stdout.write(1) }' ${t}" \
         "ruby -e 'ARGF.inplace_mode = \"\"; while gets; \$stdout.write(1); end' ${t}" \
+        "ruby -e '\$-i = \"\"; while gets; \$stdout.write(1); end' ${t}" \
+        "ruby -e '\$<.inplace_mode = \"\"; while gets; print 1; end' ${t}" \
+        "ruby -e 'File.delete(\$*[0])' ${t}" \
         "node -e 'Object.defineProperty(process, \"stdout\", {value: new (require(\"fs\").WriteStream)(process.argv[1])}); process.stdout.write(\"x\")' ${t}" \
         "node -e 'const a = {process: {stdout: new (require(\"fs\").WriteStream)(process.argv[1])}}; a.process.stdout.write(\"x\")' ${t}" \
         "node -e 'new (require(\"fs\").WriteStream)(process.argv[1]).end(\"x\")' ${t}"
