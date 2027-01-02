@@ -2731,7 +2731,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   - a script it runs in turn with those words (`python3 put.py "$1"`), and one
     that moves to the folder it is given (`cd "$1"`) before it writes a relative name;
   - a Node, Ruby, Perl or PHP file that takes its arguments (`process.argv`,
-    `ARGV`, `$ARGV`, `$argv`) and spells a call that writes or runs a program;
+    `Deno.args`, `ARGV`, `$ARGV`, `$argv`) and spells a call that writes or runs a program
+    (a Ruby call that reads as well, `open`, only in a form that writes: a mode that is not a read
+    one, or a command behind a pipe; a call taken by a name the code does not spell, `send`, is not seen);
   - the code the line itself holds and hands words to, read as a file of that
     language is (`python3 -c '…' <path>`, `perl -e`, `ruby -e`, `node -e`, `-`
     fed by a heredoc, a here-string or a pipe, `bash -c '…' _ <path>`).

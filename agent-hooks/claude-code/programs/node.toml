@@ -8,8 +8,34 @@ interpreter = true
 shell_calls = "child_process|\\bDeno\\.(?:Command|run)\\b|\\b(?:exec|execSync|spawn|spawnSync|execFile|execFileSync)\\s*\\("
 
 [[code]]
-uses_arguments = "process\\.argv|Deno\\.args|Bun\\.argv"
-writes_calls = "\\b(?:writeFile|appendFile|createWriteStream|WriteStream|defineProperty|rm|rmdir|unlink|rename|copyFile|cp|truncate|mkdir|symlink|link|chmod|open|exec|execFile|spawn|fork|(?<!process\\.stdout\\.)(?<!process\\.stderr\\.)write)(?:Sync)?\\b|child_process"
+# Node, Deno and Bun: `process.argv` (also taken out of `process`), `util.parseArgs`, `Deno.args`, `Bun.argv`.
+uses_arguments = "\\bargv\\b|\\bparseArgs\\b|\\bDeno\\.args\\b|\\bDeno\\s*\\[\\s*[\"']args[\"']|\\{[^{}]{0,200}?\\bargs\\b[^{}]{0,200}?\\}\\s*=\\s*Deno\\b"
+# The calls of Node's modules (nodejs.org/api), Deno's namespace (docs.deno.com/api/deno) and Bun's APIs
+# (bun.com/docs/runtime/bun-apis) that write, remove, move or link a file, or run a program. A name that
+# other values have too (`create`, `remove`, `delete`) counts only as the runtime's call is spelled.
+writes_calls = '''(?x)
+  # names that write or run, whatever they are called on
+    \b(?:writeFile|writeTextFile|appendFile|createWriteStream|WriteStream|FileWriteStream|Utf8Stream
+        |defineProperty|rm|rmdir|unlink|rename|copyFile|cp|truncate|mkdir|mkdtemp|mkdtempDisposable
+        |makeTempDir|makeTempFile|symlink|link|chmod|lchmod|chown|lchown|utime|utimes|lutimes|open|openKv
+        |exec|execFile|execve|spawn|spawnAndWait|fork|dlopen|writeReport|writeHeapSnapshot
+        |(?<!process\.stdout\.)(?<!process\.stderr\.)(?:write|writev))(?:Sync)?\b
+  | child_process
+  # a database opened to write
+  | \bDatabaseSync\)?\s*\((?![^;\n]{0,200}?\breadOnly\s*:\s*true)
+  | \A(?![\s\S]*?\breadonly\s*:\s*true)[\s\S]*?\bbun:sqlite\b
+  | bun:ffi
+  # Bun: the calls of `Bun` and `BunFile`, and its shell (`$`)
+  | \bBun\s*(?:\.\s*(?:build|SQL|sql)\b|\.\s*\$|\[)
+  | \.\$\s*`
+  | \{[^{}]{0,200}?(?<![\w$])\$(?![\w$])[^{}]{0,200}?\}\s*
+    (?:from\s*["']bun["']|=\s*(?:Bun\b|(?:await\s+import|require)\s*\(\s*["']bun["']))
+  | \.writer\s*\(\s*[){]
+  | \.delete\s*\(\s*\)
+  # Deno: a call taken by a string, and names other values have too where the code speaks of `Deno`
+  | \bDeno\s*\[ | \bDeno\.run\b
+  | \A(?=[\s\S]*?\bDeno\b)[\s\S]*?(?<![\w$])(?<!Object\.)(?:(?:remove|create)(?:Sync)?|Command)\b
+'''
 
 [[code]]
 sends_in_code = true
