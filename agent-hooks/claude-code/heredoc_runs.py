@@ -270,12 +270,19 @@ def _written_and_run(flow: line_flow.Flow, start: line_shape.Node, nodes: Sequen
     return ""
 
 
+@functools.lru_cache(maxsize=1)
+def _shape(line: str) -> line_shape.Group:
+    """line_shape.read of a marked line, kept for the reading that follows: how_run and code_takers are handed the
+    same one after the other, and neither changes what was read (a Flow only adds what it works out from it)."""
+    return line_shape.read(line)
+
+
 def how_run(line: str, stdin_runner: Runner) -> dict[int, str]:
     """For each mark of `line` whose body the line runs, how the body is read ("flow", "crontab", "recipes",
     "scripts", "strings"). `line` is the command line with a mark where each heredoc opened and no bodies. A line
     the shell could not split gives none."""
     try:
-        whole = line_shape.read(line)
+        whole = _shape(line)
     except ValueError:
         return {}
     nodes = list(line_shape.every_node(whole))
@@ -312,7 +319,7 @@ def code_takers(line: str) -> dict[int, str]:
     if "cat" not in bare and "tee" not in bare and "$'" not in line:
         return {}
     try:
-        whole = line_shape.read(line)
+        whole = _shape(line)
     except ValueError:
         return {}
     found: dict[int, str] = {}
