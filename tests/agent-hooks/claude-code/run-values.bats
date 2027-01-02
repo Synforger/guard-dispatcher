@@ -78,8 +78,11 @@ behind_many() {
     done
 }
 
-@test "run values: the one word a call hands on is read with every runner, those read before too" {
+@test "run values: the one word a call hands on is read with a few runners, those read before too" {
     behind_many 5 'apply(go, WORD)'
+}
+
+@test "run values: the one word a call hands on is read with every runner, those read before too" {
     behind_many 40 'apply(go, WORD)'
 }
 

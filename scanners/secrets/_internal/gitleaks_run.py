@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import NamedTuple
 
 sys.path.append(str(Path(__file__).resolve().parents[3] / "_common"))
+sys.path.append(str(Path(__file__).resolve().parent))
+import listed_headers  # noqa: E402
 import on_path  # noqa: E402
 
 CONFIG = Path(__file__).with_name("gitleaks.toml")
@@ -136,7 +138,8 @@ def _read(program: str, blocks: list[bytes], first_block: int) -> list[Hit]:
     starts = []
     line = HEADER.count(b"\n") + 1
     for block in blocks:
-        ended = block if block.endswith(b"\n") else block + b"\n"
+        shown = listed_headers.taken_out(block)
+        ended = shown if shown.endswith(b"\n") else shown + b"\n"
         starts.append(line)
         stream += ended + BETWEEN
         line += ended.count(b"\n") + BETWEEN.count(b"\n")
