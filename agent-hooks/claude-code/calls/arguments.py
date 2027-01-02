@@ -66,8 +66,12 @@ ONLY_SETS = re.compile(rf"[ \t]*(?:{_SETS}(?:[ \t]*;[ \t]*{_SETS})*[ \t]*;?[ \t]
 SHIFT_BEHIND = re.compile(rf"(?P<sets>[ \t]*{_SETS}(?:[ \t]*;[ \t]*{_SETS})*)[ \t]*;[ \t]*shift(?:[ \t]+(?P<by>\d+))?[ \t]*(?:;[ \t]*|$)")
 #: A word the shell may make none or several of, or the mark such a word is given (function_calls._bodies).
 NOT_ONE_WORD = re.compile(r"[$`*?\[{]|__word_\d+__")
-#: The words of a script taken by where they stand or how many they are, and not all of them as they are (`"$@"`).
-BY_PLACE = re.compile(r"\$(?:[1-9#]|\{[^}]*[@*#!1-9])")
+#: The words of a script, taken in any way: by place, by number, all of them, or by a loop that names no list.
+TAKES_WORDS = re.compile(r"\$(?:[1-9#@*]|\{[@*#!1-9])|\b(?:for|select)\s+\w+\s*(?:;|\n)\s*do\b")
+#: All of them as a command of their own, with what may stand before one (`timeout 55 "$@"`).
+RUNS_WORDS = re.compile(r"""(?:\A|[;&|({\n]|\b(?:then|do|else)\b)[ \t]*"""
+                        r"""(?:(?:command|exec|nice|nohup|setsid|time|timeout)(?:[ \t]+(?:-[\w=-]+|\d+[smhd]?))*[ \t]+)*"""
+                        r""""\$(?:@|\{@\})"(?=[ \t;&|)}\n]|\Z)""")
 #: `for f in <list>; do` and `for f; do` (a loop over the arguments themselves).
 FOR_LOOP = re.compile(r"\bfor\s+(?P<variable>\w+)(?:\s+in\s+(?P<list>[^;\n]*?))?\s*(?:;|\n)\s*do\b")
 #: What takes a shell script's words where they cannot be read from the text.
@@ -733,12 +737,13 @@ def _shift_runs(ahead: str, count: int, left: list[str]) -> bool:
 
 def _takes_told_words(found: re.Match[str], left: list[str], rest: str) -> bool:
     """Whether the shift `found` (SHIFT_BEHIND) surely takes away the words the text says, out of those `left`. Each word
-    is one for sure; or those taken away are, and the others are only handed on all together (`"$@"`) by `rest`, what
-    runs behind the shift: a word that may come to none or to several moves the places of those behind it."""
+    is one for sure; or those taken away are, and `rest`, what runs behind the shift, only runs the others as a command
+    (`"$@"`), which is then read as the same words typed. Anywhere else a word that may come to none or to several moves
+    the places of those behind it, in this script or in what it hands them to."""
     count = int(found["by"] or 1)
     if count > len(left) or any(map(NOT_ONE_WORD.search, left[:count])):
         return False
-    return not any(map(NOT_ONE_WORD.search, left[count:])) or not BY_PLACE.search(rest) \
+    return not any(map(NOT_ONE_WORD.search, left[count:])) or not TAKES_WORDS.search(RUNS_WORDS.sub("", rest)) \
         and all(int(place) <= count for place in re.findall(r"\$\{?(\d)", found["sets"])) and "#" not in found["sets"]
 
 

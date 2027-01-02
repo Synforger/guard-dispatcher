@@ -385,7 +385,7 @@ setup_script() {
 }
 
 # The rest of the line behind such a `shift` is read as if it stood on a line of its own. A word that may come to none
-# or to several moves the places of those behind it, so there only `"$@"` is told.
+# or to several moves the places of those behind it, so there only a command that `"$@"` is itself is told.
 @test "area-guard: what stands behind a shift on its own line is handed the words that are left, and no fewer" {
     local held="${GUARD_CONFIG_DIR}/areas.txt" free="${H}/scratch/old" line
     while IFS= read -r -u 4 line; do
@@ -393,7 +393,7 @@ setup_script() {
     done 4<<E
 f() { n=\$1; shift; rm "\$@"; }; f ${held} ${free}
 f() { local a=\$1; shift; local b=\$1; shift; rm "\$1"; }; f ${held} ${held} ${free}
-f() { n=\$1; shift; ( rm "\$@" > r\$n 2>&1; echo "exit=\$?" >> r\$n ) & }; f ${held} ${free} \$OTHER
+f() { n=\$1; shift; ( timeout 5 "\$@" > r\$n 2>&1; echo "exit=\$?" >> r\$n ) & }; f ${held} rm ${free} \$OTHER
 E
     while IFS= read -r -u 4 line; do
         bash_in "${PERSONAL}" "${line}"; denied || { echo "passed: ${line}: ${output}"; return 1; }
@@ -405,6 +405,9 @@ f() { n=\$1; shift; rm "\${@:2}"; }; f 1 \$NONE ${free} ${held}
 f() { n=\$1 m=\$2; shift; rm "\$m" "\$@"; }; f 1 \$NONE ${held}
 f() { n=\$1; shift; shift; rm "\$1"; }; f 1 \$NONE ${free} ${held}
 f() { n=\$1; shift; rm "\$@"; }; f \$NONE ${free} ${held}
+g() { rm "\$2"; }; f() { n=\$1; shift; g "\$@"; }; f 1 \$NONE ${free} ${held}
+f() { n=\$1; shift; "\$@"; rm "\$1"; }; f 1 \$NONE ${held}
+f() { n=\$1; shift; "\$@"; }; f 1 rm \$NONE ${held}
 E
     for line in $'UID=7; shift; :\nrm "$1"' $'kept=${x!}; shift; :\nrm "$1"' $'kept=$1; shift 3; :\nrm "$1"' \
                 $'if [ -e x ]; then\nkept=$1; shift; :\nfi\nrm "$1"' $'kept=$1 # one; shift; :\nrm "$1"'; do
