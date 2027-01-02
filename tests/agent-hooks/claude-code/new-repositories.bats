@@ -468,6 +468,73 @@ SH
         'T="$(mktemp -d)"; cd "$T"; export GIT_CONFIG_NOSYSTEM=1; bash -c '\''git init -q r; cp ~/moved.cfg r/.git/config; git -C r push -q "$1" HEAD'\'' - "$T/o.git"'
 }
 
+# under_test <line>... — a script of these lines, its own temporary folder ahead of them, run from a repository the
+# line makes and has pushed from.
+under_test() {
+    printf '%s\n' 'answers="$(mktemp -d)"' "$@" > "${H}/under-test.sh"
+    bash_in "${TOOL}" "${MADE}"'; git init -q --bare "$T/o.git"; cd "$T/r"; git push -q "$T/o.git" HEAD; bash '"${H}"'/under-test.sh "$N"'
+}
+
+# not refused: the word the script is handed is only known as the line runs, so the send gate may stand ahead of it
+allowed() { passed || gated; }
+
+@test "new repositories: a function inside main that takes its word and shifts leaves the calls as they are spelled" {
+    under_test 'main() {' 'within() { local limit="$1"; shift; "$@"; }' 'near() { within "${T_SEC}" "$@"; }' \
+        'stay() { cd .; }' 'near pr view "$pr"' '}' 'main "$@"; exit'
+    allowed || { echo "${output}"; return 1; }
+}
+
+@test "new repositories: a for or a read in a sentence that is printed sets no name" {
+    local line
+    for line in 'echo "no answer for an answer without a limit"' \
+        'printf "%s\n" "no answer for an answer without a limit" >&2' \
+        'if [ -z "${x:-}" ]; then echo "read the limit"; fi'; do
+        under_test 'limit=pr' "${line}"
+        allowed || { echo "refused: ${line}: ${output}"; return 1; }
+    done
+}
+
+@test "new repositories: what is redirected or piped keeps only the sentences printed inside it" {
+    local line
+    for line in '{ :; } | cat' '( : ) > log' 'for x in 1; do :; done 2>/dev/null' \
+        'say() { echo "said - $1"; }; [ -z "${x:-}" ] || say "not read: $(date)"; { say y; } | cat' \
+        $'say() { echo "said - $1"; }\n[ -z "${x:-}" ] || say "no file # $(tail -1 "$f")"\n{ :; } | cat'; do
+        under_test 'limit=pr' 'echo "no answer for an answer without a limit"' "${line}"
+        allowed || { echo "refused: ${line}: ${output}"; return 1; }
+    done
+}
+
+@test "new repositories: a sentence printed inside what is redirected or piped is still read" {
+    local line
+    for line in '{ echo "read limit"; } | sh' \
+        '( echo "read limit" ) | sh' \
+        '( ( : ); echo "read limit" ) > s' \
+        '{ { :; }; echo "read limit"; } | sh' \
+        'for x in 1; do echo "read limit"; done | sh' \
+        'if true; then echo "read limit"; fi | sh' \
+        'case x in x) echo "read limit";; esac | sh' \
+        '( case x in x) echo "read limit";; esac ) | sh' \
+        'f() { echo "read limit"; } > s' \
+        $'{\n    echo "read limit"\n}\\\n    | sh'; do
+        under_test 'limit=pr' "${line}"
+        denied || { echo "passed: ${line}: ${output}"; return 1; }
+    done
+}
+
+@test "new repositories: a name set again by what runs, or by what is read back, is still refused" {
+    local line
+    for line in 'for limit in a b; do :; done' \
+        'echo "$(for limit in a; do :; done; echo x)"' \
+        'printf -v limit x' \
+        'echo "for limit in a; do :; done" > s; . ./s' \
+        '{ echo "read limit"; } > s; . ./s' \
+        'echo "read limit" | sh' \
+        'eval "true"; echo "for the limit"'; do
+        under_test 'limit=pr' "${line}"
+        denied || { echo "passed: ${line}: ${output}"; return 1; }
+    done
+}
+
 @test "new repositories: twice the code and the names takes about twice as long to say which are set again" {
     cat > "${BATS_TEST_TMPDIR}/grown.py" <<'PY'
 import os, sys, time

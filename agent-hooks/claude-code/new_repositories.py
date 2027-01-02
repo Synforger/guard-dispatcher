@@ -22,6 +22,7 @@ from typing import NamedTuple
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 from brought_settings import Configs, Redirected  # noqa: E402
 from later import later_pattern  # noqa: E402
+from shell_commands import ASSIGNMENT, LEADS, _tokens  # noqa: E402
 
 #: The variables that name a file of git's settings in place of the machine's.
 CONFIG_FILE_VARIABLES = ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM")
@@ -98,6 +99,17 @@ ADDED_TO = re.compile(r"(?<![\w$])(\w+)(?=\+=|\[[^\]\n]*\]=)")
 ASSIGNED = re.compile(r"(?<![\w$])(\w+)(?=[ \t]*(?:[-+*/%&^|]|<<|>>)?=(?!=))")
 ARITHMETIC_OPENS = re.compile(r"\(\(|\blet\b")
 ARITHMETIC_ENDS = re.compile(r"[\n;]|\)(?=\))")
+# What says a word `echo` or `printf` is given is a sentence nothing runs or reads back (_without_messages).
+PRINTERS = frozenset({"echo", "printf"})
+PRINTER_DEFINED = re.compile(r"\b(?:echo|printf)[ \t]*\([ \t]*\)|\bfunction[ \t]+(?:echo|printf)\b")
+QUOTED_WORD = re.compile(r'"(?:\\.|[^"\\])*"' + r"|'[^']*'")
+#: A substitution, an arithmetic, or an expansion that holds more than a name: it runs, or may set a name.
+RUNS_IN_QUOTES = re.compile(r"`|\$\(|\$\[|\$\{(?!#?\w+\})")
+TAKES_TEXT_IN = frozenset({"eval", "source", "."})
+#: What opens each compound command, by what ends it: redirected or piped at its end, what is printed inside it goes
+#: where that says.
+OPENS = {"}": "{", "done": "do", "fi": "if", "esac": "case", ")": "("}
+ENDS_COMPOUND = frozenset(OPENS) - {")"}
 
 
 class _Reach(str):
@@ -320,11 +332,12 @@ class NewRepositories:
         (`for T in …`, `read T`, `T+=…`, `(( T = … ))`, `let T=…`), or that `text_taken_in` assigns, may stand
         elsewhere when git runs; `unset` takes a variable of git's away, which leads nowhere. And a config the
         line writes itself, in any heredoc, may move where git sends (REWRITES)."""
-        set_again, unset = _names_set_again(shell_code, text_taken_in)
+        said = _without_messages(shell_code)
+        set_again, unset = _names_set_again(said, text_taken_in)
         for name in sorted(self._named | PLACE_VARIABLES):
             reason = f"{name} is also set by a loop or a builtin"
             if not PLAIN_NAME.fullmatch(name):
-                if _searched_set_again(name, shell_code, text_taken_in):
+                if _searched_set_again(name, said, text_taken_in):
                     self._outside.append(reason)
             elif name in set_again:
                 self._outside.append(reason)
@@ -463,6 +476,82 @@ def _spelled_after_unset(name: str, shell_code: str) -> bool:
     """Whether `$name` stands anywhere behind the first `unset` of it."""
     taken = re.search(rf"\bunset\b[^;&|\n<>]*?(?<![$\w]){name}(?!\w)", shell_code)
     return taken is None or re.search(rf"\$\{{?{name}(?!\w)", shell_code[taken.end():]) is not None
+
+
+@functools.lru_cache(maxsize=256)
+def _without_messages(shell_code: str) -> str:
+    """`shell_code` with each sentence `echo` or `printf` prints left empty, so that a `for` or a `read` among its
+    words sets no name. A sentence is a word quoted as a whole that runs nothing (RUNS_IN_QUOTES). A printing that
+    is itself redirected or piped, or stands in a compound command that is, keeps its words, as `printf -v` does.
+    The text is given back as it is where what is printed may be read back into this shell (TAKES_TEXT_IN).
+
+    Each kind of compound pairs on its own, an ending with the nearest opening: a call's words written into a string
+    of the body behind it may quote an ending away. An ending with no opening reaches back to the start."""
+    if not ("echo" in shell_code or "printf" in shell_code) or not TAKES_NAMES.search(shell_code) \
+            or PRINTER_DEFINED.search(shell_code):
+        return shell_code
+    places: list[tuple[int, int]] = []
+    try:
+        tokens = _tokens(shell_code, places=places)
+    except ValueError:
+        return shell_code
+    sentences: list[tuple[int, int]] = []
+    # where each compound still open starts, by what opens it; and where the `( )` closed last started
+    opened: dict[str, list[int]] = {opener: [] for opener in OPENS.values()}
+    group = 0
+    command: list[tuple[str, str, int]] = []      # (the kind, the text, where it starts) of each token of one command
+    before = ""                                    # what ended the command before it
+    for token, (start, end) in zip([*tokens, ("break",)], [*places, (len(shell_code), len(shell_code))]):
+        if token[0] not in ("control", "break"):
+            # a word that a `\` carries on to the next line holds both (`}\` is still a `}`)
+            command.append((token[0], shell_code[start:end].removesuffix("\\\n"), start))
+            continue
+        ended_by = shell_code[start:end]
+        words, elsewhere = _printed_to(command)
+        elsewhere = elsewhere or ended_by in ("|", "|&")
+        at = next((i for i, (word, _) in enumerate(words)
+                   if word not in LEADS and word not in ENDS_COMPOUND and not ASSIGNMENT.fullmatch(word)), len(words))
+        program = words[at][0] if at < len(words) else ""
+        if program in TAKES_TEXT_IN:
+            return shell_code
+        # a closer heads its command (`} > f`, `done | x`); after a `)` it has no word (`) > f`, as against `f() {`)
+        closer = words[0][0] if words and words[0][0] in ENDS_COMPOUND else ")" if not words and before == ")" else ""
+        if closer:
+            starts = opened[OPENS[closer]]
+            since = group if closer == ")" else starts.pop() if starts else 0
+            while elsewhere and sentences and sentences[-1][0] >= since:
+                sentences.pop()     # printed inside what is redirected or piped: it keeps its words
+        for word, place in words[:at + 1]:
+            if word in opened:
+                opened[word].append(place)
+        given = words[at + 1:]
+        if program in PRINTERS and not elsewhere and not any(word.startswith("-v") for word, _ in given):
+            sentences += [(place, place + len(word)) for word, place in given
+                          if QUOTED_WORD.fullmatch(word) and not RUNS_IN_QUOTES.search(word)]
+        if ended_by == "(":
+            opened[ended_by].append(start)
+        elif ended_by == ")":
+            group = opened["("].pop() if opened["("] else 0
+        command, before = [], ended_by
+    for start, end in reversed(sentences):
+        shell_code = f"{shell_code[:start]}''{shell_code[end:]}"
+    return shell_code
+
+
+def _printed_to(command: list[tuple[str, str, int]]) -> tuple[list[tuple[str, int]], bool]:
+    """(the words of one command with where each starts, whether its output goes anywhere but the standard
+    streams)."""
+    words: list[tuple[str, int]] = []
+    redirect, elsewhere = "", False
+    for kind, text, start in command:
+        if kind == "redirect" and ">" in text:
+            redirect = text
+        elif kind == "word" and redirect:
+            elsewhere = elsewhere or not (redirect == ">&" and text in ("1", "2"))
+            redirect = ""
+        elif kind == "word":
+            words.append((text, start))
+    return words, elsewhere
 
 
 @functools.lru_cache(maxsize=256)
