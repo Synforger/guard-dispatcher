@@ -9,7 +9,7 @@ shell_calls = "child_process|\\bDeno\\.(?:Command|run)\\b|\\b(?:exec|execSync|sp
 
 [[code]]
 # Node, Deno and Bun: `process.argv` (also taken out of `process`), `util.parseArgs`, `Deno.args`, `Bun.argv`.
-uses_arguments = "\\bargv\\b|\\bparseArgs\\b|\\bDeno\\.args\\b|\\bDeno\\s*\\[\\s*[\"']args[\"']|\\{[^{}]{0,200}?\\bargs\\b[^{}]{0,200}?\\}\\s*=\\s*Deno\\b"
+uses_arguments = "\\bargv0?\\b|\\bparseArgs\\b|\\bDeno\\.args\\b|\\bDeno\\s*\\[\\s*[\"']args[\"']|\\{[^{}]{0,200}?\\bargs\\b[^{}]{0,200}?\\}\\s*=\\s*Deno\\b"
 # The calls of Node's modules (nodejs.org/api), Deno's namespace (docs.deno.com/api/deno) and Bun's APIs
 # (bun.com/docs/runtime/bun-apis) that write, remove, move or link a file, or run a program. A name that
 # other values have too (`create`, `remove`, `delete`) counts only as the runtime's call is spelled.
