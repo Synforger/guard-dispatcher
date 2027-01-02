@@ -108,23 +108,55 @@ passed() { [ "$status" -eq 0 ] && ! denied; }
     [[ "${output}" == *"does not widen what it may read"* ]]
 }
 
-@test "renamed folder: no agent writes, moves or removes the record of renames" {
-    moved '[[["tiers/old", "tiers/new"]]]'
-    local data="${MOVES%/*}" command
-    mkdir -p "${H}/forged"
-    echo '{}' > "${H}/forged/tier_moves.json"
-    write_to "${MOVES}"; denied
-    [[ "${output}" == *"record of renamed folders"* ]]
-    for command in "echo {} > ${MOVES}" "rm ${MOVES}" "cp forged.json ${MOVES}" "mv forged.json ${MOVES}" \
-        "ln -sf ${H}/forged.json ${MOVES}" "python3 -c \"open('${MOVES}', 'w').write('{}')\"" \
-        "mv ${data} ${H}/aside" "rm -rf ${data%/*}" "cp ${H}/forged/tier_moves.json ${data}/" \
-        "cp -r ${H}/forged/. ${data}" "rsync -a ${H}/forged/ ${data}/" "mv ${H}/forged/tier_moves.json ${data}" \
-        "tar -xf ${H}/forged.tar -C ${data}" "unzip ${H}/forged.zip -d ${data}"; do
+# refused <command>... - each is denied by the entry guard.
+refused() {
+    local command
+    for command in "$@"; do
         bash_of "${command}"
         denied || { echo "passed: ${command}"; return 1; }
     done
+}
+
+# forged - a record somebody wrote elsewhere, to be put in the place of the client's.
+forged() {
+    moved '[[["tiers/old", "tiers/new"]]]'
+    data="${MOVES%/*}"
+    mkdir -p "${H}/forged"
+    echo '{}' > "${H}/forged/tier_moves.json"
+}
+
+@test "renamed folder: no agent writes, moves or removes the record of renames" {
+    local data
+    forged
+    write_to "${MOVES}"; denied
+    [[ "${output}" == *"record of renamed folders"* ]]
+    refused "echo {} > ${MOVES}" "rm ${MOVES}" "cp forged.json ${MOVES}" "mv forged.json ${MOVES}" \
+        "ln -sf ${H}/forged.json ${MOVES}" "python3 -c \"open('${MOVES}', 'w').write('{}')\"" \
+        "mv ${data} ${H}/aside" "rm -rf ${data%/*}"
     rm "${MOVES}"
     write_to "${MOVES}"; denied
+}
+
+@test "renamed folder: no command puts a file into the record's folder" {
+    local data
+    forged
+    refused "cp ${H}/forged/tier_moves.json ${data}/" "cp -r ${H}/forged/. ${data}" \
+        "rsync -a ${H}/forged/ ${data}/" "mv ${H}/forged/tier_moves.json ${data}" \
+        "tar -xf ${H}/forged.tar -C ${data}" "unzip ${H}/forged.zip -d ${data}" \
+        "ln -s ${H}/forged.json ${data}/" "install -t ${data} ${H}/forged/tier_moves.json"
+}
+
+@test "renamed folder: no code is handed the record's folder as where it puts things" {
+    local data py="python3 -c"
+    forged
+    refused "${py} \"import shutil; shutil.copy('${H}/forged/tier_moves.json', '${data}')\"" \
+        "${py} \"import shutil; shutil.move('${H}/forged/tier_moves.json', '${data}')\"" \
+        "${py} \"import shutil; shutil.copytree('${H}/forged', '${data}', dirs_exist_ok=True)\"" \
+        "${py} \"import os; os.replace('${H}/forged.json', '${data}' + '/tier_moves.json')\"" \
+        "${py} \"import shutil; shutil.unpack_archive('${H}/forged.tar', '${data}')\"" \
+        "${py} \"import tarfile; tarfile.open('${H}/forged.tar').extractall('${data}')\"" \
+        "${py} \"import os; os.symlink('${H}/forged', '${data}')\"" \
+        "node -e \"require('fs').cpSync('${H}/forged', '${data}', {recursive: true})\""
 }
 
 @test "renamed folder: reading the record, and writing beside it, pass as before" {
@@ -137,6 +169,18 @@ passed() { [ "$status" -eq 0 ] && ! denied; }
     done
     write_to "${H}/tier_moves.json"; passed
     write_to "${MOVES%/*}/other.json"; passed
+}
+
+@test "renamed folder: code that only reads the record's folder, or copies out of it, passes" {
+    local data="${MOVES%/*}" command
+    for command in \
+        "python3 -c \"import shutil; shutil.copy('${data}/other.json', '${H}/copy')\"" \
+        "python3 -c \"import shutil, sys; from pathlib import Path; [shutil.copy(Path('${data}') / n, '${H}/copy') for n in ('a.json', 'b.json')]\"" \
+        "python3 -c \"import os; os.environ.update(CPC_DATA_DIR='${data}' if False else '${H}/copy')\"" \
+        "python3 -c \"from pathlib import Path; data = Path('${data}'); print(open(data / 'other.json').read())\""; do
+        bash_of "${command}"
+        passed || { echo "stopped: ${command}: ${output}"; return 1; }
+    done
 }
 
 @test "renamed folder: every read of the variable of the work folder goes through the one part" {

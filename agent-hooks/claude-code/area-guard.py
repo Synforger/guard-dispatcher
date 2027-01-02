@@ -5968,7 +5968,8 @@ def kept_by(command: str, cwd: str, transcript: str | None,
         if path in operator_folders:
             return (f"the folder of a setting only the operator writes ({path})",
                     f"{SETTINGS_WHY}; a file written into it under a name not known may be that setting")
-        if moves is not None and same_file(path, real(moves).parent):
+        if moves is not None and same_file(path, real(moves).parent) \
+                and may_be_put_at(path, command, cwd, transcript, marks):
             return (f"the folder of the client's record of renamed folders ({path})",
                     f"{RENAMES_WHY}; a file written into it under a name not known may be that record")
     for path in removed:
@@ -5985,6 +5986,25 @@ def kept_by(command: str, cwd: str, transcript: str | None,
                 f"{SETTINGS_WHY}; only the operator writes it, and a program the guard does not know may write a "
                 f"file it is handed")
     return None
+
+
+#: Python that fills a folder it is handed under names the code does not say, or puts a link there: the reading of
+#: known writes does not hold these.
+FILLS_A_FOLDER = re.compile(r"\b(?:extract|extractall|unpack_archive|copy_into|move_into)\b"
+                            r"|\b(?:symlink|symlink_to|hardlink_to)\b|\bos\.link\b")
+
+
+def may_be_put_at(path: Path, command: str, cwd: str, transcript: str | None, marks: set[str] | None) -> bool:
+    """Whether a command that names the folder `path` may put something at it, and not only read it or copy out of
+    it. Asked of the shell's words and of Python code by what they are known to put where (the reading of no_put):
+    the source of a copy or a move, and a name only read or handed to a call not known, are no destination. Code of
+    another interpreter, and Python that fills a folder (FILLS_A_FOLDER), is not read that finely, so the folder it
+    names stays one it may write."""
+    if any(calls.language_of(program) != "python" or FILLS_A_FOLDER.search(code)
+           for program, code, _ in handed_code_within(command, cwd)):
+        return True
+    return path in named_with_folders(command, cwd, put=True)[0] \
+        or path in script_argument_orders(command, cwd, transcript, marks, put=True)[0]
 
 
 def operator_only(path: Path) -> bool:

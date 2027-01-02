@@ -1238,8 +1238,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   (`<root>/state/claude-pwa-client/data/tier_moves.json`): only from a folder
   that is gone to a tier (`tiers/<name>`) of the same agent that is there. The
   name stays as given when the record does not read or leads to more than one
-  folder. No agent writes, moves or removes the record, or moves or removes a
-  folder that holds it.
+  folder. No agent writes, moves or removes the record, moves or removes a
+  folder that holds it, or puts a file into its folder (a copy, an archive
+  unpacked there). Reading the record's folder, and copying out of it, pass.
 - A session that reads inside an area (a `Read` / `Grep` / `Glob` target, a file
   an `Artifact` call publishes or uploads (under its `root` too), an
   area path a `Bash` command names, a `Bash` working directory) is marked
