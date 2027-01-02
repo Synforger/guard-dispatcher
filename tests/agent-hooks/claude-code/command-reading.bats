@@ -677,6 +677,31 @@ PY
     [ "${followed}" -eq 0 ] || { echo "values were followed ${followed} times"; return 1; }
 }
 
+@test "command reading: the line of a heredoc is split into its commands once, for who runs the body and who takes it" {
+    run python3 - "${GUARD_ROOT}" <<'PY'
+import importlib.util
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+sys.path[:0] = [str(root / "agent-hooks" / "claude-code"), str(root / "_common")]
+spec = importlib.util.spec_from_file_location("area_guard", root / "agent-hooks" / "claude-code" / "area-guard.py")
+guard = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(guard)
+import line_shape
+
+# both who runs a body and who takes it look at the line the heredoc opens on, its body left out
+split, read = [], line_shape.read
+line_shape.read = lambda line, *rest: split.append(line) or read(line, *rest)
+found = list(guard.read_heredocs("cat <<'E' | python3\nprint(1)\nE\n"))
+print(found[0].program, len(split), len(set(split)))
+PY
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+    read -r program times lines <<< "${output}"
+    [ "${program}" = python3 ]
+    [ "${times}" -eq "${lines}" ] || { echo "${lines} lines were split ${times} times"; return 1; }
+}
+
 @test "command reading: the words after a substitution are read as their command's where it runs nothing" {
     printf 'echo x > %s\n' "${KEPT}" > "${REPO}/log.md"
     judged passed \
